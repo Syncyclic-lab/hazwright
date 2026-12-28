@@ -1,0 +1,29 @@
+# Lessons
+
+Each lesson matches one commit, whose message starts with `Lesson 1:` to `Lesson 8:`.
+To put your folder in the state at the end of lesson 3:
+
+```
+git log --all --oneline --grep "^Lesson 3:"    # prints the commit's short id
+git show <id>                                  # what the lesson added
+git checkout <id>                              # your folder as it was then
+```
+
+Lessons 1 to 3 need Rust only. Run `git switch main` to come back.
+
+1. [Set up, and describe a study](01-setup-and-model.md)
+2. [Save every change at once, and undo it](02-study-file-and-undo.md)
+3. [What a person can do, and proof that it works](03-actions-and-tests.md)
+4. [Screen logic you can test](04-screen-logic.md)
+5. [The Scribe sheet in a desktop window](05-scribe-sheet.md)
+6. [The Room view](06-room-view.md)
+7. [Test the real program](07-app-test.md)
+8. [Build the Windows exe](08-windows-exe.md)
+
+## Tools to install first (Windows 10 or 11)
+
+1. Git.
+2. Visual Studio Build Tools, with "Desktop development with C++". Rust uses its linker.
+3. Rust, from rustup.rs. Check with `cargo --version`.
+4. Node 22. Check with `node --version`.
+5. WebView2 is already part of Windows 11.
