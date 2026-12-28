@@ -1,0 +1,57 @@
+// The projector window. It only displays what the worksheet sends it.
+import { useEffect, useState } from 'react';
+import { room } from './api';
+import type { RoomData } from './model';
+
+export function Room() {
+  const [data, setData] = useState<RoomData | null>(null);
+
+  useEffect(() => {
+    const listening = room.onShow(setData);
+    listening.then(room.ready); // ask for the current state once we can hear the answer
+    return () => void listening.then((stop) => stop());
+  }, []);
+
+  if (!data) return <main className="room">Waiting for the worksheet…</main>;
+
+  const list = (title: string, words: string[]) => (
+    <section>
+      <h2>{title}</h2>
+      {words.length ? words.map((w, i) => <p key={i}>{w}</p>) : <p className="none">None yet</p>}
+    </section>
+  );
+
+  return (
+    <main className="room">
+      <header>
+        <strong>{data.title}</strong>
+        <span>
+          {data.node}. {data.deviation}
+        </span>
+      </header>
+      <div className="columns">
+        <div>
+          <h2>Cause {data.causeCount > 0 && `${data.causeNumber} of ${data.causeCount}`}</h2>
+          <p className="big">{data.cause || '—'}</p>
+          <section>
+            <h2>Consequence</h2>
+            <p>{data.consequence || '—'}</p>
+          </section>
+          {list('Safeguards', data.safeguards)}
+          {list('Recommendations', data.recommendations)}
+        </div>
+        <aside>
+          <h2>Design intent</h2>
+          <p>{data.intent || '—'}</p>
+          <h2>Progress in this node</h2>
+          <p>
+            {data.deviationsDone} of {data.deviationCount} deviations started
+          </p>
+        </aside>
+      </div>
+      <footer aria-live="off">
+        <strong>Scribe</strong> {data.typing}
+      </footer>
+    </main>
+  );
+}
