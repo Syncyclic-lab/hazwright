@@ -1,4 +1,10 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
+
+/// Named values a record carries beyond its two text columns, such as a risk rating.
+/// Each part of the program starts its names with its own word, as in `risk.before.l`.
+pub type Values = BTreeMap<String, String>;
 
 /// What a record is. A study is a tree:
 ///
@@ -8,6 +14,9 @@ use serde::{Deserialize, Serialize};
 ///
 /// A safeguard is stored once. Each scenario that relies on it holds a link,
 /// which is why correcting its wording corrects it everywhere.
+///
+/// A setup record is different: it holds the choices a team has made for one
+/// part of the program, such as its risk matrix. See `setup.rs`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
@@ -17,6 +26,7 @@ pub enum Kind {
     Link,
     Safeguard,
     Recommendation,
+    Setup,
 }
 
 impl Kind {
@@ -28,12 +38,15 @@ impl Kind {
             Kind::Link => "link",
             Kind::Safeguard => "safeguard",
             Kind::Recommendation => "recommendation",
+            Kind::Setup => "setup",
         }
     }
 
     pub fn parse(text: &str) -> Option<Kind> {
         use Kind::*;
-        [Node, Deviation, Scenario, Link, Safeguard, Recommendation].into_iter().find(|kind| kind.as_str() == text)
+        [Node, Deviation, Scenario, Link, Safeguard, Recommendation, Setup]
+            .into_iter()
+            .find(|kind| kind.as_str() == text)
     }
 
     /// Items are the entries that several scenarios can share.
@@ -51,6 +64,7 @@ impl Kind {
 /// | scenario                  | cause          | consequence   |
 /// | safeguard, recommendation | the wording    | not used      |
 /// | link                      | not used       | not used      |
+/// | setup                     | section name   | settings, JSON|
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Record {
     /// Permanent and never shown. Two entries may share a name without confusion.
@@ -64,6 +78,9 @@ pub struct Record {
     pub position: i64,
     pub text: String,
     pub detail: String,
+    /// Anything else known about this entry. Empty values are not stored.
+    #[serde(default)]
+    pub values: Values,
 }
 
 impl Record {
@@ -76,6 +93,7 @@ impl Record {
             position: 0,
             text: text.to_owned(),
             detail: String::new(),
+            values: Values::new(),
         }
     }
 }

@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import type { ItemKind, Opened, Patch, RoomData } from './model';
+import type { MatrixEdit } from './risk';
 
 export type Action =
   | { do: 'addNode'; name: string; intent: string; deviations: string[] }
@@ -10,6 +11,8 @@ export type Action =
   | { do: 'addScenario'; deviation: string; after: string | null; cause: string }
   | { do: 'copyScenario'; id: string }
   | { do: 'setText'; id: string; field: 'text' | 'detail'; value: string }
+  | { do: 'setValues'; id: string; values: Record<string, string> }
+  | { do: 'matrix'; edit: MatrixEdit }
   | { do: 'addItem'; scenario: string; kind: ItemKind; text: string }
   | { do: 'editItem'; link: string; text: string; everywhere: boolean }
   | { do: 'delete'; id: string }

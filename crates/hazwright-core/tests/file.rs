@@ -1,7 +1,7 @@
 //! The study file: created, reopened, refused and copied safely.
 use std::path::PathBuf;
 
-use hazwright_core::{Action, Error, Study};
+use hazwright_core::{Action, Error, Kind, Study};
 use tempfile::TempDir;
 
 fn place(name: &str) -> (TempDir, PathBuf) {
@@ -23,7 +23,7 @@ fn a_study_survives_closing_and_reopening() {
 
     let opened = Study::open(&path).unwrap().load().unwrap();
     assert_eq!(opened.title, "Gas plant");
-    assert_eq!(opened.records[0].text, "Suction drum");
+    assert_eq!(opened.records.iter().find(|r| r.kind == Kind::Node).unwrap().text, "Suction drum");
     assert_eq!(opened.undo.as_deref(), Some("add node"));
 }
 
@@ -92,7 +92,8 @@ fn a_copy_opens_while_the_original_stays_open() {
     add_node(&mut study, "Suction drum");
     let copy = path.with_file_name("copy.hazw");
     study.save_copy(&copy).unwrap();
-    assert_eq!(Study::open(&copy).unwrap().load().unwrap().records.len(), 1);
+    let records = Study::open(&copy).unwrap().load().unwrap().records;
+    assert_eq!(records.iter().filter(|r| r.kind != Kind::Setup).count(), 1);
     assert!(matches!(study.save_copy(&copy), Err(Error::AlreadyExists)));
     assert!(matches!(study.save_copy(&path), Err(Error::AlreadyExists)));
 }

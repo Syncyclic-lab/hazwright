@@ -1,0 +1,105 @@
+//! A team building its own HAZOP worksheet.
+
+use hazwright_core::{
+    Action, Choice, Column, ColumnType, HazopEdit, HazopSetup, Kind, Patch, Record, Study, value_key,
+};
+
+fn study() -> (tempfile::TempDir, Study) {
+    let folder = tempfile::tempdir().unwrap();
+    let study = Study::create(&folder.path().join("a.hazw"), "A").unwrap();
+    (folder, study)
+}
+
+fn records(study: &Study, kind: Kind) -> Vec<Record> {
+    study.load().unwrap().records.into_iter().filter(|r| r.kind == kind).collect()
+}
+
+fn setup(study: &Study) -> HazopSetup {
+    let record = records(study, Kind::Setup).into_iter().find(|r| r.id == "setup:hazop").unwrap();
+    serde_json::from_str(&record.detail).unwrap()
+}
+
+fn columns(study: &mut Study, columns: Vec<Column>) -> hazwright_core::Result<Patch> {
+    study.apply(Action::Hazop { edit: HazopEdit::Columns { columns } })
+}
+
+fn choice(id: &str, name: &str) -> Choice {
+    Choice { id: id.into(), name: name.into() }
+}
+
+/// A study with one cause, and an "Owner" and a "Status" column both filled in.
+fn filled() -> (tempfile::TempDir, Study, String) {
+    let (folder, mut study) = study();
+    study.apply(Action::AddNode { name: "N".into(), intent: "".into(), deviations: vec!["No flow".into()] }).unwrap();
+    let deviation = records(&study, Kind::Deviation)[0].id.clone();
+    study.apply(Action::AddScenario { deviation, after: None, cause: "Pump stops".into() }).unwrap();
+    let cause = records(&study, Kind::Scenario)[0].id.clone();
+
+    let mut all = setup(&study).columns;
+    all.push(Column { id: "owner".into(), name: "Owner".into(), ..Column::default() });
+    all.push(Column {
+        id: "status".into(),
+        name: "Status".into(),
+        kind: ColumnType::List,
+        choices: vec![choice("o", "Open"), choice("d", "Done")],
+        ..Column::default()
+    });
+    columns(&mut study, all).unwrap();
+    let values = [(value_key("owner"), "Sam".to_owned()), (value_key("status"), "d".to_owned())];
+    study.apply(Action::SetValues { id: cause.clone(), values: values.into() }).unwrap();
+    (folder, study, cause)
+}
+
+#[test]
+fn a_new_study_has_the_four_built_in_columns() {
+    let (_folder, study) = study();
+    let names: Vec<String> = setup(&study).columns.into_iter().map(|c| c.name).collect();
+    assert_eq!(names, ["Cause", "Consequence", "Safeguards", "Recommendations"]);
+}
+
+#[test]
+fn removing_a_column_removes_its_words_and_undo_brings_both_back() {
+    let (_folder, mut study, _cause) = filled();
+    let mut kept = setup(&study).columns;
+    kept.retain(|c| c.id != "owner");
+    columns(&mut study, kept).unwrap();
+    let values = records(&study, Kind::Scenario)[0].values.clone();
+    assert!(!values.contains_key(&value_key("owner")));
+    assert_eq!(values[&value_key("status")], "d");
+
+    study.undo().unwrap();
+    assert_eq!(records(&study, Kind::Scenario)[0].values[&value_key("owner")], "Sam");
+    assert!(setup(&study).columns.iter().any(|c| c.id == "owner"));
+}
+
+#[test]
+fn removing_a_choice_clears_the_rows_that_picked_it() {
+    let (_folder, mut study, _cause) = filled();
+    let mut all = setup(&study).columns;
+    all.iter_mut().find(|c| c.id == "status").unwrap().choices.pop();
+    columns(&mut study, all).unwrap();
+    assert!(!records(&study, Kind::Scenario)[0].values.contains_key(&value_key("status")));
+}
+
+#[test]
+fn a_change_that_breaks_a_rule_changes_nothing() {
+    let (_folder, mut study, _cause) = filled();
+    let mut all = setup(&study).columns;
+    all.retain(|c| c.id != "cause" && c.id != "owner");
+    assert!(columns(&mut study, all).is_err());
+    assert_eq!(records(&study, Kind::Scenario)[0].values[&value_key("owner")], "Sam");
+}
+
+#[test]
+fn a_setup_file_carries_the_layout_to_another_study() {
+    let (_folder, from, _cause) = filled();
+    let file = from.setup_file().unwrap();
+    assert!(!file.contains("Pump stops"), "a setup file holds no study words");
+
+    let (_other, mut to) = study();
+    to.apply(Action::UseSetup { json: file }).unwrap();
+    assert_eq!(setup(&to), setup(&from));
+    assert!(to.apply(Action::UseSetup { json: "{}".into() }).is_err());
+    to.undo().unwrap();
+    assert_eq!(setup(&to), HazopSetup::default());
+}

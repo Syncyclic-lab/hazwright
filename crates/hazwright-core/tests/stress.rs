@@ -56,6 +56,7 @@ fn broken_rules(state: &State) -> Vec<String> {
             Kind::Deviation => parent == Some(Kind::Node),
             Kind::Scenario => parent == Some(Kind::Deviation),
             Kind::Link => parent == Some(Kind::Scenario),
+            Kind::Setup => r.parent.is_none(),
         };
         if !fits {
             broken.push(format!("{} {} has a missing or wrong parent", r.kind.as_str(), r.id));
@@ -71,7 +72,10 @@ fn broken_rules(state: &State) -> Vec<String> {
                 broken.push(format!("cause lists the same item twice: link {}", r.id));
             }
         }
-        if !r.kind.is_item() && !positions.insert((r.kind.as_str(), r.parent.clone(), r.position)) {
+        if !r.kind.is_item()
+            && r.kind != Kind::Setup
+            && !positions.insert((r.kind.as_str(), r.parent.clone(), r.position))
+        {
             broken.push(format!("two {}s share a place in the order: {}", r.kind.as_str(), r.id));
         }
     }
@@ -100,7 +104,7 @@ fn build(path: &Path, rows: usize, causes: usize, nodes: Option<usize>) {
     let db = rusqlite::Connection::open(path).unwrap();
     db.execute_batch(&format!(
         "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < {max})
-         INSERT INTO record
+         INSERT INTO record (id, kind, parent, item, position, text, detail)
          SELECT 'n' || i, 'node', NULL, NULL, i, 'Node ' || i, 'Design intent ' || i FROM n WHERE i < {nodes}
          UNION ALL SELECT 'd' || i, 'deviation', 'n' || (i / {per_node}), NULL, i % {per_node}, 'Deviation ' || i, '' FROM n WHERE i < {deviations}
          UNION ALL SELECT 's' || i, 'scenario', 'd' || (i / {causes}), NULL, i % {causes}, 'Cause ' || i || ' level transmitter reads low so the valve stays closed', 'Drum overfills and liquid carries over ' || i FROM n WHERE i < {rows}
@@ -357,7 +361,7 @@ fn random_actions_never_break_the_study() {
         let path = folder.path().join(format!("{seed}.hazw"));
         let mut study = Study::create(&path, "Random").unwrap();
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
-        let mut screen = State::new(); // what the screen would hold, built from patches only
+        let mut screen = state(&study); // what the screen would hold: loaded once, then patched
         for _ in 0..300 {
             let result = match rng.below(10) {
                 0 => study.undo(),
@@ -386,7 +390,10 @@ fn random_actions_never_break_the_study() {
         }
         assert_eq!(screen, state(&study), "seed {seed}: the screen and the file disagree");
         while !study.undo().unwrap().changes.is_empty() {}
-        assert!(state(&study).is_empty(), "seed {seed}: undoing everything must empty the study");
+        assert!(
+            state(&study).values().all(|r| r.kind == Kind::Setup),
+            "seed {seed}: undoing everything must empty the study"
+        );
         while !study.redo().unwrap().changes.is_empty() {}
     }
     println!("RESULT random actions: {done} done, {refused} refused with a message");

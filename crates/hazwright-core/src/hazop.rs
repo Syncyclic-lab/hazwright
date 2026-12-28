@@ -6,9 +6,14 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::columns::{Column, ColumnType, Width, check_columns};
+use crate::columns::{Column, ColumnType, Width, check_columns, drop_values};
 use crate::error::{Error, Result};
+use crate::history::Step;
 use crate::model::{clean, match_key};
+use crate::setup;
+
+/// The name of the HAZOP setup record.
+pub const NAME: &str = "hazop";
 
 /// The built-in worksheet columns. Each one has its own kind of box.
 pub const BUILTIN_COLUMNS: [&str; 4] = ["cause", "consequence", "safeguards", "recommendations"];
@@ -116,30 +121,73 @@ impl Default for HazopSetup {
     }
 }
 
+/// One change to the setup. The screen sends the part that changed, never the whole
+/// setup, so two quick changes to different parts cannot overwrite each other.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "change", rename_all = "camelCase")]
+pub enum HazopEdit {
+    Columns {
+        columns: Vec<Column>,
+    },
+    NodeFields {
+        fields: Vec<Column>,
+    },
+    NodeTypes {
+        types: Vec<NodeType>,
+    },
+    Words {
+        guidewords: Vec<String>,
+        parameters: Vec<String>,
+    },
+    /// Takes a setup from somewhere else, such as a file saved from another study.
+    Replace {
+        setup: Box<HazopSetup>,
+    },
+}
+
+pub(crate) fn apply(step: &mut Step, edit: HazopEdit) -> Result<()> {
+    let old: HazopSetup = setup::read(step, NAME)?;
+    let mut new = old.clone();
+    match edit {
+        HazopEdit::Columns { columns } => new.columns = columns,
+        HazopEdit::NodeFields { fields } => new.node_fields = fields,
+        HazopEdit::NodeTypes { types } => new.node_types = types,
+        HazopEdit::Words { guidewords, parameters } => {
+            new.guidewords = guidewords;
+            new.parameters = parameters;
+        }
+        HazopEdit::Replace { setup } => new = *setup,
+    }
+    check_setup(&mut new)?;
+    drop_values(step, "scenario", &old.columns, &new.columns)?;
+    drop_values(step, "node", &old.node_fields, &new.node_fields)?;
+    setup::write(step, NAME, &new)
+}
+
 /// Tidies a setup a person has edited, and refuses one that would not work.
 pub fn check_setup(setup: &mut HazopSetup) -> Result<()> {
     check_columns(&mut setup.columns, &BUILTIN_COLUMNS)?;
     check_columns(&mut setup.node_fields, &[])?;
     if setup.columns.iter().any(|c| c.id == "cause" && c.hidden) {
-        return Err(Error::Setup("The Cause column has to stay on screen."));
+        return Err(Error::Rule("The Cause column has to stay on screen."));
     }
     // A value is stored under its column's id, so the two lists must not share one.
     if setup.node_fields.iter().any(|field| setup.columns.iter().any(|column| column.id == field.id)) {
-        return Err(Error::Setup("A node box and a column are the same. Remove one."));
+        return Err(Error::Rule("A node box and a column are the same. Remove one."));
     }
     if setup.node_fields.iter().any(|field| field.kind == ColumnType::Risk) {
-        return Err(Error::Setup("A node box cannot be a risk rating."));
+        return Err(Error::Rule("A node box cannot be a risk rating."));
     }
     let mut names = HashSet::new();
     for node_type in &mut setup.node_types {
         node_type.name = clean(&node_type.name);
         if node_type.name.is_empty() || !names.insert(match_key(&node_type.name)) {
-            return Err(Error::Setup("Give every node type its own name."));
+            return Err(Error::Rule("Give every node type its own name."));
         }
         tidy_words(&mut node_type.deviations);
     }
     if setup.node_types.is_empty() {
-        return Err(Error::Setup("Keep at least one node type."));
+        return Err(Error::Rule("Keep at least one node type."));
     }
     tidy_words(&mut setup.guidewords);
     tidy_words(&mut setup.parameters);

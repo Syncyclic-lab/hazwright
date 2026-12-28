@@ -16,9 +16,11 @@ pub enum Error {
     MissingRecord,
     #[error("That change does not fit this kind of entry.")]
     WrongKind,
-    /// A change to Study setup that would not work. The message says which.
+    #[error("The risk matrix is locked. Unlock it first to change it.")]
+    MatrixLocked,
+    /// A rule of a setting was broken. The sentence says which.
     #[error("{0}")]
-    Setup(&'static str),
+    Rule(&'static str),
     #[error("The study file could not be saved or read: {0}")]
     Database(rusqlite::Error),
     #[error("The file could not be written: {0}")]
