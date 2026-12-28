@@ -70,7 +70,9 @@ export function HazopTab({ entries, send }: Props) {
       </section>
       <section>
         <h3>Node types</h3>
-        <p>A new node starts with the deviations of its type. Changing a list does not change nodes you already have.</p>
+        <p>
+          A new node starts with the deviations of its type. Changing a list does not change nodes you already have.
+        </p>
         <div className="node-types">
           {types.map((type) => (
             <div key={type.id} className="node-type">

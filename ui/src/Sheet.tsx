@@ -48,8 +48,10 @@ type Props = {
 };
 
 /** The narrowest each column may be, in pixels, before the sheet scrolls sideways. */
-const NARROWEST: Record<Width, number> = { narrow: 112, normal: 176, wide: 232 };
+const NARROWEST: Record<Width, number> = { narrow: 88, normal: 136, wide: 184 };
 const ACTIONS_WIDTH = 104;
+
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 export function Sheet(props: Props) {
   const { entries, index, node, deviation, setup, matrix, restored, edits, onDeviation, onNode } = props;
@@ -237,8 +239,9 @@ export function Sheet(props: Props) {
           </label>
           <div className="summary">
             <span>
-              {causes.length} causes, {count('safeguard')} safeguards, {count('recommendation')} recommendations here.{' '}
-              {done} of {deviations.length} deviations started in this node.
+              {plural(causes.length, 'cause')}, {plural(count('safeguard'), 'safeguard')},{' '}
+              {plural(count('recommendation'), 'recommendation')} here. {done} of {deviations.length} deviations started
+              in this node.
             </span>
             <Menu label="Node" items={placeItems(node, index.nodes, 'node')} />
             <Menu label="This deviation" items={placeItems(deviation, deviations, 'deviation')} />
@@ -270,8 +273,7 @@ export function Sheet(props: Props) {
                     items={[
                       {
                         name: 'Add cause below',
-                        run: () =>
-                          edits.addCause(deviation.id, s.id, '', (id) => `${id}:text`),
+                        run: () => edits.addCause(deviation.id, s.id, '', (id) => `${id}:text`),
                       },
                       { name: 'Copy cause', run: () => edits.copy(s.id) },
                       ...placeItems(s, causes, 'cause'),

@@ -565,9 +565,12 @@ table td.row-actions {
   padding: $spacing-03;
   text-align: center;
 
+  // The number sits above its button, so neither is squeezed.
   .menu,
   .plain {
-    margin-top: $spacing-02;
+    display: block;
+    width: fit-content;
+    margin: $spacing-02 auto 0;
   }
 }
 select.pick {

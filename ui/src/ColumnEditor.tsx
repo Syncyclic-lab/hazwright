@@ -137,7 +137,12 @@ export function ColumnEditor({ columns, onChange, types = ['text', 'list'], alwa
           add();
         }}
       >
-        <input aria-label="New column name" placeholder="New column name" value={name} onChange={(e) => setName(e.target.value)} />
+        <input
+          aria-label="New column name"
+          placeholder="New column name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
         <select aria-label="New column type" value={type} onChange={(e) => setType(e.target.value as ColumnType)}>
           {types.map((t) => (
             <option key={t} value={t}>
