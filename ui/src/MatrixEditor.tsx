@@ -1,7 +1,7 @@
 // Study setup, "Risk matrix": the grid as the team draws it, edited in place.
 // Every change is sent on its own and saved at once, so Undo works here too.
 import { Button, Modal } from '@carbon/react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Field } from './Field';
 import type { Entries } from './model';
 import {
@@ -281,20 +281,19 @@ export function MatrixEditor({ entries, send, files }: SetupProps) {
   );
 }
 
-/** The computer's own colour chooser. It saves on leaving, not on every step of a drag. */
+/** The computer's own colour chooser. It saves when the chooser closes, not on every step of a drag. */
 function ColorBox({ label, value, disabled, onCommit }: ColorProps) {
-  const [color, setColor] = useState(value);
-  return (
-    <input
-      type="color"
-      aria-label={label}
-      title={label}
-      disabled={disabled}
-      value={color}
-      onChange={(e) => setColor(e.target.value)}
-      onBlur={() => color !== value && onCommit(color)}
-    />
-  );
+  const box = useRef<HTMLInputElement>(null);
+  const commit = useRef(onCommit);
+  commit.current = onCommit;
+  // React's onChange fires all through a drag. The browser's own "change" fires once, at the end.
+  useEffect(() => {
+    const input = box.current!;
+    const save = () => input.value !== value && commit.current(input.value);
+    input.addEventListener('change', save);
+    return () => input.removeEventListener('change', save);
+  }, [value]);
+  return <input ref={box} type="color" aria-label={label} title={label} disabled={disabled} defaultValue={value} />;
 }
 type ColorProps = { label: string; value: string; disabled: boolean; onCommit: (value: string) => void };
 

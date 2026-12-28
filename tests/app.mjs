@@ -161,6 +161,17 @@ try {
   await chord(Key.CONTROL, 'a');
   await type('Serious', Key.ENTER);
   await pause();
+  // Choosing a colour saves it once, when the chooser closes.
+  await driver.executeScript(() => {
+    const box = document.querySelector('input[type="color"]');
+    box.value = '#336699';
+    box.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await pause();
+  assert.equal(
+    await driver.executeScript(() => document.querySelector('input[type="color"]').value),
+    '#336699',
+  );
   await click('//button[normalize-space()="Add severity level"]');
   await pause();
   assert.equal((await driver.findElements(By.css('.grid tbody tr:first-child td'))).length, 6);
@@ -176,6 +187,7 @@ try {
   await click('//button[normalize-space()="Worksheet"]');
   await pause();
   assert.equal((await ratings())[0], '4D Serious');
+  await chord(Key.CONTROL, 'z');
   await chord(Key.CONTROL, 'z');
   await chord(Key.CONTROL, 'z');
   await pause();
