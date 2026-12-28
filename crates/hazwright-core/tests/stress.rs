@@ -270,6 +270,35 @@ fn a_long_meeting_of_5000_entries() {
     println!("RESULT after closing: study {} KB", size_of(&path) / 1024);
 }
 
+/// What the tidy-up after each save costs. The next save has to wait for it.
+#[test]
+#[ignore]
+fn what_tidying_after_each_save_costs() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("large.hazw");
+    build(&path, 10_000, 10, None);
+    let mut study = Study::open(&path).unwrap();
+    let (mut saves, mut tidies, mut copies, mut copy_tidies) = (vec![], vec![], vec![], vec![]);
+    for i in 0..200 {
+        let action = Action::AddItem { scenario: format!("s{i}"), kind: Kind::Safeguard, text: format!("New {i}") };
+        saves.push(time(|| study.apply(action).unwrap()).1);
+        tidies.push(time(|| study.tidy().unwrap()).1);
+        copies.push(time(|| study.save_draft(Some("half typed words")).unwrap()).1);
+        copy_tidies.push(time(|| study.tidy().unwrap()).1);
+    }
+    for (name, mut times) in
+        [("a save", saves), ("its tidy-up", tidies), ("a safety copy", copies), ("its tidy-up after", copy_tidies)]
+    {
+        times.sort();
+        println!(
+            "RESULT {name} in a 10,000 cause study: median {}, 95th percentile {}, slowest {}",
+            ms(times[100]),
+            ms(times[190]),
+            ms(times[199])
+        );
+    }
+}
+
 // ---------------------------------------------------------------- random actions
 
 fn pick(state: &State, rng: &mut Rng, kind: Kind) -> String {
