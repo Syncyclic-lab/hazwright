@@ -42,19 +42,32 @@ body {
   height: 100%;
 }
 
+// Layout rules, blended from three guides (docs/lessons/11-layout.md):
+// Carbon gives the colours, components and spacing steps; Ant Design the 8 px unit,
+// the fixed side bar and the 24-column grid; Apple the order, alignment and grouping.
+$side-bar: 240px;
+$page-edge: $spacing-06; // one left edge for headings, column titles and cell text
+
 header {
   display: flex;
   align-items: center;
-  gap: $spacing-03;
-  padding: 0 $spacing-03 0 $spacing-05;
+  gap: $spacing-05;
+  padding: 0 $spacing-03 0 $page-edge;
   min-height: $spacing-09;
   background: #161616;
   color: #fff;
   white-space: nowrap;
 
-  span {
+  > span {
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  // Related buttons sit together; space and a rule separate the groups.
+  .group {
+    display: flex;
+    flex: none;
+    border-left: 1px solid #525252;
+    padding-left: $spacing-03;
   }
   .saved {
     margin-left: auto;
@@ -71,10 +84,44 @@ header {
   }
 }
 
+// The key list stays closed until wanted.
+.keys {
+  position: relative;
+
+  summary {
+    cursor: pointer;
+    padding: $spacing-03;
+  }
+  summary:focus-visible {
+    outline: 2px solid #fff;
+  }
+  dl {
+    position: absolute;
+    z-index: 5;
+    top: 100%;
+    right: 0;
+    margin: 0;
+    padding: $spacing-03 $spacing-05;
+    background: theme.$layer-01;
+    color: theme.$text-primary;
+    box-shadow: 0 2px 6px rgb(0 0 0 / 30%);
+  }
+  dl > div {
+    display: grid;
+    grid-template-columns: 128px 160px;
+    gap: $spacing-05;
+    padding: $spacing-03 0;
+  }
+  dd {
+    margin: 0;
+    color: theme.$text-secondary;
+  }
+}
+
 .body {
   flex: 1;
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
+  grid-template-columns: $side-bar minmax(0, 1fr);
   min-height: 0;
 
   > main {
@@ -92,7 +139,7 @@ nav {
     font-size: 14px;
     font-weight: 400;
     color: theme.$text-secondary;
-    padding: $spacing-05 $spacing-05 $spacing-03;
+    padding: $spacing-06 $page-edge $spacing-03;
     margin: 0;
   }
   button {
@@ -102,7 +149,9 @@ nav {
     width: 100%;
     border: 0;
     background: none;
-    padding: $spacing-03 $spacing-05;
+    align-items: center;
+    min-height: $spacing-07;
+    padding: $spacing-03 $page-edge;
     text-align: left;
     font: inherit;
     color: inherit;
@@ -123,22 +172,31 @@ nav {
 }
 
 .heading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: $spacing-05;
-  padding: $spacing-03 $spacing-05;
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  align-items: end;
+  column-gap: $spacing-03;
+  padding: $spacing-05 $page-edge;
 
   label {
     display: grid;
-    min-width: 160px;
+    grid-column: span 6;
     font-size: 12px;
     color: theme.$text-secondary;
   }
+  // Field text lines up under its own label.
+  textarea {
+    padding-inline: 0;
+  }
+  textarea:focus {
+    padding-inline: $spacing-02;
+  }
   .wide {
-    flex: 1;
+    grid-column: span 12;
   }
   .done {
+    grid-column: 1 / -1;
+    padding-top: $spacing-03;
     color: theme.$text-secondary;
   }
 }
@@ -156,14 +214,24 @@ table {
     background: theme.$layer-accent-01;
     padding: $spacing-03;
   }
+  // The first column starts on the same edge as the headings above it.
+  th:first-child {
+    padding-left: $page-edge;
+  }
+  td:first-child {
+    padding-left: $spacing-05; // the cell adds its own 8 px
+  }
   td {
     vertical-align: top;
     border-bottom: 1px solid theme.$border-subtle-01;
-    border-right: 1px solid theme.$border-subtle-01;
-    padding: $spacing-02;
+    padding: $spacing-03 0;
   }
   tr:focus-within td {
     background: #edf5ff;
+  }
+  // "Add safeguard" shows on the row being worked on, not on every row at once.
+  tbody tr[data-scenario]:not(:hover, :focus-within) [data-cell^='add:']::placeholder {
+    color: transparent;
   }
 }
 
@@ -178,7 +246,7 @@ table {
     overflow: hidden;
     border: 0;
     background: transparent;
-    padding: $spacing-03 $spacing-02;
+    padding: $spacing-03;
     font: inherit;
     font-size: 14px;
     color: theme.$text-primary;
@@ -222,16 +290,6 @@ table {
     display: block;
     color: theme.$text-secondary;
   }
-}
-
-footer {
-  display: flex;
-  flex-wrap: wrap;
-  gap: $spacing-02 $spacing-06;
-  padding: $spacing-03 $spacing-05;
-  background: theme.$layer-01;
-  color: theme.$text-secondary;
-  border-top: 1px solid theme.$border-subtle-00;
 }
 
 .overlay {
@@ -313,11 +371,14 @@ footer {
   color: theme.$text-primary;
   font-size: clamp(18px, 1.8vw, 36px);
 
+  // Ant's top-and-bottom page: a fixed smallest margin, content centred and capped.
+  --edge: max(#{$spacing-07}, calc((100vw - 1600px) / 2));
+
   header {
     display: flex;
     gap: $spacing-07;
     min-height: 0;
-    padding: $spacing-05 $spacing-07;
+    padding: $spacing-05 var(--edge);
     background: transparent;
     border-bottom: 1px solid theme.$border-subtle-00;
     white-space: normal;
@@ -328,7 +389,8 @@ footer {
     grid-template-columns: minmax(0, 3fr) minmax(0, 1fr);
     gap: $spacing-07;
     overflow: auto;
-    padding: $spacing-07;
+    align-content: start;
+    padding: $spacing-07 var(--edge);
   }
   h2 {
     font-size: 0.6em;
@@ -352,12 +414,12 @@ footer {
   aside p {
     margin-bottom: $spacing-07;
   }
-  footer {
+  .typing {
+    margin: 0;
     font-size: 0.7em;
-    padding: $spacing-05 $spacing-07;
-    min-height: $spacing-10;
+    padding: $spacing-05 var(--edge);
+    min-height: $spacing-09;
     background: theme.$layer-01;
-    color: theme.$text-primary;
   }
 }
 
@@ -365,8 +427,8 @@ footer {
 .unsaved {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.5rem 1rem;
+  gap: $spacing-03;
+  padding: $spacing-03 $page-edge;
   border-left: 3px solid #da1e28;
   background: #fff1f1;
   p {

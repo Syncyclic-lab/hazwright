@@ -21,6 +21,7 @@ Lessons 1 to 3 need Rust only. Run `git switch main` to come back.
 8. [Build the Windows exe](08-windows-exe.md)
 9. [Try it on a phone](09-phone-test-build.md)
 10. [Try to break it, then fix what broke](10-stress-fixes.md)
+11. [One layout from three guides](11-layout.md)
 
 ## Tools to install first (Windows 10 or 11)
 
