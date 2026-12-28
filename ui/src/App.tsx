@@ -6,7 +6,7 @@ import { Button, InlineNotification, Modal } from '@carbon/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, room, type Action } from './api';
 import { Commands, type Command } from './Commands';
-import { Lopa } from './Lopa';
+import { Lopa } from './LopaScreen';
 import { sheetsOf } from './lopa';
 import { setupOf } from './hazop';
 import {
