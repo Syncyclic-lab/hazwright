@@ -1,0 +1,137 @@
+// One editable cell of the worksheet.
+//   Enter       save and go to the next cell
+//   Shift+Tab / Tab   previous or next cell (the browser does this)
+//   Down, Enter pick an earlier wording from the list
+//   Escape      put the text back as it was
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { Entry } from './model';
+
+type Props = {
+  cell: string; // unique name, used to move the cursor and to restore half-typed text
+  label: string;
+  value: string;
+  restored?: string; // half-typed text recovered from the last session
+  isAdd?: boolean; // an empty cell that adds a new entry each time
+  placeholder?: string;
+  suggestions?: (typed: string) => Entry[];
+  usage?: Map<string, number>;
+  onCommit: (text: string) => void;
+  onDraft: (cell: string, text: string | null) => void;
+  onFocusText: (text: string) => void;
+};
+
+/** Moves the cursor to the next or previous cell on screen. */
+export function step(from: HTMLElement, by: number) {
+  const cells = [...document.querySelectorAll<HTMLElement>('[data-cell]')];
+  cells[cells.indexOf(from) + by]?.focus();
+}
+
+export function Cell(props: Props) {
+  const [text, setText] = useState(props.restored ?? props.value);
+  const [choice, setChoice] = useState(-1);
+  const [focused, setFocused] = useState(false);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const saved = useRef(props.value);
+  const dirty = text !== props.value;
+  const list = focused && dirty && props.suggestions ? props.suggestions(text) : [];
+
+  // Follow changes made elsewhere (undo, rewording), but never overwrite typing.
+  useEffect(() => {
+    if (saved.current !== props.value) {
+      setText((current) => (current === saved.current ? props.value : current));
+      saved.current = props.value;
+    }
+  }, [props.value]);
+
+  // Grow the box to fit its text.
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (!element) return;
+    element.style.height = 'auto';
+    element.style.height = `${element.scrollHeight}px`;
+  }, [text]);
+
+  const commit = (typed: string) => {
+    // The same tidying the study file does, so the cell and the file always agree.
+    const chosen = typed.split(/\s+/).filter(Boolean).join(' ');
+    setChoice(-1);
+    if (chosen === props.value) setText(props.value);
+    if (chosen === props.value) return;
+    setText(props.isAdd ? '' : chosen);
+    props.onDraft(props.cell, null);
+    props.onCommit(chosen);
+  };
+
+  const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === 'ArrowDown' && list.length) {
+      event.preventDefault();
+      setChoice((c) => Math.min(c + 1, list.length - 1));
+    } else if (event.key === 'ArrowUp' && choice >= 0) {
+      event.preventDefault();
+      setChoice((c) => c - 1);
+    } else if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey) {
+      // Enter keeps exactly what was typed, unless a suggestion was chosen with the arrows.
+      event.preventDefault();
+      const chosen = list[choice]?.text ?? text;
+      // A new entry is saved and the cursor stays, ready for the next one.
+      // Otherwise move on, and leaving the cell saves it (so it is saved only once).
+      if (props.isAdd && chosen.trim()) commit(chosen);
+      else step(event.currentTarget, 1);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      setText(props.value);
+      setChoice(-1);
+      props.onDraft(props.cell, null);
+    }
+  };
+
+  return (
+    <div className="cell">
+      <textarea
+        ref={box}
+        rows={1}
+        data-cell={props.cell}
+        data-dirty={dirty || undefined}
+        aria-label={props.label}
+        placeholder={props.placeholder}
+        value={text}
+        spellCheck
+        onChange={(event) => {
+          setText(event.target.value);
+          setChoice(-1);
+          props.onDraft(props.cell, event.target.value);
+          props.onFocusText(event.target.value);
+        }}
+        onFocus={() => {
+          setFocused(true);
+          props.onFocusText(text);
+        }}
+        onBlur={(event) => {
+          setFocused(false);
+          // Switching to another window also "blurs" the box. That must not save half a sentence.
+          if (document.activeElement !== event.currentTarget) commit(text);
+        }}
+        onKeyDown={onKeyDown}
+      />
+      {list.length > 0 && (
+        <ul className="suggestions" role="listbox" aria-label="Earlier wording">
+          {list.map((item, i) => (
+            <li
+              key={item.id}
+              role="option"
+              aria-selected={i === choice}
+              // mousedown, not click, so the pick happens before the box loses focus
+              onMouseDown={(event) => {
+                event.preventDefault();
+                commit(item.text);
+              }}
+            >
+              {item.text}
+              <small>Used by {props.usage?.get(item.id) ?? 0} cause(s)</small>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

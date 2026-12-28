@@ -1,0 +1,305 @@
+// Carbon gives us its components and tokens. We load the font ourselves (main.tsx),
+// so nothing is ever fetched from the internet.
+@use '@carbon/react/scss/config' with (
+  $css--font-face: false,
+  $use-akamai-cdn: false
+);
+@use '@carbon/react/scss/reset';
+// Sizes and padding that Carbon's buttons read.
+@use '@carbon/react/scss/layout';
+@use '@carbon/react/scss/theme' as theme;
+@use '@carbon/react/scss/themes';
+@use '@carbon/react/scss/spacing' as *;
+@use '@carbon/react/scss/components/button';
+@use '@carbon/react/scss/components/modal';
+@use '@carbon/react/scss/components/notification';
+
+:root {
+  @include theme.theme(themes.$white);
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+body {
+  font:
+    14px/1.3 'IBM Plex Sans',
+    system-ui,
+    sans-serif;
+  color: theme.$text-primary;
+  background: theme.$background;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  gap: $spacing-03;
+  padding: 0 $spacing-03 0 $spacing-05;
+  min-height: $spacing-09;
+  background: #161616;
+  color: #fff;
+  white-space: nowrap;
+
+  span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .saved {
+    margin-left: auto;
+    color: #c6c6c6;
+  }
+  .cds--btn--ghost {
+    color: #fff;
+  }
+  .cds--btn--ghost:hover {
+    background: #353535;
+  }
+  .cds--btn--ghost:disabled {
+    color: #6f6f6f;
+  }
+}
+
+.body {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  min-height: 0;
+
+  > main {
+    overflow: auto;
+    padding-bottom: $spacing-13;
+  }
+}
+
+nav {
+  overflow: auto;
+  background: theme.$layer-01;
+  padding-bottom: $spacing-05;
+
+  h2 {
+    font-size: 14px;
+    font-weight: 400;
+    color: theme.$text-secondary;
+    padding: $spacing-05 $spacing-05 $spacing-03;
+    margin: 0;
+  }
+  button {
+    display: flex;
+    justify-content: space-between;
+    gap: $spacing-03;
+    width: 100%;
+    border: 0;
+    background: none;
+    padding: $spacing-03 $spacing-05;
+    text-align: left;
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+  }
+  button:hover {
+    background: theme.$layer-hover-01;
+  }
+  button[aria-current] {
+    background: theme.$layer-selected-01;
+    box-shadow: inset 3px 0 theme.$interactive;
+    font-weight: 600;
+  }
+  button:focus-visible {
+    outline: 2px solid theme.$focus;
+    outline-offset: -2px;
+  }
+}
+
+.heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: $spacing-05;
+  padding: $spacing-03 $spacing-05;
+
+  label {
+    display: grid;
+    min-width: 160px;
+    font-size: 12px;
+    color: theme.$text-secondary;
+  }
+  .wide {
+    flex: 1;
+  }
+  .done {
+    color: theme.$text-secondary;
+  }
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+
+  th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    text-align: left;
+    background: theme.$layer-accent-01;
+    padding: $spacing-03;
+  }
+  td {
+    vertical-align: top;
+    border-bottom: 1px solid theme.$border-subtle-01;
+    border-right: 1px solid theme.$border-subtle-01;
+    padding: $spacing-02;
+  }
+  tr:focus-within td {
+    background: #edf5ff;
+  }
+}
+
+.cell {
+  position: relative;
+  flex: 1;
+
+  textarea {
+    display: block;
+    width: 100%;
+    resize: none;
+    overflow: hidden;
+    border: 0;
+    background: transparent;
+    padding: $spacing-03 $spacing-02;
+    font: inherit;
+    font-size: 14px;
+    color: theme.$text-primary;
+  }
+  textarea:focus {
+    background: theme.$background;
+    outline: 2px solid theme.$focus;
+    outline-offset: -2px;
+  }
+}
+
+.item {
+  display: flex;
+  align-items: flex-start;
+}
+.shared {
+  padding: $spacing-03 $spacing-02;
+  color: theme.$text-secondary;
+}
+
+.suggestions {
+  position: absolute;
+  z-index: 3;
+  top: 100%;
+  left: 0;
+  min-width: 100%;
+  width: max-content;
+  max-width: 420px;
+  background: theme.$layer-01;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 30%);
+
+  li {
+    padding: $spacing-03 $spacing-05;
+    cursor: pointer;
+  }
+  li[aria-selected='true'] {
+    background: theme.$layer-selected-01;
+    box-shadow: inset 3px 0 theme.$interactive;
+  }
+  small {
+    display: block;
+    color: theme.$text-secondary;
+  }
+}
+
+footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: $spacing-02 $spacing-06;
+  padding: $spacing-03 $spacing-05;
+  background: theme.$layer-01;
+  color: theme.$text-secondary;
+  border-top: 1px solid theme.$border-subtle-00;
+}
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  background: rgb(0 0 0 / 40%);
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: $spacing-12;
+}
+.commands {
+  width: min(640px, 90vw);
+  background: theme.$background;
+
+  input {
+    width: 100%;
+    border: 0;
+    border-bottom: 1px solid theme.$border-strong-01;
+    padding: $spacing-05;
+    font: inherit;
+    font-size: 16px;
+  }
+  input:focus {
+    outline: 2px solid theme.$focus;
+    outline-offset: -2px;
+  }
+  ul {
+    max-height: 50vh;
+    overflow: auto;
+  }
+  li {
+    display: flex;
+    justify-content: space-between;
+    gap: $spacing-05;
+    padding: $spacing-04 $spacing-05;
+    cursor: pointer;
+  }
+  li[aria-selected='true'] {
+    background: theme.$layer-selected-01;
+  }
+  kbd {
+    color: theme.$text-secondary;
+    font: inherit;
+  }
+}
+
+.welcome {
+  margin: auto;
+  padding: $spacing-07;
+  display: grid;
+  gap: $spacing-05;
+  justify-items: start;
+
+  h1 {
+    font-size: 32px;
+    font-weight: 400;
+  }
+  .buttons {
+    display: flex;
+    gap: $spacing-05;
+  }
+}
+
+.affected {
+  margin-top: $spacing-05;
+  padding-left: $spacing-05;
+  list-style: disc;
+}
+
