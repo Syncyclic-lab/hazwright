@@ -181,6 +181,11 @@ try {
   await driver.wait(until.elementLocated(By.xpath('//*[contains(text(),"rated with it")]')), 5000);
   await shot('remove-level');
   await click('//div[contains(@class,"is-visible")]//button[normalize-space()="Cancel"]');
+  // The dialog fades out, and until it has gone it takes any click meant for what is under it.
+  await driver.wait(
+    () => driver.executeScript(() => getComputedStyle(document.querySelector('.cds--modal')).visibility === 'hidden'),
+    5000,
+  );
   await shot('matrix-edited');
   await driver.executeScript(() => document.querySelector('.matrix').parentElement.scrollTo(0, 99999));
   await shot('matrix-lower');
