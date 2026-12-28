@@ -50,6 +50,7 @@ export function ColumnEditor({ columns, onChange, types = ['text', 'list'], alwa
           <li key={column.id}>
             <div className="row">
               <input
+                disabled={column.type === 'risk'}
                 // A new key after each save, so the box always shows what was stored.
                 key={column.name}
                 aria-label={`Name of column ${i + 1}`}
@@ -57,7 +58,9 @@ export function ColumnEditor({ columns, onChange, types = ['text', 'list'], alwa
                 onBlur={(e) => e.target.value !== column.name && change(column.id, { name: e.target.value })}
                 onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
               />
-              <span className="type">{column.builtin ? 'Built in' : TYPE_NAMES[column.type]}</span>
+              <span className="type" title={column.type === 'risk' ? 'Named on the Risk matrix tab' : undefined}>
+                {column.builtin ? 'Built in' : TYPE_NAMES[column.type]}
+              </span>
               <select
                 aria-label={`Width of ${column.name}`}
                 value={column.width}
@@ -89,7 +92,7 @@ export function ColumnEditor({ columns, onChange, types = ['text', 'list'], alwa
               >
                 Move down
               </Button>
-              {!column.builtin && (
+              {!column.builtin && column.type !== 'risk' && (
                 <Button size="sm" kind="danger--ghost" onClick={() => setRemoving(column.id)}>
                   Remove
                 </Button>

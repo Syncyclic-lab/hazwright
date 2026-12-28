@@ -4,6 +4,7 @@ import { Button, InlineNotification, Modal } from '@carbon/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, room, type Action } from './api';
 import { Commands, type Command } from './Commands';
+import { setupOf } from './hazop';
 import {
   applyPatch,
   buildIndex,
@@ -17,6 +18,7 @@ import {
   type Patch,
   type RoomData,
 } from './model';
+import { matrixOf } from './risk';
 import { latestEvery, replaces, typedText } from './saving';
 import { Sheet, type Edits } from './Sheet';
 import { Welcome } from './Welcome';
@@ -194,10 +196,15 @@ export function App() {
   const created = (patch: Patch, kind: Entry['kind']) =>
     patch.changes.find((c) => !c.before && c.after?.kind === kind)?.after;
 
-  const newNode = () => {
+  const setup = setupOf(study?.entries ?? new Map());
+
+  /** Adds a node with the deviations of its type. The header button uses the first type. */
+  const newNode = (typeId?: string) => {
     flush();
     const name = `Node ${index.nodes.length + 1}`;
-    send({ do: 'addNode', name, intent: '', deviations: DEFAULT_DEVIATIONS }, (patch) => {
+    const type = setup.nodeTypes.find((t) => t.id === typeId) ?? setup.nodeTypes[0];
+    const deviations = type?.deviations ?? DEFAULT_DEVIATIONS;
+    send({ do: 'addNode', name, intent: '', deviations }, (patch) => {
       const added = created(patch, 'node');
       if (!added) return;
       setNodeId(added.id);
@@ -206,11 +213,21 @@ export function App() {
     });
   };
 
-  const newCause = (in_: string, after: string | null, cause: string) => {
+  const newCause = (in_: string, after: string | null, cause: string, then?: (scenario: string) => string) => {
     send({ do: 'addScenario', deviation: in_, after, cause }, (patch) => {
       const added = created(patch, 'scenario');
-      // After typing a cause, go on to its consequence. A blank row starts at the cause.
-      if (added) focusNext.current = `${added.id}:${cause ? 'detail' : 'text'}`;
+      // A typed cause goes on to the next box. A blank row starts at the cause.
+      if (added) focusNext.current = then ? then(added.id) : `${added.id}:${cause ? 'detail' : 'text'}`;
+    });
+  };
+
+  const newDeviation = (nodeId: string, name: string) => {
+    flush();
+    send({ do: 'addDeviation', node: nodeId, name }, (patch) => {
+      const added = created(patch, 'deviation');
+      if (!added) return;
+      setDeviationId(added.id);
+      focusNext.current = `add:cause:${added.id}`;
     });
   };
 
@@ -264,7 +281,22 @@ export function App() {
 
   const edits: Edits = {
     setText: (id, field, value) => send({ do: 'setText', id, field, value }),
+    setValue: (id, key, value) => send({ do: 'setValues', id, values: { [key]: value } }),
     addCause: newCause,
+    copy: (id) => {
+      flush();
+      send({ do: 'copyScenario', id });
+    },
+    move: (id, by) => {
+      flush();
+      send({ do: 'move', id, by });
+    },
+    remove: (id) => {
+      flush();
+      send({ do: 'delete', id });
+    },
+    addNode: newNode,
+    addDeviation: newDeviation,
     addItem: (scenario, kind, text) => send({ do: 'addItem', scenario, kind, text }),
     editItem: (link, item, text, causes) => {
       // A shared wording needs a decision. An unshared one, or a removal here, does not.
@@ -293,7 +325,7 @@ export function App() {
         { name: 'Move cause down', keys: 'Alt+Down', run: () => onCause((id) => ({ do: 'move', id, by: 1 })) },
         { name: 'Undo', keys: 'Ctrl+Z', run: () => history('undo') },
         { name: 'Redo', keys: 'Ctrl+Y', run: () => history('redo') },
-        { name: 'New node', run: newNode },
+        { name: 'New node', run: () => newNode() },
         {
           name: 'New deviation',
           run: () => {
@@ -405,7 +437,7 @@ export function App() {
           </Button>
         </span>
         <span className="group">
-          <Button size="sm" kind="ghost" onClick={newNode}>
+          <Button size="sm" kind="ghost" onClick={() => newNode()}>
             New node
           </Button>
           <Button size="sm" kind="ghost" onClick={openRoom}>
@@ -449,6 +481,8 @@ export function App() {
           index={index}
           node={node}
           deviation={deviation}
+          setup={setup}
+          matrix={matrixOf(study.entries)}
           restored={restored}
           edits={edits}
           onNode={goNode}
@@ -457,7 +491,7 @@ export function App() {
       ) : (
         <div className="welcome">
           <p>{node ? 'This node has no deviations.' : 'This study has no nodes yet.'}</p>
-          <Button onClick={node ? () => commands.find((c) => c.name === 'New deviation')?.run() : newNode}>
+          <Button onClick={node ? () => commands.find((c) => c.name === 'New deviation')?.run() : () => newNode()}>
             {node ? 'Add a deviation' : 'Add a node'}
           </Button>
         </div>
