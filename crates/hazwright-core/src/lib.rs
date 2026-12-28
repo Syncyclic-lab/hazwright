@@ -9,7 +9,9 @@
 //! 6. `matrix`  - the team's own risk matrix
 
 mod actions;
+mod columns;
 mod error;
+mod hazop;
 mod history;
 mod matrix;
 #[cfg(feature = "memory")]
@@ -19,7 +21,9 @@ mod setup;
 mod study;
 
 pub use actions::{Action, Field};
+pub use columns::{Choice, Column, ColumnType, Width, check_columns, keeps_value};
 pub use error::{Error, Result};
+pub use hazop::{BUILTIN_COLUMNS, HazopSetup, NodeType, check_setup};
 pub use history::{Change, Patch};
 pub use matrix::{Axis, Level, LevelField, List, Matrix, MatrixEdit, Named, RiskField, RiskLevel, Template};
 pub use model::{Kind, Record, Values};
