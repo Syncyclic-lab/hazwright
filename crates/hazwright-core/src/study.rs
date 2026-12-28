@@ -8,11 +8,11 @@ use crate::error::{Error, Result};
 use crate::model::{Kind, Record};
 
 /// Written into every study file so we can recognise our own ("HAZW" in ASCII).
-const APPLICATION_ID: i32 = 0x4841_5A57;
+pub(crate) const APPLICATION_ID: i32 = 0x4841_5A57;
 /// Raise this when the tables below change, and add a step that upgrades old files.
-const FILE_VERSION: i32 = 1;
+pub(crate) const FILE_VERSION: i32 = 1;
 
-const TABLES: &str = "
+pub(crate) const TABLES: &str = "
     CREATE TABLE info (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE record (
         id       TEXT PRIMARY KEY,
@@ -38,7 +38,7 @@ const TABLES: &str = "
 /// An open study. While it is open, no other program can change the file.
 pub struct Study {
     pub(crate) db: Connection,
-    path: PathBuf,
+    pub(crate) path: PathBuf,
 }
 
 /// Everything a screen needs when a study is first opened.
@@ -151,7 +151,7 @@ impl Study {
         Ok(self.db.query_row("SELECT value FROM info WHERE key = ?1", [key], |row| row.get(0)).optional()?)
     }
 
-    fn set_info(&self, key: &str, value: &str) -> Result<()> {
+    pub(crate) fn set_info(&self, key: &str, value: &str) -> Result<()> {
         self.db.execute("INSERT OR REPLACE INTO info VALUES (?1, ?2)", params![key, value])?;
         Ok(())
     }

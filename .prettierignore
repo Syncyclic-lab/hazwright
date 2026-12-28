@@ -2,3 +2,5 @@ target
 ui/dist
 src-tauri/gen
 docs
+web/dist
+web/pkg
