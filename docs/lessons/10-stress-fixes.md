@@ -21,8 +21,7 @@ stays behind. SQLite matches it to the study **by name only**, so a backup copie
 `Study::tidy` (`crates/hazwright-core/src/study.rs`) moves the saves into the study and
 empties the side file. The desktop shell calls it after every save, once the screen
 already has its answer, so typing does not wait for it. A crash in the split second of a
-save can still leave a full side file. Delete it before restoring a backup if you are
-unsure.
+save can still leave a full side file. Lesson 16 closes that gap.
 
 ## 3. The safety copy must not wait for a pause
 

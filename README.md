@@ -31,7 +31,9 @@ deleted and earlier wording does not travel with it. The study file itself keeps
 history, which is what lets you undo after reopening.
 
 While a study is open there is a `-wal` file beside it. After a crash, open the study
-once before copying it, so that the last save is certainly inside the `.hazw` file.
+once before copying it, so that the last save is certainly inside the `.hazw` file. If you
+put a backup back over a study that crashed, Hazwright notices that the `-wal` file does
+not belong to it, renames that file (it is never deleted) and tells you.
 
 If a save fails (a full disk, or a drive that was unplugged), what you typed stays on
 screen marked **Not saved**, with a **Try again** button. Fix the cause before closing

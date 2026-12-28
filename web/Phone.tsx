@@ -2,6 +2,7 @@
 // shortcuts, the Room view over the worksheet, and on-page questions.
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { App } from '../ui/src/App';
+import { fit } from '../ui/src/fit';
 import { Room } from '../ui/src/Room';
 import { getState, setState, subscribe, type Question } from './state';
 
@@ -13,20 +14,17 @@ const press = (key: string, modifiers: KeyboardEventInit) =>
 const keepCursor = (event: React.MouseEvent) => event.preventDefault();
 
 /** The boxes size themselves when typed in. This sizes them again when their width or font changes. */
-function fit() {
-  for (const box of document.querySelectorAll<HTMLElement>('.cell textarea')) {
-    box.style.height = 'auto';
-    box.style.height = `${box.scrollHeight}px`;
-  }
+function fitAll() {
+  for (const box of document.querySelectorAll<HTMLElement>('.cell textarea')) fit(box);
 }
 
 function useFittedBoxes() {
   useEffect(() => {
-    document.fonts.addEventListener('loadingdone', fit);
-    window.addEventListener('resize', fit);
+    document.fonts.addEventListener('loadingdone', fitAll);
+    window.addEventListener('resize', fitAll);
     return () => {
-      document.fonts.removeEventListener('loadingdone', fit);
-      window.removeEventListener('resize', fit);
+      document.fonts.removeEventListener('loadingdone', fitAll);
+      window.removeEventListener('resize', fitAll);
     };
   }, []);
 }
@@ -38,7 +36,7 @@ function Bar() {
   useEffect(() => {
     document.body.classList.toggle('places', places);
     // Boxes drawn while the list covered them measured nothing, so size them now.
-    if (!places) return fit();
+    if (!places) return fitAll();
     // Choosing a node or deviation closes the list again.
     const close = (event: Event) => (event.target as Element).closest('nav button') && setPlaces(false);
     document.addEventListener('click', close);

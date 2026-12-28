@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyPatch, buildIndex, causesUsing, linkedItems, suggest, toEntries, type Entry } from './model';
+import { applyPatch, buildIndex, causesUsing, linkedItems, sameWording, suggest, toEntries, type Entry } from './model';
 
 const entry = (id: string, kind: Entry['kind'], more: Partial<Entry> = {}): Entry => ({
   id,
@@ -57,5 +57,12 @@ describe('the screen copy of the study', () => {
     expect(ids(linkedItems(study, index, 's0', 'safeguard').map((l) => l.item))).toEqual(['trip']);
     expect(causesUsing(study, 'trip')).toEqual(['Valve shuts', 'Pump stops']);
     expect(index.usage.get('trip')).toBe(2);
+  });
+});
+
+describe('sameWording', () => {
+  it('ignores capitals and spacing, as the study file does', () => {
+    expect(sameWording('lshh-103  trip ', 'LSHH-103 trip')).toBe(true);
+    expect(sameWording('LSHH-103 trip', 'LSHH-104 trip')).toBe(false);
   });
 });

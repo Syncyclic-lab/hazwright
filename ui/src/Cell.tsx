@@ -4,6 +4,7 @@
 //   Down, Enter pick an earlier wording from the list
 //   Escape      put the text back as it was
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { fit } from './fit';
 import type { Entry } from './model';
 
 type Props = {
@@ -43,12 +44,9 @@ export function Cell(props: Props) {
     }
   }, [props.value]);
 
-  // Grow the box to fit its text.
+  // Grow the box to fit its text, where the style sheet cannot.
   useLayoutEffect(() => {
-    const element = box.current;
-    if (!element) return;
-    element.style.height = 'auto';
-    element.style.height = `${element.scrollHeight}px`;
+    if (box.current) fit(box.current);
   }, [text]);
 
   const commit = (typed: string) => {
@@ -64,6 +62,8 @@ export function Cell(props: Props) {
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // While a Japanese or Chinese word is being put together, the keys belong to the input method.
+    if (event.nativeEvent.isComposing) return;
     if (event.key === 'ArrowDown' && list.length) {
       event.preventDefault();
       setChoice((c) => Math.min(c + 1, list.length - 1));
@@ -96,7 +96,7 @@ export function Cell(props: Props) {
         aria-label={props.label}
         placeholder={props.placeholder}
         value={text}
-        spellCheck
+        spellCheck={focused} // checking hundreds of boxes at once is slow
         onChange={(event) => {
           setText(event.target.value);
           setChoice(-1);
