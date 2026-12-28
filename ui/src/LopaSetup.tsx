@@ -38,7 +38,8 @@ export function LopaSetup({ entries, send }: { entries: Entries; send: (action: 
   return (
     <div className="lopa-setup">
       <p className="hint">
-        These choices are saved in this study. The values here are common examples: replace them with your company's own.
+        These choices are saved in this study. The values here are common examples: replace them with your company's
+        own.
       </p>
 
       <section>
@@ -106,7 +107,11 @@ export function LopaSetup({ entries, send }: { entries: Entries; send: (action: 
                     />
                   </td>
                   <td>
-                    <Button size="sm" kind="danger--ghost" onClick={() => change({ change: 'removeRow', list, id: row.id })}>
+                    <Button
+                      size="sm"
+                      kind="danger--ghost"
+                      onClick={() => change({ change: 'removeRow', list, id: row.id })}
+                    >
                       Remove
                     </Button>
                   </td>
@@ -142,7 +147,11 @@ export function LopaSetup({ entries, send }: { entries: Entries; send: (action: 
                   />
                 </td>
                 <td>
-                  <Button size="sm" kind="danger--ghost" onClick={() => change({ change: 'removeCheck', id: check.id })}>
+                  <Button
+                    size="sm"
+                    kind="danger--ghost"
+                    onClick={() => change({ change: 'removeCheck', id: check.id })}
+                  >
                     Remove
                   </Button>
                 </td>

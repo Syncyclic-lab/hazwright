@@ -29,6 +29,7 @@ export type Edits = {
   addItem: (scenario: string, kind: ItemKind, text: string) => void;
   editItem: (link: Entry, item: Entry, text: string, causes: string[]) => void;
   copy: (id: string) => void;
+  lopa: (cause: string) => void;
   move: (id: string, by: number) => void;
   remove: (id: string) => void;
   addNode: (nodeType: string) => void;
@@ -293,6 +294,14 @@ export function Sheet(props: Props) {
                       ...placeItems(s, causes, 'cause'),
                     ]}
                   />
+                  <button
+                    type="button"
+                    className="plain"
+                    aria-label={`LOPA for cause ${row + 1}`}
+                    onClick={() => edits.lopa(s.id)}
+                  >
+                    LOPA
+                  </button>
                 </td>
                 {columns.map((column) => (
                   <td key={column.id} className={column.type === 'risk' ? 'rate' : undefined}>

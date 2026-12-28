@@ -1,5 +1,6 @@
 // The phone build's stand-in for ui/src/api.ts. The screens call the same
 // functions; here they reach the Rust engine running inside the browser.
+import type { History } from '../ui/src/lookback';
 import type * as windows from '../ui/src/api';
 import type { Opened, Patch, RoomData } from '../ui/src/model';
 import * as engine from './pkg/hazwright_web';
@@ -98,6 +99,7 @@ export const api: (typeof windows)['api'] = {
 // The Windows program has two windows that talk through events. Here both are on one page.
 const shown = new Set<(data: RoomData) => void>();
 const asked = new Set<() => void>();
+const looked = new Set<(history: History) => void>();
 
 function listen<T>(list: Set<T>, handle: T) {
   list.add(handle);
@@ -107,6 +109,8 @@ function listen<T>(list: Set<T>, handle: T) {
 export const room: (typeof windows)['room'] = {
   show: async (data) => shown.forEach((handle) => handle(data)),
   onShow: (handle) => listen(shown, handle),
+  showHistory: async (history) => looked.forEach((handle) => handle(history)),
+  onHistory: (handle) => listen(looked, handle),
   ready: async () => asked.forEach((handle) => handle()),
   onReady: (handle) => listen(asked, handle),
 };

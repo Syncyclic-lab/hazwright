@@ -131,17 +131,17 @@ fn deleting_a_node_with_forty_thousand_rows_is_quick() {
     rusqlite::Connection::open(&path)
         .unwrap()
         .execute_batch(
-            "INSERT INTO record VALUES ('n', 'node', NULL, NULL, 0, 'Node', '');
-             INSERT INTO record VALUES ('d', 'deviation', 'n', NULL, 0, 'High', '');
+            "INSERT INTO record (id, kind, parent, item, position, text, detail) VALUES ('n', 'node', NULL, NULL, 0, 'Node', '');
+             INSERT INTO record (id, kind, parent, item, position, text, detail) VALUES ('d', 'deviation', 'n', NULL, 0, 'High', '');
              WITH RECURSIVE i(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM i WHERE i < 39999)
-             INSERT INTO record SELECT 's' || i, 'scenario', 'd', NULL, i, 'Cause ' || i, '' FROM i;",
+             INSERT INTO record (id, kind, parent, item, position, text, detail) SELECT 's' || i, 'scenario', 'd', NULL, i, 'Cause ' || i, '' FROM i;",
         )
         .unwrap();
     let mut study = Study::open(&path).unwrap();
     let start = std::time::Instant::now();
     study.apply(Action::Delete { id: "n".into() }).unwrap();
     let took = start.elapsed();
-    assert!(study.load().unwrap().records.is_empty());
+    assert!(study.load().unwrap().records.iter().all(|record| record.kind == Kind::Setup));
     assert!(took.as_secs() < 4, "deleting took {took:?}");
 }
 

@@ -1,5 +1,7 @@
 // Holds the screen's copy of the study, sends each action to Rust,
 // and applies the small patch that comes back.
+import { Menu } from './Menu';
+import { recorded, NOTHING } from './lookback';
 import { Button, InlineNotification, Modal } from '@carbon/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, room, type Action } from './api';
@@ -184,6 +186,8 @@ export function App() {
       recommendations: words('recommendation'),
       causeNumber: current ? causes.indexOf(current) + 1 : 0,
       causeCount: causes.length,
+      deviationId: deviation.id,
+      causeId: current?.id ?? '',
       deviationsDone: deviations.filter((d) => index.childrenOf(d.id).length > 0).length,
       deviationCount: deviations.length,
       typing: '',
@@ -191,10 +195,16 @@ export function App() {
     publishRoom();
   });
 
+  const soFar = useMemo(() => (study ? recorded(study.entries, index) : NOTHING), [study?.entries, index]);
+  useEffect(() => void room.showHistory(soFar), [soFar]);
+
   useEffect(() => {
-    const listening = room.onReady(publishRoom);
+    const listening = room.onReady(() => {
+      room.showHistory(soFar);
+      publishRoom();
+    });
     return () => void listening.then((stop) => stop());
-  }, [publishRoom]);
+  }, [publishRoom, soFar]);
 
   // ---- actions ----
   /** Saves the cell being typed in, so that shortcuts act on what is visible. */
@@ -234,6 +244,15 @@ export function App() {
       if (!added) return;
       setSheetId(added.id);
       focusNext.current = `${added.id}:text`;
+    });
+  };
+
+  /** A LOPA sheet that starts from a HAZOP cause, so nothing is typed twice. */
+  const lopaFrom = (cause: string) => {
+    goView('lopa');
+    send({ do: 'addLopa', from: cause }, (patch) => {
+      const added = created(patch, 'lopa');
+      if (added) setSheetId(added.id);
     });
   };
 
@@ -355,6 +374,7 @@ export function App() {
     setText: (id, field, value) => send({ do: 'setText', id, field, value }),
     setValue: (id, key, value) => send({ do: 'setValues', id, values: { [key]: value } }),
     addCause: newCause,
+    lopa: lopaFrom,
     copy: (id) => {
       flush();
       send({ do: 'copyScenario', id });
@@ -398,21 +418,21 @@ export function App() {
           { name: 'Delete cause', keys: 'Ctrl+Shift+Delete', run: () => onCause((id) => ({ do: 'delete', id })) },
           { name: 'Move cause up', keys: 'Alt+Up', run: () => onCause((id) => ({ do: 'move', id, by: -1 })) },
           { name: 'Move cause down', keys: 'Alt+Down', run: () => onCause((id) => ({ do: 'move', id, by: 1 })) },
-        {
-          name: 'New deviation',
-          run: () => {
-            flush();
-            if (node)
-              send({ do: 'addDeviation', node: node.id, name: 'New deviation' }, (patch) => {
-                const added = created(patch, 'deviation');
-                if (!added) return;
-                setDeviationId(added.id);
-                focusNext.current = `${added.id}:text`;
-              });
+          {
+            name: 'New deviation',
+            run: () => {
+              flush();
+              if (node)
+                send({ do: 'addDeviation', node: node.id, name: 'New deviation' }, (patch) => {
+                  const added = created(patch, 'deviation');
+                  if (!added) return;
+                  setDeviationId(added.id);
+                  focusNext.current = `${added.id}:text`;
+                });
+            },
           },
-        },
-        { name: 'Delete this deviation', run: () => deviation && send({ do: 'delete', id: deviation.id }) },
-        { name: 'Delete this node', run: () => node && send({ do: 'delete', id: node.id }) },
+          { name: 'Delete this deviation', run: () => deviation && send({ do: 'delete', id: deviation.id }) },
+          { name: 'Delete this node', run: () => node && send({ do: 'delete', id: node.id }) },
         ]
       : [];
   const commands: Command[] = study
@@ -507,6 +527,14 @@ export function App() {
       <header>
         <strong>Hazwright</strong>
         <span title={study.path}>{study.title}</span>
+        <Menu
+          label="File"
+          items={[
+            { name: 'New study', run: newStudy },
+            { name: 'Open a study', run: openStudy },
+            { name: 'Save a copy', run: saveCopy },
+          ]}
+        />
         <span className="saved" role="status">
           {unsaved.length ? 'Not saved' : error ? 'Check the message below' : 'Saved'}
         </span>

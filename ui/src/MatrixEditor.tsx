@@ -164,7 +164,12 @@ export function MatrixEditor({ entries, send, files }: SetupProps) {
           ))}
         </tbody>
       </table>
-      <Button size="sm" kind="tertiary" disabled={off || matrix.risks.length >= 8} onClick={() => change({ change: 'addRisk' })}>
+      <Button
+        size="sm"
+        kind="tertiary"
+        disabled={off || matrix.risks.length >= 8}
+        onClick={() => change({ change: 'addRisk' })}
+      >
         Add rank
       </Button>
 
@@ -214,9 +219,7 @@ export function MatrixEditor({ entries, send, files }: SetupProps) {
                     placeholder="Describe"
                     disabled={off}
                     value={level.byCategory[c.id] ?? ''}
-                    onCommit={(value) =>
-                      change(setLevel('severity', level, { name: 'category', id: c.id }, value))
-                    }
+                    onCommit={(value) => change(setLevel('severity', level, { name: 'category', id: c.id }, value))}
                   />
                 </td>
               ))}
@@ -462,7 +465,12 @@ function Names({
           </Button>
         </div>
       ))}
-      <Button size="sm" kind="tertiary" disabled={off || names.length >= max} onClick={() => change({ change: 'addName', list })}>
+      <Button
+        size="sm"
+        kind="tertiary"
+        disabled={off || names.length >= max}
+        onClick={() => change({ change: 'addName', list })}
+      >
         {add}
       </Button>
     </section>

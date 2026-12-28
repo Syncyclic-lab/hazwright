@@ -1,4 +1,5 @@
 // The only file that talks to the Rust side. Everything else calls these functions.
+import type { History } from './lookback';
 import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
@@ -57,6 +58,9 @@ export const api = {
 export const room = {
   show: (data: RoomData) => emit('room', data),
   onShow: (handle: (data: RoomData) => void) => listen<RoomData>('room', (event) => handle(event.payload)),
+  // Sent apart from the line above, so that typing does not resend the whole study.
+  showHistory: (history: History) => emit('room-history', history),
+  onHistory: (handle: (history: History) => void) => listen<History>('room-history', (event) => handle(event.payload)),
   ready: () => emit('room-ready'),
   onReady: (handle: () => void) => listen('room-ready', handle),
 };

@@ -247,7 +247,10 @@ function SheetView(props: SheetProps) {
           <label className="wide">What could happen {text(sheet, 'What could happen', 'detail')}</label>
           <label>
             Severity
-            <select value={severity?.id ?? ''} onChange={(e) => setValues(sheet.id, { [KEY.severity]: e.target.value })}>
+            <select
+              value={severity?.id ?? ''}
+              onChange={(e) => setValues(sheet.id, { [KEY.severity]: e.target.value })}
+            >
               <option value="">Choose…</option>
               {matrix.severities.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -421,8 +424,11 @@ function SheetView(props: SheetProps) {
                       ))}
                     </select>
                   ) : (
-                    field(`${sheet.id}:${valueKey(column.id)}`, column.name, sheet.values[valueKey(column.id)] ?? '', (value) =>
-                      setValues(sheet.id, { [valueKey(column.id)]: value }),
+                    field(
+                      `${sheet.id}:${valueKey(column.id)}`,
+                      column.name,
+                      sheet.values[valueKey(column.id)] ?? '',
+                      (value) => setValues(sheet.id, { [valueKey(column.id)]: value }),
                     )
                   )}
                 </label>
@@ -439,7 +445,12 @@ function SheetView(props: SheetProps) {
         <Button size="sm" kind="tertiary" onClick={() => send({ do: 'copyLopa', id: sheet.id })}>
           Copy this sheet
         </Button>
-        <Button size="sm" kind="ghost" disabled={props.first} onClick={() => send({ do: 'move', id: sheet.id, by: -1 })}>
+        <Button
+          size="sm"
+          kind="ghost"
+          disabled={props.first}
+          onClick={() => send({ do: 'move', id: sheet.id, by: -1 })}
+        >
           Move up the list
         </Button>
         <Button size="sm" kind="ghost" disabled={props.last} onClick={() => send({ do: 'move', id: sheet.id, by: 1 })}>
@@ -470,9 +481,7 @@ function Answer({ verdict, input, setup }: { verdict: Verdict; input: LopaInput;
     ...(setup.showModifiers ? input.modifiers : []).flatMap((m) =>
       asChance(m.chance) === null ? [] : [`${formatNumber(asChance(m.chance)!)} (${m.name})`],
     ),
-    ...input.layers.flatMap((l) =>
-      notCounted(l, setup) ? [] : [`${formatNumber(asChance(l.pfd)!)} (${l.name})`],
-    ),
+    ...input.layers.flatMap((l) => (notCounted(l, setup) ? [] : [`${formatNumber(asChance(l.pfd)!)} (${l.name})`])),
   ];
   return (
     <div className={`answer ${verdict.state}`} role="status">

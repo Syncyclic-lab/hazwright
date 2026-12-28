@@ -142,7 +142,8 @@ fn a_second_window_leaves_the_first_ones_side_file_alone() {
             .contains("set-aside"))
     );
     drop(first);
-    assert_eq!(Study::open(&path).unwrap().load().unwrap().records.len(), 2);
+    let records = Study::open(&path).unwrap().load().unwrap().records;
+    assert_eq!(records.iter().filter(|record| record.kind != Kind::Setup).count(), 2);
 }
 
 #[test]

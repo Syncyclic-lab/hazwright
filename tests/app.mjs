@@ -130,6 +130,8 @@ try {
   await driver.wait(until.elementLocated(By.css('.room .big')), 10000);
   await pause();
   assert.match(await driver.findElement(By.css('.room .big')).getText(), /Outlet valve|Level transmitter/);
+  // What was recorded earlier can be looked back on, without moving the worksheet.
+  assert.equal((await driver.findElements(By.css('.recorded tbody tr'))).length, 2);
   await shot('room');
   await driver.switchTo().window(main);
 
@@ -168,10 +170,7 @@ try {
     box.dispatchEvent(new Event('change', { bubbles: true }));
   });
   await pause();
-  assert.equal(
-    await driver.executeScript(() => document.querySelector('input[type="color"]').value),
-    '#336699',
-  );
+  assert.equal(await driver.executeScript(() => document.querySelector('input[type="color"]').value), '#336699');
   await click('//button[normalize-space()="Add severity level"]');
   await pause();
   assert.equal((await driver.findElements(By.css('.grid tbody tr:first-child td'))).length, 6);
@@ -212,7 +211,7 @@ try {
   await type('Open', Key.ENTER, 'Done', Key.TAB);
   await pause();
   await shot('hazop-setup');
-  await click('//button[normalize-space()="Worksheet"]');
+  await click('//header//button[normalize-space()="HAZOP"]');
   await pause();
   await driver.findElement(By.css('textarea[aria-label="Owner"]')).sendKeys('Sam', Key.ENTER);
   await pause();
@@ -238,7 +237,7 @@ try {
   await click('//input[@value="Owner"]/..//button[normalize-space()="Remove"]');
   await click('//button[normalize-space()="Remove column"]');
   await pause();
-  await click('//button[normalize-space()="Worksheet"]');
+  await click('//header//button[normalize-space()="HAZOP"]');
   await pause();
   assert.equal(await has('Sam'), false);
   await chord(Key.CONTROL, 'z');
