@@ -136,7 +136,7 @@ fn an_edit_in_a_ten_thousand_row_study_takes_under_50_ms() {
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(
         "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 9999)
-         INSERT INTO record SELECT 'd' || i, 'deviation', (SELECT id FROM record WHERE kind = 'node'), NULL, i + 1, 'Deviation ' || i, '' FROM n WHERE i < 1000
+         INSERT INTO record (id, kind, parent, item, position, text, detail) SELECT 'd' || i, 'deviation', (SELECT id FROM record WHERE kind = 'node'), NULL, i + 1, 'Deviation ' || i, '' FROM n WHERE i < 1000
          UNION ALL SELECT 's' || i, 'scenario', 'd' || (i / 10), NULL, i % 10, 'Cause ' || i, 'Consequence ' || i FROM n
          UNION ALL SELECT 'g' || i, 'safeguard', NULL, NULL, 0, 'Safeguard ' || i, '' FROM n WHERE i < 3000
          UNION ALL SELECT 'l' || i, 'link', 's' || i, 'g' || (i % 3000), 0, '', '' FROM n;",

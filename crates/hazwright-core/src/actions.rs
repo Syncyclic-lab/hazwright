@@ -2,7 +2,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use crate::history::{Patch, Step};
-use crate::model::{Kind, Record, clean, match_key};
+use crate::matrix::{self, MatrixEdit};
+use crate::model::{Kind, Record, Values, clean, match_key};
 use crate::study::Study;
 
 /// Which text column of a record to change. See the table on `Record`.
@@ -44,6 +45,17 @@ pub enum Action {
         field: Field,
         value: String,
     },
+    /// Sets named values on any entry, such as a risk rating. An empty value removes
+    /// the name. Names that are not mentioned are left alone, so two quick changes
+    /// never overwrite each other.
+    SetValues {
+        id: String,
+        values: Values,
+    },
+    /// One change to the study's risk matrix.
+    Matrix {
+        edit: MatrixEdit,
+    },
     /// Adds a safeguard or recommendation, reusing one with the same wording.
     AddItem {
         scenario: String,
@@ -76,6 +88,9 @@ impl Action {
             Action::AddScenario { .. } => "add cause",
             Action::CopyScenario { .. } => "copy scenario",
             Action::SetText { .. } => "edit text",
+            Action::SetValues { values, .. } if values.keys().all(|key| key.starts_with("risk.")) => "rate risk",
+            Action::SetValues { .. } => "edit value",
+            Action::Matrix { .. } => "change risk matrix",
             Action::AddItem { kind: Kind::Safeguard, .. } => "add safeguard",
             Action::AddItem { .. } => "add recommendation",
             Action::EditItem { everywhere: true, .. } => "reword everywhere",
@@ -126,7 +141,7 @@ impl Study {
             }
             Action::SetText { id, field, value } => {
                 let mut record = step.get(&id)?;
-                if record.kind.is_item() || record.kind == Kind::Link {
+                if record.kind.is_item() || matches!(record.kind, Kind::Link | Kind::Setup) {
                     return Err(Error::WrongKind); // use EditItem, which handles sharing
                 }
                 match field {
@@ -135,6 +150,20 @@ impl Study {
                 }
                 step.put(record)
             }
+            Action::SetValues { id, values } => {
+                let mut record = step.get(&id)?;
+                if record.kind == Kind::Setup {
+                    return Err(Error::WrongKind); // settings have their own actions
+                }
+                for (key, value) in values {
+                    match clean(&value) {
+                        value if value.is_empty() => record.values.remove(&key),
+                        value => record.values.insert(key, value),
+                    };
+                }
+                step.put(record)
+            }
+            Action::Matrix { edit } => matrix::apply(step, edit),
             Action::AddItem { scenario, kind, text } => {
                 expect(step, &scenario, Kind::Scenario)?;
                 if !kind.is_item() {
@@ -153,7 +182,11 @@ impl Study {
             }
             Action::EditItem { link, text, everywhere } => edit_item(step, &link, &text, everywhere),
             Action::Delete { id } => {
-                if step.get(&id)?.kind.is_item() {
+                let kind = step.get(&id)?.kind;
+                if kind == Kind::Setup {
+                    return Err(Error::WrongKind);
+                }
+                if kind.is_item() {
                     return Err(Error::WrongKind); // items go when their last link goes
                 }
                 delete(step, &id)
@@ -264,7 +297,9 @@ fn edit_item(step: &mut Step, link_id: &str, text: &str, everywhere: bool) -> Re
     let new_id = match match_id {
         Some(id) => id,
         None => {
-            let item = Record::new(old.kind, None, &clean(text));
+            // The new wording is the same thing for this scenario, so it keeps its values.
+            let mut item = Record::new(old.kind, None, &clean(text));
+            item.values = old.values.clone();
             let id = item.id.clone();
             step.put(item)?;
             id
