@@ -51,7 +51,7 @@ type Props = {
 };
 
 /** The narrowest each column may be, in pixels, before the sheet scrolls sideways. */
-const NARROWEST: Record<Width, number> = { narrow: 88, normal: 136, wide: 184 };
+const NARROWEST: Record<Width, number> = { narrow: 104, normal: 136, wide: 184 };
 const ACTIONS_WIDTH = 104;
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
@@ -98,7 +98,7 @@ export function Sheet(props: Props) {
     }
     return (
       <select
-        className="pick"
+        className="choice-box"
         data-cell={cellName}
         aria-label={column.name}
         value={ownText(column, entry) ? value : ''}
@@ -258,7 +258,10 @@ export function Sheet(props: Props) {
             <Menu label="This deviation" items={placeItems(deviation, deviations, 'deviation')} />
           </div>
         </div>
-        <table style={{ minWidth: ACTIONS_WIDTH + columns.reduce((sum, c) => sum + NARROWEST[c.width], 0) }}>
+        <table
+          className="sheet"
+          style={{ minWidth: ACTIONS_WIDTH + columns.reduce((sum, c) => sum + NARROWEST[c.width], 0) }}
+        >
           <colgroup>
             <col style={{ width: ACTIONS_WIDTH }} />
             {columns.map((column, i) => (
