@@ -30,6 +30,12 @@ severity and likelihood codes, such as `4` then `C`. **Study setup** changes the
 itself: levels, names, colours, ranks, categories and rating columns. It can be saved to a
 `.hazmatrix` file and loaded into another study.
 
+**Your own worksheet.** **Study setup**, then **HAZOP**: rename, reorder, resize or hide
+columns, add your own words and pick-list columns, add boxes to each node, and edit the
+node types, guidewords and parameters. **Save or load** puts the whole setup, without any of
+the study's words, in a `.hazsetup` file for the next study. On the sheet, every action has
+a button: **Add cause**, **Actions** on each row, **Add node** and **Add deviation**.
+
 A study is one `.hazw` file (a SQLite database). To send it to someone else, use
 **Save a copy** (Ctrl+K, then type "copy"). The copy leaves out the edit history, so
 deleted and earlier wording does not travel with it. The study file itself keeps the
