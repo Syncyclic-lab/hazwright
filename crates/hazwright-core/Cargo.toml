@@ -5,6 +5,10 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+[features]
+# A study held in memory, for the phone test build, where there is no disk.
+memory = ["rusqlite/serialize"]
+
 [dependencies]
 # "bundled" compiles SQLite into the program, so nothing has to be installed first.
 rusqlite = { version = "0.44", features = ["bundled"] }

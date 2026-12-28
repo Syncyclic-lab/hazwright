@@ -9,6 +9,8 @@
 mod actions;
 mod error;
 mod history;
+#[cfg(feature = "memory")]
+mod memory;
 mod model;
 mod study;
 
