@@ -18,6 +18,8 @@ pub enum Error {
     WrongKind,
     #[error("The risk matrix is locked. Unlock it first to change it.")]
     MatrixLocked,
+    #[error("That file is not a Hazwright risk matrix.")]
+    NotAMatrix,
     /// A rule of a setting was broken. The sentence says which.
     #[error("{0}")]
     Rule(&'static str),

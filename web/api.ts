@@ -64,6 +64,16 @@ export const api: (typeof windows)['api'] = {
   saveDraft: async (draft) => changed(engine.save_draft(draft)),
   saveCopy: async () => {},
   openRoom: async () => setState({ roomOpen: true }),
+  exportMatrix: async () => {},
+  importMatrix: async () => {
+    throw 'Matrix files work only in the Windows program.';
+  },
+  pickNewMatrixFile: async () => {
+    throw 'Matrix files work only in the Windows program.';
+  },
+  pickMatrixFile: async () => {
+    throw 'Matrix files work only in the Windows program.';
+  },
   pickNewFile: async (suggested) => {
     if (suggested !== 'New study.hazw') {
       throw 'Saving a copy to a file works only in the Windows program.';

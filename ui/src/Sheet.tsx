@@ -6,6 +6,7 @@ import { Cell } from './Cell';
 import { shares, type Column, type Width } from './columns';
 import { boxAfterCause, layout, ownText, stageOf, valueKey, type HazopSetup } from './hazop';
 import { Menu } from './Menu';
+import { RiskCell } from './RiskCell';
 import {
   causesUsing,
   linkedItems,
@@ -16,11 +17,13 @@ import {
   type Index,
   type ItemKind,
 } from './model';
-import { ratingOf, ratingText, type Matrix } from './risk';
+import type { Matrix } from './risk';
 
 export type Edits = {
   setText: (id: string, field: 'text' | 'detail', value: string) => void;
   setValue: (id: string, key: string, value: string) => void;
+  /** A risk rating, which is several values set together. */
+  setValues: (id: string, values: Record<string, string>) => void;
   /** `then` names the box to move to once the new cause is saved. */
   addCause: (deviation: string, after: string | null, cause: string, then?: (scenario: string) => string) => void;
   addItem: (scenario: string, kind: ItemKind, text: string) => void;
@@ -163,7 +166,15 @@ export function Sheet(props: Props) {
         return items(scenario, 'recommendation');
       default:
         if (column.type === 'risk') {
-          return <span className="pick">{ratingText(ratingOf(matrix, scenario, stageOf(column))) || '—'}</span>;
+          const stage = matrix.stages.find((st) => st.id === stageOf(column))!;
+          return (
+            <RiskCell
+              matrix={matrix}
+              entry={scenario}
+              stage={stage}
+              onRate={(values) => edits.setValues(scenario.id, values)}
+            />
+          );
         }
         return own(column, scenario, `${scenario.id}:col:${column.id}`, scenario.id);
     }
@@ -281,7 +292,9 @@ export function Sheet(props: Props) {
                   />
                 </td>
                 {columns.map((column) => (
-                  <td key={column.id}>{box(column, s)}</td>
+                  <td key={column.id} className={column.type === 'risk' ? 'rate' : undefined}>
+                    {box(column, s)}
+                  </td>
                 ))}
               </tr>
             ))}

@@ -18,8 +18,9 @@ import {
   type Patch,
   type RoomData,
 } from './model';
-import { matrixOf } from './risk';
+import { matrixOf, ratingOf, ratingText, textOn } from './risk';
 import { latestEvery, replaces, typedText } from './saving';
+import { Setup, TABS } from './Setup';
 import { Sheet, type Edits } from './Sheet';
 import { Welcome } from './Welcome';
 
@@ -45,6 +46,9 @@ export function App() {
   const [restored, setRestored] = useState<Draft | null>(null);
   const [rewording, setRewording] = useState<Rewording | null>(null);
   const [commandsOpen, setCommandsOpen] = useState(false);
+  const [view, setView] = useState<'sheet' | 'setup'>('sheet');
+  /** The Study setup tab to start on, when a command names one. */
+  const [setupTab, setSetupTab] = useState<string>();
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
   const [unsaved, setUnsaved] = useState<Unsaved[]>([]);
@@ -149,7 +153,16 @@ export function App() {
     const current = causes.find((c) => c.id === typing.current.scenario) ?? causes[causes.length - 1];
     const words = (kind: 'safeguard' | 'recommendation') =>
       current ? linkedItems(study.entries, index, current.id, kind).map((l) => l.item.text) : [];
+    const matrix = matrixOf(study.entries);
+    const ratings = matrix.stages.flatMap((stage) => {
+      const rating = current ? ratingOf(matrix, current, stage.id) : undefined;
+      const text = rating ? ratingText(rating) : '';
+      if (!text) return [];
+      const color = rating?.worst?.risk.color ?? '#e0e0e0';
+      return [{ stage: stage.name, text, color, ink: textOn(color) }];
+    });
     roomData.current = {
+      ratings,
       title: study.title,
       node: node.text,
       intent: node.detail,
@@ -184,6 +197,7 @@ export function App() {
 
   const goDeviation = (id: string, inNode?: string) => {
     flush();
+    setView('sheet');
     if (inNode) setNodeId(inNode);
     setDeviationId(id);
     setRestored(null);
@@ -201,6 +215,7 @@ export function App() {
   /** Adds a node with the deviations of its type. The header button uses the first type. */
   const newNode = (typeId?: string) => {
     flush();
+    setView('sheet');
     const name = `Node ${index.nodes.length + 1}`;
     const type = setup.nodeTypes.find((t) => t.id === typeId) ?? setup.nodeTypes[0];
     const deviations = type?.deviations ?? DEFAULT_DEVIATIONS;
@@ -223,6 +238,7 @@ export function App() {
 
   const newDeviation = (nodeId: string, name: string) => {
     flush();
+    setView('sheet');
     send({ do: 'addDeviation', node: nodeId, name }, (patch) => {
       const added = created(patch, 'deviation');
       if (!added) return;
@@ -263,6 +279,7 @@ export function App() {
         .replace(/\.hazw$/i, '');
       const opened = await api.create(path, title);
       show(opened);
+      setView('sheet');
       receive(await api.apply({ do: 'addNode', name: 'Node 1', intent: '', deviations: DEFAULT_DEVIATIONS }));
     });
   };
@@ -279,7 +296,35 @@ export function App() {
 
   const openRoom = () => run(api.openRoom);
 
+  const show_ = (next: 'sheet' | 'setup') => {
+    flush();
+    setView(next);
+  };
+
+  const files = {
+    saveMatrix: () => {
+      flush();
+      run(async () => {
+        const path = await api.pickNewMatrixFile(`${study?.title} risk matrix.hazmatrix`);
+        if (!path) return;
+        await api.exportMatrix(path);
+        setNote(`Risk matrix saved to ${path}.`);
+      });
+    },
+    loadMatrix: () => {
+      flush();
+      run(async () => {
+        const path = await api.pickMatrixFile();
+        if (path) receive(await api.importMatrix(path));
+      });
+    },
+  };
+
   const edits: Edits = {
+    setValues: (id, values) => {
+      typing.current = { scenario: id, text: '' }; // the Room view follows the cause being rated
+      send({ do: 'setValues', id, values });
+    },
     setText: (id, field, value) => send({ do: 'setText', id, field, value }),
     setValue: (id, key, value) => send({ do: 'setValues', id, values: { [key]: value } }),
     addCause: newCause,
@@ -316,13 +361,28 @@ export function App() {
     },
   };
 
+  const sheetCommands: Command[] =
+    view === 'sheet'
+      ? [
+          { name: 'New cause', keys: 'Ctrl+Enter', run: () => deviation && newCause(deviation.id, null, '') },
+          { name: 'Copy cause', keys: 'Ctrl+D', run: () => onCause((id) => ({ do: 'copyScenario', id })) },
+          { name: 'Delete cause', keys: 'Ctrl+Shift+Delete', run: () => onCause((id) => ({ do: 'delete', id })) },
+          { name: 'Move cause up', keys: 'Alt+Up', run: () => onCause((id) => ({ do: 'move', id, by: -1 })) },
+          { name: 'Move cause down', keys: 'Alt+Down', run: () => onCause((id) => ({ do: 'move', id, by: 1 })) },
+        ]
+      : [];
   const commands: Command[] = study
     ? [
-        { name: 'New cause', keys: 'Ctrl+Enter', run: () => deviation && newCause(deviation.id, null, '') },
-        { name: 'Copy cause', keys: 'Ctrl+D', run: () => onCause((id) => ({ do: 'copyScenario', id })) },
-        { name: 'Delete cause', keys: 'Ctrl+Shift+Delete', run: () => onCause((id) => ({ do: 'delete', id })) },
-        { name: 'Move cause up', keys: 'Alt+Up', run: () => onCause((id) => ({ do: 'move', id, by: -1 })) },
-        { name: 'Move cause down', keys: 'Alt+Down', run: () => onCause((id) => ({ do: 'move', id, by: 1 })) },
+        ...sheetCommands,
+        ...(view === 'sheet'
+          ? TABS.map((tab) => ({
+              name: `Study setup: ${tab.name}`,
+              run: () => {
+                setSetupTab(tab.id);
+                show_('setup');
+              },
+            }))
+          : [{ name: 'Back to the worksheet', run: () => show_('sheet') }]),
         { name: 'Undo', keys: 'Ctrl+Z', run: () => history('undo') },
         { name: 'Redo', keys: 'Ctrl+Y', run: () => history('redo') },
         { name: 'New node', run: () => newNode() },
@@ -358,7 +418,8 @@ export function App() {
   // ---- keyboard shortcuts ----
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (!study || rewording) return;
+      // The rating box has its own keys.
+      if (!study || rewording || document.querySelector('.picker')) return;
       const key = event.key.toLowerCase();
       const active = document.activeElement as HTMLElement | null;
       const run_ = (name: string) => {
@@ -370,6 +431,8 @@ export function App() {
         setCommandsOpen((open) => !open);
       } else if (commandsOpen) {
         return;
+      } else if (view !== 'sheet' && !(event.ctrlKey && (key === 'z' || key === 'y'))) {
+        return; // away from the worksheet, only Undo and Redo keep their keys
       } else if (event.ctrlKey && key === 'enter') {
         event.preventDefault();
         const typedNewCause = active?.dataset.dirty && active.dataset.cell?.startsWith('add:cause:');
@@ -436,6 +499,14 @@ export function App() {
             Redo
           </Button>
         </span>
+        <span className="group views">
+          <Button size="sm" kind="ghost" aria-current={view === 'sheet' || undefined} onClick={() => show_('sheet')}>
+            Worksheet
+          </Button>
+          <Button size="sm" kind="ghost" aria-current={view === 'setup' || undefined} onClick={() => show_('setup')}>
+            Study setup
+          </Button>
+        </span>
         <span className="group">
           <Button size="sm" kind="ghost" onClick={() => newNode()}>
             New node
@@ -474,7 +545,9 @@ export function App() {
           </Button>
         </div>
       ))}
-      {node && deviation ? (
+      {view === 'setup' ? (
+        <Setup first={setupTab} entries={study.entries} send={send} files={files} />
+      ) : node && deviation ? (
         <Sheet
           key={revision}
           entries={study.entries}

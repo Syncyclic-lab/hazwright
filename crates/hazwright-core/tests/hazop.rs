@@ -1,7 +1,7 @@
 //! A team building its own HAZOP worksheet.
 
 use hazwright_core::{
-    Action, Choice, Column, ColumnType, HazopEdit, HazopSetup, Kind, Patch, Record, Study, value_key,
+    Action, Choice, Column, ColumnType, HazopEdit, HazopSetup, Kind, MatrixEdit, Patch, Record, Study, value_key,
 };
 
 fn study() -> (tempfile::TempDir, Study) {
@@ -102,4 +102,14 @@ fn a_setup_file_carries_the_layout_to_another_study() {
     assert!(to.apply(Action::UseSetup { json: "{}".into() }).is_err());
     to.undo().unwrap();
     assert_eq!(setup(&to), HazopSetup::default());
+}
+
+#[test]
+fn a_locked_matrix_refuses_the_whole_setup_file() {
+    let (_folder, from, _cause) = filled();
+    let file = from.setup_file().unwrap();
+    let (_other, mut to) = study();
+    to.apply(Action::Matrix { edit: MatrixEdit::SetLocked { locked: true } }).unwrap();
+    assert!(to.apply(Action::UseSetup { json: file }).is_err());
+    assert_eq!(setup(&to), HazopSetup::default(), "no part is loaded without the rest");
 }

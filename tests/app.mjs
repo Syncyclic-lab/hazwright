@@ -133,6 +133,54 @@ try {
   await shot('room');
   await driver.switchTo().window(main);
 
+  // Rate a cause: the grid opens from a button, and two keys fill it in.
+  const ratings = () =>
+    driver.executeScript(() => [...document.querySelectorAll('.rating')].map((b) => b.textContent));
+  const click = (xpath) => driver.findElement(By.xpath(xpath)).click();
+  assert.equal((await ratings())[0], '4D High', 'the sample cause is rated');
+  await driver.executeScript(() => document.querySelectorAll('.rating')[1].click());
+  await driver.wait(until.elementLocated(By.css('.picker')), 5000);
+  await type('4', 'b');
+  await pause();
+  await shot('picker');
+  await type(Key.ESCAPE);
+  await pause();
+  assert.equal((await ratings())[1], '4B Medium');
+
+  // The Room view shows the ratings of the cause being discussed.
+  await driver.switchTo().window(room);
+  assert.match(await driver.findElement(By.css('.room .ratings')).getText(), /4D High[\s\S]*4B Medium/);
+  await shot('room-rated');
+  await driver.switchTo().window(main);
+
+  // The team's own matrix: rename a rank and add a level, and the worksheet follows.
+  await click('//button[normalize-space()="Study setup"]');
+  await driver.wait(until.elementLocated(By.css('.matrix .grid')), 5000);
+  await shot('matrix');
+  const rank = await driver.findElement(By.css('input[aria-label="Rank name"][value="High"]'));
+  await rank.click();
+  await chord(Key.CONTROL, 'a');
+  await type('Serious', Key.ENTER);
+  await pause();
+  await click('//button[normalize-space()="Add severity level"]');
+  await pause();
+  assert.equal((await driver.findElements(By.css('.grid tbody tr:first-child td'))).length, 6);
+  // Removing a level that causes are rated with asks first.
+  await click('//button[@aria-label="Remove severity level Major"]');
+  await driver.wait(until.elementLocated(By.xpath('//*[contains(text(),"rated with it")]')), 5000);
+  await shot('remove-level');
+  await click('//div[contains(@class,"is-visible")]//button[normalize-space()="Cancel"]');
+  await shot('matrix-edited');
+  await driver.executeScript(() => document.querySelector('.matrix').parentElement.scrollTo(0, 99999));
+  await shot('matrix-lower');
+  await click('//button[normalize-space()="Worksheet"]');
+  await pause();
+  assert.equal((await ratings())[0], '4D Serious');
+  await chord(Key.CONTROL, 'z');
+  await chord(Key.CONTROL, 'z');
+  await pause();
+  assert.equal((await ratings())[0], '4D High', 'matrix changes can be undone');
+
   // Kill the program while a cell is half typed: the text comes back.
   await driver.executeScript(() => document.querySelector('[aria-label="Add cause"]').focus());
   await type('Half typed wor');
@@ -167,7 +215,7 @@ try {
   const failing = sample('failing.hazw');
   const db = new DatabaseSync(failing);
   db.exec(`CREATE TRIGGER refuse BEFORE INSERT ON record
-           WHEN NEW.text LIKE 'FAILSAVE%' AND (SELECT COUNT(*) FROM history) < 7
+           WHEN NEW.text LIKE 'FAILSAVE%' AND (SELECT COUNT(*) FROM history) < 8
            BEGIN SELECT RAISE(ABORT, 'disk full (imitated)'); END;`);
   db.close();
   await start(failing);
