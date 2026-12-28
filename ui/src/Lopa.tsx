@@ -187,7 +187,7 @@ function SheetView(props: SheetProps) {
 
   const picker = (label: string, rows: LibraryRow[], blank: string, pick: (row: LibraryRow | null) => void) => (
     <select
-      className="picker"
+      className="usual"
       aria-label={label}
       value=""
       onChange={(e) => e.target.value && pick(rows.find((r) => r.id === e.target.value) ?? null)}

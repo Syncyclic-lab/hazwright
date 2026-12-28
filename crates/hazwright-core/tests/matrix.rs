@@ -139,6 +139,29 @@ fn a_setup_record_cannot_be_typed_over_or_deleted() {
     assert!(study.apply(Action::SetValues { id, values: values(&[("x", "y")]) }).is_err());
 }
 
+#[test]
+fn a_matrix_can_be_saved_to_a_file_and_used_in_another_study() {
+    let (folder, path, mut first) = study();
+    let file = folder.path().join("company.hazmatrix");
+    edit(&mut first, MatrixEdit::UseTemplate { template: Template::Three }).unwrap();
+    edit(&mut first, MatrixEdit::SetLocked { locked: true }).unwrap();
+    first.export_matrix(&file).unwrap();
+    first.export_matrix(&file).unwrap(); // saving over a matrix file is fine
+    assert!(matches!(first.export_matrix(&path), Err(Error::AlreadyExists)), "a study must never be written over");
+
+    let mut second = Study::create(&folder.path().join("second.hazw"), "Two").unwrap();
+    second.import_matrix(&file).unwrap();
+    assert_eq!(second.matrix().unwrap(), Matrix::template(Template::Three));
+    second.undo().unwrap();
+    assert_eq!(second.matrix().unwrap(), Matrix::default());
+
+    for other in ["{}", "not json", r#"{"hazwrightRiskMatrix":1,"matrix":{"cells":[]}}"#] {
+        let bad = folder.path().join("bad.hazmatrix");
+        std::fs::write(&bad, other).unwrap();
+        assert!(second.import_matrix(&bad).is_err(), "{other} was accepted");
+    }
+}
+
 /// A study made before this version has no extra column and no settings.
 #[test]
 fn a_study_from_the_first_version_opens_and_gains_the_new_parts() {

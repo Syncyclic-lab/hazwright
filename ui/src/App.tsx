@@ -6,7 +6,6 @@ import { api, room, type Action } from './api';
 import { Commands, type Command } from './Commands';
 import { Lopa } from './Lopa';
 import { sheetsOf } from './lopa';
-import { LopaSetup } from './LopaSetup';
 import { setupOf } from './hazop';
 import {
   applyPatch,
@@ -21,8 +20,9 @@ import {
   type Patch,
   type RoomData,
 } from './model';
-import { matrixOf } from './risk';
+import { matrixOf, ratingOf, ratingText, textOn } from './risk';
 import { latestEvery, replaces, typedText } from './saving';
+import { Setup, TABS } from './Setup';
 import { Sheet, type Edits } from './Sheet';
 import { Welcome } from './Welcome';
 
@@ -41,8 +41,8 @@ type Rewording = { link: Entry; text: string; causes: string[] };
 /** Words that could not be saved, kept until they are, or until the person discards them. */
 type Unsaved = { action: Action; words: string; reason: string };
 
-/** Which worksheet is on screen. */
-type View = 'hazop' | 'lopa' | 'lopa setup';
+/** Which screen is showing. */
+type View = 'hazop' | 'lopa' | 'setup';
 
 export function App() {
   const [study, setStudy] = useState<Study | null>(null);
@@ -53,6 +53,8 @@ export function App() {
   const [restored, setRestored] = useState<Draft | null>(null);
   const [rewording, setRewording] = useState<Rewording | null>(null);
   const [commandsOpen, setCommandsOpen] = useState(false);
+  /** The Study setup tab to start on, when a command names one. */
+  const [setupTab, setSetupTab] = useState<string>();
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
   const [unsaved, setUnsaved] = useState<Unsaved[]>([]);
@@ -159,7 +161,16 @@ export function App() {
     const current = causes.find((c) => c.id === typing.current.scenario) ?? causes[causes.length - 1];
     const words = (kind: 'safeguard' | 'recommendation') =>
       current ? linkedItems(study.entries, index, current.id, kind).map((l) => l.item.text) : [];
+    const matrix = matrixOf(study.entries);
+    const ratings = matrix.stages.flatMap((stage) => {
+      const rating = current ? ratingOf(matrix, current, stage.id) : undefined;
+      const text = rating ? ratingText(rating) : '';
+      if (!text) return [];
+      const color = rating?.worst?.risk.color ?? '#e0e0e0';
+      return [{ stage: stage.name, text, color, ink: textOn(color) }];
+    });
     roomData.current = {
+      ratings,
       title: study.title,
       node: node.text,
       intent: node.detail,
@@ -232,7 +243,6 @@ export function App() {
     const name = `Node ${index.nodes.length + 1}`;
     const type = setup.nodeTypes.find((t) => t.id === typeId) ?? setup.nodeTypes[0];
     const deviations = type?.deviations ?? DEFAULT_DEVIATIONS;
-    setView('hazop');
     send({ do: 'addNode', name, intent: '', deviations }, (patch) => {
       const added = created(patch, 'node');
       if (!added) return;
@@ -252,6 +262,7 @@ export function App() {
 
   const newDeviation = (nodeId: string, name: string) => {
     flush();
+    setView('hazop');
     send({ do: 'addDeviation', node: nodeId, name }, (patch) => {
       const added = created(patch, 'deviation');
       if (!added) return;
@@ -292,6 +303,7 @@ export function App() {
         .replace(/\.hazw$/i, '');
       const opened = await api.create(path, title);
       show(opened);
+      setView('hazop');
       receive(await api.apply({ do: 'addNode', name: 'Node 1', intent: '', deviations: DEFAULT_DEVIATIONS }));
     });
   };
@@ -308,7 +320,35 @@ export function App() {
 
   const openRoom = () => run(api.openRoom);
 
+  const openSetup = (tab?: string) => {
+    setSetupTab(tab);
+    goView('setup');
+  };
+
+  const files = {
+    saveMatrix: () => {
+      flush();
+      run(async () => {
+        const path = await api.pickNewMatrixFile(`${study?.title} risk matrix.hazmatrix`);
+        if (!path) return;
+        await api.exportMatrix(path);
+        setNote(`Risk matrix saved to ${path}.`);
+      });
+    },
+    loadMatrix: () => {
+      flush();
+      run(async () => {
+        const path = await api.pickMatrixFile();
+        if (path) receive(await api.importMatrix(path));
+      });
+    },
+  };
+
   const edits: Edits = {
+    setValues: (id, values) => {
+      typing.current = { scenario: id, text: '' }; // the Room view follows the cause being rated
+      send({ do: 'setValues', id, values });
+    },
     setText: (id, field, value) => send({ do: 'setText', id, field, value }),
     setValue: (id, key, value) => send({ do: 'setValues', id, values: { [key]: value } }),
     addCause: newCause,
@@ -346,13 +386,14 @@ export function App() {
   };
 
   /** Commands that act on the HAZOP worksheet, so they are only offered while it is on screen. */
-  const worksheetCommands: Command[] = study
-    ? [
-        { name: 'New cause', keys: 'Ctrl+Enter', run: () => deviation && newCause(deviation.id, null, '') },
-        { name: 'Copy cause', keys: 'Ctrl+D', run: () => onCause((id) => ({ do: 'copyScenario', id })) },
-        { name: 'Delete cause', keys: 'Ctrl+Shift+Delete', run: () => onCause((id) => ({ do: 'delete', id })) },
-        { name: 'Move cause up', keys: 'Alt+Up', run: () => onCause((id) => ({ do: 'move', id, by: -1 })) },
-        { name: 'Move cause down', keys: 'Alt+Down', run: () => onCause((id) => ({ do: 'move', id, by: 1 })) },
+  const worksheetCommands: Command[] =
+    view === 'hazop'
+      ? [
+          { name: 'New cause', keys: 'Ctrl+Enter', run: () => deviation && newCause(deviation.id, null, '') },
+          { name: 'Copy cause', keys: 'Ctrl+D', run: () => onCause((id) => ({ do: 'copyScenario', id })) },
+          { name: 'Delete cause', keys: 'Ctrl+Shift+Delete', run: () => onCause((id) => ({ do: 'delete', id })) },
+          { name: 'Move cause up', keys: 'Alt+Up', run: () => onCause((id) => ({ do: 'move', id, by: -1 })) },
+          { name: 'Move cause down', keys: 'Alt+Down', run: () => onCause((id) => ({ do: 'move', id, by: 1 })) },
         {
           name: 'New deviation',
           run: () => {
@@ -368,19 +409,18 @@ export function App() {
         },
         { name: 'Delete this deviation', run: () => deviation && send({ do: 'delete', id: deviation.id }) },
         { name: 'Delete this node', run: () => node && send({ do: 'delete', id: node.id }) },
-      ]
-    : [];
-
+        ]
+      : [];
   const commands: Command[] = study
     ? [
-        ...(view === 'hazop' ? worksheetCommands : []),
+        ...worksheetCommands,
         { name: 'Undo', keys: 'Ctrl+Z', run: () => history('undo') },
         { name: 'Redo', keys: 'Ctrl+Y', run: () => history('redo') },
         { name: 'New node', run: () => newNode() },
         { name: 'Go to HAZOP', run: () => goView('hazop') },
         { name: 'Go to LOPA', run: () => goView('lopa') },
         { name: 'New LOPA sheet', run: newLopa },
-        { name: 'LOPA setup', run: () => goView('lopa setup') },
+        ...TABS.map((tab) => ({ name: `Study setup: ${tab.name}`, run: () => openSetup(tab.id) })),
         ...sheetsOf(study.entries).map((sheet, i) => ({
           name: `Go to LOPA sheet ${i + 1}: ${sheet.text}`,
           run: () => {
@@ -405,7 +445,8 @@ export function App() {
   // ---- keyboard shortcuts ----
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (!study || rewording) return;
+      // The rating box has its own keys.
+      if (!study || rewording || document.querySelector('.picker')) return;
       const key = event.key.toLowerCase();
       const active = document.activeElement as HTMLElement | null;
       const run_ = (name: string) => {
@@ -417,7 +458,9 @@ export function App() {
         setCommandsOpen((open) => !open);
       } else if (commandsOpen) {
         return;
-      } else if (event.ctrlKey && key === 'enter' && view === 'hazop') {
+      } else if (view !== 'hazop' && !(event.ctrlKey && (key === 'z' || key === 'y'))) {
+        return; // away from the worksheet, only Undo and Redo keep their keys
+      } else if (event.ctrlKey && key === 'enter') {
         event.preventDefault();
         const typedNewCause = active?.dataset.dirty && active.dataset.cell?.startsWith('add:cause:');
         const { scenario } = flush(); // leaving the cell already adds a typed cause
@@ -426,8 +469,6 @@ export function App() {
         // While a cell has unsaved typing, Ctrl+Z undoes the typing, as in any text box.
         if (active?.dataset.dirty) return;
         run_(key === 'y' || event.shiftKey ? 'Redo' : 'Undo');
-      } else if (view !== 'hazop') {
-        return; // the rest of the keys belong to the HAZOP worksheet
       } else if (event.ctrlKey && key === 'd') run_('Copy cause');
       else if (event.ctrlKey && event.shiftKey && key === 'delete') run_('Delete cause');
       else if (event.altKey && key === 'arrowup') run_('Move cause up');
@@ -462,14 +503,6 @@ export function App() {
       <header>
         <strong>Hazwright</strong>
         <span title={study.path}>{study.title}</span>
-        <nav className="views" aria-label="Worksheets">
-          <button aria-current={view === 'hazop' || undefined} onClick={() => goView('hazop')}>
-            HAZOP
-          </button>
-          <button aria-current={view !== 'hazop' || undefined} onClick={() => goView('lopa')}>
-            LOPA
-          </button>
-        </nav>
         <span className="saved" role="status">
           {unsaved.length ? 'Not saved' : error ? 'Check the message below' : 'Saved'}
         </span>
@@ -491,6 +524,22 @@ export function App() {
             onClick={() => history('redo')}
           >
             Redo
+          </Button>
+        </span>
+        <span className="group views">
+          <Button size="sm" kind="ghost" aria-current={view === 'hazop' || undefined} onClick={() => goView('hazop')}>
+            HAZOP
+          </Button>
+          <Button size="sm" kind="ghost" aria-current={view === 'lopa' || undefined} onClick={() => goView('lopa')}>
+            LOPA
+          </Button>
+          <Button
+            size="sm"
+            kind="ghost"
+            aria-current={view === 'setup' || undefined}
+            onClick={() => openSetup(view === 'lopa' ? 'lopa' : undefined)}
+          >
+            Study setup
           </Button>
         </span>
         <span className="group">
@@ -531,7 +580,9 @@ export function App() {
           </Button>
         </div>
       ))}
-      {view === 'lopa' ? (
+      {view === 'setup' ? (
+        <Setup first={setupTab} entries={study.entries} send={send} files={files} />
+      ) : view === 'lopa' ? (
         <Lopa
           key={revision}
           entries={study.entries}
@@ -552,15 +603,8 @@ export function App() {
           }}
           focus={(cell) => (focusNext.current = cell)}
           onCause={(node, deviation) => goDeviation(deviation, node)}
-          onSetup={() => goView('lopa setup')}
+          onSetup={() => openSetup('lopa')}
         />
-      ) : view === 'lopa setup' ? (
-        <div className="setup-page">
-          <Button size="sm" kind="ghost" onClick={() => goView('lopa')}>
-            Back to the LOPA sheets
-          </Button>
-          <LopaSetup entries={study.entries} send={send} />
-        </div>
       ) : node && deviation ? (
         <Sheet
           key={revision}

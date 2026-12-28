@@ -13,13 +13,17 @@
 //! | `risk.<stage>.s.<category>`   | id of a severity level, for that category  |
 
 use std::collections::{BTreeMap, HashSet};
+use std::io::Read;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::actions::Action;
 use crate::error::{Error, Result};
-use crate::history::Step;
+use crate::history::{Patch, Step};
 use crate::model::clean;
 use crate::setup;
+use crate::study::Study;
 
 /// The name of the matrix's setup record.
 pub const NAME: &str = "matrix";
@@ -185,6 +189,48 @@ pub enum MatrixEdit {
 }
 
 const LEVELS: std::ops::RangeInclusive<usize> = 2..=10;
+
+/// A matrix on its own in a file, to use again in another study. The first name
+/// marks the file as ours, so that some other file is never read as a matrix.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MatrixFile {
+    hazwright_risk_matrix: u32,
+    matrix: Matrix,
+}
+
+/// No real matrix comes near this, and it stops a huge file being read whole.
+const LARGEST_FILE: u64 = 1_000_000;
+
+fn read_file(path: &Path) -> Result<Matrix> {
+    let mut text = String::new();
+    std::fs::File::open(path)?.take(LARGEST_FILE).read_to_string(&mut text).map_err(|_| Error::NotAMatrix)?;
+    let file: MatrixFile = serde_json::from_str(&text).map_err(|_| Error::NotAMatrix)?;
+    if file.hazwright_risk_matrix != 1 {
+        return Err(Error::NotAMatrix);
+    }
+    Ok(file.matrix)
+}
+
+impl Study {
+    /// Writes the study's matrix to a file. Only an older matrix file may be
+    /// written over, so picking a study by mistake cannot destroy it.
+    pub fn export_matrix(&self, path: &Path) -> Result<()> {
+        if path.exists() && read_file(path).is_err() {
+            return Err(Error::AlreadyExists);
+        }
+        let file = MatrixFile { hazwright_risk_matrix: 1, matrix: self.matrix()? };
+        std::fs::write(path, serde_json::to_string_pretty(&file)?)?;
+        Ok(())
+    }
+
+    /// Takes the matrix from a file, as one step that Undo can take back.
+    pub fn import_matrix(&mut self, path: &Path) -> Result<Patch> {
+        let mut matrix = read_file(path)?;
+        matrix.locked = false;
+        self.apply(Action::Matrix { edit: MatrixEdit::Replace { matrix: Box::new(matrix) } })
+    }
+}
 
 pub(crate) fn apply(step: &mut Step, edit: MatrixEdit) -> Result<()> {
     let mut matrix: Matrix = setup::read(step, NAME)?;

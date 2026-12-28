@@ -56,7 +56,7 @@ try {
   // Start from a cause: its words and safeguards come over, unticked.
   await pick('.lopa-new select', 'High level');
   assert.equal(await answer(), 'Not finished');
-  await pick('.fields select:not(.picker)', 'Catastrophic');
+  await pick('.fields select:not(.usual)', 'Catastrophic');
   await fill(await box('How often, per year'), '0.1');
   assert.match(await answer(), /Short/);
   const layers = await driver.findElements(By.css('[aria-label="Layer"]'));
@@ -100,7 +100,7 @@ try {
   const name = await driver.findElement(By.css('[aria-label="New column name"]'));
   await name.sendKeys('Action owner', Key.ENTER);
   await pause();
-  await click('Back to the LOPA sheets');
+  await click('LOPA');
   await fill(await box('Action owner'), 'Sam');
 
   // Everything is still there after closing the program.

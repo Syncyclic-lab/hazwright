@@ -28,6 +28,7 @@ export type Action =
 
 const filters = [{ name: 'Hazwright study', extensions: ['hazw'] }];
 const setupFilters = [{ name: 'Hazwright setup', extensions: ['hazsetup'] }];
+const matrixFilters = [{ name: 'Hazwright risk matrix', extensions: ['hazmatrix'] }];
 
 export const api = {
   start: () => invoke<Opened | null>('start'),
@@ -39,6 +40,10 @@ export const api = {
   saveDraft: (draft: string | null) => invoke<void>('save_draft', { draft }),
   saveCopy: (path: string) => invoke<void>('save_copy', { path }),
   openRoom: () => invoke<void>('open_room'),
+  exportMatrix: (path: string) => invoke<void>('export_matrix', { path }),
+  importMatrix: (path: string) => invoke<Patch>('import_matrix', { path }),
+  pickNewMatrixFile: (suggested: string) => save({ filters: matrixFilters, defaultPath: suggested }),
+  pickMatrixFile: () => open({ filters: matrixFilters, multiple: false }),
   pickNewFile: (suggested: string) => save({ filters, defaultPath: suggested }),
   pickFile: () => open({ filters, multiple: false }),
   /** Writes the study's settings, and none of its words, to a setup file. */
