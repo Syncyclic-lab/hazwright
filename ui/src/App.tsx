@@ -4,6 +4,9 @@ import { Button, InlineNotification, Modal } from '@carbon/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, room, type Action } from './api';
 import { Commands, type Command } from './Commands';
+import { Lopa } from './Lopa';
+import { sheetsOf } from './lopa';
+import { LopaSetup } from './LopaSetup';
 import {
   applyPatch,
   buildIndex,
@@ -36,8 +39,13 @@ type Rewording = { link: Entry; text: string; causes: string[] };
 /** Words that could not be saved, kept until they are, or until the person discards them. */
 type Unsaved = { action: Action; words: string; reason: string };
 
+/** Which worksheet is on screen. */
+type View = 'hazop' | 'lopa' | 'lopa setup';
+
 export function App() {
   const [study, setStudy] = useState<Study | null>(null);
+  const [view, setView] = useState<View>('hazop');
+  const [sheetId, setSheetId] = useState('');
   const [nodeId, setNodeId] = useState('');
   const [deviationId, setDeviationId] = useState('');
   const [restored, setRestored] = useState<Draft | null>(null);
@@ -110,6 +118,8 @@ export function App() {
     setNodeId(where?.parent ?? '');
     setDeviationId(where?.id ?? '');
     setRestored(where ? draft : null);
+    setView(where?.kind === 'lopa' ? 'lopa' : 'hazop');
+    setSheetId(where?.kind === 'lopa' ? where.id : '');
     setNote(where && draft?.text ? `Recovered what you were typing: “${draft.text}”. Press Enter to keep it.` : '');
     // Start where the scribe left off, or ready to type the first cause.
     const first = [...entries.values()].filter((e) => e.kind === 'node').sort((a, b) => a.position - b.position)[0];
@@ -182,6 +192,7 @@ export function App() {
 
   const goDeviation = (id: string, inNode?: string) => {
     flush();
+    setView('hazop');
     if (inNode) setNodeId(inNode);
     setDeviationId(id);
     setRestored(null);
@@ -194,8 +205,25 @@ export function App() {
   const created = (patch: Patch, kind: Entry['kind']) =>
     patch.changes.find((c) => !c.before && c.after?.kind === kind)?.after;
 
+  const goView = (next: View) => {
+    flush();
+    setRestored(null);
+    setView(next);
+  };
+
+  const newLopa = () => {
+    goView('lopa');
+    send({ do: 'addLopa', from: null }, (patch) => {
+      const added = created(patch, 'lopa');
+      if (!added) return;
+      setSheetId(added.id);
+      focusNext.current = `${added.id}:text`;
+    });
+  };
+
   const newNode = () => {
     flush();
+    setView('hazop');
     const name = `Node ${index.nodes.length + 1}`;
     send({ do: 'addNode', name, intent: '', deviations: DEFAULT_DEVIATIONS }, (patch) => {
       const added = created(patch, 'node');
@@ -284,16 +312,14 @@ export function App() {
     },
   };
 
-  const commands: Command[] = study
+  /** Commands that act on the HAZOP worksheet, so they are only offered while it is on screen. */
+  const worksheetCommands: Command[] = study
     ? [
         { name: 'New cause', keys: 'Ctrl+Enter', run: () => deviation && newCause(deviation.id, null, '') },
         { name: 'Copy cause', keys: 'Ctrl+D', run: () => onCause((id) => ({ do: 'copyScenario', id })) },
         { name: 'Delete cause', keys: 'Ctrl+Shift+Delete', run: () => onCause((id) => ({ do: 'delete', id })) },
         { name: 'Move cause up', keys: 'Alt+Up', run: () => onCause((id) => ({ do: 'move', id, by: -1 })) },
         { name: 'Move cause down', keys: 'Alt+Down', run: () => onCause((id) => ({ do: 'move', id, by: 1 })) },
-        { name: 'Undo', keys: 'Ctrl+Z', run: () => history('undo') },
-        { name: 'Redo', keys: 'Ctrl+Y', run: () => history('redo') },
-        { name: 'New node', run: newNode },
         {
           name: 'New deviation',
           run: () => {
@@ -309,6 +335,26 @@ export function App() {
         },
         { name: 'Delete this deviation', run: () => deviation && send({ do: 'delete', id: deviation.id }) },
         { name: 'Delete this node', run: () => node && send({ do: 'delete', id: node.id }) },
+      ]
+    : [];
+
+  const commands: Command[] = study
+    ? [
+        ...(view === 'hazop' ? worksheetCommands : []),
+        { name: 'Undo', keys: 'Ctrl+Z', run: () => history('undo') },
+        { name: 'Redo', keys: 'Ctrl+Y', run: () => history('redo') },
+        { name: 'New node', run: newNode },
+        { name: 'Go to HAZOP', run: () => goView('hazop') },
+        { name: 'Go to LOPA', run: () => goView('lopa') },
+        { name: 'New LOPA sheet', run: newLopa },
+        { name: 'LOPA setup', run: () => goView('lopa setup') },
+        ...sheetsOf(study.entries).map((sheet, i) => ({
+          name: `Go to LOPA sheet ${i + 1}: ${sheet.text}`,
+          run: () => {
+            goView('lopa');
+            setSheetId(sheet.id);
+          },
+        })),
         { name: 'Open Room view', run: openRoom },
         { name: 'Save a copy', run: saveCopy },
         { name: 'Open a study', run: openStudy },
@@ -338,7 +384,7 @@ export function App() {
         setCommandsOpen((open) => !open);
       } else if (commandsOpen) {
         return;
-      } else if (event.ctrlKey && key === 'enter') {
+      } else if (event.ctrlKey && key === 'enter' && view === 'hazop') {
         event.preventDefault();
         const typedNewCause = active?.dataset.dirty && active.dataset.cell?.startsWith('add:cause:');
         const { scenario } = flush(); // leaving the cell already adds a typed cause
@@ -347,6 +393,8 @@ export function App() {
         // While a cell has unsaved typing, Ctrl+Z undoes the typing, as in any text box.
         if (active?.dataset.dirty) return;
         run_(key === 'y' || event.shiftKey ? 'Redo' : 'Undo');
+      } else if (view !== 'hazop') {
+        return; // the rest of the keys belong to the HAZOP worksheet
       } else if (event.ctrlKey && key === 'd') run_('Copy cause');
       else if (event.ctrlKey && event.shiftKey && key === 'delete') run_('Delete cause');
       else if (event.altKey && key === 'arrowup') run_('Move cause up');
@@ -381,6 +429,14 @@ export function App() {
       <header>
         <strong>Hazwright</strong>
         <span title={study.path}>{study.title}</span>
+        <nav className="views" aria-label="Worksheets">
+          <button aria-current={view === 'hazop' || undefined} onClick={() => goView('hazop')}>
+            HAZOP
+          </button>
+          <button aria-current={view !== 'hazop' || undefined} onClick={() => goView('lopa')}>
+            LOPA
+          </button>
+        </nav>
         <span className="saved" role="status">
           {unsaved.length ? 'Not saved' : error ? 'Check the message below' : 'Saved'}
         </span>
@@ -442,7 +498,37 @@ export function App() {
           </Button>
         </div>
       ))}
-      {node && deviation ? (
+      {view === 'lopa' ? (
+        <Lopa
+          key={revision}
+          entries={study.entries}
+          index={index}
+          sheetId={sheetId}
+          restored={restored}
+          send={send}
+          onSheet={(id) => {
+            setRestored(null);
+            setSheetId(id);
+          }}
+          onDraft={(sheet, cell, text) => {
+            if (text === null) {
+              draftCopy.cancel();
+              return run(() => api.saveDraft(null));
+            }
+            draftCopy.push({ deviation: sheet, cell, text });
+          }}
+          focus={(cell) => (focusNext.current = cell)}
+          onCause={(node, deviation) => goDeviation(deviation, node)}
+          onSetup={() => goView('lopa setup')}
+        />
+      ) : view === 'lopa setup' ? (
+        <div className="setup-page">
+          <Button size="sm" kind="ghost" onClick={() => goView('lopa')}>
+            Back to the LOPA sheets
+          </Button>
+          <LopaSetup entries={study.entries} send={send} />
+        </div>
+      ) : node && deviation ? (
         <Sheet
           key={revision}
           entries={study.entries}

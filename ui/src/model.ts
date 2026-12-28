@@ -1,7 +1,7 @@
 // Pure logic for the screen: no React and no Tauri, so it is easy to test.
 // The shapes below match the Rust structs in crates/hazwright-core.
 
-export type Kind = 'node' | 'deviation' | 'scenario' | 'link' | 'safeguard' | 'recommendation' | 'setup';
+export type Kind = 'node' | 'deviation' | 'scenario' | 'link' | 'safeguard' | 'recommendation' | 'setup' | 'lopa' | 'layer' | 'modifier';
 export type ItemKind = 'safeguard' | 'recommendation';
 
 export type Entry = {

@@ -84,6 +84,40 @@ header {
   }
 }
 
+// HAZOP and LOPA: the two worksheets, always in view.
+header .views {
+  display: flex;
+  flex: none;
+  align-self: stretch;
+  overflow: visible;
+  padding: 0;
+  background: none;
+
+  button {
+    width: auto;
+    padding: 0 $spacing-05;
+    border: 0;
+    border-bottom: 3px solid transparent;
+    background: none;
+    color: #c6c6c6;
+  }
+  button:hover {
+    background: #353535;
+  }
+  button[aria-current] {
+    border-bottom-color: theme.$interactive;
+    background: none;
+    box-shadow: none;
+    color: #fff;
+  }
+}
+
+.setup-page {
+  flex: 1;
+  overflow: auto;
+  padding: $spacing-03 0 $spacing-13;
+}
+
 // The key list stays closed until wanted.
 .keys {
   position: relative;

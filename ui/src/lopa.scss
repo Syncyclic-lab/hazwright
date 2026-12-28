@@ -1,0 +1,239 @@
+// The LOPA screen and its setup tab. Carbon's colours and spacing, lesson 11's edges.
+@use '@carbon/react/scss/theme' as theme;
+@use '@carbon/react/scss/spacing' as *;
+
+$page-edge: $spacing-06;
+
+.lopa-new {
+  display: grid;
+  gap: $spacing-03;
+  justify-items: start;
+  padding: $spacing-05 $page-edge 0;
+
+  label {
+    display: grid;
+    gap: $spacing-02;
+    width: 100%;
+    font-size: 12px;
+    color: theme.$text-secondary;
+  }
+  select {
+    width: 100%;
+  }
+}
+
+nav .lopa-link {
+  flex-direction: column;
+  align-items: flex-start;
+
+  span {
+    font-size: 12px;
+    font-weight: 400;
+  }
+  .met {
+    color: #0e6027;
+  }
+  .short {
+    color: #a2191f;
+  }
+  .incomplete {
+    color: theme.$text-secondary;
+  }
+}
+
+.lopa,
+.lopa-setup {
+  h2 {
+    font-size: 16px;
+    margin: 0 0 $spacing-03;
+  }
+  section {
+    padding: $spacing-05 $page-edge;
+    border-bottom: 1px solid theme.$border-subtle-01;
+  }
+  // Everything that can be typed in or chosen looks like it can be.
+  input:not([type='checkbox']),
+  select,
+  .cell textarea {
+    border: 0;
+    border-bottom: 1px solid theme.$border-strong-01;
+    border-radius: 0;
+    background: theme.$field-01;
+    padding: $spacing-03;
+    min-height: $spacing-07;
+    font: inherit;
+    color: theme.$text-primary;
+  }
+  input:focus,
+  select:focus {
+    outline: 2px solid theme.$focus;
+    outline-offset: -2px;
+  }
+  table {
+    margin-bottom: $spacing-03;
+  }
+  // These tables sit inside a padded section, so they need no edge of their own.
+  th,
+  th:first-child {
+    position: static;
+    padding: $spacing-03;
+    font-size: 12px;
+  }
+  td,
+  td:first-child {
+    padding: $spacing-02 $spacing-03 $spacing-02 0;
+  }
+  .hint {
+    margin: $spacing-02 0 $spacing-03;
+    color: theme.$text-secondary;
+  }
+}
+
+.lopa {
+  th.short {
+    width: 128px;
+  }
+  th.actions {
+    width: 248px;
+  }
+  .fields {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: $spacing-05;
+
+    > label,
+    > .readout {
+      display: grid;
+      gap: $spacing-02;
+      flex: 0 1 200px;
+      font-size: 12px;
+      color: theme.$text-secondary;
+    }
+    > label.wide {
+      flex: 1 1 400px;
+    }
+    strong {
+      font-size: 16px;
+      line-height: $spacing-07;
+      color: theme.$text-primary;
+    }
+  }
+  .lopa-title label {
+    display: grid;
+    gap: $spacing-02;
+    font-size: 12px;
+    color: theme.$text-secondary;
+  }
+  .from {
+    margin: $spacing-03 0 0;
+  }
+  .problem {
+    margin: $spacing-02 0 0;
+    font-size: 12px;
+    color: theme.$text-error;
+  }
+  .picker {
+    max-width: 320px;
+  }
+  .checks label {
+    display: inline-flex;
+    align-items: center;
+    gap: $spacing-02;
+    margin-right: $spacing-04;
+    white-space: nowrap;
+  }
+  .yes {
+    color: #0e6027;
+    font-weight: 600;
+  }
+  .no {
+    color: theme.$text-secondary;
+  }
+  .row-buttons {
+    display: flex;
+  }
+  .notice {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: $spacing-05;
+    padding: $spacing-03 $spacing-05;
+    margin-bottom: $spacing-03;
+    background: #edf5ff;
+  }
+  .sheet-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: $spacing-03;
+    border-bottom: 0;
+  }
+  // The answer stays on screen while the sheet scrolls under it.
+  .answer {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: $spacing-02 $spacing-05;
+    padding: $spacing-05 $page-edge;
+    border-left: $spacing-02 solid theme.$border-strong-01;
+    background: theme.$layer-01;
+
+    strong {
+      font-size: 24px;
+      font-weight: 600;
+    }
+    small {
+      flex-basis: 100%;
+      font-size: 12px;
+      color: theme.$text-secondary;
+    }
+    .warning {
+      color: theme.$text-primary;
+    }
+  }
+  .answer.met {
+    border-left-color: #198038;
+    background: #defbe6;
+  }
+  .answer.short {
+    border-left-color: #da1e28;
+    background: #fff1f1;
+  }
+}
+
+.lopa-empty {
+  max-width: 560px;
+  padding: $spacing-07 $page-edge;
+
+  h1 {
+    font-size: 28px;
+    font-weight: 400;
+    margin: 0 0 $spacing-05;
+  }
+}
+
+.lopa-setup {
+  max-width: 880px;
+
+  > .hint {
+    padding: 0 $page-edge;
+  }
+  input:not([type='checkbox']) {
+    width: 100%;
+  }
+  section > label {
+    display: grid;
+    gap: $spacing-02;
+    max-width: 360px;
+    margin-bottom: $spacing-03;
+  }
+  section > label.tick {
+    display: flex;
+    align-items: center;
+    gap: $spacing-03;
+    max-width: none;
+  }
+}

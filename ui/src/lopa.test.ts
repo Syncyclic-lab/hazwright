@@ -1,0 +1,133 @@
+import { describe, expect, it } from 'vitest';
+import {
+  assess,
+  causeOf,
+  EMPTY_SETUP,
+  formatNumber,
+  needsFor,
+  parseNumber,
+  summarize,
+  targetFor,
+  unlisted,
+  type LayerInput,
+  type LopaSetup,
+} from './lopa';
+import { buildIndex, toEntries, type Entry } from './model';
+
+const all = ['independent', 'specific'];
+const SETUP: LopaSetup = {
+  ...EMPTY_SETUP,
+  checks: [
+    { id: 'independent', name: 'Independent' },
+    { id: 'specific', name: 'Specific' },
+  ],
+};
+const layer = (name: string, pfd: string, passed = all): LayerInput => ({ name, pfd, passed });
+const base = { frequency: '0.1', modifiers: [], layers: [] as LayerInput[], target: 1e-4 };
+
+describe('assess', () => {
+  it('multiplies the frequency by every modifier and counted layer', () => {
+    const verdict = assess(
+      { ...base, modifiers: [{ name: 'Ignition', chance: '0.5' }], layers: [layer('Alarm', '0.1')] },
+      SETUP,
+    );
+    expect(verdict).toMatchObject({ state: 'short', mitigated: 0.005, factor: 50 });
+  });
+
+  it('calls an exact hit on the target met, despite computer rounding', () => {
+    const verdict = assess({ ...base, layers: [layer('A', '0.1'), layer('B', '0.1'), layer('C', '0.1')] }, SETUP);
+    expect(verdict).toMatchObject({ state: 'met', mitigated: 1e-4 });
+  });
+
+  it('gives no credit to a layer until every check is ticked', () => {
+    const layers = [layer('Alarm', '0.1', ['independent'])];
+    expect(assess({ ...base, layers }, SETUP)).toMatchObject({ factor: 1000 });
+    expect(assess({ ...base, layers }, { ...SETUP, requireChecks: false })).toMatchObject({ factor: 100 });
+  });
+
+  it('never passes a sheet with a missing number', () => {
+    expect(assess({ ...base, frequency: '' }, SETUP).state).toBe('incomplete');
+    expect(assess({ ...base, frequency: '0' }, SETUP).state).toBe('incomplete');
+    expect(assess({ ...base, target: null }, SETUP).state).toBe('incomplete');
+  });
+
+  it('takes no credit for a wrong chance or PFD', () => {
+    const verdict = assess(
+      { ...base, modifiers: [{ name: 'Ignition', chance: '5' }], layers: [layer('A', '2')] },
+      SETUP,
+    );
+    expect(verdict).toMatchObject({ mitigated: 0.1, warnings: [expect.stringContaining('Ignition')] });
+  });
+
+  it('warns when the same layer is counted twice', () => {
+    const verdict = assess({ ...base, layers: [layer('Alarm', '0.1'), layer(' alarm ', '0.1')] }, SETUP);
+    expect(verdict).toMatchObject({ warnings: [expect.stringContaining('twice')] });
+  });
+});
+
+it('names the safety integrity level that would close the gap', () => {
+  expect([10, 11, 100, 101, 1000, 1001, 10001].map((f) => needsFor(f).match(/SIL \d|design/)?.[0])).toEqual([
+    'SIL 1',
+    'SIL 1',
+    'SIL 1',
+    'SIL 2',
+    'SIL 2',
+    'SIL 3',
+    'design',
+  ]);
+});
+
+it('reads numbers the way engineers write them, and nothing else', () => {
+  expect(['0.01', '1e-2', '1/100', ' .5 '].map(parseNumber)).toEqual([0.01, 0.01, 0.01, 0.5]);
+  expect(['', 'often', '-1', '1/0', '1/2/3', '0x10', 'Infinity'].map(parseNumber)).toEqual(Array(7).fill(null));
+});
+
+it('writes small numbers in powers of ten', () => {
+  expect([0.1, 1e-4, 2.5e-6, 50].map(formatNumber)).toEqual(['0.1', '1 × 10⁻⁴', '2.5 × 10⁻⁶', '50']);
+});
+
+it('sets targets by severity until the team chooses its own', () => {
+  const severities = ['1', '2', '3', '4', '5'];
+  expect(severities.map((s) => targetFor(SETUP, severities, s))).toEqual([0.1, 0.01, 0.001, 0.0001, 0.00001]);
+  expect(targetFor({ ...SETUP, targets: { '5': 1e-6 } }, severities, '5')).toBe(1e-6);
+  expect(targetFor(SETUP, severities, 'gone')).toBeNull();
+});
+
+const entry = (id: string, kind: Entry['kind'], more: Partial<Entry> = {}): Entry => ({
+  id,
+  kind,
+  parent: null,
+  item: null,
+  position: 0,
+  text: id,
+  detail: '',
+  values: {},
+  ...more,
+});
+
+it('works out each sheet in a study and links it back to its cause', () => {
+  const matrix = { severities: [{ id: 's1' }, { id: 's2' }] };
+  const entries = toEntries([
+    entry('setup:matrix', 'setup', { detail: JSON.stringify(matrix) }),
+    entry('setup:lopa', 'setup', { detail: JSON.stringify(SETUP) }),
+    entry('n', 'node'),
+    entry('d', 'deviation', { parent: 'n' }),
+    entry('c', 'scenario', { parent: 'd' }),
+    entry('trip', 'safeguard'),
+    entry('alarm', 'safeguard'),
+    entry('k1', 'link', { parent: 'c', item: 'trip' }),
+    entry('k2', 'link', { parent: 'c', item: 'alarm' }),
+    entry('sheet', 'lopa', { values: { 'lopa.from': 'c', 'lopa.frequency': '0.1', 'lopa.severity': 's2' } }),
+    entry('layer', 'layer', {
+      parent: 'sheet',
+      text: 'Trip',
+      values: { 'lopa.pfd': '1e-4', 'lopa.check.independent': 'yes', 'lopa.check.specific': 'yes' },
+    }),
+  ]);
+  const index = buildIndex(entries);
+  // The worst of two severities has a target of 1e-5, which 0.1 × 1e-4 just meets.
+  expect(summarize(entries, index).map((s) => s.verdict.state)).toEqual(['met']);
+  const sheet = entries.get('sheet')!;
+  expect(causeOf(entries, sheet)?.node.id).toBe('n');
+  expect(unlisted(entries, index, sheet).map((s) => s.id)).toEqual(['alarm']);
+});

@@ -57,6 +57,8 @@ fn broken_rules(state: &State) -> Vec<String> {
             Kind::Scenario => parent == Some(Kind::Deviation),
             Kind::Link => parent == Some(Kind::Scenario),
             Kind::Setup => r.parent.is_none(),
+            Kind::Lopa => r.parent.is_none(),
+            Kind::Layer | Kind::Modifier => parent == Some(Kind::Lopa),
         };
         if !fits {
             broken.push(format!("{} {} has a missing or wrong parent", r.kind.as_str(), r.id));

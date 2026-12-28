@@ -17,6 +17,7 @@ use serde::de::DeserializeOwned;
 
 use crate::error::{Error, Result};
 use crate::history::Step;
+use crate::lopa::{self, LopaSetup};
 use crate::matrix::{self, Matrix};
 use crate::model::{Kind, Record};
 use crate::study::Study;
@@ -28,7 +29,8 @@ fn id(name: &str) -> String {
 /// Puts the starting settings into a study that does not have them yet.
 /// It is not a step in the history, so Undo can never take them away.
 pub(crate) fn seed(db: &Connection) -> Result<()> {
-    add_if_missing(db, matrix::NAME, &Matrix::default())
+    add_if_missing(db, matrix::NAME, &Matrix::default())?;
+    add_if_missing(db, lopa::NAME, &LopaSetup::default())
 }
 
 fn add_if_missing<T: Serialize>(db: &Connection, name: &str, settings: &T) -> Result<()> {
