@@ -242,6 +242,7 @@ table {
   textarea {
     display: block;
     width: 100%;
+    field-sizing: content; // as tall as the text, without any script (see fit.ts)
     resize: none;
     overflow: hidden;
     border: 0;
