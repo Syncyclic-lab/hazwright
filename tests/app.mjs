@@ -2,23 +2,29 @@
 // Runs on Linux (and Windows) through tauri-driver. See docs/lessons/08.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { Builder, By, Key, until } from 'selenium-webdriver';
 
 const exe = resolve(process.argv[2] ?? 'target/release/hazwright');
 const shots = process.env.SHOTS ?? '';
-const study = join(mkdtempSync(join(tmpdir(), 'hazwright-')), 'test.hazw');
-execFileSync('cargo', ['run', '-q', '-p', 'hazwright-core', '--example', 'sample', '--', study]);
+const folder = mkdtempSync(join(tmpdir(), 'hazwright-'));
+const sample = (name) => {
+  const file = join(folder, name);
+  execFileSync('cargo', ['run', '-q', '-p', 'hazwright-core', '--example', 'sample', '--', file]);
+  return file;
+};
+const study = sample('test.hazw');
 
 const driverProcess = spawn(join(homedir(), '.cargo/bin/tauri-driver'), [], { stdio: 'ignore' });
 let driver;
 
-const start = async () => {
+const start = async (file = study) => {
   driver = await new Builder()
     .usingServer('http://127.0.0.1:4444')
-    .withCapabilities({ browserName: 'wry', 'tauri:options': { application: exe, args: [study] } })
+    .withCapabilities({ browserName: 'wry', 'tauri:options': { application: exe, args: [file] } })
     .build();
   await driver.wait(until.elementLocated(By.css('tbody textarea')), 20000);
 };
@@ -37,6 +43,12 @@ const shot = async (name) => {
   writeFileSync(join(shots, `${name}.png`), await driver.takeScreenshot(), 'base64');
 };
 const has = async (text) => (await values()).includes(text);
+const addCause = () => driver.executeScript(() => document.querySelector('[aria-label="Add cause"]').focus());
+/** Ends the program without warning, as a crash would. */
+const crash = async () => {
+  execFileSync('pkill', ['-9', '-x', 'hazwright']);
+  await driver.quit().catch(() => {});
+};
 
 try {
   await new Promise((r) => setTimeout(r, 1000));
@@ -125,13 +137,54 @@ try {
   await driver.executeScript(() => document.querySelector('[aria-label="Add cause"]').focus());
   await type('Half typed wor');
   await driver.sleep(800);
-  execFileSync('pkill', ['-9', '-x', 'hazwright']);
-  await driver.quit().catch(() => {});
+  await crash();
   await start();
   await pause();
   assert.equal(await has('Half typed wor'), true, 'half-typed text is recovered');
   assert.equal(await has('Outlet valve LV-101 fails closed'), true, 'saved work is still there');
   await shot('recovered');
+  await crash();
+
+  // Typing without a single pause is still copied to disk as it goes.
+  const steady = sample('steady.hazw');
+  await start(steady);
+  await addCause();
+  const words = 'typed steadily without any pause at all';
+  const keys = driver.actions();
+  for (const letter of words) keys.sendKeys(letter).pause(80);
+  await keys.perform();
+  await crash();
+  // Nothing is left in the side file, so a backup put in this file's place stays a backup.
+  assert.ok(!existsSync(`${steady}-wal`) || statSync(`${steady}-wal`).size === 0, 'the side file is empty');
+  await start(steady);
+  await pause();
+  const kept = (await values()).find((v) => v.startsWith('typed')) ?? '';
+  assert.ok(kept.length >= words.length - 8, `only "${kept}" was recovered`);
+  await crash();
+
+  // A save that fails keeps the words on screen until it works. A database rule stands
+  // in for a full disk: it refuses this cause until one other change has been saved.
+  const failing = sample('failing.hazw');
+  const db = new DatabaseSync(failing);
+  db.exec(`CREATE TRIGGER refuse BEFORE INSERT ON record
+           WHEN NEW.text LIKE 'FAILSAVE%' AND (SELECT COUNT(*) FROM history) < 7
+           BEGIN SELECT RAISE(ABORT, 'disk full (imitated)'); END;`);
+  db.close();
+  await start(failing);
+  const notice = () => driver.executeScript(() => document.querySelector('.unsaved')?.textContent ?? '');
+  await addCause();
+  await type('FAILSAVE pump trips', Key.ENTER);
+  await pause();
+  assert.match(await notice(), /FAILSAVE pump trips/, 'the words are still shown');
+  await driver.executeScript(() => document.querySelector('[aria-label="Design intent"]').focus());
+  await type(' too', Key.ENTER);
+  await pause();
+  assert.match(await notice(), /FAILSAVE pump trips/, 'a later save does not hide them');
+  await shot('not-saved');
+  await driver.findElement(By.xpath('//button[normalize-space()="Try again"]')).click();
+  await pause();
+  assert.equal(await notice(), '', 'the notice goes once it is saved');
+  assert.equal((await values()).filter((v) => v === 'FAILSAVE pump trips').length, 1);
   console.log('App test passed');
 } finally {
   await driver?.quit().catch(() => {});

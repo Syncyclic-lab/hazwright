@@ -28,7 +28,9 @@ jobs:
           cache: npm
       - run: rustup toolchain install stable --profile minimal
       - run: npm ci
-      - run: npm run tauri build -- --no-bundle
+      # This test build opens a debugging port so that the checks can drive it.
+      # The program people download does not.
+      - run: npm run tauri build -- --no-bundle --config tests/windows-debug-port.json
       # The browser driver must be the same version as the WebView2 the program uses.
       - name: Get the matching Edge driver
         shell: pwsh

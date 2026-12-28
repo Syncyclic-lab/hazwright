@@ -69,6 +69,7 @@ impl Study {
              COMMIT;"
         ))?;
         study.set_info("title", title)?;
+        let _ = study.tidy();
         Ok(study)
     }
 
@@ -88,6 +89,8 @@ impl Study {
         study.use_write_ahead_log()?;
         // Take the lock now, so a second window is refused at once and not mid-meeting.
         study.db.execute_batch("BEGIN IMMEDIATE; COMMIT;")?;
+        // If the program crashed last time, this brings the study file up to date.
+        let _ = study.tidy();
         Ok(study)
     }
 
@@ -107,6 +110,17 @@ impl Study {
     /// file back into the study and removes it.
     fn use_write_ahead_log(&self) -> Result<()> {
         self.db.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0))?;
+        Ok(())
+    }
+
+    /// Moves recent saves from the `-wal` side file into the study itself and empties it.
+    ///
+    /// Call it after each save. A side file left full by a crash belongs to the study as it
+    /// was then. If someone put a backup back under the same name, SQLite would pour the
+    /// old side file into the backup and ruin it. An empty side file has nothing to pour.
+    /// A save is already safe on disk before this runs, so a failure here loses nothing.
+    pub fn tidy(&self) -> Result<()> {
+        self.db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
         Ok(())
     }
 
@@ -138,13 +152,27 @@ impl Study {
         }
     }
 
-    /// Writes a complete second file that is safe to send to someone.
+    /// Writes a second file that is safe to send to someone: the study as it is now,
+    /// without the undo history (which holds deleted and earlier wording) or any
+    /// half-typed text.
     pub fn save_copy(&self, target: &Path) -> Result<()> {
         if target.exists() {
             return Err(Error::AlreadyExists);
         }
-        self.db.execute("VACUUM INTO ?1", [target.to_string_lossy()])?;
-        Ok(())
+        // Build it under a working name, so a failure never leaves a file that looks
+        // finished but still holds the history.
+        let name = target.file_name().unwrap_or_default().to_string_lossy();
+        let working = target.with_file_name(format!("{name}.{}.part", uuid::Uuid::new_v4()));
+        let made = self
+            .db
+            .execute("VACUUM INTO ?1", [working.to_string_lossy()])
+            .map_err(Error::from)
+            .and_then(|_| remove_history(&working))
+            .and_then(|()| Ok(std::fs::rename(&working, target)?));
+        if made.is_err() {
+            let _ = std::fs::remove_file(&working);
+        }
+        made
     }
 
     fn info(&self, key: &str) -> Result<Option<String>> {
@@ -155,6 +183,15 @@ impl Study {
         self.db.execute("INSERT OR REPLACE INTO info VALUES (?1, ?2)", params![key, value])?;
         Ok(())
     }
+}
+
+/// Empties the history of a study file that nothing else has open. The final `VACUUM`
+/// rewrites the file, so the old words are not left behind in unused space.
+fn remove_history(path: &Path) -> Result<()> {
+    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    db.execute_batch("DELETE FROM history; DELETE FROM info WHERE key = 'draft'; VACUUM;")?;
+    db.close().map_err(|(_, error)| error)?;
+    Ok(())
 }
 
 /// Turns one table row into a `Record`.

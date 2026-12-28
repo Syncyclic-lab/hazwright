@@ -1,6 +1,7 @@
 // Stress tests for the real program, driven by keyboard.
 // Linux goes through tauri-driver. On Windows that could not start the program on GitHub's
-// machines, so we start it ourselves and let Microsoft's Edge driver attach to it.
+// machines, so there the test build opens a debugging port and Microsoft's Edge driver
+// attaches to it.
 //   node tests/stress-app.mjs [path to hazwright] [check names...]
 // Lines starting with RESULT are observations. See tests/STRESS.md.
 import { execFileSync, spawn } from 'node:child_process';
@@ -40,8 +41,7 @@ const stop = async () => {
 };
 /** Starts the program with a remote debugging port and waits until it answers. */
 const launch = async (study) => {
-  const env = { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9222' };
-  spawn(exe, [study], { env, stdio: 'ignore' });
+  spawn(exe, [study], { stdio: 'ignore' }); // built with tests/windows-debug-port.json
   for (let waited = 0; waited < 60000; waited += 50) {
     const pages = await fetch('http://127.0.0.1:9222/json/list')
       .then((r) => r.json())
@@ -162,7 +162,9 @@ const checks = {
     await stop();
     const saved = read(path, "SELECT text FROM record WHERE kind = 'scenario'")[0].text;
     const expected = `${before} v1 v2 v3 v4 v5`;
-    report(`after the Undo button and moving on, the file ${saved === expected ? 'holds the undone wording' : `holds "${saved}"`}`);
+    report(
+      `after the Undo button and moving on, the file ${saved === expected ? 'holds the undone wording' : `holds "${saved}"`}`,
+    );
   },
 
   async commandBox() {
@@ -201,18 +203,19 @@ const checks = {
     await focusLabel('Add cause');
     await type('FAILSAVE a long cause the scribe just typed', Key.ENTER);
     await sleep(1000);
-    const onScreen = (await values('Add cause'))[0];
-    report(`failed save of a new cause: message "${await banner()}", text left in the box: "${onScreen}"`);
+    const notice = () => js(() => document.querySelector('.unsaved')?.textContent ?? '');
+    const kept = (await notice()).includes('FAILSAVE a long cause the scribe just typed');
+    report(
+      `failed save of a new cause: the words are ${kept ? 'still on screen, marked not saved' : 'GONE from the screen'}`,
+    );
     await shot('failed-save');
-    // Any later successful save clears the message.
     await focusLabel('Design intent');
     await type(' ok', Key.ENTER);
     await sleep(1000);
-    report(`after the next good save the message is: "${await banner()}"`);
+    report(`after the next good save the notice is ${(await notice()) ? 'still there' : 'gone'}`);
     await stop();
-    const left = read(path, "SELECT value FROM info WHERE key = 'draft'");
     const stored = read(path, "SELECT COUNT(*) AS n FROM record WHERE text LIKE 'FAILSAVE%'")[0].n;
-    report(`after that failed save the file holds ${stored} copies of the cause and ${left.length} recovery drafts`);
+    report(`after that failed save the file holds ${stored} copies of the cause (0 expected)`);
   },
 
   async steadyTypingThenCrash() {
@@ -239,14 +242,18 @@ const checks = {
       await focusLabel('Add cause');
       // Cause, Enter, then straight on to the consequence, at about 100 words a minute.
       const actions = driver.actions();
-      for (const key of ['Pump trips', Key.ENTER, 'Level rises', Key.ENTER].flatMap((k) => (k.length > 1 ? [...k] : [k])))
+      for (const key of ['Pump trips', Key.ENTER, 'Level rises', Key.ENTER].flatMap((k) =>
+        k.length > 1 ? [...k] : [k],
+      ))
         actions.sendKeys(key).pause(120);
       await actions.perform();
       await sleep(1500);
       const causes = await values('Cause');
       const consequences = await values('Consequence');
       const right = causes.at(-1) === 'Pump trips' && consequences.at(-1) === 'Level rises';
-      report(`fast typing in ${name}: ${right ? 'text landed correctly' : `cause="${causes.at(-1)}" consequence="${consequences.at(-1)}"`}`);
+      report(
+        `fast typing in ${name}: ${right ? 'text landed correctly' : `cause="${causes.at(-1)}" consequence="${consequences.at(-1)}"`}`,
+      );
       await stop();
     }
   },
@@ -315,7 +322,12 @@ const checks = {
     let entries = 0;
     for (let i = 0; i < 150; i++) {
       await type(`Soak cause ${i}`, Key.ENTER);
-      await driver.wait(async () => (await js(() => document.activeElement.getAttribute('aria-label'))) === 'Consequence', 10000, undefined, 20);
+      await driver.wait(
+        async () => (await js(() => document.activeElement.getAttribute('aria-label'))) === 'Consequence',
+        10000,
+        undefined,
+        20,
+      );
       await type(`Soak consequence ${i}`, Key.ENTER);
       await type('LS', Key.ARROW_DOWN, Key.ENTER);
       await focusLabel('Add cause');

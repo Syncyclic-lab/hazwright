@@ -17,11 +17,14 @@ import {
   type Patch,
   type RoomData,
 } from './model';
+import { latestEvery, replaces, typedText } from './saving';
 import { Sheet, type Edits } from './Sheet';
 import { Welcome } from './Welcome';
 
 type Study = { path: string; title: string; entries: Entries; undo: string | null; redo: string | null };
 type Rewording = { link: Entry; text: string; causes: string[] };
+/** Words that could not be saved, kept until they are, or until the person discards them. */
+type Unsaved = { action: Action; words: string; reason: string };
 
 export function App() {
   const [study, setStudy] = useState<Study | null>(null);
@@ -32,6 +35,7 @@ export function App() {
   const [commandsOpen, setCommandsOpen] = useState(false);
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
+  const [unsaved, setUnsaved] = useState<Unsaved[]>([]);
   const [revision, setRevision] = useState(0);
 
   const index = useMemo(() => buildIndex(study?.entries ?? new Map()), [study?.entries]);
@@ -42,13 +46,18 @@ export function App() {
   // Actions run one at a time and in the order they were made.
   const queue = useRef(Promise.resolve());
   const focusNext = useRef<string | null>(null);
-  const draftTimer = useRef(0);
   const typing = useRef<{ scenario: string | null; text: string }>({ scenario: null, text: '' });
   const roomData = useRef<RoomData | null>(null);
 
   const run = useCallback((work: () => Promise<void>) => {
     queue.current = queue.current.then(work).catch((reason) => setError(String(reason)));
   }, []);
+
+  // The safety copy of what is being typed: at most a quarter of a second behind.
+  const draftCopy = useMemo(
+    () => latestEvery(250, (draft: Draft) => run(() => api.saveDraft(JSON.stringify(draft)))),
+    [run],
+  );
 
   const receive = useCallback((patch: Patch) => {
     setError('');
@@ -58,13 +67,24 @@ export function App() {
   const send = useCallback(
     (action: Action, after?: (patch: Patch) => void) => {
       setRestored(null);
+      draftCopy.cancel(); // the action itself stores these words
       run(async () => {
-        const patch = await api.apply(action);
+        const stillUnsaved = (list: Unsaved[]) => list.filter((u) => !replaces(action, u.action));
+        let patch: Patch;
+        try {
+          patch = await api.apply(action);
+        } catch (reason) {
+          const words = typedText(action);
+          if (words === null) throw reason;
+          setUnsaved((list) => [...stillUnsaved(list), { action, words, reason: String(reason) }]);
+          return;
+        }
+        setUnsaved(stillUnsaved);
         receive(patch);
         after?.(patch);
       });
     },
-    [receive, run],
+    [draftCopy, receive, run],
   );
 
   const show = useCallback((opened: Opened) => {
@@ -226,7 +246,7 @@ export function App() {
       const path = await api.pickNewFile(`${study?.title} copy.hazw`);
       if (!path) return;
       await api.saveCopy(path);
-      setNote(`Copy saved to ${path}`);
+      setNote(`Copy saved to ${path}. It leaves out the edit history.`);
     });
   };
 
@@ -242,12 +262,11 @@ export function App() {
       else if (text !== item.text) send({ do: 'editItem', link: link.id, text, everywhere: true });
     },
     draft: (cell, text) => {
-      window.clearTimeout(draftTimer.current);
-      if (text === null) return run(() => api.saveDraft(null)); // entered or cancelled
-      if (!deviation) return;
-      const draft: Draft = { deviation: deviation.id, cell, text };
-      // A short pause keeps typing smooth, and loses well under a second in a power cut.
-      draftTimer.current = window.setTimeout(() => run(() => api.saveDraft(JSON.stringify(draft))), 250);
+      if (text === null) {
+        draftCopy.cancel();
+        return run(() => api.saveDraft(null)); // the typing was cancelled
+      }
+      if (deviation) draftCopy.push({ deviation: deviation.id, cell, text });
     },
     typing: (scenario, text) => {
       typing.current = { scenario: scenario ?? typing.current.scenario, text };
@@ -335,6 +354,7 @@ export function App() {
   const cancelRewording = () => {
     setRewording(null);
     setRevision((r) => r + 1); // redraw the cells, which puts the old wording back
+    draftCopy.cancel();
     run(() => api.saveDraft(null));
   };
 
@@ -352,7 +372,7 @@ export function App() {
         <strong>Hazwright</strong>
         <span title={study.path}>{study.title}</span>
         <span className="saved" role="status">
-          {error ? 'Check the message below' : 'Saved'}
+          {unsaved.length ? 'Not saved' : error ? 'Check the message below' : 'Saved'}
         </span>
         <Button size="sm" kind="ghost" disabled={!study.undo} title={study.undo ?? ''} onClick={() => history('undo')}>
           Undo
@@ -372,6 +392,19 @@ export function App() {
       </header>
       {error && <InlineNotification kind="error" title={error} lowContrast onCloseButtonClick={() => setError('')} />}
       {note && <InlineNotification kind="info" title={note} lowContrast onCloseButtonClick={() => setNote('')} />}
+      {unsaved.map((entry, i) => (
+        <div className="unsaved" role="alert" key={i}>
+          <p>
+            <strong>Not saved:</strong> “{entry.words}”<small>{entry.reason}</small>
+          </p>
+          <Button size="sm" onClick={() => send(entry.action)}>
+            Try again
+          </Button>
+          <Button size="sm" kind="ghost" onClick={() => setUnsaved((list) => list.filter((u) => u !== entry))}>
+            Discard
+          </Button>
+        </div>
+      ))}
       {node && deviation ? (
         <Sheet
           key={revision}

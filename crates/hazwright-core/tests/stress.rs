@@ -305,7 +305,7 @@ fn random_action(state: &State, rng: &mut Rng) -> Action {
         }
         4 => Action::CopyScenario { id: pick(state, rng, Kind::Scenario) },
         5 => Action::SetText { id: pick(state, rng, Kind::Scenario), field: Field::Detail, value: text },
-        6 | 7 | 8 => Action::AddItem { scenario: pick(state, rng, Kind::Scenario), kind, text },
+        6..=8 => Action::AddItem { scenario: pick(state, rng, Kind::Scenario), kind, text },
         9 | 10 => Action::EditItem { link: pick(state, rng, Kind::Link), text, everywhere: rng.below(2) == 0 },
         11 => {
             let kind = [Kind::Node, Kind::Deviation, Kind::Scenario, Kind::Scenario, Kind::Link][rng.below(5)];
@@ -413,6 +413,7 @@ fn stress_child() {
         if let Ok(patch) = result {
             apply_patch(&mut screen, &patch);
             writeln!(out, "\nsaved").unwrap();
+            study.tidy().unwrap(); // the program does this after every save
         }
     }
 }
@@ -456,50 +457,64 @@ fn killed_300_times_during_every_kind_of_change() {
     println!("RESULT killed 300 times: every reopen worked, rules held, database check passed");
 }
 
-/// Someone's program crashes, then they put a backup of the study back under the same name.
+/// Runs as a separate program. Saves at the pace of someone typing: a safety copy
+/// every quarter of a second, each tidied away as the program does it.
 #[test]
 #[ignore]
-fn a_backup_restored_over_a_crashed_study() {
+fn typing_child() {
+    let Ok(path) = std::env::var("HAZWRIGHT_TYPING_FILE") else { return };
+    let study = Study::open(Path::new(&path)).unwrap();
+    for number in 0..u64::MAX {
+        study.save_draft(Some(&format!("typing {number}"))).unwrap();
+        study.tidy().unwrap();
+        println!("\nsaved");
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+/// The program crashes while someone types, then they put a backup back under the
+/// same name. Only a crash in the split second of a save can still harm the backup.
+/// This counts how often that happens.
+#[test]
+#[ignore]
+fn a_backup_restored_after_200_crashes() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("plant.hazw");
     let backup = folder.path().join("backup.hazw");
-    let mut study = Study::create(&path, "Monday").unwrap();
-    study
-        .apply(Action::AddNode { name: "Monday node".into(), intent: "".into(), deviations: vec!["High".into()] })
-        .unwrap();
-    drop(study);
-    std::fs::copy(&path, &backup).unwrap();
-    crash(&path, 5, 400, Duration::ZERO);
-    let wal = path.with_file_name("plant.hazw-wal");
-    println!("RESULT after a crash: study {} KB, -wal side file {} KB", size_of(&path) / 1024, size_of(&wal) / 1024);
-
-    // A copy of only the .hazw file, as someone might email it.
-    let emailed = folder.path().join("emailed.hazw");
-    std::fs::copy(&path, &emailed).unwrap();
-    let full = {
-        let other = folder.path().join("full.hazw");
-        std::fs::copy(&path, &other).unwrap();
-        std::fs::copy(&wal, folder.path().join("full.hazw-wal")).unwrap();
-        state(&Study::open(&other).unwrap()).len()
-    };
-    let lone = Study::open(&emailed).map(|s| state(&s).len()).map_err(|e| e.to_string());
-    println!("RESULT the crashed study holds {full} records; the .hazw file alone opens with {lone:?}");
-
-    std::fs::copy(&backup, &path).unwrap(); // restore Monday's backup
-    match Study::open(&path).and_then(|study| study.load()) {
-        Ok(opened) => {
-            println!("RESULT restored backup (3 records expected) opens with {} records", opened.records.len())
+    build(&backup, 2_000, 5, None);
+    drop(Study::open(&backup).unwrap());
+    let expected = state(&Study::open(&backup).unwrap());
+    let mut rng = Rng(404);
+    let (mut left_full, mut harmed) = (0, 0);
+    for _ in 0..200 {
+        std::fs::copy(&backup, &path).unwrap();
+        let wal = path.with_file_name("plant.hazw-wal");
+        let _ = std::fs::remove_file(&wal);
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["typing_child", "--exact", "--nocapture", "--ignored"])
+            .env("HAZWRIGHT_TYPING_FILE", &path)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok);
+        lines.find(|line| line == "saved").expect("the child stopped early");
+        std::thread::sleep(Duration::from_millis(rng.below(1000) as u64));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        if size_of(&wal) > 0 {
+            left_full += 1;
         }
-        Err(error) => println!("RESULT restored backup cannot be read: {error}"),
+        std::fs::copy(&backup, &path).unwrap();
+        let intact = Study::open(&path)
+            .and_then(|study| study.load())
+            .is_ok_and(|opened| opened.records.into_iter().map(|r| (r.id.clone(), r)).collect::<State>() == expected);
+        if !intact {
+            harmed += 1;
+        }
     }
-    let changed = std::fs::read(&path).unwrap() != std::fs::read(&backup).unwrap();
-    println!("RESULT the restored file on disk was altered by opening it: {changed}");
-    println!("RESULT database check of the restored file: {}", integrity_or_error(&path));
-}
-
-fn integrity_or_error(path: &Path) -> String {
-    let db = rusqlite::Connection::open(path).unwrap();
-    db.query_row("PRAGMA integrity_check", [], |row| row.get(0)).unwrap_or_else(|error| error.to_string())
+    println!(
+        "RESULT 200 crashes while typing: side file left full {left_full} times, restored backup harmed {harmed} times"
+    );
 }
 
 // ---------------------------------------------------------------- damaged and awkward files

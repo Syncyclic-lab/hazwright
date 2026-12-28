@@ -64,24 +64,42 @@ fn open_study(current: State<Current>, path: PathBuf) -> Answer<Opened> {
     current.switch(|| Study::open(&path))
 }
 
-#[tauri::command]
-fn apply(current: State<Current>, action: Action) -> Answer<Patch> {
-    current.with(|study| study.apply(action))
+/// Tidies the side file (see `Study::tidy`) after the screen has its answer,
+/// so saving feels no slower.
+fn tidy_later(app: AppHandle) {
+    tauri::async_runtime::spawn_blocking(move || {
+        let current = app.state::<Current>();
+        // The save is already on disk. If tidying fails, the next save tries again.
+        let _ = current.with(|study| study.tidy());
+    });
 }
 
 #[tauri::command]
-fn undo(current: State<Current>) -> Answer<Patch> {
-    current.with(|study| study.undo())
+fn apply(app: AppHandle, current: State<Current>, action: Action) -> Answer<Patch> {
+    let answer = current.with(|study| study.apply(action));
+    tidy_later(app);
+    answer
 }
 
 #[tauri::command]
-fn redo(current: State<Current>) -> Answer<Patch> {
-    current.with(|study| study.redo())
+fn undo(app: AppHandle, current: State<Current>) -> Answer<Patch> {
+    let answer = current.with(|study| study.undo());
+    tidy_later(app);
+    answer
 }
 
 #[tauri::command]
-fn save_draft(current: State<Current>, draft: Option<String>) -> Answer<()> {
-    current.with(|study| study.save_draft(draft.as_deref()))
+fn redo(app: AppHandle, current: State<Current>) -> Answer<Patch> {
+    let answer = current.with(|study| study.redo());
+    tidy_later(app);
+    answer
+}
+
+#[tauri::command]
+fn save_draft(app: AppHandle, current: State<Current>, draft: Option<String>) -> Answer<()> {
+    let answer = current.with(|study| study.save_draft(draft.as_deref()));
+    tidy_later(app);
+    answer
 }
 
 #[tauri::command]

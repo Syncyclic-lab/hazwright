@@ -1,0 +1,52 @@
+// Keeping typed words safe. Pure logic, so it can be tested without a screen.
+//   1. While someone types, a safety copy goes to disk a few times a second.
+//   2. If a save fails, the words are kept on screen until it works.
+import type { Action } from './api';
+
+/**
+ * Calls `save` with the newest value, `ms` after the first `push` that is still waiting.
+ * A later `push` replaces the value but does not restart the clock, so someone who
+ * types without a pause is still saved. Restarting the clock would save nothing.
+ */
+export function latestEvery<T>(ms: number, save: (value: T) => void) {
+  let waiting: { value: T } | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return {
+    push(value: T) {
+      waiting = { value };
+      timer ??= setTimeout(() => {
+        const next = waiting;
+        timer = undefined;
+        waiting = null;
+        if (next) save(next.value);
+      }, ms);
+    },
+    cancel() {
+      clearTimeout(timer);
+      timer = undefined;
+      waiting = null;
+    },
+  };
+}
+
+/** The words a person typed that this action would save, if there are any to lose. */
+export function typedText(action: Action): string | null {
+  switch (action.do) {
+    case 'addScenario':
+      return action.cause || null;
+    case 'setText':
+      return action.value || null;
+    case 'addItem':
+    case 'editItem':
+      return action.text || null;
+    default:
+      return null;
+  }
+}
+
+/** True when saving `next` makes an earlier, failed `old` out of date. */
+export function replaces(next: Action, old: Action): boolean {
+  if (next.do === 'setText' && old.do === 'setText') return next.id === old.id && next.field === old.field;
+  if (next.do === 'editItem' && old.do === 'editItem') return next.link === old.link;
+  return JSON.stringify(next) === JSON.stringify(old);
+}

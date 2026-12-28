@@ -25,9 +25,17 @@ The installer is not signed yet, so Windows will warn that the publisher is unkn
 | Ctrl+Z, Ctrl+Y | Undo, redo (still works after reopening) |
 | Ctrl+K | Find any action, node or deviation by name |
 
-A study is one `.hazw` file (a SQLite database). Close the program before sending it,
-or use **Save a copy**. While a study is open, recent saves sit in a `-wal` file beside it.
-If the program or computer crashed, open the study once before copying it.
+A study is one `.hazw` file (a SQLite database). To send it to someone else, use
+**Save a copy** (Ctrl+K, then type "copy"). The copy leaves out the edit history, so
+deleted and earlier wording does not travel with it. The study file itself keeps the
+history, which is what lets you undo after reopening.
+
+While a study is open there is a `-wal` file beside it. After a crash, open the study
+once before copying it, so that the last save is certainly inside the `.hazw` file.
+
+If a save fails (a full disk, or a drive that was unplugged), what you typed stays on
+screen marked **Not saved**, with a **Try again** button. Fix the cause before closing
+the program.
 
 ## Build it yourself
 
