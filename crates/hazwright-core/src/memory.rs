@@ -7,6 +7,7 @@ use std::path::Path;
 use rusqlite::{Connection, MAIN_DB};
 
 use crate::error::{Error, Result};
+use crate::setup;
 use crate::study::{APPLICATION_ID, FILE_VERSION, Study, TABLES};
 
 impl Study {
@@ -21,6 +22,7 @@ impl Study {
         ))?;
         let study = Study::around(db, Path::new("memory.hazw"));
         study.set_info("title", title)?;
+        setup::seed(&study.db)?;
         Ok(study)
     }
 
@@ -32,7 +34,13 @@ impl Study {
         if id != APPLICATION_ID {
             return Err(Error::NotAStudy);
         }
-        Ok(Study::around(db, Path::new("memory.hazw")))
+        let version: i32 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if version > FILE_VERSION {
+            return Err(Error::TooNew);
+        }
+        let study = Study::around(db, Path::new("memory.hazw"));
+        study.upgrade(version)?;
+        Ok(study)
     }
 
     /// The whole study, history included, as one block of bytes to keep somewhere.

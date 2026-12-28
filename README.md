@@ -1,8 +1,8 @@
 # Hazwright
 
 An offline HAZOP recorder for facilitators, scribes and their customers.
-This is **phase 1**: the worksheet and the projector window. It does not yet do
-risk ranking, LOPA, quality checks or reports.
+It has the worksheet, the projector window and risk ratings on the team's own risk
+matrix. It does not yet do LOPA, quality checks or reports.
 
 ## Get the Windows program
 
@@ -24,6 +24,11 @@ The installer is not signed yet, so Windows will warn that the publisher is unkn
 | Alt+PageUp, Alt+PageDown | Previous or next deviation |
 | Ctrl+Z, Ctrl+Y | Undo, redo (still works after reopening) |
 | Ctrl+K | Find any action, node or deviation by name |
+
+**Risk ratings.** Click **Rate** on a cause, then click a square of the grid or type the
+severity and likelihood codes, such as `4` then `C`. **Study setup** changes the matrix
+itself: levels, names, colours, ranks, categories and rating columns. It can be saved to a
+`.hazmatrix` file and loaded into another study.
 
 A study is one `.hazw` file (a SQLite database). To send it to someone else, use
 **Save a copy** (Ctrl+K, then type "copy"). The copy leaves out the edit history, so

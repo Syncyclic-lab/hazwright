@@ -9,6 +9,7 @@ const entry = (id: string, kind: Entry['kind'], more: Partial<Entry> = {}): Entr
   position: 0,
   text: id,
   detail: '',
+  values: {},
   ...more,
 });
 

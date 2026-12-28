@@ -100,9 +100,11 @@ impl Step<'_> {
 /// Makes the file hold exactly `record`, or nothing for that id.
 fn write(db: &Transaction, id: &str, record: Option<&Record>) -> Result<()> {
     match record {
-        Some(r) => db
-            .prepare_cached("INSERT OR REPLACE INTO record VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?
-            .execute(params![r.id, r.kind.as_str(), r.parent, r.item, r.position, r.text, r.detail])?,
+        Some(r) => {
+            let values = serde_json::to_string(&r.values)?;
+            db.prepare_cached("INSERT OR REPLACE INTO record VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")?
+                .execute(params![r.id, r.kind.as_str(), r.parent, r.item, r.position, r.text, r.detail, values])?
+        }
         None => db.prepare_cached("DELETE FROM record WHERE id = ?1")?.execute([id])?,
     };
     Ok(())

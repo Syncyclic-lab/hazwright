@@ -26,5 +26,8 @@ fn main() -> hazwright_core::Result<()> {
     ] {
         study.apply(Action::AddItem { scenario: scenario.clone(), kind, text: text.into() })?;
     }
+    let rating = [("risk.before.l", "l4"), ("risk.before.s.people", "s4")];
+    let values = rating.map(|(name, value)| (name.to_string(), value.to_string())).into();
+    study.apply(Action::SetValues { id: scenario, values })?;
     Ok(())
 }

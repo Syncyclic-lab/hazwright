@@ -1,7 +1,7 @@
 // Pure logic for the screen: no React and no Tauri, so it is easy to test.
 // The shapes below match the Rust structs in crates/hazwright-core.
 
-export type Kind = 'node' | 'deviation' | 'scenario' | 'link' | 'safeguard' | 'recommendation';
+export type Kind = 'node' | 'deviation' | 'scenario' | 'link' | 'safeguard' | 'recommendation' | 'setup';
 export type ItemKind = 'safeguard' | 'recommendation';
 
 export type Entry = {
@@ -12,6 +12,8 @@ export type Entry = {
   position: number;
   text: string;
   detail: string;
+  /** Anything else known about this entry, such as `risk.before.l`. */
+  values: Record<string, string>;
 };
 
 export type Change = { id: string; before: Entry | null; after: Entry | null };
@@ -152,6 +154,8 @@ export type RoomData = {
   consequence: string;
   safeguards: string[];
   recommendations: string[];
+  /** The current cause's rating at each stage. */
+  ratings: { stage: string; text: string; color: string; ink: string }[];
   causeNumber: number;
   causeCount: number;
   deviationsDone: number;

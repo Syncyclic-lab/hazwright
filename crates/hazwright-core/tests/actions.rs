@@ -27,8 +27,9 @@ impl Bench {
     fn run(&mut self, action: Action) {
         self.study.apply(action).unwrap();
     }
+    /// What the team has entered: everything but the settings every study starts with.
     fn all(&self) -> Vec<Record> {
-        self.study.load().unwrap().records
+        self.study.load().unwrap().records.into_iter().filter(|r| r.kind != Kind::Setup).collect()
     }
     fn of(&self, kind: Kind) -> Vec<Record> {
         self.all().into_iter().filter(|r| r.kind == kind).collect()

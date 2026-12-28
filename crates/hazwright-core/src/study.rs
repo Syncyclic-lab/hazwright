@@ -8,11 +8,12 @@ use serde::Serialize;
 use crate::error::{Error, Result};
 use crate::leftover;
 use crate::model::{Kind, Record};
+use crate::setup;
 
 /// Written into every study file so we can recognise our own ("HAZW" in ASCII).
 pub(crate) const APPLICATION_ID: i32 = 0x4841_5A57;
 /// Raise this when the tables below change, and add a step that upgrades old files.
-pub(crate) const FILE_VERSION: i32 = 1;
+pub(crate) const FILE_VERSION: i32 = 2;
 
 pub(crate) const TABLES: &str = "
     CREATE TABLE info (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -23,7 +24,8 @@ pub(crate) const TABLES: &str = "
         item     TEXT,
         position INTEGER NOT NULL,
         text     TEXT NOT NULL,
-        detail   TEXT NOT NULL
+        detail   TEXT NOT NULL,
+        extra_values TEXT NOT NULL DEFAULT '{}'
     );
     CREATE INDEX record_parent ON record (parent);
     CREATE INDEX record_item   ON record (item);
@@ -76,7 +78,10 @@ impl Study {
              PRAGMA user_version = {FILE_VERSION};
              COMMIT;"
         ))?;
-        study.write(|| study.set_info("title", title))?;
+        study.write(|| {
+            study.set_info("title", title)?;
+            setup::seed(&study.db)
+        })?;
         let _ = study.tidy();
         Ok(study)
     }
@@ -95,7 +100,8 @@ impl Study {
         if number("application_id")? != APPLICATION_ID {
             return Err(Error::NotAStudy);
         }
-        if number("user_version")? > FILE_VERSION {
+        let version = number("user_version")?;
+        if version > FILE_VERSION {
             return Err(Error::TooNew);
         }
         // Only now that we know the file is ours may we change how it is written.
@@ -109,13 +115,26 @@ impl Study {
         }
         let stamp = leftover::stamp(&study.db)?;
         study.in_file.borrow_mut().push(checked.file_stamp.unwrap_or_else(|| stamp.clone()));
-        if stamp.is_empty() {
-            study.write(|| Ok(()))?; // a study from before stamps gets its first one
-        }
+        study.upgrade(version)?; // also gives a study from before stamps its first one
         // If the program crashed last time, this brings the study file up to date.
         let _ = study.tidy();
         *study.notice.borrow_mut() = checked.notice;
         Ok(study)
+    }
+
+    /// Brings a study made by an earlier version of Hazwright up to date, and adds
+    /// the settings of any part of the program that it has not met yet.
+    pub(crate) fn upgrade(&self, from: i32) -> Result<()> {
+        self.write(|| {
+            if from < 2 {
+                self.db.execute_batch(
+                    "ALTER TABLE record ADD COLUMN extra_values TEXT NOT NULL DEFAULT '{}';
+                     PRAGMA user_version = 2;",
+                )?;
+            }
+            // One transaction, so a power cut leaves either the old file or the new one.
+            setup::seed(&self.db)
+        })
     }
 
     fn connect(path: &Path) -> Result<Study> {
@@ -267,5 +286,8 @@ pub(crate) fn read_record(row: &Row) -> rusqlite::Result<Record> {
         position: row.get("position")?,
         text: row.get("text")?,
         detail: row.get("detail")?,
+        values: serde_json::from_str(&row.get::<_, String>("extra_values")?).map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(error))
+        })?,
     })
 }
