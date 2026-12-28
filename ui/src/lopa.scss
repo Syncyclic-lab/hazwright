@@ -81,7 +81,8 @@ nav .lopa-link {
   }
   td,
   td:first-child {
-    padding: $spacing-02 $spacing-03 $spacing-02 0;
+    padding: $spacing-02 $spacing-03;
+    vertical-align: middle;
   }
   .hint {
     margin: $spacing-02 0 $spacing-03;
@@ -149,6 +150,10 @@ nav .lopa-link {
   }
   .no {
     color: theme.$text-secondary;
+
+    small {
+      display: block;
+    }
   }
   .row-buttons {
     display: flex;

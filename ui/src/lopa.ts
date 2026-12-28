@@ -215,10 +215,12 @@ export function inputOf(setup: LopaSetup, matrix: Matrix, index: Index, sheet: E
   };
 }
 
-/** "Meets target", "Short 50×" or "Not finished": the answer in a few words. */
+/** "Meets target", "Short by 50×" or "Not finished": the answer in a few words. */
 export function shortAnswer(verdict: Verdict): string {
   if (verdict.state === 'incomplete') return 'Not finished';
-  return verdict.state === 'met' ? 'Meets target' : `Short ${formatNumber(verdict.factor)}×`;
+  if (verdict.state === 'met') return 'Meets target';
+  // A gap reads best as a plain count: "Short by 10,000×", not a power of ten.
+  return `Short by ${Number(verdict.factor.toPrecision(3)).toLocaleString('en-US')}×`;
 }
 
 /** Every sheet with its answer, for the list at the side and for the projector. */

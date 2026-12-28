@@ -376,7 +376,15 @@ function SheetView(props: SheetProps) {
                         ))}
                       </td>
                     )}
-                    <td>{why ? <span className="no">No. {why}</span> : <span className="yes">Yes</span>}</td>
+                    <td>
+                      {why ? (
+                        <span className="no">
+                          No<small>{why}</small>
+                        </span>
+                      ) : (
+                        <span className="yes">Yes</span>
+                      )}
+                    </td>
                     <td>{rowButtons(layers, i)}</td>
                   </tr>
                 );
@@ -473,10 +481,12 @@ function Answer({ verdict, input, setup }: { verdict: Verdict; input: LopaInput;
         About {formatNumber(verdict.mitigated)} per year against a target of {formatNumber(input.target!)} per year.
       </span>
       {verdict.state === 'short' && <span>Needs: {verdict.needs}.</span>}
-      <small>
-        {[`${formatNumber(asFrequency(input.frequency)!)} per year`, ...factors].join(' × ')} ={' '}
-        {formatNumber(verdict.mitigated)} per year
-      </small>
+      {factors.length > 0 && (
+        <small>
+          {[`${formatNumber(asFrequency(input.frequency)!)} per year`, ...factors].join(' × ')} ={' '}
+          {formatNumber(verdict.mitigated)} per year
+        </small>
+      )}
       {verdict.warnings.map((warning) => (
         <small key={warning} className="warning">
           Check: {warning}.
