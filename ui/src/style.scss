@@ -70,6 +70,7 @@ header {
     padding-left: $spacing-03;
   }
   .saved {
+    flex: none; // the study's name gives way first, never this
     margin-left: auto;
     color: #c6c6c6;
   }
@@ -214,24 +215,17 @@ table {
     background: theme.$layer-accent-01;
     padding: $spacing-03;
   }
-  // The first column starts on the same edge as the headings above it.
+  // The number column starts on the same edge as the headings above it.
   th:first-child {
     padding-left: $page-edge;
-  }
-  td:first-child {
-    padding-left: $spacing-05; // the cell adds its own 8 px
   }
   td {
     vertical-align: top;
     border-bottom: 1px solid theme.$border-subtle-01;
     padding: $spacing-03 0;
   }
-  tr:focus-within td {
+  tr[data-scenario]:focus-within td {
     background: #edf5ff;
-  }
-  // "Add safeguard" shows on the row being worked on, not on every row at once.
-  tbody tr[data-scenario]:not(:hover, :focus-within) [data-cell^='add:']::placeholder {
-    color: transparent;
   }
 }
 
@@ -242,6 +236,7 @@ table {
   textarea {
     display: block;
     width: 100%;
+    field-sizing: content; // as tall as the text, without any script (see fit.ts)
     resize: none;
     overflow: hidden;
     border: 0;
@@ -383,14 +378,16 @@ table {
     border-bottom: 1px solid theme.$border-subtle-00;
     white-space: normal;
   }
+  // The current item on top, never more than half; what came before fills the rest.
   .columns {
-    flex: 1;
+    flex: 0 1 auto;
+    max-height: 50%;
     display: grid;
     grid-template-columns: minmax(0, 3fr) minmax(0, 1fr);
     gap: $spacing-07;
     overflow: auto;
     align-content: start;
-    padding: $spacing-07 var(--edge);
+    padding: $spacing-05 var(--edge);
   }
   h2 {
     font-size: 0.6em;
@@ -399,20 +396,97 @@ table {
     margin: 0 0 $spacing-02;
   }
   section {
-    margin-top: $spacing-06;
+    margin-top: $spacing-05;
   }
   p {
     margin: 0 0 $spacing-03;
   }
   .big {
-    font-size: 1.7em;
+    font-size: 1.5em;
     line-height: 1.2;
   }
   .none {
     color: theme.$text-secondary;
   }
   aside p {
-    margin-bottom: $spacing-07;
+    margin-bottom: $spacing-05;
+  }
+  .recorded {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 4fr);
+    grid-template-rows: minmax(0, 1fr);
+    gap: $spacing-06;
+    padding: $spacing-05 var(--edge);
+    border-top: 1px solid theme.$border-strong-01;
+    font-size: 0.7em;
+
+    > * {
+      overflow: auto;
+    }
+    // Undo the worksheet's side bar styling, which also applies to a nav.
+    nav {
+      background: transparent;
+      padding: 0;
+    }
+    nav h2 {
+      font-size: 1em;
+      padding: 0 $spacing-03;
+    }
+    p {
+      line-height: 1.3;
+    }
+    button {
+      display: block;
+      width: 100%;
+      padding: $spacing-03;
+      text-align: left;
+      font: inherit;
+      color: inherit;
+      background: transparent;
+      border: 0;
+      border-left: 3px solid transparent;
+      cursor: pointer;
+    }
+    button[aria-pressed='true'] {
+      background: theme.$layer-01;
+      border-left-color: #4589ff;
+    }
+    button.back {
+      background: #0f62fe;
+      color: #fff;
+      margin-bottom: $spacing-03;
+    }
+    button:focus-visible {
+      outline: 2px solid theme.$focus;
+      outline-offset: -2px;
+    }
+    table {
+      width: 100%;
+      table-layout: fixed;
+      border-collapse: collapse;
+    }
+    th {
+      position: sticky;
+      top: 0;
+      background: theme.$layer-02;
+      text-align: left;
+      font-weight: 600;
+    }
+    th,
+    td {
+      padding: $spacing-03;
+      vertical-align: top;
+      border-bottom: 1px solid theme.$border-subtle-01;
+      overflow-wrap: anywhere;
+    }
+    tr[aria-current] td {
+      background: theme.$layer-01;
+    }
+    tr[aria-current] td:first-child {
+      box-shadow: inset 3px 0 #4589ff;
+    }
   }
   .typing {
     margin: 0;
@@ -420,6 +494,321 @@ table {
     padding: $spacing-05 var(--edge);
     min-height: $spacing-09;
     background: theme.$layer-01;
+  }
+}
+
+// Which screen is showing.
+header .views .cds--btn[aria-current] {
+  box-shadow: inset 0 -3px theme.$interactive;
+  font-weight: 600;
+}
+
+// A risk rating on the worksheet: it looks like a button before and after it is rated.
+.rate {
+  padding-inline: $spacing-02;
+}
+.rating {
+  width: 100%;
+  min-height: $spacing-07;
+  border: 1px solid transparent;
+  padding: $spacing-02 $spacing-03;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.rating.empty {
+  border: 1px dashed theme.$border-strong-01;
+  background: theme.$background;
+  font-weight: 400;
+  color: theme.$link-primary;
+}
+.rating:focus-visible,
+.picker button:focus-visible {
+  outline: 2px solid theme.$focus;
+  outline-offset: 2px;
+}
+
+.picker {
+  max-width: 90vw;
+  max-height: calc(100vh - #{$spacing-12});
+  overflow: auto;
+  padding: $spacing-06;
+  background: theme.$background;
+  outline: none;
+
+  h2 {
+    margin: 0 0 $spacing-03;
+    font-size: 20px;
+    font-weight: 400;
+  }
+  button {
+    border: 0;
+    font: inherit;
+    cursor: pointer;
+  }
+  .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    margin-bottom: $spacing-05;
+    border-bottom: 1px solid theme.$border-subtle-01;
+
+    button {
+      padding: $spacing-03 $spacing-05;
+      background: none;
+    }
+    button[aria-pressed='true'] {
+      box-shadow: inset 0 -3px theme.$interactive;
+      font-weight: 600;
+    }
+    small {
+      margin-left: $spacing-03;
+      color: theme.$text-secondary;
+    }
+  }
+  .pick {
+    width: auto;
+    table-layout: auto;
+
+    th {
+      position: static;
+      background: none;
+      padding: $spacing-02 $spacing-03;
+      font-weight: 400;
+      font-size: 12px;
+      text-align: center;
+    }
+    th[scope='row'] {
+      text-align: right;
+    }
+    td {
+      border: 0;
+      padding: 1px;
+    }
+    td button {
+      width: 100%;
+      min-width: $spacing-12;
+      height: $spacing-08;
+      font-weight: 600;
+    }
+    td button[aria-pressed='true'] {
+      outline: 3px solid theme.$text-primary;
+      outline-offset: -3px;
+    }
+  }
+  .chosen {
+    max-width: 480px;
+  }
+  .buttons {
+    display: flex;
+    justify-content: flex-end;
+    gap: $spacing-03;
+
+    button {
+      padding: $spacing-04 $spacing-06;
+    }
+    .plain {
+      background: theme.$layer-01;
+    }
+    .main {
+      background: theme.$interactive;
+      color: #fff;
+    }
+  }
+}
+.hint {
+  color: theme.$text-secondary;
+}
+
+// Settings boxes look like Carbon fields, so it is plain that they can be changed.
+.field {
+  width: 100%;
+  min-width: 0;
+  min-height: $spacing-07;
+  border: 0;
+  border-bottom: 1px solid theme.$border-strong-01;
+  padding: $spacing-02 $spacing-03;
+  background: theme.$layer-01;
+  font: inherit;
+  color: theme.$text-primary;
+
+  &:focus {
+    outline: 2px solid theme.$focus;
+    outline-offset: -2px;
+  }
+  &:disabled {
+    border-bottom-color: transparent;
+    color: theme.$text-secondary;
+  }
+}
+
+.matrix {
+  padding: $spacing-05 $page-edge $spacing-09;
+  max-width: 1200px;
+
+  h1 {
+    margin: 0;
+    font-size: 24px;
+    font-weight: 400;
+  }
+  h2 {
+    margin: $spacing-07 0 $spacing-02;
+    font-size: 16px;
+  }
+  .lead {
+    margin: $spacing-02 0 $spacing-05;
+    color: theme.$text-secondary;
+  }
+  .toolbar,
+  .toolbar .group,
+  .adds {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: $spacing-03;
+  }
+  .toolbar {
+    column-gap: $spacing-07;
+    margin-bottom: $spacing-05;
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: $spacing-02;
+  }
+  .adds {
+    margin-top: $spacing-03;
+  }
+  .grid-scroll {
+    overflow-x: auto;
+  }
+  table {
+    table-layout: auto;
+
+    th {
+      position: static;
+      text-align: left;
+      vertical-align: top;
+      padding: $spacing-02 $spacing-03;
+      background: none;
+    }
+    td {
+      padding: $spacing-02 $spacing-03;
+    }
+    td:first-child {
+      padding-left: $spacing-03;
+    }
+    th:first-child {
+      padding-left: 0;
+    }
+  }
+  .grid {
+    width: auto;
+
+    caption {
+      text-align: left;
+      padding-bottom: $spacing-02;
+      color: theme.$text-secondary;
+    }
+    td {
+      min-width: $spacing-10;
+      border: 2px solid theme.$background;
+      vertical-align: middle;
+    }
+    // Our own arrow: the system's would paint a grey box over the rank colour.
+    select {
+      appearance: none;
+      width: 100%;
+      min-height: $spacing-09;
+      border: 0;
+      border-radius: 0;
+      padding: 0 $spacing-06 0 $spacing-03;
+      background:
+        linear-gradient(45deg, transparent 50%, currentColor 50%) calc(100% - 13px) 50% / 5px 5px no-repeat,
+        linear-gradient(-45deg, transparent 50%, currentColor 50%) calc(100% - 8px) 50% / 5px 5px no-repeat;
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    select:disabled {
+      cursor: default;
+    }
+    select:focus-visible {
+      outline: 3px solid theme.$focus;
+    }
+    option {
+      background: #fff;
+      color: #000;
+    }
+  }
+  .level {
+    width: 144px;
+
+    > div {
+      display: flex;
+      gap: 2px;
+    }
+    .code {
+      flex: none;
+      width: $spacing-08;
+      text-align: center;
+      font-weight: 600;
+    }
+    .remove {
+      border: 0;
+      padding: $spacing-02 0;
+      background: none;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 400;
+      color: theme.$link-primary;
+      cursor: pointer;
+    }
+    .remove:disabled {
+      color: theme.$text-disabled;
+      cursor: default;
+    }
+  }
+  .list {
+    margin-bottom: $spacing-03;
+
+    th,
+    td {
+      border-bottom: 1px solid theme.$border-subtle-01;
+    }
+    .narrow {
+      width: 1%;
+      white-space: nowrap;
+    }
+    .wide {
+      width: 60%;
+    }
+    input[type='color'] {
+      width: $spacing-08;
+      height: $spacing-07;
+    }
+  }
+  .pair {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    column-gap: $spacing-07;
+  }
+  .named {
+    display: flex;
+    gap: $spacing-03;
+    margin-bottom: $spacing-02;
+  }
+}
+
+.room .ratings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: $spacing-05;
+  padding: 0;
+  list-style: none;
+
+  strong {
+    margin-left: $spacing-03;
+    padding: $spacing-02 $spacing-04;
   }
 }
 
@@ -438,4 +827,231 @@ table {
   small {
     display: block;
   }
+}
+
+// ---- The team's own HAZOP layout (lesson 14) ----
+
+// Buttons with words on them, wherever something can be done.
+.plain,
+.menu > button {
+  font: inherit;
+  font-size: 13px;
+  color: theme.$link-primary;
+  background: transparent;
+  border: 1px solid theme.$border-subtle-01;
+  padding: $spacing-02 $spacing-03;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.plain:hover,
+.menu > button:hover {
+  background: theme.$layer-hover-01;
+}
+.plain:focus-visible,
+.menu button:focus-visible {
+  outline: 2px solid theme.$focus;
+}
+
+.menu {
+  position: relative;
+  display: inline-block;
+
+  ul {
+    position: absolute;
+    z-index: 6;
+    top: 100%;
+    left: 0;
+    min-width: max-content;
+    background: theme.$layer-01;
+    box-shadow: 0 2px 6px rgb(0 0 0 / 30%);
+  }
+  ul button {
+    display: block;
+    width: 100%;
+    min-height: $spacing-07;
+    padding: $spacing-03 $spacing-05;
+    border: 0;
+    background: none;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  ul button:hover:not(:disabled) {
+    background: theme.$layer-hover-01;
+  }
+  ul button:disabled {
+    color: theme.$text-disabled;
+    cursor: default;
+  }
+}
+
+nav .add {
+  padding: $spacing-03 $page-edge;
+
+  // The list buttons above are styled as rows. These two are ordinary buttons.
+  button {
+    display: inline-block;
+    width: auto;
+    min-height: 0;
+    padding: $spacing-02 $spacing-03;
+    color: theme.$link-primary;
+  }
+  > .plain,
+  .menu > button {
+    border: 1px solid theme.$border-strong-01;
+  }
+}
+
+.heading .summary {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $spacing-03;
+  padding-top: $spacing-03;
+  color: theme.$text-secondary;
+
+  > span {
+    margin-right: auto;
+  }
+}
+
+// Every box that can be typed in looks like one, without pointing at it.
+table.sheet tbody td {
+  border: 1px solid theme.$border-subtle-01;
+}
+table.sheet tbody td:not(.row-actions):hover {
+  background: theme.$layer-hover-01;
+}
+table.sheet td.row-actions {
+  padding: $spacing-03;
+  text-align: center;
+
+  // The number sits above its button, so neither is squeezed.
+  .menu,
+  .plain {
+    display: block;
+    width: fit-content;
+    margin: $spacing-02 auto 0;
+  }
+}
+select.choice-box {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: $spacing-03;
+  font: inherit;
+  color: theme.$text-primary;
+}
+select.choice-box:focus {
+  outline: 2px solid theme.$focus;
+  outline-offset: -2px;
+}
+
+.add-deviation {
+  display: grid;
+  gap: $spacing-05;
+
+  label {
+    display: grid;
+    gap: $spacing-02;
+  }
+  select,
+  input {
+    font: inherit;
+    min-height: $spacing-08;
+    padding: $spacing-02 $spacing-03;
+    border: 1px solid theme.$border-strong-01;
+    background: theme.$field-01;
+  }
+}
+
+.hazop-setup,
+.setup-file {
+  padding: 0 $page-edge;
+
+  h3 {
+    margin: $spacing-06 0 $spacing-02;
+    font-size: 16px;
+  }
+  p {
+    margin: 0 0 $spacing-03;
+    color: theme.$text-secondary;
+  }
+  input:not([type='checkbox']),
+  select,
+  textarea {
+    font: inherit;
+    padding: $spacing-02 $spacing-03;
+    border: 1px solid theme.$border-strong-01;
+    background: theme.$field-01;
+    color: theme.$text-primary;
+  }
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: $spacing-03;
+  }
+}
+.column-editor li {
+  padding: $spacing-02 0;
+  border-bottom: 1px solid theme.$border-subtle-01;
+
+  .type {
+    width: 88px;
+    color: theme.$text-secondary;
+  }
+}
+.confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $spacing-03;
+  padding: $spacing-03;
+  border-left: 3px solid #da1e28;
+  background: #fff1f1;
+}
+.choices {
+  display: grid;
+  gap: $spacing-02;
+  margin: $spacing-02 0;
+  color: theme.$text-secondary;
+
+  textarea {
+    width: min(360px, 100%);
+    resize: vertical;
+  }
+}
+.node-types {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: $spacing-05;
+  margin-bottom: $spacing-05;
+}
+.node-type {
+  display: grid;
+  gap: $spacing-02;
+  align-content: start;
+}
+.two {
+  display: flex;
+  flex-wrap: wrap;
+  gap: $spacing-05;
+}
+
+// The File menu sits on the dark header.
+header .menu > button {
+  color: #fff;
+  border-color: #525252;
+}
+header .menu > button:hover {
+  background: #353535;
+}
+header .menu ul {
+  color: theme.$text-primary;
+}
+// Room for the study's name on a 1366 px laptop.
+header .cds--btn--primary {
+  padding-right: $spacing-04;
 }

@@ -105,7 +105,7 @@ const large = (name, rows, causes) => {
   const db = new DatabaseSync(path);
   db.exec(`DELETE FROM record; DELETE FROM history;
     WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ${max - 1})
-    INSERT INTO record
+    INSERT INTO record (id, kind, parent, item, position, text, detail)
     SELECT 'n' || i, 'node', NULL, NULL, i, 'Node ' || i, 'Design intent' FROM n WHERE i < ${nodes}
     UNION ALL SELECT 'd' || i, 'deviation', 'n' || (i / 10), NULL, i % 10, 'Deviation ' || i, '' FROM n WHERE i < ${deviations}
     UNION ALL SELECT 's' || i, 'scenario', 'd' || (i / ${causes}), NULL, i % ${causes}, 'Cause ' || i || ' transmitter reads low', 'Drum overfills ' || i FROM n WHERE i < ${rows}

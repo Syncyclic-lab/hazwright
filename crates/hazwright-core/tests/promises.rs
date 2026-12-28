@@ -86,7 +86,9 @@ fn saved_then_idle_child() {
         let action =
             Action::AddScenario { deviation: deviation.clone(), after: None, cause: format!("cause {number}") };
         study.apply(action).unwrap();
-        study.tidy().unwrap(); // the program does this after every save
+        if std::env::var("HAZWRIGHT_UNTIDY").is_err() {
+            study.tidy().unwrap(); // the program does this after every save
+        }
     }
     println!("\nidle");
     std::thread::sleep(Duration::from_secs(60));
@@ -125,6 +127,89 @@ fn a_backup_put_back_after_a_crash_is_what_opens() {
     assert_eq!(restored, before);
 }
 
+/// Runs the child until it has saved 200 causes, then kills it. With `untidy`, the kill
+/// lands as if in the middle of a save: nothing has been moved out of the side file.
+fn crash_after_200_saves(path: &Path, untidy: bool) {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command.args(["saved_then_idle_child", "--exact", "--nocapture"]).env("HAZWRIGHT_IDLE_FILE", path);
+    if untidy {
+        command.env("HAZWRIGHT_UNTIDY", "1");
+    }
+    let mut child = command.stdout(Stdio::piped()).spawn().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok);
+    lines.find(|line| line == "idle").expect("the child stopped early");
+    child.kill().unwrap();
+    child.wait().unwrap();
+}
+
+fn side_file(path: &Path) -> std::path::PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push("-wal");
+    name.into()
+}
+
+fn set_aside_files(folder: &Path) -> usize {
+    let names = std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned());
+    names.filter(|name| name.contains("set-aside")).count()
+}
+
+#[test]
+fn a_crash_in_the_middle_of_a_save_still_recovers_every_save() {
+    let _turn = disk_to_myself();
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("plant.hazw");
+    drop(new_study(&path));
+    crash_after_200_saves(&path, true);
+    assert!(std::fs::metadata(side_file(&path)).unwrap().len() > 0);
+
+    let opened = Study::open(&path).unwrap().load().unwrap();
+    assert_eq!(opened.records.iter().filter(|r| r.kind == Kind::Scenario).count(), 200);
+    assert_eq!(opened.notice, None);
+    assert_eq!(set_aside_files(folder.path()), 0);
+}
+
+#[test]
+fn a_backup_put_back_over_a_full_side_file_is_what_opens() {
+    let _turn = disk_to_myself();
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("plant.hazw");
+    let (mut study, deviation) = new_study(&path);
+    // Three kinds of file someone might put back: a plain copy of the study, one made
+    // with Save a copy, and a copy that someone went on to change on another computer.
+    let plain = folder.path().join("plain.hazw");
+    drop(study);
+    std::fs::copy(&path, &plain).unwrap();
+    let current = folder.path().join("current.hazw");
+    study = Study::open(&path).unwrap();
+    study
+        .apply(Action::AddScenario { deviation: deviation.clone(), after: None, cause: "after the plain copy".into() })
+        .unwrap();
+    study.tidy().unwrap();
+    let saved = folder.path().join("saved.hazw");
+    study.save_copy(&saved).unwrap();
+    drop(study);
+    std::fs::copy(&path, &current).unwrap();
+    let changed = folder.path().join("changed.hazw");
+    std::fs::copy(&path, &changed).unwrap();
+    let mut elsewhere = Study::open(&changed).unwrap();
+    elsewhere.apply(Action::AddScenario { deviation, after: None, cause: "elsewhere".into() }).unwrap();
+    drop(elsewhere);
+
+    for (backup, what) in [(&plain, "a plain copy"), (&saved, "a saved copy"), (&changed, "a changed copy")] {
+        let expected = Study::open(backup).unwrap().load().unwrap().records;
+        std::fs::copy(&current, &path).unwrap();
+        let _ = std::fs::remove_file(side_file(&path));
+        crash_after_200_saves(&path, true);
+
+        std::fs::copy(backup, &path).unwrap();
+        let before = set_aside_files(folder.path());
+        let opened = Study::open(&path).and_then(|study| study.load()).unwrap_or_else(|e| panic!("{what}: {e}"));
+        assert_eq!(opened.records, expected, "{what}");
+        assert!(opened.notice.is_some(), "{what}: the person is told");
+        assert_eq!(set_aside_files(folder.path()), before + 1, "{what}: the leftover is kept, not deleted");
+    }
+}
+
 #[test]
 fn an_edit_in_a_ten_thousand_row_study_takes_under_50_ms() {
     let _turn = disk_to_myself();
@@ -136,7 +221,7 @@ fn an_edit_in_a_ten_thousand_row_study_takes_under_50_ms() {
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(
         "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 9999)
-         INSERT INTO record SELECT 'd' || i, 'deviation', (SELECT id FROM record WHERE kind = 'node'), NULL, i + 1, 'Deviation ' || i, '' FROM n WHERE i < 1000
+         INSERT INTO record (id, kind, parent, item, position, text, detail) SELECT 'd' || i, 'deviation', (SELECT id FROM record WHERE kind = 'node'), NULL, i + 1, 'Deviation ' || i, '' FROM n WHERE i < 1000
          UNION ALL SELECT 's' || i, 'scenario', 'd' || (i / 10), NULL, i % 10, 'Cause ' || i, 'Consequence ' || i FROM n
          UNION ALL SELECT 'g' || i, 'safeguard', NULL, NULL, 0, 'Safeguard ' || i, '' FROM n WHERE i < 3000
          UNION ALL SELECT 'l' || i, 'link', 's' || i, 'g' || (i % 3000), 0, '', '' FROM n;",

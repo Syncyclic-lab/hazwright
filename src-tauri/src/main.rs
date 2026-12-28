@@ -107,6 +107,32 @@ fn save_copy(current: State<Current>, path: PathBuf) -> Answer<()> {
     current.with(|study| study.save_copy(&path))
 }
 
+/// Writes this study's settings to a file that can be loaded into another study.
+#[tauri::command]
+fn save_setup(current: State<Current>, path: PathBuf) -> Answer<()> {
+    let text = current.with(|study| study.setup_file())?;
+    std::fs::write(path, text).map_err(|error| format!("The setup file could not be written: {error}"))
+}
+
+/// Reads a setup file. The study checks it when the screen sends it back as an action,
+/// so loading one can be undone like any other change.
+#[tauri::command]
+fn read_setup(path: PathBuf) -> Answer<String> {
+    std::fs::read_to_string(path).map_err(|error| format!("The setup file could not be read: {error}"))
+}
+
+#[tauri::command]
+fn export_matrix(current: State<Current>, path: PathBuf) -> Answer<()> {
+    current.with(|study| study.export_matrix(&path))
+}
+
+#[tauri::command]
+fn import_matrix(app: AppHandle, current: State<Current>, path: PathBuf) -> Answer<Patch> {
+    let answer = current.with(|study| study.import_matrix(&path));
+    tidy_later(app);
+    answer
+}
+
 /// Opens the projector window, on the second screen when there is one.
 /// It is `async` because creating a window inside an ordinary command freezes on Windows.
 #[tauri::command]
@@ -146,6 +172,10 @@ fn main() {
             redo,
             save_draft,
             save_copy,
+            save_setup,
+            read_setup,
+            export_matrix,
+            import_matrix,
             open_room
         ])
         .on_window_event(|window, event| {

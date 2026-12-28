@@ -27,8 +27,9 @@ impl Bench {
     fn run(&mut self, action: Action) {
         self.study.apply(action).unwrap();
     }
+    /// What the team has entered: everything but the settings every study starts with.
     fn all(&self) -> Vec<Record> {
-        self.study.load().unwrap().records
+        self.study.load().unwrap().records.into_iter().filter(|r| r.kind != Kind::Setup).collect()
     }
     fn of(&self, kind: Kind) -> Vec<Record> {
         self.all().into_iter().filter(|r| r.kind == kind).collect()
@@ -108,6 +109,40 @@ fn rewording_everywhere_or_only_here() {
     assert_eq!(b.guards("B"), ["LAH-102 alarm"]);
     b.run(Action::EditItem { link, text: "LAH-999 alarm".into(), everywhere: false });
     assert_eq!((b.guards("A"), b.guards("B")), (vec!["LAH-999 alarm".into()], vec!["LAH-102 alarm".into()]));
+}
+
+#[test]
+fn changing_only_capitals_never_makes_a_second_entry() {
+    let mut bench = Bench::new(&["one", "two"]);
+    bench.guard("one", "lshh-103 trip");
+    bench.guard("two", "lshh-103 trip");
+    let link = bench.first_link("one");
+    bench.run(Action::EditItem { link, text: "LSHH-103 trip".into(), everywhere: false });
+    assert_eq!(bench.texts(Kind::Safeguard), ["LSHH-103 trip"]);
+    assert_eq!(bench.guards("two"), ["LSHH-103 trip"]);
+}
+
+/// Each change in a step is found by its record, not by searching the whole list.
+#[test]
+fn deleting_a_node_with_forty_thousand_rows_is_quick() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("big.hazw");
+    drop(Study::create(&path, "Big").unwrap());
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO record (id, kind, parent, item, position, text, detail) VALUES ('n', 'node', NULL, NULL, 0, 'Node', '');
+             INSERT INTO record (id, kind, parent, item, position, text, detail) VALUES ('d', 'deviation', 'n', NULL, 0, 'High', '');
+             WITH RECURSIVE i(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM i WHERE i < 39999)
+             INSERT INTO record (id, kind, parent, item, position, text, detail) SELECT 's' || i, 'scenario', 'd', NULL, i, 'Cause ' || i, '' FROM i;",
+        )
+        .unwrap();
+    let mut study = Study::open(&path).unwrap();
+    let start = std::time::Instant::now();
+    study.apply(Action::Delete { id: "n".into() }).unwrap();
+    let took = start.elapsed();
+    assert!(study.load().unwrap().records.iter().all(|record| record.kind == Kind::Setup));
+    assert!(took.as_secs() < 4, "deleting took {took:?}");
 }
 
 #[test]

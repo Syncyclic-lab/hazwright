@@ -35,6 +35,7 @@ export function Commands({ commands, onClose }: { commands: Command[]; onClose: 
             setChoice(0);
           }}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return; // an input method is still using the keys
             if (e.key === 'ArrowDown') setChoice(Math.min(choice + 1, found.length - 1));
             else if (e.key === 'ArrowUp') setChoice(Math.max(choice - 1, 0));
             else if (e.key === 'Enter') run(found[choice]);

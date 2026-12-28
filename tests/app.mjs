@@ -130,8 +130,139 @@ try {
   await driver.wait(until.elementLocated(By.css('.room .big')), 10000);
   await pause();
   assert.match(await driver.findElement(By.css('.room .big')).getText(), /Outlet valve|Level transmitter/);
+  // What was recorded earlier can be looked back on, without moving the worksheet.
+  assert.equal((await driver.findElements(By.css('.recorded tbody tr'))).length, 2);
   await shot('room');
   await driver.switchTo().window(main);
+
+  // Rate a cause: the grid opens from a button, and two keys fill it in.
+  const ratings = () => driver.executeScript(() => [...document.querySelectorAll('.rating')].map((b) => b.textContent));
+  const click = (xpath) => driver.findElement(By.xpath(xpath)).click();
+  assert.equal((await ratings())[0], '4D High', 'the sample cause is rated');
+  await driver.executeScript(() => document.querySelectorAll('.rating')[1].click());
+  await driver.wait(until.elementLocated(By.css('.picker')), 5000);
+  await type('4', 'b');
+  await pause();
+  await shot('picker');
+  await type(Key.ESCAPE);
+  await pause();
+  assert.equal((await ratings())[1], '4B Medium');
+
+  // The Room view shows the ratings of the cause being discussed.
+  await driver.switchTo().window(room);
+  assert.match(await driver.findElement(By.css('.room .ratings')).getText(), /4D High[\s\S]*4B Medium/);
+  await shot('room-rated');
+  await driver.switchTo().window(main);
+
+  // The team's own matrix: rename a rank and add a level, and the worksheet follows.
+  await click('//button[normalize-space()="Study setup"]');
+  await driver.wait(until.elementLocated(By.css('.matrix .grid')), 5000);
+  await shot('matrix');
+  const rank = await driver.findElement(By.css('input[aria-label="Rank name"][value="High"]'));
+  await rank.click();
+  await chord(Key.CONTROL, 'a');
+  await type('Serious', Key.ENTER);
+  await pause();
+  // Choosing a colour saves it once, when the chooser closes.
+  await driver.executeScript(() => {
+    const box = document.querySelector('input[type="color"]');
+    box.value = '#336699';
+    box.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await pause();
+  assert.equal(await driver.executeScript(() => document.querySelector('input[type="color"]').value), '#336699');
+  await click('//button[normalize-space()="Add severity level"]');
+  await pause();
+  assert.equal((await driver.findElements(By.css('.grid tbody tr:first-child td'))).length, 6);
+  // Removing a level that causes are rated with asks first.
+  await click('//button[@aria-label="Remove severity level Major"]');
+  await driver.wait(until.elementLocated(By.xpath('//*[contains(text(),"rated with it")]')), 5000);
+  await shot('remove-level');
+  await click('//div[contains(@class,"is-visible")]//button[normalize-space()="Cancel"]');
+  // The dialog fades out, and until it has gone it takes any click meant for what is under it.
+  await driver.wait(
+    () => driver.executeScript(() => getComputedStyle(document.querySelector('.cds--modal')).visibility === 'hidden'),
+    5000,
+  );
+  await shot('matrix-edited');
+  await driver.executeScript(() => document.querySelector('.matrix').parentElement.scrollTo(0, 99999));
+  await shot('matrix-lower');
+  await click('//button[normalize-space()="HAZOP"]');
+  await pause();
+  assert.equal((await ratings())[0], '4D Serious');
+  await chord(Key.CONTROL, 'z');
+  await chord(Key.CONTROL, 'z');
+  await chord(Key.CONTROL, 'z');
+  await pause();
+  assert.equal((await ratings())[0], '4D High', 'matrix changes can be undone');
+
+  // The team's own worksheet: a words column and a pick list, made in Study setup.
+  await click('//button[normalize-space()="Study setup"]');
+  await click('//nav//button[normalize-space()="HAZOP"]');
+  const addColumn = async (name, kind) => {
+    await driver.findElement(By.xpath('(//input[@aria-label="New column name"])[1]')).sendKeys(name);
+    await click(`(//select[@aria-label="New column type"])[1]/option[normalize-space()="${kind}"]`);
+    await click('(//button[normalize-space()="Add column"])[1]');
+    await pause();
+  };
+  await addColumn('Owner', 'Words');
+  await addColumn('Status', 'Pick list');
+  await driver.findElement(By.css('.column-editor .choices textarea')).click();
+  await type('Open', Key.ENTER, 'Done', Key.TAB);
+  await pause();
+  await shot('hazop-setup');
+  await click('//header//button[normalize-space()="HAZOP"]');
+  await pause();
+  await driver.findElement(By.css('textarea[aria-label="Owner"]')).sendKeys('Sam', Key.ENTER);
+  await pause();
+  await click('(//select[@aria-label="Status"])[1]/option[normalize-space()="Open"]');
+  await pause();
+
+  // Every row action has a button. A copy brings the team's own words with it.
+  const rows = () => driver.executeScript(() => document.querySelectorAll('tbody tr[data-scenario]').length);
+  const before = await rows();
+  await click('//button[@aria-label="Actions for cause 1"]');
+  await click('//button[@role="menuitem"][normalize-space()="Copy cause"]');
+  await pause();
+  assert.equal(await rows(), before + 1);
+  assert.equal((await values()).filter((v) => v === 'Sam').length, 2);
+  await shot('own-columns');
+  await chord(Key.CONTROL, 'z');
+  await pause();
+  assert.equal(await rows(), before);
+
+  // Removing a column takes its words with it, and one Undo brings both back.
+  await click('//button[normalize-space()="Study setup"]');
+  await click('//nav//button[normalize-space()="HAZOP"]');
+  await click('//input[@value="Owner"]/..//button[normalize-space()="Remove"]');
+  await click('//button[normalize-space()="Remove column"]');
+  await pause();
+  await click('//header//button[normalize-space()="HAZOP"]');
+  await pause();
+  assert.equal(await has('Sam'), false);
+  await chord(Key.CONTROL, 'z');
+  await pause();
+  assert.equal(await has('Sam'), true, 'the column and its words come back');
+
+  // A node of a chosen type starts with that type's deviations.
+  const deviationNames = () =>
+    driver.executeScript(() => [...document.querySelectorAll('nav button')].map((b) => b.textContent));
+  await click('//nav//button[contains(., "Add node")]');
+  await click('//button[@role="menuitem"][normalize-space()="Pump or compressor"]');
+  await pause();
+  assert.ok((await deviationNames()).includes('Leak or rupture'));
+  // A deviation made from a guideword and a parameter.
+  await click('//nav//button[normalize-space()="Add deviation"]');
+  await click('//label[starts-with(normalize-space(), "Guideword")]//option[normalize-space()="More"]');
+  await click('//label[starts-with(normalize-space(), "Parameter")]//option[normalize-space()="Temperature"]');
+  await shot('add-deviation');
+  await click('//div[contains(@class,"is-visible")]//button[normalize-space()="Add deviation"]');
+  await pause();
+  assert.ok((await deviationNames()).includes('More temperature'));
+  await chord(Key.CONTROL, 'z');
+  await chord(Key.CONTROL, 'z');
+  await pause();
+  assert.equal(await has('Outlet valve LV-101 fails closed'), true, 'back on the first node');
 
   // Kill the program while a cell is half typed: the text comes back.
   await driver.executeScript(() => document.querySelector('[aria-label="Add cause"]').focus());
@@ -167,7 +298,7 @@ try {
   const failing = sample('failing.hazw');
   const db = new DatabaseSync(failing);
   db.exec(`CREATE TRIGGER refuse BEFORE INSERT ON record
-           WHEN NEW.text LIKE 'FAILSAVE%' AND (SELECT COUNT(*) FROM history) < 7
+           WHEN NEW.text LIKE 'FAILSAVE%' AND (SELECT COUNT(*) FROM history) < 8
            BEGIN SELECT RAISE(ABORT, 'disk full (imitated)'); END;`);
   db.close();
   await start(failing);

@@ -2,6 +2,7 @@
 //   1. While someone types, a safety copy goes to disk a few times a second.
 //   2. If a save fails, the words are kept on screen until it works.
 import type { Action } from './api';
+import type { MatrixEdit } from './risk';
 
 /**
  * Calls `save` with the newest value, `ms` after the first `push` that is still waiting.
@@ -39,14 +40,33 @@ export function typedText(action: Action): string | null {
     case 'addItem':
     case 'editItem':
       return action.text || null;
+    case 'setValues': {
+      // Only typed words matter here. A risk rating, a severity or a tick is a pick.
+      const picks = /^(risk\.|lopa\.(check\.|severity$|from$))/;
+      const words = Object.entries(action.values).filter(([key]) => !picks.test(key));
+      return words.map(([, value]) => value).join(' ') || null;
+    }
+    case 'matrix':
+      // Wording only. A refused code or number goes back to what it was, with the reason.
+      return matrixWords(action.edit) || null;
     default:
       return null;
   }
+}
+
+function matrixWords(edit: MatrixEdit): string {
+  if (edit.change === 'setName') return edit.name;
+  if (edit.change === 'setRisk' && edit.field !== 'color') return edit.value;
+  if (edit.change === 'setLevel' && !['code', 'perYear'].includes(edit.field.name)) return edit.value;
+  return '';
 }
 
 /** True when saving `next` makes an earlier, failed `old` out of date. */
 export function replaces(next: Action, old: Action): boolean {
   if (next.do === 'setText' && old.do === 'setText') return next.id === old.id && next.field === old.field;
   if (next.do === 'editItem' && old.do === 'editItem') return next.link === old.link;
+  if (next.do === 'setValues' && old.do === 'setValues') {
+    return next.id === old.id && Object.keys(old.values).every((key) => key in next.values);
+  }
   return JSON.stringify(next) === JSON.stringify(old);
 }

@@ -1,8 +1,8 @@
 # Hazwright
 
-An offline HAZOP recorder for facilitators, scribes and their customers.
-This is **phase 1**: the worksheet and the projector window. It does not yet do
-risk ranking, LOPA, quality checks or reports.
+An offline HAZOP and LOPA tool for facilitators, scribes and their customers.
+It has the worksheet, the projector window, risk ratings on the team's own risk
+matrix and LOPA sheets. It does not yet do quality checks or reports.
 
 ## Get the Windows program
 
@@ -12,18 +12,29 @@ The installer is not signed yet, so Windows will warn that the publisher is unkn
 
 ## Use it
 
-| Key | What it does |
-|---|---|
-| Enter | Save the cell and move on |
-| Tab, Shift+Tab | Next or previous cell |
-| Ctrl+Enter | New cause below this one |
-| Down, then Enter | Reuse an earlier safeguard or recommendation |
-| Ctrl+D | Copy the cause |
-| Ctrl+Shift+Delete | Delete the cause |
-| Alt+Up, Alt+Down | Move the cause |
-| Alt+PageUp, Alt+PageDown | Previous or next deviation |
-| Ctrl+Z, Ctrl+Y | Undo, redo (still works after reopening) |
-| Ctrl+K | Find any action, node or deviation by name |
+| Key                      | What it does                                 |
+| ------------------------ | -------------------------------------------- |
+| Enter                    | Save the cell and move on                    |
+| Tab, Shift+Tab           | Next or previous cell                        |
+| Ctrl+Enter               | New cause below this one                     |
+| Down, then Enter         | Reuse an earlier safeguard or recommendation |
+| Ctrl+D                   | Copy the cause                               |
+| Ctrl+Shift+Delete        | Delete the cause                             |
+| Alt+Up, Alt+Down         | Move the cause                               |
+| Alt+PageUp, Alt+PageDown | Previous or next deviation                   |
+| Ctrl+Z, Ctrl+Y           | Undo, redo (still works after reopening)     |
+| Ctrl+K                   | Find any action, node or deviation by name   |
+
+**Risk ratings.** Click **Rate** on a cause, then click a square of the grid or type the
+severity and likelihood codes, such as `4` then `C`. **Study setup** changes the matrix
+itself: levels, names, colours, ranks, categories and rating columns. It can be saved to a
+`.hazmatrix` file and loaded into another study.
+
+**Your own worksheet.** **Study setup**, then **HAZOP**: rename, reorder, resize or hide
+columns, add your own words and pick-list columns, add boxes to each node, and edit the
+node types, guidewords and parameters. **Save or load** puts the whole setup, without any of
+the study's words, in a `.hazsetup` file for the next study. On the sheet, every action has
+a button: **Add cause**, **Actions** on each row, **Add node** and **Add deviation**.
 
 A study is one `.hazw` file (a SQLite database). To send it to someone else, use
 **Save a copy** (Ctrl+K, then type "copy"). The copy leaves out the edit history, so
@@ -31,7 +42,9 @@ deleted and earlier wording does not travel with it. The study file itself keeps
 history, which is what lets you undo after reopening.
 
 While a study is open there is a `-wal` file beside it. After a crash, open the study
-once before copying it, so that the last save is certainly inside the `.hazw` file.
+once before copying it, so that the last save is certainly inside the `.hazw` file. If you
+put a backup back over a study that crashed, Hazwright notices that the `-wal` file does
+not belong to it, renames that file (it is never deleted) and tells you.
 
 If a save fails (a full disk, or a drive that was unplugged), what you typed stays on
 screen marked **Not saved**, with a **Try again** button. Fix the cause before closing

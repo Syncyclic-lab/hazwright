@@ -1,6 +1,6 @@
 # Lessons
 
-Each lesson matches one commit, whose message starts with `Lesson 1:` to `Lesson 10:`.
+Each lesson matches one commit, whose message starts with `Lesson 1:` to `Lesson 15:`.
 To put your folder in the state at the end of lesson 3:
 
 ```
@@ -22,6 +22,13 @@ Lessons 1 to 3 need Rust only. Run `git switch main` to come back.
 9. [Try it on a phone](09-phone-test-build.md)
 10. [Try to break it, then fix what broke](10-stress-fixes.md)
 11. [One layout from three guides](11-layout.md)
+12. [Room for a team's own choices](12-values-and-settings.md)
+13. [Your own risk matrix](13-risk-matrix-screen.md)
+14. [Let each team build its own HAZOP](14-your-own-hazop.md)
+15. [LOPA that each team shapes for itself](15-your-own-lopa.md)
+16. [Close the last gaps](16-last-gaps.md)
+17. [Look back from the Room view](17-room-history.md)
+18. [Put the sections together](18-putting-it-together.md)
 
 ## Tools to install first (Windows 10 or 11)
 

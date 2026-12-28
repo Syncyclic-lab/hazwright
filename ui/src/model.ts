@@ -1,7 +1,8 @@
 // Pure logic for the screen: no React and no Tauri, so it is easy to test.
 // The shapes below match the Rust structs in crates/hazwright-core.
 
-export type Kind = 'node' | 'deviation' | 'scenario' | 'link' | 'safeguard' | 'recommendation';
+export type Kind =
+  'node' | 'deviation' | 'scenario' | 'link' | 'safeguard' | 'recommendation' | 'setup' | 'lopa' | 'layer' | 'modifier';
 export type ItemKind = 'safeguard' | 'recommendation';
 
 export type Entry = {
@@ -12,6 +13,8 @@ export type Entry = {
   position: number;
   text: string;
   detail: string;
+  /** Anything else known about this entry, such as `risk.before.l`. */
+  values: Record<string, string>;
 };
 
 export type Change = { id: string; before: Entry | null; after: Entry | null };
@@ -23,12 +26,20 @@ export type Opened = {
   undo: string | null;
   redo: string | null;
   draft: string | null;
+  /** Something to tell the person about how the study was opened. */
+  notice: string | null;
 };
 
 /** Half-typed text: which cell it was in, and what it said. */
 export type Draft = { deviation: string; cell: string; text: string };
 
 export type Entries = Map<string, Entry>;
+
+/** Do two wordings differ only in capitals or spacing? Then they are one entry. */
+export function sameWording(a: string, b: string) {
+  const key = (text: string) => text.trim().split(/\s+/).join(' ').toLowerCase();
+  return key(a) === key(b);
+}
 
 export const toEntries = (records: Entry[]): Entries => new Map(records.map((r) => [r.id, r]));
 
@@ -144,8 +155,12 @@ export type RoomData = {
   consequence: string;
   safeguards: string[];
   recommendations: string[];
+  /** The current cause's rating at each stage. */
+  ratings: { stage: string; text: string; color: string; ink: string }[];
   causeNumber: number;
   causeCount: number;
+  deviationId: string;
+  causeId: string;
   deviationsDone: number;
   deviationCount: number;
   typing: string;

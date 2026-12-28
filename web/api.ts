@@ -1,5 +1,6 @@
 // The phone build's stand-in for ui/src/api.ts. The screens call the same
 // functions; here they reach the Rust engine running inside the browser.
+import type { History } from '../ui/src/lookback';
 import type * as windows from '../ui/src/api';
 import type { Opened, Patch, RoomData } from '../ui/src/model';
 import * as engine from './pkg/hazwright_web';
@@ -64,12 +65,30 @@ export const api: (typeof windows)['api'] = {
   saveDraft: async (draft) => changed(engine.save_draft(draft)),
   saveCopy: async () => {},
   openRoom: async () => setState({ roomOpen: true }),
+  exportMatrix: async () => {},
+  importMatrix: async () => {
+    throw 'Matrix files work only in the Windows program.';
+  },
+  pickNewMatrixFile: async () => {
+    throw 'Matrix files work only in the Windows program.';
+  },
+  pickMatrixFile: async () => {
+    throw 'Matrix files work only in the Windows program.';
+  },
   pickNewFile: async (suggested) => {
     if (suggested !== 'New study.hazw') {
       throw 'Saving a copy to a file works only in the Windows program.';
     }
     const name = await ask('Name the new study. It replaces the one kept on this phone.', 'New study');
     return name?.trim() ? `${name.trim()}.hazw` : null;
+  },
+  saveSetup: async () => {},
+  readSetup: async () => '',
+  pickNewSetupFile: async () => {
+    throw 'Setup files work only in the Windows program.';
+  },
+  pickSetupFile: async () => {
+    throw 'Setup files work only in the Windows program.';
   },
   pickFile: async () => {
     const answer = await ask('Load the sample study again? It replaces the study kept on this phone.');
@@ -80,6 +99,7 @@ export const api: (typeof windows)['api'] = {
 // The Windows program has two windows that talk through events. Here both are on one page.
 const shown = new Set<(data: RoomData) => void>();
 const asked = new Set<() => void>();
+const looked = new Set<(history: History) => void>();
 
 function listen<T>(list: Set<T>, handle: T) {
   list.add(handle);
@@ -89,6 +109,8 @@ function listen<T>(list: Set<T>, handle: T) {
 export const room: (typeof windows)['room'] = {
   show: async (data) => shown.forEach((handle) => handle(data)),
   onShow: (handle) => listen(shown, handle),
+  showHistory: async (history) => looked.forEach((handle) => handle(history)),
+  onHistory: (handle) => listen(looked, handle),
   ready: async () => asked.forEach((handle) => handle()),
   onReady: (handle) => listen(asked, handle),
 };

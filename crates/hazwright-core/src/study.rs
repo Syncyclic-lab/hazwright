@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -5,12 +6,14 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
 use serde::Serialize;
 
 use crate::error::{Error, Result};
+use crate::leftover;
 use crate::model::{Kind, Record};
+use crate::setup;
 
 /// Written into every study file so we can recognise our own ("HAZW" in ASCII).
 pub(crate) const APPLICATION_ID: i32 = 0x4841_5A57;
 /// Raise this when the tables below change, and add a step that upgrades old files.
-pub(crate) const FILE_VERSION: i32 = 1;
+pub(crate) const FILE_VERSION: i32 = 2;
 
 pub(crate) const TABLES: &str = "
     CREATE TABLE info (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -21,7 +24,8 @@ pub(crate) const TABLES: &str = "
         item     TEXT,
         position INTEGER NOT NULL,
         text     TEXT NOT NULL,
-        detail   TEXT NOT NULL
+        detail   TEXT NOT NULL,
+        extra_values TEXT NOT NULL DEFAULT '{}'
     );
     CREATE INDEX record_parent ON record (parent);
     CREATE INDEX record_item   ON record (item);
@@ -39,6 +43,10 @@ pub(crate) const TABLES: &str = "
 pub struct Study {
     pub(crate) db: Connection,
     pub(crate) path: PathBuf,
+    /// The stamps the study file itself may be holding (see `leftover`).
+    pub(crate) in_file: RefCell<Vec<String>>,
+    /// Something to tell the person about how this study was opened.
+    pub(crate) notice: RefCell<Option<String>>,
 }
 
 /// Everything a screen needs when a study is first opened.
@@ -51,6 +59,8 @@ pub struct Opened {
     pub redo: Option<String>,
     /// Text that was being typed when the program last stopped.
     pub draft: Option<String>,
+    /// Something the person should know about how the file was opened.
+    pub notice: Option<String>,
 }
 
 impl Study {
@@ -68,7 +78,10 @@ impl Study {
              PRAGMA user_version = {FILE_VERSION};
              COMMIT;"
         ))?;
-        study.set_info("title", title)?;
+        study.write(|| {
+            study.set_info("title", title)?;
+            setup::seed(&study.db)
+        })?;
         let _ = study.tidy();
         Ok(study)
     }
@@ -77,21 +90,51 @@ impl Study {
         if !path.is_file() {
             return Err(Error::NotFound);
         }
+        if std::fs::metadata(path)?.permissions().readonly() {
+            return Err(Error::ReadOnly);
+        }
+        // This has to come first: opening the study would already use the side file.
+        let checked = leftover::check(path)?;
         let study = Study::connect(path)?;
         let number = |name: &str| study.db.pragma_query_value(None, name, |row| row.get::<_, i32>(0));
         if number("application_id")? != APPLICATION_ID {
             return Err(Error::NotAStudy);
         }
-        if number("user_version")? > FILE_VERSION {
+        let version = number("user_version")?;
+        if version > FILE_VERSION {
             return Err(Error::TooNew);
         }
         // Only now that we know the file is ours may we change how it is written.
         study.use_write_ahead_log()?;
         // Take the lock now, so a second window is refused at once and not mid-meeting.
         study.db.execute_batch("BEGIN IMMEDIATE; COMMIT;")?;
+        // Reads every page, so damage is reported now and not halfway through a meeting.
+        let health: String = study.db.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
+        if health != "ok" {
+            return Err(Error::Damaged);
+        }
+        let stamp = leftover::stamp(&study.db)?;
+        study.in_file.borrow_mut().push(checked.file_stamp.unwrap_or_else(|| stamp.clone()));
+        study.upgrade(version)?; // also gives a study from before stamps its first one
         // If the program crashed last time, this brings the study file up to date.
         let _ = study.tidy();
+        *study.notice.borrow_mut() = checked.notice;
         Ok(study)
+    }
+
+    /// Brings a study made by an earlier version of Hazwright up to date, and adds
+    /// the settings of any part of the program that it has not met yet.
+    pub(crate) fn upgrade(&self, from: i32) -> Result<()> {
+        self.write(|| {
+            if from < 2 {
+                self.db.execute_batch(
+                    "ALTER TABLE record ADD COLUMN extra_values TEXT NOT NULL DEFAULT '{}';
+                     PRAGMA user_version = 2;",
+                )?;
+            }
+            // One transaction, so a power cut leaves either the old file or the new one.
+            setup::seed(&self.db)
+        })
     }
 
     fn connect(path: &Path) -> Result<Study> {
@@ -101,7 +144,31 @@ impl Study {
         db.pragma_update(None, "locking_mode", "EXCLUSIVE")?;
         // FULL waits until the disk confirms each save, so a power cut cannot undo it.
         db.pragma_update(None, "synchronous", "FULL")?;
-        Ok(Study { db, path: path.to_owned() })
+        // Only `tidy` moves saves into the study file, so we always know what it holds.
+        db.pragma_update_and_check(None, "wal_autocheckpoint", 0, |_| Ok(()))?;
+        Ok(Study::around(db, path))
+    }
+
+    pub(crate) fn around(db: Connection, path: &Path) -> Study {
+        Study { db, path: path.to_owned(), in_file: RefCell::default(), notice: RefCell::default() }
+    }
+
+    /// SQLite would empty a long side file by itself, but that is turned off (see
+    /// `connect`), so do it here in case nobody has called `tidy` for a while.
+    pub(crate) fn tidy_if_long(&self) {
+        let long = std::fs::metadata(leftover::side_file(&self.path)).is_ok_and(|side| side.len() > 4_000_000);
+        if long {
+            let _ = self.tidy(); // the save that follows is safe either way
+        }
+    }
+
+    /// Every write outside `step` goes through here, so that it is stamped.
+    fn write(&self, work: impl FnOnce() -> Result<()>) -> Result<()> {
+        self.tidy_if_long();
+        let transaction = self.db.unchecked_transaction()?;
+        work()?;
+        leftover::mark(&self.db, &self.in_file.borrow())?;
+        Ok(transaction.commit()?)
     }
 
     /// With a write-ahead log a save is added to the end of a side file (`-wal`) and
@@ -120,7 +187,15 @@ impl Study {
     /// old side file into the backup and ruin it. An empty side file has nothing to pour.
     /// A save is already safe on disk before this runs, so a failure here loses nothing.
     pub fn tidy(&self) -> Result<()> {
-        self.db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+        let stamp = leftover::stamp(&self.db)?;
+        let moved = self.db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get::<_, i32>(0));
+        let mut in_file = self.in_file.borrow_mut();
+        // If it stopped partway, the file may hold either the old saves or the new.
+        if matches!(moved, Ok(0)) {
+            in_file.clear();
+        }
+        in_file.push(stamp);
+        moved?;
         Ok(())
     }
 
@@ -138,18 +213,19 @@ impl Study {
             undo: self.undo_label()?,
             redo: self.redo_label()?,
             draft: self.info("draft")?,
+            notice: self.notice.borrow().clone(),
         })
     }
 
     /// Keeps half-typed text safe. The text is opaque here: only the screen reads it.
     pub fn save_draft(&self, draft: Option<&str>) -> Result<()> {
-        match draft {
+        self.write(|| match draft {
             Some(text) => self.set_info("draft", text),
             None => {
                 self.db.execute("DELETE FROM info WHERE key = 'draft'", [])?;
                 Ok(())
             }
-        }
+        })
     }
 
     /// Writes a second file that is safe to send to someone: the study as it is now,
@@ -189,7 +265,10 @@ impl Study {
 /// rewrites the file, so the old words are not left behind in unused space.
 fn remove_history(path: &Path) -> Result<()> {
     let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-    db.execute_batch("DELETE FROM history; DELETE FROM info WHERE key = 'draft'; VACUUM;")?;
+    db.execute_batch("DELETE FROM history; DELETE FROM info WHERE key = 'draft';")?;
+    // The copy is a different file from the study, so it must not share its stamp.
+    leftover::mark(&db, &[])?;
+    db.execute_batch("VACUUM;")?;
     db.close().map_err(|(_, error)| error)?;
     Ok(())
 }
@@ -199,11 +278,16 @@ pub(crate) fn read_record(row: &Row) -> rusqlite::Result<Record> {
     let kind: String = row.get("kind")?;
     Ok(Record {
         id: row.get("id")?,
-        kind: Kind::parse(&kind).ok_or(rusqlite::Error::InvalidQuery)?,
+        kind: Kind::parse(&kind).ok_or_else(|| {
+            rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, "unknown kind".into())
+        })?,
         parent: row.get("parent")?,
         item: row.get("item")?,
         position: row.get("position")?,
         text: row.get("text")?,
         detail: row.get("detail")?,
+        values: serde_json::from_str(&row.get::<_, String>("extra_values")?).map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(error))
+        })?,
     })
 }
