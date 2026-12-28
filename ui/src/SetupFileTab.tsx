@@ -32,9 +32,13 @@ export function SetupFileTab({ send }: { send: (action: Action) => void }) {
   return (
     <div className="setup-file">
       <p>
-        Set up your risk matrix, columns and node types once, save them to a file, and load that file into each new study.
+        Set up your risk matrix, columns and node types once, save them to a file, and load that file into each new
+        study.
       </p>
-      <p>Loading replaces this study’s setup. Words typed under a column that the file does not have are removed. Undo brings everything back.</p>
+      <p>
+        Loading replaces this study’s setup. Words typed under a column that the file does not have are removed. Undo
+        brings everything back.
+      </p>
       <div className="row">
         <Button size="sm" onClick={save}>
           Save setup to a file
