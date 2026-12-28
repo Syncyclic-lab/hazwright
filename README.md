@@ -12,18 +12,18 @@ The installer is not signed yet, so Windows will warn that the publisher is unkn
 
 ## Use it
 
-| Key | What it does |
-|---|---|
-| Enter | Save the cell and move on |
-| Tab, Shift+Tab | Next or previous cell |
-| Ctrl+Enter | New cause below this one |
-| Down, then Enter | Reuse an earlier safeguard or recommendation |
-| Ctrl+D | Copy the cause |
-| Ctrl+Shift+Delete | Delete the cause |
-| Alt+Up, Alt+Down | Move the cause |
-| Alt+PageUp, Alt+PageDown | Previous or next deviation |
-| Ctrl+Z, Ctrl+Y | Undo, redo (still works after reopening) |
-| Ctrl+K | Find any action, node or deviation by name |
+| Key                      | What it does                                 |
+| ------------------------ | -------------------------------------------- |
+| Enter                    | Save the cell and move on                    |
+| Tab, Shift+Tab           | Next or previous cell                        |
+| Ctrl+Enter               | New cause below this one                     |
+| Down, then Enter         | Reuse an earlier safeguard or recommendation |
+| Ctrl+D                   | Copy the cause                               |
+| Ctrl+Shift+Delete        | Delete the cause                             |
+| Alt+Up, Alt+Down         | Move the cause                               |
+| Alt+PageUp, Alt+PageDown | Previous or next deviation                   |
+| Ctrl+Z, Ctrl+Y           | Undo, redo (still works after reopening)     |
+| Ctrl+K                   | Find any action, node or deviation by name   |
 
 **Risk ratings.** Click **Rate** on a cause, then click a square of the grid or type the
 severity and likelihood codes, such as `4` then `C`. **Study setup** changes the matrix
