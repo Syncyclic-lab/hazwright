@@ -1,4 +1,6 @@
-// Stress tests for the real program, driven through tauri-driver (Linux and Windows).
+// Stress tests for the real program, driven by keyboard.
+// Linux goes through tauri-driver. On Windows that could not start the program on GitHub's
+// machines, so we start it ourselves and let Microsoft's Edge driver attach to it.
 //   node tests/stress-app.mjs [path to hazwright] [check names...]
 // Lines starting with RESULT are observations. See tests/STRESS.md.
 import { execFileSync, spawn } from 'node:child_process';
@@ -16,10 +18,9 @@ const folder = mkdtempSync(join(tmpdir(), 'hazwright-stress-'));
 const sample = join(folder, 'sample.hazw');
 execFileSync('cargo', ['run', '-q', '-p', 'hazwright-core', '--example', 'sample', '--', sample]);
 
-const driverArgs = process.env.NATIVE_DRIVER ? ['--native-driver', process.env.NATIVE_DRIVER] : [];
-const driverProcess = spawn(join(homedir(), '.cargo/bin', windows ? 'tauri-driver.exe' : 'tauri-driver'), driverArgs, {
-  stdio: 'ignore',
-});
+const driverProcess = windows
+  ? spawn(process.env.NATIVE_DRIVER ?? 'msedgedriver.exe', ['--port=4444'], { stdio: 'ignore' })
+  : spawn(join(homedir(), '.cargo/bin/tauri-driver'), [], { stdio: 'ignore' });
 let driver;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -37,11 +38,29 @@ const stop = async () => {
   driver = undefined;
   await sleep(500);
 };
+/** Starts the program with a remote debugging port and waits until it answers. */
+const launch = async (study) => {
+  const env = { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9222' };
+  spawn(exe, [study], { env, stdio: 'ignore' });
+  for (let waited = 0; waited < 60000; waited += 50) {
+    const pages = await fetch('http://127.0.0.1:9222/json/list')
+      .then((r) => r.json())
+      .catch(() => []);
+    if (pages.some((p) => p.type === 'page')) return;
+    await sleep(50);
+  }
+  throw new Error('the program did not open its debugging port');
+};
 const start = async (study, selector = 'tbody textarea') => {
   const began = Date.now();
+  if (windows) await launch(study);
   driver = await new Builder()
     .usingServer('http://127.0.0.1:4444')
-    .withCapabilities({ browserName: 'wry', 'tauri:options': { application: exe, args: [study] } })
+    .withCapabilities(
+      windows
+        ? { browserName: 'webview2', 'ms:edgeOptions': { debuggerAddress: '127.0.0.1:9222' } }
+        : { browserName: 'wry', 'tauri:options': { application: exe, args: [study] } },
+    )
     .build();
   await driver.wait(until.elementLocated(By.css(selector)), 120000, undefined, 20);
   await driver.manage().setTimeouts({ script: 120000 });
