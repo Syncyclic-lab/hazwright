@@ -13,7 +13,8 @@ export function fillSample(apply: Apply) {
     do: 'addNode',
     name: 'Suction drum V-101',
     intent: 'Remove liquid from gas before compressor K-101',
-    deviations: DEFAULT_DEVIATIONS,
+    // "High level" goes first, so the worked example is what opens.
+    deviations: ['High level', ...DEFAULT_DEVIATIONS.filter((name) => name !== 'High level')],
   });
   const highLevel = added(node, 'deviation').find((d) => d.text === 'High level')!.id;
 
