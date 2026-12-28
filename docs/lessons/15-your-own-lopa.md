@@ -6,7 +6,8 @@ each team set its own numbers, rules, words and extra boxes.
 
 **Files.** New: `lopa.rs` and `tests/lopa.rs` in the core; `lopa.ts`, `lopa.test.ts`,
 `Lopa.tsx`, `LopaSetup.tsx`, `lopa.scss` and `tests/lopa-app.mjs`. Changed:
-`model.rs`, `actions.rs`, `setup.rs`, `template.rs`, `App.tsx`, `api.ts`, `saving.ts`.
+`model.rs`, `actions.rs`, `setup.rs`, `template.rs`, `App.tsx`, `api.ts`, `saving.ts`. The code
+was saved in several steps: `git log --oneline --grep "LOPA"` lists them.
 
 ## Step 1. The sum
 
