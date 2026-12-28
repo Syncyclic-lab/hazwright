@@ -1,7 +1,12 @@
 // The Scribe sheet: nodes and deviations on the left, one row per cause on the right.
+// Which columns there are, and in what order, comes from the team's HAZOP setup.
+import { useState } from 'react';
+import { AddDeviation } from './AddDeviation';
 import { Cell } from './Cell';
+import { shares, type Column, type Width } from './columns';
+import { boxAfterCause, layout, ownText, stageOf, valueKey, type HazopSetup } from './hazop';
+import { Menu } from './Menu';
 import { RiskCell } from './RiskCell';
-import { matrixOf } from './risk';
 import {
   causesUsing,
   linkedItems,
@@ -12,37 +17,57 @@ import {
   type Index,
   type ItemKind,
 } from './model';
-import type { Named } from './risk';
+import type { Matrix } from './risk';
 
 export type Edits = {
   setText: (id: string, field: 'text' | 'detail', value: string) => void;
-  addCause: (deviation: string, after: string | null, cause: string) => void;
+  setValue: (id: string, key: string, value: string) => void;
+  /** A risk rating, which is several values set together. */
+  setValues: (id: string, values: Record<string, string>) => void;
+  /** `then` names the box to move to once the new cause is saved. */
+  addCause: (deviation: string, after: string | null, cause: string, then?: (scenario: string) => string) => void;
   addItem: (scenario: string, kind: ItemKind, text: string) => void;
   editItem: (link: Entry, item: Entry, text: string, causes: string[]) => void;
-  setValues: (id: string, values: Record<string, string>) => void;
+  copy: (id: string) => void;
+  move: (id: string, by: number) => void;
+  remove: (id: string) => void;
+  addNode: (nodeType: string) => void;
+  addDeviation: (node: string, name: string) => void;
   draft: (cell: string, text: string | null) => void;
   typing: (scenario: string | null, text: string) => void;
 };
-
-/** The share of the table, in percent, that each rating column takes. */
-const RATING_WIDTH = 8;
 
 type Props = {
   entries: Entries;
   index: Index;
   node: Entry;
   deviation: Entry;
+  setup: HazopSetup;
+  matrix: Matrix;
   restored: Draft | null;
   edits: Edits;
   onDeviation: (id: string) => void;
   onNode: (id: string) => void;
 };
 
-export function Sheet({ entries, index, node, deviation, restored, edits, onDeviation, onNode }: Props) {
+/** The narrowest each column may be, in pixels, before the sheet scrolls sideways. */
+const NARROWEST: Record<Width, number> = { narrow: 104, normal: 136, wide: 184 };
+const ACTIONS_WIDTH = 104;
+
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
+
+export function Sheet(props: Props) {
+  const { entries, index, node, deviation, setup, matrix, restored, edits, onDeviation, onNode } = props;
+  const [addingDeviation, setAddingDeviation] = useState(false);
   const deviations = index.childrenOf(node.id);
   const causes = index.childrenOf(deviation.id);
   const done = deviations.filter((d) => index.childrenOf(d.id).length > 0).length;
   const saved = (cell: string) => (restored?.cell === cell ? restored.text : undefined);
+  const all = layout(setup, matrix.stages);
+  const columns = all.filter((c) => !c.hidden);
+  const widths = shares(columns);
+  const count = (kind: ItemKind) =>
+    new Set(causes.flatMap((c) => linkedItems(entries, index, c.id, kind).map((l) => l.item.id))).size;
 
   const cell = (
     cellName: string,
@@ -63,12 +88,38 @@ export function Sheet({ entries, index, node, deviation, restored, edits, onDevi
     />
   );
 
+  /** A box of the team's own, on a cause or a node. */
+  const own = (column: Column, entry: Entry, cellName: string, scenario: string | null) => {
+    const value = entry.values[valueKey(column.id)] ?? '';
+    if (column.type !== 'list') {
+      return cell(cellName, column.name, value, scenario, (text) =>
+        edits.setValue(entry.id, valueKey(column.id), text),
+      );
+    }
+    return (
+      <select
+        className="choice-box"
+        data-cell={cellName}
+        aria-label={column.name}
+        value={ownText(column, entry) ? value : ''}
+        onChange={(e) => edits.setValue(entry.id, valueKey(column.id), e.target.value)}
+      >
+        <option value="">—</option>
+        {column.choices.map((choice) => (
+          <option key={choice.id} value={choice.id}>
+            {choice.name}
+          </option>
+        ))}
+      </select>
+    );
+  };
+
   const items = (scenario: Entry, kind: ItemKind) => {
     const linked = linkedItems(entries, index, scenario.id, kind);
     const taken = new Set(linked.map((l) => l.item.id));
     const addCell = `add:${kind}:${scenario.id}`;
     return (
-      <td>
+      <>
         {linked.map(({ link, item }) => (
           <div className="item" key={link.id}>
             {cell(`${link.id}:${item.id}`, `${kind} wording`, item.text, scenario.id, (text) =>
@@ -95,36 +146,57 @@ export function Sheet({ entries, index, node, deviation, restored, edits, onDevi
           onDraft={edits.draft}
           onFocusText={(text) => edits.typing(scenario.id, text)}
         />
-      </td>
+      </>
     );
   };
 
-  // The first rating sits after the consequence, the second after the safeguards it
-  // takes into account, and any more at the end.
-  const matrix = matrixOf(entries);
-  const [before, after, ...later] = matrix.stages;
-  const ratings = matrix.stages.length;
-  const textShare = 100 - ratings * RATING_WIDTH;
-  const widths = [
-    6,
-    6,
-    ...(before ? [0] : []),
-    7,
-    ...(after ? [0] : []),
-    5,
-    ...later.map(() => 0),
-  ].map((parts) => (parts ? (parts / 24) * textShare : RATING_WIDTH));
+  const box = (column: Column, scenario: Entry) => {
+    switch (column.id) {
+      case 'cause':
+        return cell(`${scenario.id}:text`, column.name, scenario.text, scenario.id, (t) =>
+          edits.setText(scenario.id, 'text', t),
+        );
+      case 'consequence':
+        return cell(`${scenario.id}:detail`, column.name, scenario.detail, scenario.id, (t) =>
+          edits.setText(scenario.id, 'detail', t),
+        );
+      case 'safeguards':
+        return items(scenario, 'safeguard');
+      case 'recommendations':
+        return items(scenario, 'recommendation');
+      default:
+        if (column.type === 'risk') {
+          const stage = matrix.stages.find((st) => st.id === stageOf(column))!;
+          return (
+            <RiskCell
+              matrix={matrix}
+              entry={scenario}
+              stage={stage}
+              onRate={(values) => edits.setValues(scenario.id, values)}
+            />
+          );
+        }
+        return own(column, scenario, `${scenario.id}:col:${column.id}`, scenario.id);
+    }
+  };
 
-  const ratingCell = (scenario: Entry, stage: Named) => (
-    <td className="rate" key={stage.id}>
-      <RiskCell
-        matrix={matrix}
-        entry={scenario}
-        stage={stage}
-        onRate={(values) => edits.setValues(scenario.id, values)}
-      />
-    </td>
-  );
+  /** Actions on one entry among its neighbours. */
+  const placeItems = (entry: Entry, among: Entry[], what: string) => {
+    const at = among.findIndex((e) => e.id === entry.id);
+    return [
+      { name: `Move ${what} up`, run: () => edits.move(entry.id, -1), disabled: at === 0 },
+      { name: `Move ${what} down`, run: () => edits.move(entry.id, 1), disabled: at === among.length - 1 },
+      { name: `Delete ${what}`, run: () => edits.remove(entry.id) },
+    ];
+  };
+
+  const addBox = `add:cause:${deviation.id}`;
+  const addCause = () => {
+    const typed = document.querySelector<HTMLElement>(`[data-cell="${CSS.escape(addBox)}"]`);
+    // Leaving a box with words in it adds them. An empty box adds a blank row.
+    if (typed?.dataset.dirty) typed.blur();
+    else edits.addCause(deviation.id, null, '');
+  };
 
   return (
     <div className="body">
@@ -135,6 +207,12 @@ export function Sheet({ entries, index, node, deviation, restored, edits, onDevi
             {i + 1} {n.text || '(unnamed node)'}
           </button>
         ))}
+        <div className="add">
+          <Menu
+            label="Add node"
+            items={setup.nodeTypes.map((type) => ({ name: type.name, run: () => edits.addNode(type.id) }))}
+          />
+        </div>
         <h2>Deviations</h2>
         {deviations.map((d) => (
           <button key={d.id} aria-current={d.id === deviation.id || undefined} onClick={() => onDeviation(d.id)}>
@@ -142,6 +220,11 @@ export function Sheet({ entries, index, node, deviation, restored, edits, onDevi
             <span>{index.childrenOf(d.id).length || ''}</span>
           </button>
         ))}
+        <div className="add">
+          <button type="button" className="plain" onClick={() => setAddingDeviation(true)}>
+            Add deviation
+          </button>
+        </div>
       </nav>
       <main>
         <div className="heading">
@@ -152,70 +235,111 @@ export function Sheet({ entries, index, node, deviation, restored, edits, onDevi
             Design intent{' '}
             {cell(`${node.id}:detail`, 'Design intent', node.detail, null, (t) => edits.setText(node.id, 'detail', t))}
           </label>
+          {setup.nodeFields
+            .filter((field) => !field.hidden)
+            .map((field) => (
+              <label key={field.id}>
+                {field.name} {own(field, node, `${node.id}:col:${field.id}`, null)}
+              </label>
+            ))}
           <label>
             Deviation{' '}
             {cell(`${deviation.id}:text`, 'Deviation', deviation.text, null, (t) =>
               edits.setText(deviation.id, 'text', t),
             )}
           </label>
-          <span className="done">
-            {done} of {deviations.length} deviations started
-          </span>
+          <div className="summary">
+            <span>
+              {plural(causes.length, 'cause')}, {plural(count('safeguard'), 'safeguard')},{' '}
+              {plural(count('recommendation'), 'recommendation')} here. {done} of {deviations.length} deviations started
+              in this node.
+            </span>
+            <Menu label="Node" items={placeItems(node, index.nodes, 'node')} />
+            <Menu label="This deviation" items={placeItems(deviation, deviations, 'deviation')} />
+          </div>
         </div>
-        <table>
-          {/* Text columns share what the ratings leave, in 24ths, after Ant Design's grid. */}
+        <table
+          className="sheet"
+          style={{ minWidth: ACTIONS_WIDTH + columns.reduce((sum, c) => sum + NARROWEST[c.width], 0) }}
+        >
           <colgroup>
-            {widths.map((width, i) => (
-              <col key={i} style={{ width: `${width}%` }} />
+            <col style={{ width: ACTIONS_WIDTH }} />
+            {columns.map((column, i) => (
+              <col key={column.id} style={{ width: `${widths[i]}%` }} />
             ))}
           </colgroup>
           <thead>
             <tr>
-              <th>Cause</th>
-              <th>Consequence</th>
-              {before && <th>{before.name}</th>}
-              <th>Safeguards</th>
-              {after && <th>{after.name}</th>}
-              <th>Recommendations</th>
-              {later.map((stage) => (
-                <th key={stage.id}>{stage.name}</th>
+              <th>No.</th>
+              {columns.map((column) => (
+                <th key={column.id}>{column.name}</th>
               ))}
             </tr>
           </thead>
           <tbody>
-            {causes.map((s) => (
+            {causes.map((s, row) => (
               <tr key={s.id} data-scenario={s.id}>
-                <td>{cell(`${s.id}:text`, 'Cause', s.text, s.id, (t) => edits.setText(s.id, 'text', t))}</td>
-                <td>
-                  {cell(`${s.id}:detail`, 'Consequence', s.detail, s.id, (t) => edits.setText(s.id, 'detail', t))}
+                <td className="row-actions">
+                  {row + 1}
+                  <Menu
+                    label="Actions"
+                    name={`Actions for cause ${row + 1}`}
+                    items={[
+                      {
+                        name: 'Add cause below',
+                        run: () => edits.addCause(deviation.id, s.id, '', (id) => `${id}:text`),
+                      },
+                      { name: 'Copy cause', run: () => edits.copy(s.id) },
+                      ...placeItems(s, causes, 'cause'),
+                    ]}
+                  />
                 </td>
-                {before && ratingCell(s, before)}
-                {items(s, 'safeguard')}
-                {after && ratingCell(s, after)}
-                {items(s, 'recommendation')}
-                {later.map((stage) => ratingCell(s, stage))}
+                {columns.map((column) => (
+                  <td key={column.id} className={column.type === 'risk' ? 'rate' : undefined}>
+                    {box(column, s)}
+                  </td>
+                ))}
               </tr>
             ))}
             <tr>
-              <td>
-                <Cell
-                  key={`add:cause:${deviation.id}`}
-                  isAdd
-                  cell={`add:cause:${deviation.id}`}
-                  label="Add cause"
-                  placeholder="Type a new cause"
-                  value=""
-                  restored={saved(`add:cause:${deviation.id}`)}
-                  onCommit={(t) => t.trim() && edits.addCause(deviation.id, null, t)}
-                  onDraft={edits.draft}
-                  onFocusText={(t) => edits.typing(null, t)}
-                />
+              <td className="row-actions">
+                {/* Holding the mouse down keeps the cursor in the box, so its words are not saved twice. */}
+                <button type="button" className="plain" onMouseDown={(e) => e.preventDefault()} onClick={addCause}>
+                  Add cause
+                </button>
               </td>
-              <td colSpan={widths.length - 1} />
+              {columns.map((column) => (
+                <td key={column.id}>
+                  {column.id === 'cause' && (
+                    <Cell
+                      key={addBox}
+                      isAdd
+                      cell={addBox}
+                      label="Add cause"
+                      placeholder="Type a new cause"
+                      value=""
+                      restored={saved(addBox)}
+                      onCommit={(t) =>
+                        t.trim() && edits.addCause(deviation.id, null, t, (id) => boxAfterCause(all, id))
+                      }
+                      onDraft={edits.draft}
+                      onFocusText={(t) => edits.typing(null, t)}
+                    />
+                  )}
+                </td>
+              ))}
             </tr>
           </tbody>
         </table>
       </main>
+      {addingDeviation && (
+        <AddDeviation
+          setup={setup}
+          taken={deviations.map((d) => d.text)}
+          onAdd={(name) => edits.addDeviation(node.id, name)}
+          onClose={() => setAddingDeviation(false)}
+        />
+      )}
     </div>
   );
 }

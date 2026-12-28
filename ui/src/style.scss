@@ -214,12 +214,9 @@ table {
     background: theme.$layer-accent-01;
     padding: $spacing-03;
   }
-  // The first column starts on the same edge as the headings above it.
+  // The number column starts on the same edge as the headings above it.
   th:first-child {
     padding-left: $page-edge;
-  }
-  td:first-child {
-    padding-left: $spacing-05; // the cell adds its own 8 px
   }
   td {
     vertical-align: top;
@@ -228,10 +225,6 @@ table {
   }
   tr[data-scenario]:focus-within td {
     background: #edf5ff;
-  }
-  // "Add safeguard" shows on the row being worked on, not on every row at once.
-  tbody tr[data-scenario]:not(:hover, :focus-within) [data-cell^='add:']::placeholder {
-    color: transparent;
   }
 }
 
@@ -754,4 +747,215 @@ header .views .cds--btn[aria-current] {
   small {
     display: block;
   }
+}
+
+// ---- The team's own HAZOP layout (lesson 14) ----
+
+// Buttons with words on them, wherever something can be done.
+.plain,
+.menu > button {
+  font: inherit;
+  font-size: 13px;
+  color: theme.$link-primary;
+  background: transparent;
+  border: 1px solid theme.$border-subtle-01;
+  padding: $spacing-02 $spacing-03;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.plain:hover,
+.menu > button:hover {
+  background: theme.$layer-hover-01;
+}
+.plain:focus-visible,
+.menu button:focus-visible {
+  outline: 2px solid theme.$focus;
+}
+
+.menu {
+  position: relative;
+  display: inline-block;
+
+  ul {
+    position: absolute;
+    z-index: 6;
+    top: 100%;
+    left: 0;
+    min-width: max-content;
+    background: theme.$layer-01;
+    box-shadow: 0 2px 6px rgb(0 0 0 / 30%);
+  }
+  ul button {
+    display: block;
+    width: 100%;
+    min-height: $spacing-07;
+    padding: $spacing-03 $spacing-05;
+    border: 0;
+    background: none;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  ul button:hover:not(:disabled) {
+    background: theme.$layer-hover-01;
+  }
+  ul button:disabled {
+    color: theme.$text-disabled;
+    cursor: default;
+  }
+}
+
+nav .add {
+  padding: $spacing-03 $page-edge;
+
+  // The list buttons above are styled as rows. These two are ordinary buttons.
+  button {
+    display: inline-block;
+    width: auto;
+    min-height: 0;
+    padding: $spacing-02 $spacing-03;
+    color: theme.$link-primary;
+  }
+  > .plain,
+  .menu > button {
+    border: 1px solid theme.$border-strong-01;
+  }
+}
+
+.heading .summary {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $spacing-03;
+  padding-top: $spacing-03;
+  color: theme.$text-secondary;
+
+  > span {
+    margin-right: auto;
+  }
+}
+
+// Every box that can be typed in looks like one, without pointing at it.
+table.sheet tbody td {
+  border: 1px solid theme.$border-subtle-01;
+}
+table.sheet tbody td:not(.row-actions):hover {
+  background: theme.$layer-hover-01;
+}
+table.sheet td.row-actions {
+  padding: $spacing-03;
+  text-align: center;
+
+  // The number sits above its button, so neither is squeezed.
+  .menu,
+  .plain {
+    display: block;
+    width: fit-content;
+    margin: $spacing-02 auto 0;
+  }
+}
+select.choice-box {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: $spacing-03;
+  font: inherit;
+  color: theme.$text-primary;
+}
+select.choice-box:focus {
+  outline: 2px solid theme.$focus;
+  outline-offset: -2px;
+}
+
+.add-deviation {
+  display: grid;
+  gap: $spacing-05;
+
+  label {
+    display: grid;
+    gap: $spacing-02;
+  }
+  select,
+  input {
+    font: inherit;
+    min-height: $spacing-08;
+    padding: $spacing-02 $spacing-03;
+    border: 1px solid theme.$border-strong-01;
+    background: theme.$field-01;
+  }
+}
+
+.hazop-setup,
+.setup-file {
+  padding: 0 $page-edge;
+
+  h3 {
+    margin: $spacing-06 0 $spacing-02;
+    font-size: 16px;
+  }
+  p {
+    margin: 0 0 $spacing-03;
+    color: theme.$text-secondary;
+  }
+  input:not([type='checkbox']),
+  select,
+  textarea {
+    font: inherit;
+    padding: $spacing-02 $spacing-03;
+    border: 1px solid theme.$border-strong-01;
+    background: theme.$field-01;
+    color: theme.$text-primary;
+  }
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: $spacing-03;
+  }
+}
+.column-editor li {
+  padding: $spacing-02 0;
+  border-bottom: 1px solid theme.$border-subtle-01;
+
+  .type {
+    width: 88px;
+    color: theme.$text-secondary;
+  }
+}
+.confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $spacing-03;
+  padding: $spacing-03;
+  border-left: 3px solid #da1e28;
+  background: #fff1f1;
+}
+.choices {
+  display: grid;
+  gap: $spacing-02;
+  margin: $spacing-02 0;
+  color: theme.$text-secondary;
+
+  textarea {
+    width: min(360px, 100%);
+    resize: vertical;
+  }
+}
+.node-types {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: $spacing-05;
+  margin-bottom: $spacing-05;
+}
+.node-type {
+  display: grid;
+  gap: $spacing-02;
+  align-content: start;
+}
+.two {
+  display: flex;
+  flex-wrap: wrap;
+  gap: $spacing-05;
 }

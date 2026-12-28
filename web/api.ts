@@ -81,6 +81,14 @@ export const api: (typeof windows)['api'] = {
     const name = await ask('Name the new study. It replaces the one kept on this phone.', 'New study');
     return name?.trim() ? `${name.trim()}.hazw` : null;
   },
+  saveSetup: async () => {},
+  readSetup: async () => '',
+  pickNewSetupFile: async () => {
+    throw 'Setup files work only in the Windows program.';
+  },
+  pickSetupFile: async () => {
+    throw 'Setup files work only in the Windows program.';
+  },
   pickFile: async () => {
     const answer = await ask('Load the sample study again? It replaces the study kept on this phone.');
     return answer === null ? null : 'sample.hazw';

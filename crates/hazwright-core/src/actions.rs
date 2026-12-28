@@ -1,10 +1,12 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
+use crate::hazop::{self, HazopEdit};
 use crate::history::{Patch, Step};
 use crate::matrix::{self, MatrixEdit};
 use crate::model::{Kind, Record, Values, clean, match_key};
 use crate::study::Study;
+use crate::template;
 
 /// Which text column of a record to change. See the table on `Record`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,6 +58,14 @@ pub enum Action {
     Matrix {
         edit: MatrixEdit,
     },
+    /// One change to how the HAZOP is laid out.
+    Hazop {
+        edit: HazopEdit,
+    },
+    /// Takes every setting from a setup file saved from another study.
+    UseSetup {
+        json: String,
+    },
     /// Adds a safeguard or recommendation, reusing one with the same wording.
     AddItem {
         scenario: String,
@@ -91,6 +101,8 @@ impl Action {
             Action::SetValues { values, .. } if values.keys().all(|key| key.starts_with("risk.")) => "rate risk",
             Action::SetValues { .. } => "edit value",
             Action::Matrix { .. } => "change risk matrix",
+            Action::Hazop { .. } => "change HAZOP setup",
+            Action::UseSetup { .. } => "load setup file",
             Action::AddItem { kind: Kind::Safeguard, .. } => "add safeguard",
             Action::AddItem { .. } => "add recommendation",
             Action::EditItem { everywhere: true, .. } => "reword everywhere",
@@ -164,6 +176,8 @@ impl Study {
                 step.put(record)
             }
             Action::Matrix { edit } => matrix::apply(step, edit),
+            Action::Hazop { edit } => hazop::apply(step, edit),
+            Action::UseSetup { json } => template::apply(step, &json),
             Action::AddItem { scenario, kind, text } => {
                 expect(step, &scenario, Kind::Scenario)?;
                 if !kind.is_item() {

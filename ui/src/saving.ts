@@ -40,6 +40,11 @@ export function typedText(action: Action): string | null {
     case 'addItem':
     case 'editItem':
       return action.text || null;
+    case 'setValues': {
+      // Only the team's own boxes hold typed words. A risk rating is a pick, not words.
+      const words = Object.entries(action.values).filter(([key]) => key.startsWith('col.'));
+      return words.map(([, value]) => value).join(' ') || null;
+    }
     case 'matrix':
       // Wording only. A refused code or number goes back to what it was, with the reason.
       return matrixWords(action.edit) || null;
@@ -59,5 +64,8 @@ function matrixWords(edit: MatrixEdit): string {
 export function replaces(next: Action, old: Action): boolean {
   if (next.do === 'setText' && old.do === 'setText') return next.id === old.id && next.field === old.field;
   if (next.do === 'editItem' && old.do === 'editItem') return next.link === old.link;
+  if (next.do === 'setValues' && old.do === 'setValues') {
+    return next.id === old.id && Object.keys(old.values).every((key) => key in next.values);
+  }
   return JSON.stringify(next) === JSON.stringify(old);
 }
