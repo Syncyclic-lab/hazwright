@@ -16,6 +16,7 @@ import {
   type Opened,
   type Patch,
   type RoomData,
+  recorded,
 } from './model';
 import { latestEvery, replaces, typedText } from './saving';
 import { Sheet, type Edits } from './Sheet';
@@ -158,6 +159,8 @@ export function App() {
       recommendations: words('recommendation'),
       causeNumber: current ? causes.indexOf(current) + 1 : 0,
       causeCount: causes.length,
+      deviationId: deviation.id,
+      causeId: current?.id ?? '',
       deviationsDone: deviations.filter((d) => index.childrenOf(d.id).length > 0).length,
       deviationCount: deviations.length,
       typing: '',
@@ -165,10 +168,16 @@ export function App() {
     publishRoom();
   });
 
+  const soFar = useMemo(() => (study ? recorded(study.entries, index) : []), [study?.entries, index]);
+  useEffect(() => void room.showHistory(soFar), [soFar]);
+
   useEffect(() => {
-    const listening = room.onReady(publishRoom);
+    const listening = room.onReady(() => {
+      room.showHistory(soFar);
+      publishRoom();
+    });
     return () => void listening.then((stop) => stop());
-  }, [publishRoom]);
+  }, [publishRoom, soFar]);
 
   // ---- actions ----
   /** Saves the cell being typed in, so that shortcuts act on what is visible. */

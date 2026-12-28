@@ -134,6 +134,32 @@ export const DEFAULT_DEVIATIONS = [
   'Loss of containment',
 ];
 
+/** One deviation and everything written under it, for looking back on the projector. */
+export type Recorded = {
+  id: string;
+  node: string;
+  deviation: string;
+  causes: { id: string; cause: string; consequence: string; safeguards: string[]; recommendations: string[] }[];
+};
+
+/** Every deviation that has something in it, in study order. */
+export function recorded(entries: Entries, index: Index): Recorded[] {
+  const words = (scenario: string, kind: ItemKind) =>
+    linkedItems(entries, index, scenario, kind).map((l) => l.item.text);
+  return index.nodes.flatMap((node) =>
+    index.childrenOf(node.id).flatMap((deviation) => {
+      const causes = index.childrenOf(deviation.id).map((s) => ({
+        id: s.id,
+        cause: s.text,
+        consequence: s.detail,
+        safeguards: words(s.id, 'safeguard'),
+        recommendations: words(s.id, 'recommendation'),
+      }));
+      return causes.length ? [{ id: deviation.id, node: node.text, deviation: deviation.text, causes }] : [];
+    }),
+  );
+}
+
 /** What the projector window shows. */
 export type RoomData = {
   title: string;
@@ -146,6 +172,8 @@ export type RoomData = {
   recommendations: string[];
   causeNumber: number;
   causeCount: number;
+  deviationId: string;
+  causeId: string;
   deviationsDone: number;
   deviationCount: number;
   typing: string;

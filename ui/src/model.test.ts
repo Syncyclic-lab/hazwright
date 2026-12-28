@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyPatch, buildIndex, causesUsing, linkedItems, suggest, toEntries, type Entry } from './model';
+import { applyPatch, buildIndex, causesUsing, linkedItems, recorded, suggest, toEntries, type Entry } from './model';
 
 const entry = (id: string, kind: Entry['kind'], more: Partial<Entry> = {}): Entry => ({
   id,
@@ -57,5 +57,28 @@ describe('the screen copy of the study', () => {
     expect(ids(linkedItems(study, index, 's0', 'safeguard').map((l) => l.item))).toEqual(['trip']);
     expect(causesUsing(study, 'trip')).toEqual(['Valve shuts', 'Pump stops']);
     expect(index.usage.get('trip')).toBe(2);
+  });
+});
+
+describe('recorded', () => {
+  it('lists only deviations with causes, in study order, with their wording', () => {
+    const study = toEntries([
+      entry('n', 'node', { text: 'Drum' }),
+      entry('low', 'deviation', { parent: 'n', position: 1, text: 'Low level' }),
+      entry('high', 'deviation', { parent: 'n', position: 0, text: 'High level' }),
+      entry('s', 'scenario', { parent: 'high', text: 'Valve shuts', detail: 'Overfill' }),
+      entry('trip', 'safeguard', { text: 'Level trip' }),
+      entry('l', 'link', { parent: 's', item: 'trip' }),
+    ]);
+    expect(recorded(study, buildIndex(study))).toEqual([
+      {
+        id: 'high',
+        node: 'Drum',
+        deviation: 'High level',
+        causes: [
+          { id: 's', cause: 'Valve shuts', consequence: 'Overfill', safeguards: ['Level trip'], recommendations: [] },
+        ],
+      },
+    ]);
   });
 });

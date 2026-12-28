@@ -130,6 +130,8 @@ try {
   await driver.wait(until.elementLocated(By.css('.room .big')), 10000);
   await pause();
   assert.match(await driver.findElement(By.css('.room .big')).getText(), /Outlet valve|Level transmitter/);
+  // What was recorded earlier can be looked back on, without moving the worksheet.
+  assert.equal((await driver.findElements(By.css('.recorded tbody tr'))).length, 2);
   await shot('room');
   await driver.switchTo().window(main);
 

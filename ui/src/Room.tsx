@@ -1,15 +1,18 @@
 // The projector window. It only displays what the worksheet sends it.
 import { useEffect, useState } from 'react';
+import { Recorded } from './Recorded';
 import { room } from './api';
-import type { RoomData } from './model';
+import type { Recorded as Past, RoomData } from './model';
 
 export function Room() {
   const [data, setData] = useState<RoomData | null>(null);
 
+  const [history, setHistory] = useState<Past[]>([]);
+
   useEffect(() => {
-    const listening = room.onShow(setData);
+    const listening = Promise.all([room.onShow(setData), room.onHistory(setHistory)]);
     listening.then(room.ready); // ask for the current state once we can hear the answer
-    return () => void listening.then((stop) => stop());
+    return () => void listening.then((stops) => stops.forEach((stop) => stop()));
   }, []);
 
   if (!data) return <main className="room">Waiting for the worksheet…</main>;
@@ -53,6 +56,7 @@ export function Room() {
           </p>
         </aside>
       </div>
+      <Recorded history={history} deviationId={data.deviationId} causeId={data.causeId} />
     </main>
   );
 }

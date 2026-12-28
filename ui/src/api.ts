@@ -2,7 +2,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
-import type { ItemKind, Opened, Patch, RoomData } from './model';
+import type { ItemKind, Opened, Patch, Recorded, RoomData } from './model';
 
 export type Action =
   | { do: 'addNode'; name: string; intent: string; deviations: string[] }
@@ -35,6 +35,10 @@ export const api = {
 export const room = {
   show: (data: RoomData) => emit('room', data),
   onShow: (handle: (data: RoomData) => void) => listen<RoomData>('room', (event) => handle(event.payload)),
+  // Sent apart from the line above, so that typing does not resend the whole study.
+  showHistory: (history: Recorded[]) => emit('room-history', history),
+  onHistory: (handle: (history: Recorded[]) => void) =>
+    listen<Recorded[]>('room-history', (event) => handle(event.payload)),
   ready: () => emit('room-ready'),
   onReady: (handle: () => void) => listen('room-ready', handle),
 };
