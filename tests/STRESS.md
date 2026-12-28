@@ -13,6 +13,7 @@ cargo test --release -p hazwright-core --test stress -- --ignored --nocapture --
 | Test                                                    | What it does                                                           |
 | ------------------------------------------------------- | ---------------------------------------------------------------------- |
 | `large_*`, `one_huge_*`                                 | Builds studies of 2,000 to 50,000 causes and times each kind of change |
+| `what_tidying_after_each_save_costs`                    | Times each save and the tidy-up that follows it                        |
 | `a_long_meeting_of_5000_entries`                        | 5,000 saves one after another, then undoes and redoes all of them      |
 | `random_actions_never_break_the_study`                  | 60,000 random actions, checking the study's rules after each           |
 | `killed_300_times_during_every_kind_of_change`          | Kills the program mid-save and checks the file                         |

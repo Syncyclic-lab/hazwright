@@ -19,6 +19,8 @@ jobs:
       - run: cargo test --release -p hazwright-core --test stress -- --ignored --nocapture --test-threads=1
 
   app-windows:
+    # Put [skip app] in a commit message when only the study file checks changed.
+    if: ${{ !contains(github.event.head_commit.message, '[skip app]') }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
