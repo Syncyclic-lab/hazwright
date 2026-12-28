@@ -1,0 +1,172 @@
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
+use serde::Serialize;
+
+use crate::error::{Error, Result};
+use crate::model::{Kind, Record};
+
+/// Written into every study file so we can recognise our own ("HAZW" in ASCII).
+const APPLICATION_ID: i32 = 0x4841_5A57;
+/// Raise this when the tables below change, and add a step that upgrades old files.
+const FILE_VERSION: i32 = 1;
+
+const TABLES: &str = "
+    CREATE TABLE info (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE record (
+        id       TEXT PRIMARY KEY,
+        kind     TEXT NOT NULL,
+        parent   TEXT,
+        item     TEXT,
+        position INTEGER NOT NULL,
+        text     TEXT NOT NULL,
+        detail   TEXT NOT NULL
+    );
+    CREATE INDEX record_parent ON record (parent);
+    CREATE INDEX record_item   ON record (item);
+    CREATE INDEX record_kind   ON record (kind);
+    CREATE TABLE history (
+        step    INTEGER PRIMARY KEY AUTOINCREMENT,
+        at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        label   TEXT NOT NULL,
+        changes TEXT NOT NULL,
+        undone  INTEGER NOT NULL DEFAULT 0
+    );
+";
+
+/// An open study. While it is open, no other program can change the file.
+pub struct Study {
+    pub(crate) db: Connection,
+    path: PathBuf,
+}
+
+/// Everything a screen needs when a study is first opened.
+#[derive(Debug, Serialize)]
+pub struct Opened {
+    pub path: String,
+    pub title: String,
+    pub records: Vec<Record>,
+    pub undo: Option<String>,
+    pub redo: Option<String>,
+    /// Text that was being typed when the program last stopped.
+    pub draft: Option<String>,
+}
+
+impl Study {
+    pub fn create(path: &Path, title: &str) -> Result<Study> {
+        // `create_new` fails if the file exists, so we can never wipe someone's study.
+        std::fs::File::create_new(path).map_err(|error| match error.kind() {
+            std::io::ErrorKind::AlreadyExists => Error::AlreadyExists,
+            _ => Error::File(error),
+        })?;
+        let study = Study::connect(path)?;
+        study.use_write_ahead_log()?;
+        study.db.execute_batch(&format!(
+            "BEGIN; {TABLES}
+             PRAGMA application_id = {APPLICATION_ID};
+             PRAGMA user_version = {FILE_VERSION};
+             COMMIT;"
+        ))?;
+        study.set_info("title", title)?;
+        Ok(study)
+    }
+
+    pub fn open(path: &Path) -> Result<Study> {
+        if !path.is_file() {
+            return Err(Error::NotFound);
+        }
+        let study = Study::connect(path)?;
+        let number = |name: &str| study.db.pragma_query_value(None, name, |row| row.get::<_, i32>(0));
+        if number("application_id")? != APPLICATION_ID {
+            return Err(Error::NotAStudy);
+        }
+        if number("user_version")? > FILE_VERSION {
+            return Err(Error::TooNew);
+        }
+        // Only now that we know the file is ours may we change how it is written.
+        study.use_write_ahead_log()?;
+        // Take the lock now, so a second window is refused at once and not mid-meeting.
+        study.db.execute_batch("BEGIN IMMEDIATE; COMMIT;")?;
+        Ok(study)
+    }
+
+    fn connect(path: &Path) -> Result<Study> {
+        let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        db.busy_timeout(Duration::from_millis(500))?;
+        // EXCLUSIVE keeps the lock until the study is closed.
+        db.pragma_update(None, "locking_mode", "EXCLUSIVE")?;
+        // FULL waits until the disk confirms each save, so a power cut cannot undo it.
+        db.pragma_update(None, "synchronous", "FULL")?;
+        Ok(Study { db, path: path.to_owned() })
+    }
+
+    /// With a write-ahead log a save is added to the end of a side file (`-wal`) and
+    /// needs one wait for the disk, where SQLite's default needs several. On Windows
+    /// those waits are most of the cost of saving. Closing the study folds the side
+    /// file back into the study and removes it.
+    fn use_write_ahead_log(&self) -> Result<()> {
+        self.db.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0))?;
+        Ok(())
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn load(&self) -> Result<Opened> {
+        let mut query = self.db.prepare("SELECT * FROM record ORDER BY position")?;
+        let records = query.query_map([], read_record)?.collect::<rusqlite::Result<_>>()?;
+        Ok(Opened {
+            path: self.path.display().to_string(),
+            title: self.info("title")?.unwrap_or_default(),
+            records,
+            undo: self.undo_label()?,
+            redo: self.redo_label()?,
+            draft: self.info("draft")?,
+        })
+    }
+
+    /// Keeps half-typed text safe. The text is opaque here: only the screen reads it.
+    pub fn save_draft(&self, draft: Option<&str>) -> Result<()> {
+        match draft {
+            Some(text) => self.set_info("draft", text),
+            None => {
+                self.db.execute("DELETE FROM info WHERE key = 'draft'", [])?;
+                Ok(())
+            }
+        }
+    }
+
+    /// Writes a complete second file that is safe to send to someone.
+    pub fn save_copy(&self, target: &Path) -> Result<()> {
+        if target.exists() {
+            return Err(Error::AlreadyExists);
+        }
+        self.db.execute("VACUUM INTO ?1", [target.to_string_lossy()])?;
+        Ok(())
+    }
+
+    fn info(&self, key: &str) -> Result<Option<String>> {
+        Ok(self.db.query_row("SELECT value FROM info WHERE key = ?1", [key], |row| row.get(0)).optional()?)
+    }
+
+    fn set_info(&self, key: &str, value: &str) -> Result<()> {
+        self.db.execute("INSERT OR REPLACE INTO info VALUES (?1, ?2)", params![key, value])?;
+        Ok(())
+    }
+}
+
+/// Turns one table row into a `Record`.
+pub(crate) fn read_record(row: &Row) -> rusqlite::Result<Record> {
+    let kind: String = row.get("kind")?;
+    Ok(Record {
+        id: row.get("id")?,
+        kind: Kind::parse(&kind).ok_or(rusqlite::Error::InvalidQuery)?,
+        parent: row.get("parent")?,
+        item: row.get("item")?,
+        position: row.get("position")?,
+        text: row.get("text")?,
+        detail: row.get("detail")?,
+    })
+}
