@@ -58,7 +58,8 @@ export function Cell(props: Props) {
     if (chosen === props.value) setText(props.value);
     if (chosen === props.value) return;
     setText(props.isAdd ? '' : chosen);
-    props.onDraft(props.cell, null);
+    // The safety copy is left alone: the study file drops it in the same step that saves
+    // these words, so a save that fails leaves it in place.
     props.onCommit(chosen);
   };
 

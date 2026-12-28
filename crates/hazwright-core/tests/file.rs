@@ -96,3 +96,32 @@ fn a_copy_opens_while_the_original_stays_open() {
     assert!(matches!(study.save_copy(&copy), Err(Error::AlreadyExists)));
     assert!(matches!(study.save_copy(&path), Err(Error::AlreadyExists)));
 }
+
+#[test]
+fn a_saved_copy_leaves_out_the_history() {
+    let (folder, path) = place("original.hazw");
+    let mut study = Study::create(&path, "x").unwrap();
+    add_node(&mut study, "Suction drum");
+    add_node(&mut study, "Unpublished first thought");
+    let unwanted = study.load().unwrap().records.into_iter().find(|r| r.text.starts_with("Unpublished")).unwrap().id;
+    study.apply(Action::Delete { id: unwanted }).unwrap();
+    study.save_draft(Some("half typed remark")).unwrap();
+
+    let copy = path.with_file_name("copy.hazw");
+    study.save_copy(&copy).unwrap();
+
+    // Not merely hidden: the old wording is nowhere in the bytes of the copy.
+    let bytes = std::fs::read(&copy).unwrap();
+    let holds = |words: &str| bytes.windows(words.len()).any(|w| w == words.as_bytes());
+    assert!(holds("Suction drum"));
+    assert!(!holds("Unpublished first thought"), "deleted wording is still in the copy");
+    assert!(!holds("half typed remark"), "the half-typed text is still in the copy");
+    let opened = Study::open(&copy).unwrap().load().unwrap();
+    assert_eq!(opened.records, study.load().unwrap().records);
+    assert_eq!((opened.title.as_str(), opened.undo, opened.redo, opened.draft), ("x", None, None, None));
+    // The original keeps everything, and no working files are left beside it.
+    assert_eq!(study.load().unwrap().undo.as_deref(), Some("delete"));
+    let mut names: Vec<_> = std::fs::read_dir(folder.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+    names.sort();
+    assert_eq!(names, ["copy.hazw", "original.hazw", "original.hazw-wal"]);
+}

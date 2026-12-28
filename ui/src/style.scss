@@ -360,3 +360,20 @@ footer {
     color: theme.$text-primary;
   }
 }
+
+/* Words that could not be saved stay here until they are. */
+.unsaved {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 1rem;
+  border-left: 3px solid #da1e28;
+  background: #fff1f1;
+  p {
+    flex: 1;
+    overflow-wrap: anywhere;
+  }
+  small {
+    display: block;
+  }
+}

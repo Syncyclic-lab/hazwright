@@ -23,6 +23,10 @@ fn new_study(path: &Path) -> (Study, String) {
     (study, deviation)
 }
 
+fn node_of(study: &Study) -> String {
+    study.load().unwrap().records.into_iter().find(|r| r.kind == Kind::Node).unwrap().id
+}
+
 /// Not a test by itself. `killing_the_program_loses_nothing_saved` runs it as a
 /// separate program, so that it can be killed in the middle of its work.
 #[test]
@@ -37,6 +41,7 @@ fn crash_child() {
             .apply(Action::AddScenario { deviation: deviation.clone(), after: None, cause: format!("cause {number}") })
             .unwrap();
         println!("\nsaved {number}");
+        study.tidy().unwrap();
     }
 }
 
@@ -70,6 +75,56 @@ fn killing_the_program_loses_nothing_saved() {
     }
 }
 
+/// Not a test by itself either. It saves as the program does, then sits idle until killed.
+#[test]
+fn saved_then_idle_child() {
+    let Ok(path) = std::env::var("HAZWRIGHT_IDLE_FILE") else { return };
+    let mut study = Study::open(Path::new(&path)).unwrap();
+    let records = study.load().unwrap().records;
+    let deviation = records.iter().find(|r| r.kind == Kind::Deviation).unwrap().id.clone();
+    for number in 0..200 {
+        let action =
+            Action::AddScenario { deviation: deviation.clone(), after: None, cause: format!("cause {number}") };
+        study.apply(action).unwrap();
+        study.tidy().unwrap(); // the program does this after every save
+    }
+    println!("\nidle");
+    std::thread::sleep(Duration::from_secs(60));
+}
+
+/// A crash leaves files beside the study. They must never be mixed into a backup
+/// that someone then puts back under the same name.
+#[test]
+fn a_backup_put_back_after_a_crash_is_what_opens() {
+    let _turn = disk_to_myself();
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("plant.hazw");
+    let backup = folder.path().join("backup.hazw");
+    drop(new_study(&path));
+    std::fs::copy(&path, &backup).unwrap();
+    let before = Study::open(&backup).unwrap().load().unwrap().records;
+
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["saved_then_idle_child", "--exact", "--nocapture"])
+        .env("HAZWRIGHT_IDLE_FILE", &path)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok);
+    lines.find(|line| line == "idle").expect("the child stopped early");
+    child.kill().unwrap();
+    child.wait().unwrap();
+
+    // The crashed study is complete on its own, so sending just that file loses nothing.
+    let alone = folder.path().join("alone.hazw");
+    std::fs::copy(&path, &alone).unwrap();
+    assert_eq!(Study::open(&alone).unwrap().load().unwrap().records.len(), before.len() + 200);
+
+    std::fs::copy(&backup, &path).unwrap();
+    let restored = Study::open(&path).unwrap().load().unwrap().records;
+    assert_eq!(restored, before);
+}
+
 #[test]
 fn an_edit_in_a_ten_thousand_row_study_takes_under_50_ms() {
     let _turn = disk_to_myself();
@@ -100,5 +155,9 @@ fn an_edit_in_a_ten_thousand_row_study_takes_under_50_ms() {
         .collect();
     times.sort();
     println!("median {:?}, slowest {:?}", times[10], times[19]);
+    let start = Instant::now();
+    study.apply(Action::AddDeviation { node: node_of(&study), name: "one more".into() }).unwrap();
+    study.tidy().unwrap();
+    println!("a save and its tidy-up together {:?}", start.elapsed());
     assert!(times[10] < Duration::from_millis(50), "median save took {:?}", times[10]);
 }
