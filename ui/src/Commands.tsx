@@ -11,10 +11,11 @@ export function Commands({ commands, onClose }: { commands: Command[]; onClose: 
   const found = commands.filter((c) => words.every((word) => c.name.toLowerCase().includes(word)));
 
   useEffect(() => input.current?.focus(), []);
-  useEffect(
-    () => document.querySelector('.commands [aria-selected=true]')?.scrollIntoView({ block: 'nearest' }),
-    [choice],
-  );
+  // The braces matter. Newer Windows and Chrome return a Promise from scrollIntoView,
+  // and React stops the whole screen if an effect returns anything but a function.
+  useEffect(() => {
+    document.querySelector('.commands [aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
+  }, [choice]);
 
   const run = (command: Command | undefined) => {
     onClose();

@@ -4,3 +4,5 @@ ui/dist/
 src-tauri/gen/
 *.hazw
 *.hazw-journal
+web/dist/
+web/pkg/

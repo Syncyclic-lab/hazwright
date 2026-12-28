@@ -1,0 +1,27 @@
+# The study engine compiled for a web browser (WebAssembly), for the phone test build.
+# It is its own workspace, so building the Windows program never touches it.
+[workspace]
+
+[package]
+name = "hazwright-web"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+hazwright-core = { path = "../../crates/hazwright-core", features = ["memory"] }
+serde_json = "1"
+# Lets the browser supply SQLite with the clock and random numbers.
+rusqlite = { version = "0.44", features = ["wasm-bindgen"] }
+wasm-bindgen = "0.2"
+# A browser has no system random numbers of the usual kind; this asks JavaScript for them.
+uuid = { version = "1", features = ["v4", "js"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = "debuginfo"

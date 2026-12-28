@@ -1,0 +1,94 @@
+// The phone build's stand-in for ui/src/api.ts. The screens call the same
+// functions; here they reach the Rust engine running inside the browser.
+import type * as windows from '../ui/src/api';
+import type { Opened, Patch, RoomData } from '../ui/src/model';
+import * as engine from './pkg/hazwright_web';
+import wasm from './pkg/hazwright_web_bg.wasm?url';
+import { fillSample } from './sample';
+import { ask, setState } from './state';
+import * as storage from './storage';
+
+export type { Action } from '../ui/src/api';
+
+const ready = engine.default({ module_or_path: wasm });
+let isOpen = false;
+
+const read = <T>(json: string) => JSON.parse(json) as T;
+const apply = (action: windows.Action) => read<Patch>(engine.apply(JSON.stringify(action)));
+
+/** Called after every change, much as the Windows program writes to its file. */
+async function keep() {
+  try {
+    await storage.save(engine.export_bytes());
+    setState({ kept: true });
+  } catch {
+    setState({ kept: false });
+  }
+}
+
+async function changed<T>(result: T): Promise<T> {
+  await keep();
+  return result;
+}
+
+function createSample(): Opened {
+  engine.create_study('Sample gas plant HAZOP');
+  fillSample(apply);
+  return read<Opened>(engine.load());
+}
+
+async function restore(): Promise<Opened | null> {
+  try {
+    const bytes = await storage.load();
+    return bytes ? read<Opened>(engine.restore_study(bytes)) : null;
+  } catch {
+    setState({ kept: false });
+    return null;
+  }
+}
+
+export const api: (typeof windows)['api'] = {
+  start: async () => {
+    await ready;
+    if (isOpen) return read<Opened>(engine.load());
+    const opened = (await restore()) ?? (await changed(createSample()));
+    isOpen = true;
+    return opened;
+  },
+  create: async (_path, title) => changed(read<Opened>(engine.create_study(title))),
+  // There are no files to choose from here, so "open" always means the sample study.
+  open: async () => changed(createSample()),
+  apply: async (action) => changed(apply(action)),
+  undo: async () => changed(read<Patch>(engine.undo())),
+  redo: async () => changed(read<Patch>(engine.redo())),
+  saveDraft: async (draft) => changed(engine.save_draft(draft)),
+  saveCopy: async () => {},
+  openRoom: async () => setState({ roomOpen: true }),
+  pickNewFile: async (suggested) => {
+    if (suggested !== 'New study.hazw') {
+      throw 'Saving a copy to a file works only in the Windows program.';
+    }
+    const name = await ask('Name the new study. It replaces the one kept on this phone.', 'New study');
+    return name?.trim() ? `${name.trim()}.hazw` : null;
+  },
+  pickFile: async () => {
+    const answer = await ask('Load the sample study again? It replaces the study kept on this phone.');
+    return answer === null ? null : 'sample.hazw';
+  },
+};
+
+// The Windows program has two windows that talk through events. Here both are on one page.
+const shown = new Set<(data: RoomData) => void>();
+const asked = new Set<() => void>();
+
+function listen<T>(list: Set<T>, handle: T) {
+  list.add(handle);
+  return Promise.resolve(() => void list.delete(handle));
+}
+
+export const room: (typeof windows)['room'] = {
+  show: async (data) => shown.forEach((handle) => handle(data)),
+  onShow: (handle) => listen(shown, handle),
+  ready: async () => asked.forEach((handle) => handle()),
+  onReady: (handle) => listen(asked, handle),
+};

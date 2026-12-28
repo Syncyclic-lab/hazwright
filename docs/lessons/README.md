@@ -1,6 +1,6 @@
 # Lessons
 
-Each lesson matches one commit, whose message starts with `Lesson 1:` to `Lesson 8:`.
+Each lesson matches one commit, whose message starts with `Lesson 1:` to `Lesson 9:`.
 To put your folder in the state at the end of lesson 3:
 
 ```
@@ -19,6 +19,7 @@ Lessons 1 to 3 need Rust only. Run `git switch main` to come back.
 6. [The Room view](06-room-view.md)
 7. [Test the real program](07-app-test.md)
 8. [Build the Windows exe](08-windows-exe.md)
+9. [Try it on a phone](09-phone-test-build.md)
 
 ## Tools to install first (Windows 10 or 11)
 
