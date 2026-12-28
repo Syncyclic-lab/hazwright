@@ -1,6 +1,6 @@
 # Hazwright
 
-An offline HAZOP recorder for facilitators, scribes and their customers.
+An offline HAZOP and LOPA tool for facilitators, scribes and their customers.
 This is **phase 1**: the worksheet and the projector window. It does not yet do
 risk ranking, LOPA, quality checks or reports.
 
