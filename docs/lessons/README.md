@@ -23,6 +23,7 @@ Lessons 1 to 3 need Rust only. Run `git switch main` to come back.
 10. [Try to break it, then fix what broke](10-stress-fixes.md)
 11. [One layout from three guides](11-layout.md)
 12. [Room for a team's own choices](12-values-and-settings.md)
+13. [Your own risk matrix](13-risk-matrix-screen.md)
 
 ## Tools to install first (Windows 10 or 11)
 

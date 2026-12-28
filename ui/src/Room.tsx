@@ -37,6 +37,16 @@ export function Room() {
         <div>
           <h2>Cause {data.causeCount > 0 && `${data.causeNumber} of ${data.causeCount}`}</h2>
           <p className="big">{data.cause || '—'}</p>
+          {data.ratings.length > 0 && (
+            <ul className="ratings">
+              {data.ratings.map((rating) => (
+                <li key={rating.stage}>
+                  {rating.stage}
+                  <strong style={{ background: rating.color, color: rating.ink }}>{rating.text}</strong>
+                </li>
+              ))}
+            </ul>
+          )}
           <section>
             <h2>Consequence</h2>
             <p>{data.consequence || '—'}</p>

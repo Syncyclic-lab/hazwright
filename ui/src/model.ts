@@ -146,6 +146,8 @@ export type RoomData = {
   consequence: string;
   safeguards: string[];
   recommendations: string[];
+  /** The current cause's rating at each stage. */
+  ratings: { stage: string; text: string; color: string; ink: string }[];
   causeNumber: number;
   causeCount: number;
   deviationsDone: number;

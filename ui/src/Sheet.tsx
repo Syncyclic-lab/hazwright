@@ -1,5 +1,7 @@
 // The Scribe sheet: nodes and deviations on the left, one row per cause on the right.
 import { Cell } from './Cell';
+import { RiskCell } from './RiskCell';
+import { matrixOf } from './risk';
 import {
   causesUsing,
   linkedItems,
@@ -10,15 +12,20 @@ import {
   type Index,
   type ItemKind,
 } from './model';
+import type { Named } from './risk';
 
 export type Edits = {
   setText: (id: string, field: 'text' | 'detail', value: string) => void;
   addCause: (deviation: string, after: string | null, cause: string) => void;
   addItem: (scenario: string, kind: ItemKind, text: string) => void;
   editItem: (link: Entry, item: Entry, text: string, causes: string[]) => void;
+  setValues: (id: string, values: Record<string, string>) => void;
   draft: (cell: string, text: string | null) => void;
   typing: (scenario: string | null, text: string) => void;
 };
+
+/** The share of the table, in percent, that each rating column takes. */
+const RATING_WIDTH = 8;
 
 type Props = {
   entries: Entries;
@@ -92,6 +99,33 @@ export function Sheet({ entries, index, node, deviation, restored, edits, onDevi
     );
   };
 
+  // The first rating sits after the consequence, the second after the safeguards it
+  // takes into account, and any more at the end.
+  const matrix = matrixOf(entries);
+  const [before, after, ...later] = matrix.stages;
+  const ratings = matrix.stages.length;
+  const textShare = 100 - ratings * RATING_WIDTH;
+  const widths = [
+    6,
+    6,
+    ...(before ? [0] : []),
+    7,
+    ...(after ? [0] : []),
+    5,
+    ...later.map(() => 0),
+  ].map((parts) => (parts ? (parts / 24) * textShare : RATING_WIDTH));
+
+  const ratingCell = (scenario: Entry, stage: Named) => (
+    <td className="rate" key={stage.id}>
+      <RiskCell
+        matrix={matrix}
+        entry={scenario}
+        stage={stage}
+        onRate={(values) => edits.setValues(scenario.id, values)}
+      />
+    </td>
+  );
+
   return (
     <div className="body">
       <nav aria-label="Nodes and deviations">
@@ -129,18 +163,23 @@ export function Sheet({ entries, index, node, deviation, restored, edits, onDevi
           </span>
         </div>
         <table>
-          {/* Widths in 24ths, after Ant Design's 24-column grid. */}
+          {/* Text columns share what the ratings leave, in 24ths, after Ant Design's grid. */}
           <colgroup>
-            {[6, 6, 7, 5].map((parts, i) => (
-              <col key={i} style={{ width: `${(parts / 24) * 100}%` }} />
+            {widths.map((width, i) => (
+              <col key={i} style={{ width: `${width}%` }} />
             ))}
           </colgroup>
           <thead>
             <tr>
               <th>Cause</th>
               <th>Consequence</th>
+              {before && <th>{before.name}</th>}
               <th>Safeguards</th>
+              {after && <th>{after.name}</th>}
               <th>Recommendations</th>
+              {later.map((stage) => (
+                <th key={stage.id}>{stage.name}</th>
+              ))}
             </tr>
           </thead>
           <tbody>
@@ -150,8 +189,11 @@ export function Sheet({ entries, index, node, deviation, restored, edits, onDevi
                 <td>
                   {cell(`${s.id}:detail`, 'Consequence', s.detail, s.id, (t) => edits.setText(s.id, 'detail', t))}
                 </td>
+                {before && ratingCell(s, before)}
                 {items(s, 'safeguard')}
+                {after && ratingCell(s, after)}
                 {items(s, 'recommendation')}
+                {later.map((stage) => ratingCell(s, stage))}
               </tr>
             ))}
             <tr>
@@ -169,7 +211,7 @@ export function Sheet({ entries, index, node, deviation, restored, edits, onDevi
                   onFocusText={(t) => edits.typing(null, t)}
                 />
               </td>
-              <td colSpan={3} />
+              <td colSpan={widths.length - 1} />
             </tr>
           </tbody>
         </table>

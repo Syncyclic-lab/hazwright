@@ -226,7 +226,7 @@ table {
     border-bottom: 1px solid theme.$border-subtle-01;
     padding: $spacing-03 0;
   }
-  tr:focus-within td {
+  tr[data-scenario]:focus-within td {
     background: #edf5ff;
   }
   // "Add safeguard" shows on the row being worked on, not on every row at once.
@@ -420,6 +420,321 @@ table {
     padding: $spacing-05 var(--edge);
     min-height: $spacing-09;
     background: theme.$layer-01;
+  }
+}
+
+// Which screen is showing.
+header .views .cds--btn[aria-current] {
+  box-shadow: inset 0 -3px theme.$interactive;
+  font-weight: 600;
+}
+
+// A risk rating on the worksheet: it looks like a button before and after it is rated.
+.rate {
+  padding-inline: $spacing-02;
+}
+.rating {
+  width: 100%;
+  min-height: $spacing-07;
+  border: 1px solid transparent;
+  padding: $spacing-02 $spacing-03;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.rating.empty {
+  border: 1px dashed theme.$border-strong-01;
+  background: theme.$background;
+  font-weight: 400;
+  color: theme.$link-primary;
+}
+.rating:focus-visible,
+.picker button:focus-visible {
+  outline: 2px solid theme.$focus;
+  outline-offset: 2px;
+}
+
+.picker {
+  max-width: 90vw;
+  max-height: calc(100vh - #{$spacing-12});
+  overflow: auto;
+  padding: $spacing-06;
+  background: theme.$background;
+  outline: none;
+
+  h2 {
+    margin: 0 0 $spacing-03;
+    font-size: 20px;
+    font-weight: 400;
+  }
+  button {
+    border: 0;
+    font: inherit;
+    cursor: pointer;
+  }
+  .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    margin-bottom: $spacing-05;
+    border-bottom: 1px solid theme.$border-subtle-01;
+
+    button {
+      padding: $spacing-03 $spacing-05;
+      background: none;
+    }
+    button[aria-pressed='true'] {
+      box-shadow: inset 0 -3px theme.$interactive;
+      font-weight: 600;
+    }
+    small {
+      margin-left: $spacing-03;
+      color: theme.$text-secondary;
+    }
+  }
+  .pick {
+    width: auto;
+    table-layout: auto;
+
+    th {
+      position: static;
+      background: none;
+      padding: $spacing-02 $spacing-03;
+      font-weight: 400;
+      font-size: 12px;
+      text-align: center;
+    }
+    th[scope='row'] {
+      text-align: right;
+    }
+    td {
+      border: 0;
+      padding: 1px;
+    }
+    td button {
+      width: 100%;
+      min-width: $spacing-12;
+      height: $spacing-08;
+      font-weight: 600;
+    }
+    td button[aria-pressed='true'] {
+      outline: 3px solid theme.$text-primary;
+      outline-offset: -3px;
+    }
+  }
+  .chosen {
+    max-width: 480px;
+  }
+  .buttons {
+    display: flex;
+    justify-content: flex-end;
+    gap: $spacing-03;
+
+    button {
+      padding: $spacing-04 $spacing-06;
+    }
+    .plain {
+      background: theme.$layer-01;
+    }
+    .main {
+      background: theme.$interactive;
+      color: #fff;
+    }
+  }
+}
+.hint {
+  color: theme.$text-secondary;
+}
+
+// Settings boxes look like Carbon fields, so it is plain that they can be changed.
+.field {
+  width: 100%;
+  min-width: 0;
+  min-height: $spacing-07;
+  border: 0;
+  border-bottom: 1px solid theme.$border-strong-01;
+  padding: $spacing-02 $spacing-03;
+  background: theme.$layer-01;
+  font: inherit;
+  color: theme.$text-primary;
+
+  &:focus {
+    outline: 2px solid theme.$focus;
+    outline-offset: -2px;
+  }
+  &:disabled {
+    border-bottom-color: transparent;
+    color: theme.$text-secondary;
+  }
+}
+
+.matrix {
+  padding: $spacing-05 $page-edge $spacing-09;
+  max-width: 1200px;
+
+  h1 {
+    margin: 0;
+    font-size: 24px;
+    font-weight: 400;
+  }
+  h2 {
+    margin: $spacing-07 0 $spacing-02;
+    font-size: 16px;
+  }
+  .lead {
+    margin: $spacing-02 0 $spacing-05;
+    color: theme.$text-secondary;
+  }
+  .toolbar,
+  .toolbar .group,
+  .adds {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: $spacing-03;
+  }
+  .toolbar {
+    column-gap: $spacing-07;
+    margin-bottom: $spacing-05;
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: $spacing-02;
+  }
+  .adds {
+    margin-top: $spacing-03;
+  }
+  .grid-scroll {
+    overflow-x: auto;
+  }
+  table {
+    table-layout: auto;
+
+    th {
+      position: static;
+      text-align: left;
+      vertical-align: top;
+      padding: $spacing-02 $spacing-03;
+      background: none;
+    }
+    td {
+      padding: $spacing-02 $spacing-03;
+    }
+    td:first-child {
+      padding-left: $spacing-03;
+    }
+    th:first-child {
+      padding-left: 0;
+    }
+  }
+  .grid {
+    width: auto;
+
+    caption {
+      text-align: left;
+      padding-bottom: $spacing-02;
+      color: theme.$text-secondary;
+    }
+    td {
+      min-width: $spacing-10;
+      border: 2px solid theme.$background;
+      vertical-align: middle;
+    }
+    // Our own arrow: the system's would paint a grey box over the rank colour.
+    select {
+      appearance: none;
+      width: 100%;
+      min-height: $spacing-09;
+      border: 0;
+      border-radius: 0;
+      padding: 0 $spacing-06 0 $spacing-03;
+      background:
+        linear-gradient(45deg, transparent 50%, currentColor 50%) calc(100% - 13px) 50% / 5px 5px no-repeat,
+        linear-gradient(-45deg, transparent 50%, currentColor 50%) calc(100% - 8px) 50% / 5px 5px no-repeat;
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    select:disabled {
+      cursor: default;
+    }
+    select:focus-visible {
+      outline: 3px solid theme.$focus;
+    }
+    option {
+      background: #fff;
+      color: #000;
+    }
+  }
+  .level {
+    width: 144px;
+
+    > div {
+      display: flex;
+      gap: 2px;
+    }
+    .code {
+      flex: none;
+      width: $spacing-08;
+      text-align: center;
+      font-weight: 600;
+    }
+    .remove {
+      border: 0;
+      padding: $spacing-02 0;
+      background: none;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 400;
+      color: theme.$link-primary;
+      cursor: pointer;
+    }
+    .remove:disabled {
+      color: theme.$text-disabled;
+      cursor: default;
+    }
+  }
+  .list {
+    margin-bottom: $spacing-03;
+
+    th,
+    td {
+      border-bottom: 1px solid theme.$border-subtle-01;
+    }
+    .narrow {
+      width: 1%;
+      white-space: nowrap;
+    }
+    .wide {
+      width: 60%;
+    }
+    input[type='color'] {
+      width: $spacing-08;
+      height: $spacing-07;
+    }
+  }
+  .pair {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    column-gap: $spacing-07;
+  }
+  .named {
+    display: flex;
+    gap: $spacing-03;
+    margin-bottom: $spacing-02;
+  }
+}
+
+.room .ratings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: $spacing-05;
+  padding: 0;
+  list-style: none;
+
+  strong {
+    margin-left: $spacing-03;
+    padding: $spacing-02 $spacing-04;
   }
 }
 

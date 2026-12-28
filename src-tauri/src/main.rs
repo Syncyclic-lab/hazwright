@@ -107,6 +107,18 @@ fn save_copy(current: State<Current>, path: PathBuf) -> Answer<()> {
     current.with(|study| study.save_copy(&path))
 }
 
+#[tauri::command]
+fn export_matrix(current: State<Current>, path: PathBuf) -> Answer<()> {
+    current.with(|study| study.export_matrix(&path))
+}
+
+#[tauri::command]
+fn import_matrix(app: AppHandle, current: State<Current>, path: PathBuf) -> Answer<Patch> {
+    let answer = current.with(|study| study.import_matrix(&path));
+    tidy_later(app);
+    answer
+}
+
 /// Opens the projector window, on the second screen when there is one.
 /// It is `async` because creating a window inside an ordinary command freezes on Windows.
 #[tauri::command]
@@ -146,6 +158,8 @@ fn main() {
             redo,
             save_draft,
             save_copy,
+            export_matrix,
+            import_matrix,
             open_room
         ])
         .on_window_event(|window, event| {
