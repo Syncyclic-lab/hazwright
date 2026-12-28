@@ -4,6 +4,8 @@ import { Button, InlineNotification, Modal } from '@carbon/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, room, type Action } from './api';
 import { Commands, type Command } from './Commands';
+import { Lopa } from './Lopa';
+import { sheetsOf } from './lopa';
 import { setupOf } from './hazop';
 import {
   applyPatch,
@@ -40,14 +42,18 @@ type Rewording = { link: Entry; text: string; causes: string[] };
 /** Words that could not be saved, kept until they are, or until the person discards them. */
 type Unsaved = { action: Action; words: string; reason: string };
 
+/** Which screen is showing. */
+type View = 'hazop' | 'lopa' | 'setup';
+
 export function App() {
   const [study, setStudy] = useState<Study | null>(null);
+  const [view, setView] = useState<View>('hazop');
+  const [sheetId, setSheetId] = useState('');
   const [nodeId, setNodeId] = useState('');
   const [deviationId, setDeviationId] = useState('');
   const [restored, setRestored] = useState<Draft | null>(null);
   const [rewording, setRewording] = useState<Rewording | null>(null);
   const [commandsOpen, setCommandsOpen] = useState(false);
-  const [view, setView] = useState<'sheet' | 'setup'>('sheet');
   /** The Study setup tab to start on, when a command names one. */
   const [setupTab, setSetupTab] = useState<string>();
   const [error, setError] = useState('');
@@ -117,6 +123,8 @@ export function App() {
     setNodeId(where?.parent ?? '');
     setDeviationId(where?.id ?? '');
     setRestored(where ? draft : null);
+    setView(where?.kind === 'lopa' ? 'lopa' : 'hazop');
+    setSheetId(where?.kind === 'lopa' ? where.id : '');
     const recovered =
       where && draft?.text ? `Recovered what you were typing: “${draft.text}”. Press Enter to keep it.` : '';
     setNote([opened.notice, recovered].filter(Boolean).join(' '));
@@ -200,7 +208,7 @@ export function App() {
 
   const goDeviation = (id: string, inNode?: string) => {
     flush();
-    setView('sheet');
+    setView('hazop');
     if (inNode) setNodeId(inNode);
     setDeviationId(id);
     setRestored(null);
@@ -213,12 +221,28 @@ export function App() {
   const created = (patch: Patch, kind: Entry['kind']) =>
     patch.changes.find((c) => !c.before && c.after?.kind === kind)?.after;
 
+  const goView = (next: View) => {
+    flush();
+    setRestored(null);
+    setView(next);
+  };
+
+  const newLopa = () => {
+    goView('lopa');
+    send({ do: 'addLopa', from: null }, (patch) => {
+      const added = created(patch, 'lopa');
+      if (!added) return;
+      setSheetId(added.id);
+      focusNext.current = `${added.id}:text`;
+    });
+  };
+
   const setup = setupOf(study?.entries ?? new Map());
 
   /** Adds a node with the deviations of its type. The header button uses the first type. */
   const newNode = (typeId?: string) => {
     flush();
-    setView('sheet');
+    setView('hazop');
     const name = `Node ${index.nodes.length + 1}`;
     const type = setup.nodeTypes.find((t) => t.id === typeId) ?? setup.nodeTypes[0];
     const deviations = type?.deviations ?? DEFAULT_DEVIATIONS;
@@ -241,7 +265,7 @@ export function App() {
 
   const newDeviation = (nodeId: string, name: string) => {
     flush();
-    setView('sheet');
+    setView('hazop');
     send({ do: 'addDeviation', node: nodeId, name }, (patch) => {
       const added = created(patch, 'deviation');
       if (!added) return;
@@ -282,7 +306,7 @@ export function App() {
         .replace(/\.hazw$/i, '');
       const opened = await api.create(path, title);
       show(opened);
-      setView('sheet');
+      setView('hazop');
       receive(await api.apply({ do: 'addNode', name: 'Node 1', intent: '', deviations: DEFAULT_DEVIATIONS }));
     });
   };
@@ -299,9 +323,9 @@ export function App() {
 
   const openRoom = () => run(api.openRoom);
 
-  const show_ = (next: 'sheet' | 'setup') => {
-    flush();
-    setView(next);
+  const openSetup = (tab?: string) => {
+    setSetupTab(tab);
+    goView('setup');
   };
 
   const files = {
@@ -365,31 +389,15 @@ export function App() {
     },
   };
 
-  const sheetCommands: Command[] =
-    view === 'sheet'
+  /** Commands that act on the HAZOP worksheet, so they are only offered while it is on screen. */
+  const worksheetCommands: Command[] =
+    view === 'hazop'
       ? [
           { name: 'New cause', keys: 'Ctrl+Enter', run: () => deviation && newCause(deviation.id, null, '') },
           { name: 'Copy cause', keys: 'Ctrl+D', run: () => onCause((id) => ({ do: 'copyScenario', id })) },
           { name: 'Delete cause', keys: 'Ctrl+Shift+Delete', run: () => onCause((id) => ({ do: 'delete', id })) },
           { name: 'Move cause up', keys: 'Alt+Up', run: () => onCause((id) => ({ do: 'move', id, by: -1 })) },
           { name: 'Move cause down', keys: 'Alt+Down', run: () => onCause((id) => ({ do: 'move', id, by: 1 })) },
-        ]
-      : [];
-  const commands: Command[] = study
-    ? [
-        ...sheetCommands,
-        ...(view === 'sheet'
-          ? TABS.map((tab) => ({
-              name: `Study setup: ${tab.name}`,
-              run: () => {
-                setSetupTab(tab.id);
-                show_('setup');
-              },
-            }))
-          : [{ name: 'Back to the worksheet', run: () => show_('sheet') }]),
-        { name: 'Undo', keys: 'Ctrl+Z', run: () => history('undo') },
-        { name: 'Redo', keys: 'Ctrl+Y', run: () => history('redo') },
-        { name: 'New node', run: () => newNode() },
         {
           name: 'New deviation',
           run: () => {
@@ -405,6 +413,25 @@ export function App() {
         },
         { name: 'Delete this deviation', run: () => deviation && send({ do: 'delete', id: deviation.id }) },
         { name: 'Delete this node', run: () => node && send({ do: 'delete', id: node.id }) },
+        ]
+      : [];
+  const commands: Command[] = study
+    ? [
+        ...worksheetCommands,
+        { name: 'Undo', keys: 'Ctrl+Z', run: () => history('undo') },
+        { name: 'Redo', keys: 'Ctrl+Y', run: () => history('redo') },
+        { name: 'New node', run: () => newNode() },
+        { name: 'Go to HAZOP', run: () => goView('hazop') },
+        { name: 'Go to LOPA', run: () => goView('lopa') },
+        { name: 'New LOPA sheet', run: newLopa },
+        ...TABS.map((tab) => ({ name: `Study setup: ${tab.name}`, run: () => openSetup(tab.id) })),
+        ...sheetsOf(study.entries).map((sheet, i) => ({
+          name: `Go to LOPA sheet ${i + 1}: ${sheet.text}`,
+          run: () => {
+            goView('lopa');
+            setSheetId(sheet.id);
+          },
+        })),
         { name: 'Open Room view', run: openRoom },
         { name: 'Save a copy', run: saveCopy },
         { name: 'Open a study', run: openStudy },
@@ -435,7 +462,7 @@ export function App() {
         setCommandsOpen((open) => !open);
       } else if (commandsOpen) {
         return;
-      } else if (view !== 'sheet' && !(event.ctrlKey && (key === 'z' || key === 'y'))) {
+      } else if (view !== 'hazop' && !(event.ctrlKey && (key === 'z' || key === 'y'))) {
         return; // away from the worksheet, only Undo and Redo keep their keys
       } else if (event.ctrlKey && key === 'enter') {
         event.preventDefault();
@@ -504,10 +531,18 @@ export function App() {
           </Button>
         </span>
         <span className="group views">
-          <Button size="sm" kind="ghost" aria-current={view === 'sheet' || undefined} onClick={() => show_('sheet')}>
-            Worksheet
+          <Button size="sm" kind="ghost" aria-current={view === 'hazop' || undefined} onClick={() => goView('hazop')}>
+            HAZOP
           </Button>
-          <Button size="sm" kind="ghost" aria-current={view === 'setup' || undefined} onClick={() => show_('setup')}>
+          <Button size="sm" kind="ghost" aria-current={view === 'lopa' || undefined} onClick={() => goView('lopa')}>
+            LOPA
+          </Button>
+          <Button
+            size="sm"
+            kind="ghost"
+            aria-current={view === 'setup' || undefined}
+            onClick={() => openSetup(view === 'lopa' ? 'lopa' : undefined)}
+          >
             Study setup
           </Button>
         </span>
@@ -551,6 +586,29 @@ export function App() {
       ))}
       {view === 'setup' ? (
         <Setup first={setupTab} entries={study.entries} send={send} files={files} />
+      ) : view === 'lopa' ? (
+        <Lopa
+          key={revision}
+          entries={study.entries}
+          index={index}
+          sheetId={sheetId}
+          restored={restored}
+          send={send}
+          onSheet={(id) => {
+            setRestored(null);
+            setSheetId(id);
+          }}
+          onDraft={(sheet, cell, text) => {
+            if (text === null) {
+              draftCopy.cancel();
+              return run(() => api.saveDraft(null));
+            }
+            draftCopy.push({ deviation: sheet, cell, text });
+          }}
+          focus={(cell) => (focusNext.current = cell)}
+          onCause={(node, deviation) => goDeviation(deviation, node)}
+          onSetup={() => openSetup('lopa')}
+        />
       ) : node && deviation ? (
         <Sheet
           key={revision}

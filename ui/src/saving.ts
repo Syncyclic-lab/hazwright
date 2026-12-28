@@ -41,8 +41,9 @@ export function typedText(action: Action): string | null {
     case 'editItem':
       return action.text || null;
     case 'setValues': {
-      // Only the team's own boxes hold typed words. A risk rating is a pick, not words.
-      const words = Object.entries(action.values).filter(([key]) => key.startsWith('col.'));
+      // Only typed words matter here. A risk rating, a severity or a tick is a pick.
+      const picks = /^(risk\.|lopa\.(check\.|severity$|from$))/;
+      const words = Object.entries(action.values).filter(([key]) => !picks.test(key));
       return words.map(([, value]) => value).join(' ') || null;
     }
     case 'matrix':

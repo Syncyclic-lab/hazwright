@@ -1,8 +1,8 @@
 # Hazwright
 
-An offline HAZOP recorder for facilitators, scribes and their customers.
-It has the worksheet, the projector window and risk ratings on the team's own risk
-matrix. It does not yet do LOPA, quality checks or reports.
+An offline HAZOP and LOPA tool for facilitators, scribes and their customers.
+It has the worksheet, the projector window, risk ratings on the team's own risk
+matrix and LOPA sheets. It does not yet do quality checks or reports.
 
 ## Get the Windows program
 

@@ -10,6 +10,7 @@ use serde_json::{Map, Value};
 use crate::error::{Error, Result};
 use crate::hazop::{self, HazopEdit};
 use crate::history::Step;
+use crate::lopa::{self, LopaEdit};
 use crate::matrix::{self, MatrixEdit};
 use crate::study::Study;
 
@@ -51,6 +52,10 @@ pub(crate) fn apply(step: &mut Step, json: &str) -> Result<()> {
             hazop::NAME => {
                 let setup = serde_json::from_value(value).map_err(|_| NOT_A_SETUP)?;
                 hazop::apply(step, HazopEdit::Replace { setup })?;
+            }
+            lopa::NAME => {
+                let setup = serde_json::from_value(value).map_err(|_| NOT_A_SETUP)?;
+                lopa::apply(step, LopaEdit::Replace { setup })?;
             }
             _ => {}
         }

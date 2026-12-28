@@ -1,0 +1,255 @@
+// LOPA: Layer of Protection Analysis. Pure logic, so every number can be tested.
+//
+//   how often it happens = initiating event frequency
+//                        x each conditional modifier (a chance from 0 to 1)
+//                        x each protection layer's PFD (chance it fails when needed)
+//
+// and that is compared with the target frequency the risk matrix gives the
+// consequence's severity.
+
+import type { Column } from './columns';
+import type { Entries, Entry, Index } from './model';
+import { matrixOf, type Matrix, type Named } from './risk';
+
+// ---- the team's settings, which crates/hazwright-core/src/lopa.rs alone changes ----
+
+/** A starting value the team can pick from, and change. */
+export type LibraryRow = { id: string; name: string; value: number | null };
+
+/** Everything a team can change about its own LOPA. */
+export type LopaSetup = {
+  events: LibraryRow[];
+  layers: LibraryRow[];
+  modifiers: LibraryRow[];
+  /** Questions a layer must pass before it gets any credit. */
+  checks: Named[];
+  requireChecks: boolean;
+  showModifiers: boolean;
+  /** What this team calls the parts of the sheet. */
+  names: { modifiers: string; layers: string };
+  /** Severity id to the highest acceptable events per year. */
+  targets: Record<string, number>;
+  /** The team's own extra boxes. */
+  columns: Column[];
+};
+
+export type Library = 'events' | 'layers' | 'modifiers';
+
+export type LopaEdit =
+  | { change: 'addRow'; list: Library }
+  | { change: 'setRow'; list: Library; id: string; field: 'name' | 'value'; value: string }
+  | { change: 'removeRow'; list: Library; id: string }
+  | { change: 'addCheck' }
+  | { change: 'setCheck'; id: string; name: string }
+  | { change: 'removeCheck'; id: string }
+  | { change: 'setRequireChecks'; on: boolean }
+  | { change: 'setShowModifiers'; on: boolean }
+  | { change: 'setName'; part: 'modifiers' | 'layers'; name: string }
+  | { change: 'setTarget'; severity: string; value: string }
+  | { change: 'setColumns'; columns: Column[] };
+
+export const LOPA_ID = 'setup:lopa';
+/** Only covers the moment before a study has loaded: every study holds its settings. */
+export const EMPTY_SETUP: LopaSetup = {
+  events: [],
+  layers: [],
+  modifiers: [],
+  checks: [],
+  requireChecks: true,
+  showModifiers: true,
+  names: { modifiers: 'Conditional modifiers', layers: 'Protection layers' },
+  targets: {},
+  columns: [],
+};
+
+export function setupOf(entries: Entries): LopaSetup {
+  const entry = entries.get(LOPA_ID);
+  return entry ? { ...EMPTY_SETUP, ...(JSON.parse(entry.detail) as Partial<LopaSetup>) } : EMPTY_SETUP;
+}
+
+/**
+ * The target for one severity. `severities` runs from mildest to most severe.
+ * Until the team sets its own, the worst gets 1 in 100,000 years and each step
+ * down is ten times more often.
+ */
+export function targetFor(setup: LopaSetup, severities: string[], severity: string): number | null {
+  const rank = severities.indexOf(severity);
+  if (rank < 0) return null;
+  return setup.targets[severity] ?? Number(`1e-${Math.max(1, 5 - (severities.length - 1 - rank))}`);
+}
+
+// ---- the arithmetic ----
+
+/** Reads "0.01", "1e-2" or "1/100". Anything else, or below zero, is null. */
+export function parseNumber(text: string): number | null {
+  const parts = text.trim().split('/');
+  if (parts.length > 2 || parts.some((part) => !/^(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(part.trim()))) return null;
+  const [top, bottom = 1] = parts.map(Number);
+  const value = top / bottom;
+  return Number.isFinite(value) ? value : null;
+}
+
+/** A frequency must be above zero. */
+export const asFrequency = (text: string): number | null => {
+  const value = parseNumber(text);
+  return value !== null && value > 0 ? value : null;
+};
+
+/** A chance, or a PFD, must be above zero and no more than one. */
+export const asChance = (text: string): number | null => {
+  const value = asFrequency(text);
+  return value !== null && value <= 1 ? value : null;
+};
+
+/** 0.00012 reads as "1.2 × 10⁻⁴". Ordinary-sized numbers stay ordinary. */
+export function formatNumber(value: number): string {
+  if (value === 0 || (value >= 0.01 && value < 10000)) return String(Number(value.toPrecision(3)));
+  const [mantissa, exponent] = value.toExponential(1).split('e');
+  const raised = [...String(Number(exponent))].map((c) => '⁻⁰¹²³⁴⁵⁶⁷⁸⁹'['-0123456789'.indexOf(c)]).join('');
+  return `${mantissa.replace(/\.0$/, '')} × 10${raised}`;
+}
+
+export type LayerInput = { name: string; pfd: string; passed: string[] };
+export type ModifierInput = { name: string; chance: string };
+
+export type LopaInput = {
+  frequency: string;
+  modifiers: ModifierInput[];
+  layers: LayerInput[];
+  target: number | null;
+};
+
+/** Why a layer is or is not counted. `null` means it is counted. */
+export function notCounted(layer: LayerInput, setup: LopaSetup): string | null {
+  if (asChance(layer.pfd) === null) return layer.pfd.trim() ? 'The PFD must be between 0 and 1' : 'No PFD yet';
+  if (!setup.requireChecks) return null;
+  const missing = setup.checks.filter((check) => !layer.passed.includes(check.id));
+  return missing.length ? `Not ticked: ${missing.map((check) => check.name).join(', ')}` : null;
+}
+
+export type Verdict =
+  | { state: 'incomplete'; reason: string }
+  | { state: 'met'; mitigated: number; warnings: string[] }
+  | { state: 'short'; mitigated: number; factor: number; needs: string; warnings: string[] };
+
+/** Rounds away the tiny errors of computer arithmetic, so 100 does not show as 100.00000000000001. */
+const tidy = (value: number) => Number(value.toPrecision(12));
+
+/** What it takes to close a gap, using the IEC 61511 bands for a function used on demand. */
+export function needsFor(factor: number): string {
+  if (factor <= 10) return 'One more layer with a PFD of 0.1 or better (below SIL 1)';
+  if (factor <= 100) return 'A SIL 1 function, or more layers';
+  if (factor <= 1000) return 'A SIL 2 function, or more layers';
+  if (factor <= 10000) return 'A SIL 3 function. Look for more layers or a safer design first';
+  return 'More than one safety function should carry. Change the design';
+}
+
+export function assess(input: LopaInput, setup: LopaSetup): Verdict {
+  const frequency = asFrequency(input.frequency);
+  if (frequency === null) {
+    const reason = input.frequency.trim()
+      ? 'The initiating event frequency is not a number above zero'
+      : 'Enter how often the initiating event happens';
+    return { state: 'incomplete', reason };
+  }
+  if (input.target === null) return { state: 'incomplete', reason: 'Choose how severe the consequence is' };
+
+  const warnings: string[] = [];
+  let mitigated = frequency;
+  for (const modifier of setup.showModifiers ? input.modifiers : []) {
+    const chance = asChance(modifier.chance);
+    // A missing or wrong chance takes no credit, which errs on the safe side.
+    if (chance === null) warnings.push(`“${modifier.name}” has no chance between 0 and 1, so it is ignored`);
+    else mitigated *= chance;
+  }
+  const seen = new Set<string>();
+  for (const layer of input.layers) {
+    if (notCounted(layer, setup)) continue;
+    const key = layer.name.trim().toLowerCase();
+    if (key && seen.has(key)) warnings.push(`“${layer.name}” is counted twice. Is it really two separate layers?`);
+    seen.add(key);
+    mitigated *= asChance(layer.pfd)!;
+  }
+  mitigated = tidy(mitigated);
+  const factor = tidy(mitigated / input.target);
+  return factor <= 1
+    ? { state: 'met', mitigated, warnings }
+    : { state: 'short', mitigated, factor, needs: needsFor(factor), warnings };
+}
+
+// ---- reading sheets out of the study ----
+
+/** The names under which a sheet and its rows keep their values. */
+export const KEY = {
+  event: 'lopa.event',
+  frequency: 'lopa.frequency',
+  severity: 'lopa.severity',
+  from: 'lopa.from',
+  pfd: 'lopa.pfd',
+  chance: 'lopa.chance',
+  check: (id: string) => `lopa.check.${id}`,
+};
+
+export const sheetsOf = (entries: Entries): Entry[] =>
+  [...entries.values()].filter((e) => e.kind === 'lopa').sort((a, b) => a.position - b.position);
+
+export const rowsOf = (index: Index, sheet: string, kind: 'layer' | 'modifier'): Entry[] =>
+  index.childrenOf(sheet).filter((e) => e.kind === kind);
+
+export const layerInput = (layer: Entry, setup: LopaSetup): LayerInput => ({
+  name: layer.text,
+  pfd: layer.values[KEY.pfd] ?? '',
+  passed: setup.checks.filter((check) => layer.values[KEY.check(check.id)]).map((check) => check.id),
+});
+
+export function inputOf(setup: LopaSetup, matrix: Matrix, index: Index, sheet: Entry): LopaInput {
+  return {
+    frequency: sheet.values[KEY.frequency] ?? '',
+    modifiers: rowsOf(index, sheet.id, 'modifier').map((m) => ({ name: m.text, chance: m.values[KEY.chance] ?? '' })),
+    layers: rowsOf(index, sheet.id, 'layer').map((layer) => layerInput(layer, setup)),
+    target: targetFor(
+      setup,
+      matrix.severities.map((s) => s.id),
+      sheet.values[KEY.severity] ?? '',
+    ),
+  };
+}
+
+/** "Meets target", "Short by 50×" or "Not finished": the answer in a few words. */
+export function shortAnswer(verdict: Verdict): string {
+  if (verdict.state === 'incomplete') return 'Not finished';
+  if (verdict.state === 'met') return 'Meets target';
+  // A gap reads best as a plain count: "Short by 10,000×", not a power of ten.
+  return `Short by ${Number(verdict.factor.toPrecision(3)).toLocaleString('en-US')}×`;
+}
+
+/** Every sheet with its answer, for the list at the side and for the projector. */
+export function summarize(entries: Entries, index: Index) {
+  const setup = setupOf(entries);
+  const matrix = matrixOf(entries);
+  return sheetsOf(entries).map((sheet) => {
+    const input = inputOf(setup, matrix, index, sheet);
+    return { sheet, input, verdict: assess(input, setup) };
+  });
+}
+
+/** The HAZOP cause a sheet was started from, if it is still there. */
+export function causeOf(entries: Entries, sheet: Entry) {
+  const cause = entries.get(sheet.values[KEY.from] ?? '');
+  const deviation = cause && entries.get(cause.parent ?? '');
+  const node = deviation && entries.get(deviation.parent ?? '');
+  return node ? { cause, deviation, node } : null;
+}
+
+/** Safeguards on that cause which the sheet does not list as layers. */
+export function unlisted(entries: Entries, index: Index, sheet: Entry): Entry[] {
+  const from = causeOf(entries, sheet);
+  if (!from) return [];
+  const layers = rowsOf(index, sheet.id, 'layer');
+  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  return index.childrenOf(from.cause.id).flatMap((link) => {
+    const item = entries.get(link.item ?? '');
+    const listed = item && layers.some((l) => l.values[KEY.from] === item.id || same(l.text, item.text));
+    return item?.kind === 'safeguard' && !listed ? [item] : [];
+  });
+}

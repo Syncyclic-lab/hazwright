@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{Error, Result};
 use crate::hazop::{self, HazopEdit};
 use crate::history::{Patch, Step};
+use crate::lopa::{self, LopaEdit};
 use crate::matrix::{self, MatrixEdit};
 use crate::model::{Kind, Record, Values, clean, match_key};
 use crate::study::Study;
@@ -58,6 +59,24 @@ pub enum Action {
     Matrix {
         edit: MatrixEdit,
     },
+    /// A new LOPA sheet, blank or started from a HAZOP cause.
+    AddLopa {
+        from: Option<String>,
+    },
+    CopyLopa {
+        id: String,
+    },
+    /// Adds a protection layer or a conditional modifier to a LOPA sheet.
+    AddLopaRow {
+        lopa: String,
+        kind: Kind,
+        name: String,
+        values: Values,
+    },
+    /// One change to how the study does LOPA.
+    Lopa {
+        edit: LopaEdit,
+    },
     /// One change to how the HAZOP is laid out.
     Hazop {
         edit: HazopEdit,
@@ -101,6 +120,11 @@ impl Action {
             Action::SetValues { values, .. } if values.keys().all(|key| key.starts_with("risk.")) => "rate risk",
             Action::SetValues { .. } => "edit value",
             Action::Matrix { .. } => "change risk matrix",
+            Action::AddLopa { .. } => "add LOPA",
+            Action::CopyLopa { .. } => "copy LOPA",
+            Action::AddLopaRow { kind: Kind::Layer, .. } => "add protection layer",
+            Action::AddLopaRow { .. } => "add modifier",
+            Action::Lopa { .. } => "change LOPA setup",
             Action::Hazop { .. } => "change HAZOP setup",
             Action::UseSetup { .. } => "load setup file",
             Action::AddItem { kind: Kind::Safeguard, .. } => "add safeguard",
@@ -176,6 +200,10 @@ impl Study {
                 step.put(record)
             }
             Action::Matrix { edit } => matrix::apply(step, edit),
+            Action::AddLopa { from } => lopa::add_sheet(step, from.as_deref()),
+            Action::CopyLopa { id } => lopa::copy_sheet(step, &id),
+            Action::AddLopaRow { lopa, kind, name, values } => lopa::add_row(step, &lopa, kind, &name, values),
+            Action::Lopa { edit } => lopa::apply(step, edit),
             Action::Hazop { edit } => hazop::apply(step, edit),
             Action::UseSetup { json } => template::apply(step, &json),
             Action::AddItem { scenario, kind, text } => {

@@ -70,6 +70,7 @@ header {
     padding-left: $spacing-03;
   }
   .saved {
+    flex: none; // the study's name gives way first, never this
     margin-left: auto;
     color: #c6c6c6;
   }

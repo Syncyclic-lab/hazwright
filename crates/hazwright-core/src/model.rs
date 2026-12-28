@@ -27,6 +27,10 @@ pub enum Kind {
     Safeguard,
     Recommendation,
     Setup,
+    /// A LOPA sheet, its protection layers and its conditional modifiers. See `lopa.rs`.
+    Lopa,
+    Layer,
+    Modifier,
 }
 
 impl Kind {
@@ -39,12 +43,15 @@ impl Kind {
             Kind::Safeguard => "safeguard",
             Kind::Recommendation => "recommendation",
             Kind::Setup => "setup",
+            Kind::Lopa => "lopa",
+            Kind::Layer => "layer",
+            Kind::Modifier => "modifier",
         }
     }
 
     pub fn parse(text: &str) -> Option<Kind> {
         use Kind::*;
-        [Node, Deviation, Scenario, Link, Safeguard, Recommendation, Setup]
+        [Node, Deviation, Scenario, Link, Safeguard, Recommendation, Setup, Lopa, Layer, Modifier]
             .into_iter()
             .find(|kind| kind.as_str() == text)
     }

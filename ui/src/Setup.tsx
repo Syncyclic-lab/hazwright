@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import type { Action } from './api';
 import { HazopTab } from './HazopTab';
+import { lopaTab } from './LopaSetup';
 import { MatrixEditor } from './MatrixEditor';
 import type { Entries } from './model';
 import { SetupFileTab } from './SetupFileTab';
@@ -17,6 +18,7 @@ export type SetupProps = {
 export const TABS: { id: string; name: string; Tab: (props: SetupProps) => React.ReactNode }[] = [
   { id: 'matrix', name: 'Risk matrix', Tab: MatrixEditor },
   { id: 'hazop', name: 'HAZOP', Tab: HazopTab },
+  lopaTab,
   { id: 'file', name: 'Save or load', Tab: SetupFileTab },
 ];
 

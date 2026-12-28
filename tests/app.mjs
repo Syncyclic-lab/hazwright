@@ -188,7 +188,7 @@ try {
   await shot('matrix-edited');
   await driver.executeScript(() => document.querySelector('.matrix').parentElement.scrollTo(0, 99999));
   await shot('matrix-lower');
-  await click('//button[normalize-space()="Worksheet"]');
+  await click('//button[normalize-space()="HAZOP"]');
   await pause();
   assert.equal((await ratings())[0], '4D Serious');
   await chord(Key.CONTROL, 'z');
