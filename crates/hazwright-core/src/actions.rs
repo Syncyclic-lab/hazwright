@@ -255,6 +255,10 @@ fn edit_item(step: &mut Step, link_id: &str, text: &str, everywhere: bool) -> Re
     if clean(text) == old.text {
         return Ok(());
     }
+    // Only capitals or spacing differ, so it is the same entry: correct it everywhere.
+    if match_key(text) == match_key(&old.text) {
+        return step.put(Record { text: clean(text), ..old });
+    }
     let match_id = find_item(step, old.kind, text)?.filter(|id| *id != old_id);
     if everywhere && match_id.is_none() {
         return step.put(Record { text: clean(text), ..old });

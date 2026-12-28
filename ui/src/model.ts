@@ -23,12 +23,20 @@ export type Opened = {
   undo: string | null;
   redo: string | null;
   draft: string | null;
+  /** Something to tell the person about how the study was opened. */
+  notice: string | null;
 };
 
 /** Half-typed text: which cell it was in, and what it said. */
 export type Draft = { deviation: string; cell: string; text: string };
 
 export type Entries = Map<string, Entry>;
+
+/** Do two wordings differ only in capitals or spacing? Then they are one entry. */
+export function sameWording(a: string, b: string) {
+  const key = (text: string) => text.trim().split(/\s+/).join(' ').toLowerCase();
+  return key(a) === key(b);
+}
 
 export const toEntries = (records: Entry[]): Entries => new Map(records.map((r) => [r.id, r]));
 

@@ -125,3 +125,79 @@ fn a_saved_copy_leaves_out_the_history() {
     names.sort();
     assert_eq!(names, ["copy.hazw", "original.hazw", "original.hazw-wal"]);
 }
+
+#[test]
+fn a_second_window_leaves_the_first_ones_side_file_alone() {
+    let (folder, path) = place("shared.hazw");
+    let mut first = Study::create(&path, "x").unwrap();
+    add_node(&mut first, "not yet tidied");
+    assert!(matches!(Study::open(&path), Err(Error::InUse)));
+    add_node(&mut first, "still saving");
+    assert!(
+        !std::fs::read_dir(folder.path()).unwrap().any(|e| e
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .contains("set-aside"))
+    );
+    drop(first);
+    assert_eq!(Study::open(&path).unwrap().load().unwrap().records.len(), 2);
+}
+
+#[test]
+fn a_damaged_study_is_refused_in_plain_words() {
+    let (_folder, path) = place("damaged.hazw");
+    let mut study = Study::create(&path, "x").unwrap();
+    for number in 0..50 {
+        add_node(&mut study, &format!("node {number} with enough words to fill some pages of the file"));
+    }
+    drop(study);
+    let mut bytes = std::fs::read(&path).unwrap();
+    let middle = bytes.len() / 2;
+    bytes[middle..middle + 4096].fill(0);
+    std::fs::write(&path, &bytes).unwrap();
+    let Err(error) = Study::open(&path) else { panic!("a damaged study opened") };
+    assert!(matches!(error, Error::Damaged), "{error}");
+}
+
+#[test]
+fn a_read_only_study_says_so() {
+    let (_folder, path) = place("locked.hazw");
+    drop(Study::create(&path, "x").unwrap());
+    let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&path, permissions).unwrap();
+    let result = Study::open(&path);
+    assert!(matches!(result, Err(Error::ReadOnly)), "{:?}", result.err().map(|e| e.to_string()));
+}
+
+#[test]
+fn a_side_file_left_by_the_version_before_stamps_is_still_recovered() {
+    let (folder, path) = place("old.hazw");
+    drop(Study::create(&path, "Old title").unwrap());
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("DELETE FROM info WHERE key IN ('stamp', 'tidied')").unwrap();
+    drop(db);
+    // A save that only reached the side file, as when the older program was killed.
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true).unwrap();
+    db.execute("UPDATE info SET value = 'New title' WHERE key = 'title'", []).unwrap();
+    drop(db);
+    assert!(folder.path().join("old.hazw-wal").metadata().unwrap().len() > 0);
+
+    let opened = Study::open(&path).unwrap().load().unwrap();
+    assert_eq!(opened.title, "New title");
+    assert_eq!(opened.notice, None);
+}
+
+/// The program tidies after every save, but nothing should depend on that to stay small.
+#[test]
+fn the_side_file_stays_small_even_if_nobody_tidies() {
+    let (folder, path) = place("busy.hazw");
+    let mut study = Study::create(&path, "x").unwrap();
+    for number in 0..300 {
+        add_node(&mut study, &format!("node {number}"));
+    }
+    let size = folder.path().join("busy.hazw-wal").metadata().unwrap().len();
+    assert!(size < 6_000_000, "the side file grew to {size} bytes");
+}

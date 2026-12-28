@@ -2,7 +2,7 @@
 //! The Windows program never uses this: it is only built with the `memory` feature.
 //! Every action, undo and redo works exactly as it does on a file.
 
-use std::path::PathBuf;
+use std::path::Path;
 
 use rusqlite::{Connection, MAIN_DB};
 
@@ -19,7 +19,7 @@ impl Study {
              PRAGMA user_version = {FILE_VERSION};
              COMMIT;"
         ))?;
-        let study = Study { db, path: PathBuf::from("memory.hazw") };
+        let study = Study::around(db, Path::new("memory.hazw"));
         study.set_info("title", title)?;
         Ok(study)
     }
@@ -32,7 +32,7 @@ impl Study {
         if id != APPLICATION_ID {
             return Err(Error::NotAStudy);
         }
-        Ok(Study { db, path: PathBuf::from("memory.hazw") })
+        Ok(Study::around(db, Path::new("memory.hazw")))
     }
 
     /// The whole study, history included, as one block of bytes to keep somewhere.

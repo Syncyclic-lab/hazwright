@@ -1,7 +1,10 @@
+use std::collections::HashMap;
+
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
+use crate::leftover;
 use crate::model::Record;
 use crate::study::{Study, read_record};
 
@@ -28,6 +31,9 @@ pub struct Patch {
 pub(crate) struct Step<'a> {
     db: Transaction<'a>,
     changes: Vec<Change>,
+    /// Where each record's change is in `changes`. Searching the list instead made
+    /// deleting a large node slower with the square of its size.
+    places: HashMap<String, usize>,
 }
 
 impl Step<'_> {
@@ -64,9 +70,12 @@ impl Step<'_> {
     fn note(&mut self, id: String, before: Option<Record>, after: Option<Record>) -> Result<()> {
         write(&self.db, &id, after.as_ref())?;
         // If this step already touched the record, keep its first "before".
-        match self.changes.iter_mut().find(|change| change.id == id) {
-            Some(change) => change.after = after,
-            None => self.changes.push(Change { id, before, after }),
+        match self.places.get(&id) {
+            Some(&place) => self.changes[place].after = after,
+            None => {
+                self.places.insert(id.clone(), self.changes.len());
+                self.changes.push(Change { id, before, after });
+            }
         }
         Ok(())
     }
@@ -102,8 +111,10 @@ fn write(db: &Transaction, id: &str, record: Option<&Record>) -> Result<()> {
 impl Study {
     /// Runs `work` as one undoable step. If it fails, the file is left untouched.
     pub(crate) fn step(&mut self, label: &str, work: impl FnOnce(&mut Step) -> Result<()>) -> Result<Patch> {
-        let mut step = Step { db: self.db.transaction()?, changes: Vec::new() };
+        self.tidy_if_long();
+        let mut step = Step { db: self.db.transaction()?, changes: Vec::new(), places: HashMap::new() };
         work(&mut step)?;
+        leftover::mark(&step.db, &self.in_file.borrow())?;
         let changes = step.finish(label)?;
         self.patch(changes)
     }
@@ -117,6 +128,7 @@ impl Study {
     }
 
     fn replay(&mut self, pick: &str, undoing: bool) -> Result<Patch> {
+        self.tidy_if_long();
         let db = self.db.transaction()?;
         let found: Option<(i64, String)> = db.query_row(pick, [], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
         let mut changes = Vec::new();
@@ -132,6 +144,7 @@ impl Study {
             }
             db.execute("UPDATE history SET undone = ?1 WHERE step = ?2", params![undoing, step])?;
         }
+        leftover::mark(&db, &self.in_file.borrow())?;
         db.commit()?;
         self.patch(changes)
     }

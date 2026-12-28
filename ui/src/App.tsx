@@ -13,6 +13,7 @@ import {
   type Draft,
   type Entries,
   type Entry,
+  sameWording,
   type Opened,
   type Patch,
   type RoomData,
@@ -110,7 +111,9 @@ export function App() {
     setNodeId(where?.parent ?? '');
     setDeviationId(where?.id ?? '');
     setRestored(where ? draft : null);
-    setNote(where && draft?.text ? `Recovered what you were typing: “${draft.text}”. Press Enter to keep it.` : '');
+    const recovered =
+      where && draft?.text ? `Recovered what you were typing: “${draft.text}”. Press Enter to keep it.` : '';
+    setNote([opened.notice, recovered].filter(Boolean).join(' '));
     // Start where the scribe left off, or ready to type the first cause.
     const first = [...entries.values()].filter((e) => e.kind === 'node').sort((a, b) => a.position - b.position)[0];
     const firstDeviation = [...entries.values()]
@@ -267,8 +270,9 @@ export function App() {
     addCause: newCause,
     addItem: (scenario, kind, text) => send({ do: 'addItem', scenario, kind, text }),
     editItem: (link, item, text, causes) => {
-      // A shared wording needs a decision. An unshared one, or a removal here, does not.
-      if (causes.length > 1 && text.trim()) setRewording({ link, text, causes });
+      // A shared wording needs a decision. An unshared one, a removal here, or a change of
+      // capitals or spacing (which is still the same entry) does not.
+      if (causes.length > 1 && text.trim() && !sameWording(text, item.text)) setRewording({ link, text, causes });
       else if (text !== item.text) send({ do: 'editItem', link: link.id, text, everywhere: true });
     },
     draft: (cell, text) => {
