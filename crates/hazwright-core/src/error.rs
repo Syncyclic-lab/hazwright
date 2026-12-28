@@ -21,9 +21,6 @@ pub enum Error {
     /// A rule of a setting was broken. The sentence says which.
     #[error("{0}")]
     Rule(&'static str),
-    /// A change to Study setup that would not work. The message says which.
-    #[error("{0}")]
-    Setup(&'static str),
     #[error("The study file could not be saved or read: {0}")]
     Database(rusqlite::Error),
     #[error("The file could not be written: {0}")]

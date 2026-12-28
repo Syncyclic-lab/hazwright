@@ -21,11 +21,12 @@ mod memory;
 mod model;
 mod setup;
 mod study;
+mod template;
 
 pub use actions::{Action, Field};
-pub use columns::{Choice, Column, ColumnType, Width, check_columns, keeps_value};
+pub use columns::{Choice, Column, ColumnType, Width, check_columns, keeps_value, value_key};
 pub use error::{Error, Result};
-pub use hazop::{BUILTIN_COLUMNS, HazopSetup, NodeType, check_setup};
+pub use hazop::{BUILTIN_COLUMNS, HazopEdit, HazopSetup, NodeType, check_setup};
 pub use history::{Change, Patch};
 pub use lopa::{Library, LibraryRow, LopaEdit, LopaNames, LopaSetup, Part, RowField};
 pub use matrix::{Axis, Level, LevelField, List, Matrix, MatrixEdit, Named, RiskField, RiskLevel, Template};

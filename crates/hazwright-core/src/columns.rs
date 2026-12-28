@@ -9,7 +9,8 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
-use crate::model::{clean, match_key};
+use crate::history::Step;
+use crate::model::{Record, clean, match_key};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -19,7 +20,8 @@ pub enum ColumnType {
     Text,
     /// One of the column's choices. The record stores the choice's id.
     List,
-    /// A severity and likelihood from the study's risk matrix.
+    /// Where a rating point of the risk matrix sits on the sheet. Its name and its
+    /// values belong to the matrix, so it is never typed into here.
     Risk,
 }
 
@@ -72,20 +74,23 @@ pub fn check_columns(columns: &mut [Column], builtins: &[&str]) -> Result<()> {
     let mut names = HashSet::new();
     for column in columns.iter_mut() {
         column.name = clean(&column.name);
-        if column.name.is_empty() {
-            return Err(Error::Setup("Give every column a name."));
-        }
-        if !names.insert(match_key(&column.name)) {
-            return Err(Error::Setup("Two columns have the same name. Rename one."));
+        // The matrix names and checks its own columns.
+        if column.kind != ColumnType::Risk {
+            if column.name.is_empty() {
+                return Err(Error::Rule("Give every column a name."));
+            }
+            if !names.insert(match_key(&column.name)) {
+                return Err(Error::Rule("Two columns have the same name. Rename one."));
+            }
         }
         if column.id.is_empty() || !ids.insert(column.id.clone()) {
-            return Err(Error::Setup("Two columns are the same column. Remove one."));
+            return Err(Error::Rule("Two columns are the same column. Remove one."));
         }
         column.builtin = builtins.contains(&column.id.as_str());
         check_choices(column)?;
     }
     if builtins.iter().any(|builtin| !ids.contains(*builtin)) {
-        return Err(Error::Setup("A built-in column is missing. Hide it instead of removing it."));
+        return Err(Error::Rule("A built-in column is missing. Hide it instead of removing it."));
     }
     Ok(())
 }
@@ -100,10 +105,10 @@ fn check_choices(column: &mut Column) -> Result<()> {
     for choice in &mut column.choices {
         choice.name = clean(&choice.name);
         if choice.name.is_empty() {
-            return Err(Error::Setup("A pick list has an empty choice. Fill it in or remove it."));
+            return Err(Error::Rule("A pick list has an empty choice. Fill it in or remove it."));
         }
         if !names.insert(match_key(&choice.name)) || choice.id.is_empty() || !ids.insert(choice.id.clone()) {
-            return Err(Error::Setup("A pick list has the same choice twice. Remove one."));
+            return Err(Error::Rule("A pick list has the same choice twice. Remove one."));
         }
     }
     Ok(())
@@ -116,6 +121,26 @@ pub fn keeps_value(old: &[Column], new: &[Column], column: &str, value: &str) ->
     let Some(was) = old.iter().find(|c| c.id == column) else { return true };
     let Some(now) = new.iter().find(|c| c.id == column) else { return false };
     was.kind == now.kind && (now.kind != ColumnType::List || now.choices.iter().any(|choice| choice.id == value))
+}
+
+/// Where a column's value is kept in `Record::values`.
+pub fn value_key(column: &str) -> String {
+    format!("col.{column}")
+}
+
+/// Removes what was typed under columns that no longer have a place for it, from
+/// every record of `kind`. It is part of the same step as the change to the
+/// columns, so Undo brings both back, and a copy sent to someone never carries
+/// words that the screen no longer shows.
+pub(crate) fn drop_values(step: &mut Step, kind: &str, old: &[Column], new: &[Column]) -> Result<()> {
+    for record in step.list("kind", kind)? {
+        let mut values = record.values.clone();
+        values.retain(|key, value| key.strip_prefix("col.").is_none_or(|column| keeps_value(old, new, column, value)));
+        if values != record.values {
+            step.put(Record { values, ..record })?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

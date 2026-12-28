@@ -118,18 +118,18 @@ fn removing_a_box_or_a_check_removes_what_was_put_in_it() {
 
     let columns = serde_json::from_str(r#"[{"id":"owner","name":"Owner","type":"text"}]"#).unwrap();
     study.apply(Action::Lopa { edit: LopaEdit::SetColumns { columns } }).unwrap();
-    study.apply(Action::SetValues { id: sheet, values: values(&[("owner", "Sam")]) }).unwrap();
+    study.apply(Action::SetValues { id: sheet, values: values(&[("col.owner", "Sam")]) }).unwrap();
     study.apply(Action::SetValues { id: layer, values: values(&[("lopa.check.specific", "yes")]) }).unwrap();
 
     study.apply(Action::Lopa { edit: LopaEdit::SetColumns { columns: Vec::new() } }).unwrap();
     study.apply(Action::Lopa { edit: LopaEdit::RemoveCheck { id: "specific".into() } }).unwrap();
-    assert!(!all(&study, Kind::Lopa)[0].values.contains_key("owner"));
+    assert!(!all(&study, Kind::Lopa)[0].values.contains_key("col.owner"));
     assert!(all(&study, Kind::Layer)[0].values.is_empty());
 
     // Undo brings back both the box and what was in it.
     study.undo().unwrap();
     study.undo().unwrap();
-    assert_eq!(all(&study, Kind::Lopa)[0].values["owner"], "Sam");
+    assert_eq!(all(&study, Kind::Lopa)[0].values["col.owner"], "Sam");
     assert_eq!(all(&study, Kind::Layer)[0].values["lopa.check.specific"], "yes");
 }
 
@@ -140,4 +140,23 @@ fn the_screen_and_the_program_agree_on_the_wording_of_a_change() {
     assert_eq!(action, Action::Lopa { edit: LopaEdit::SetRequireChecks { on: false } });
     let json = r#"{"do":"addLopaRow","lopa":"x","kind":"layer","name":"Trip","values":{}}"#;
     serde_json::from_str::<Action>(json).unwrap();
+}
+
+#[test]
+fn a_setup_file_carries_the_lopa_rules_to_another_study() {
+    let (_folder, mut first) = study();
+    first.apply(Action::Lopa { edit: LopaEdit::SetRequireChecks { on: false } }).unwrap();
+    first.apply(Action::Lopa { edit: LopaEdit::SetTarget { severity: "s5".into(), value: "1e-6".into() } }).unwrap();
+    let json = first.setup_file().unwrap();
+
+    let (_folder, mut second) = study();
+    second.apply(Action::UseSetup { json: json.clone() }).unwrap();
+    assert_eq!(settings(&second), settings(&first));
+
+    // A file with a number that makes no sense changes nothing at all.
+    let (_folder, mut third) = study();
+    let wrong = json.replace("1e-6", "-1");
+    assert_ne!(wrong, json);
+    assert!(third.apply(Action::UseSetup { json: wrong }).is_err());
+    assert_eq!(settings(&third), LopaSetup::default());
 }

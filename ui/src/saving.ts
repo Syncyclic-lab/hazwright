@@ -36,11 +36,15 @@ export function typedText(action: Action): string | null {
       return action.cause || null;
     case 'setText':
       return action.value || null;
-    case 'setValues':
-      return Object.values(action.values).filter(Boolean).join(', ') || null;
     case 'addItem':
     case 'editItem':
       return action.text || null;
+    case 'setValues': {
+      // Only typed words matter here. A risk rating, a severity or a tick is a pick.
+      const picks = /^(risk\.|lopa\.(check\.|severity$|from$))/;
+      const words = Object.entries(action.values).filter(([key]) => !picks.test(key));
+      return words.map(([, value]) => value).join(' ') || null;
+    }
     default:
       return null;
   }

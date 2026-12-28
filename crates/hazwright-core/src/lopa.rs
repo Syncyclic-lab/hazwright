@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::columns::{Column, ColumnType, check_columns, keeps_value};
+use crate::columns::{Column, ColumnType, check_columns, drop_values};
 use crate::error::{Error, Result};
 use crate::history::Step;
 use crate::matrix::{self, Matrix, Named};
@@ -193,6 +193,10 @@ pub enum LopaEdit {
     SetColumns {
         columns: Vec<Column>,
     },
+    /// Takes every setting from a setup file saved from another study.
+    Replace {
+        setup: Box<LopaSetup>,
+    },
 }
 
 fn new_id() -> String {
@@ -234,6 +238,23 @@ impl LopaSetup {
             Library::Layers => &mut self.layers,
             Library::Modifiers => &mut self.modifiers,
         }
+    }
+
+    /// The rules a whole set of settings keeps, such as one read from a file.
+    fn check(&mut self) -> Result<()> {
+        let fine = |value: f64, most: f64| value.is_finite() && value > 0.0 && value <= most;
+        let rows = |list: &[LibraryRow], most| list.iter().all(|row| row.value.is_none_or(|v| fine(v, most)));
+        if !rows(&self.events, f64::MAX) || !self.targets.values().all(|v| fine(*v, f64::MAX)) {
+            return Err(Error::Rule(FREQUENCY));
+        }
+        if !rows(&self.layers, 1.0) || !rows(&self.modifiers, 1.0) {
+            return Err(Error::Rule(CHANCE));
+        }
+        check_columns(&mut self.columns, &[])?;
+        if self.columns.iter().any(|c| c.kind == ColumnType::Risk) {
+            return Err(Error::Rule("A LOPA box holds words or a pick list."));
+        }
+        Ok(())
     }
 
     fn change(&mut self, edit: LopaEdit) -> Result<()> {
@@ -298,6 +319,10 @@ impl LopaSetup {
                 }
                 self.columns = columns;
             }
+            LopaEdit::Replace { setup } => {
+                *self = *setup;
+                self.check()?;
+            }
         }
         Ok(())
     }
@@ -313,13 +338,7 @@ pub(crate) fn apply(step: &mut Step, edit: LopaEdit) -> Result<()> {
     settings.change(edit)?;
     // What was typed into a box that no longer exists goes with it, in the same
     // step, so that a copy sent to a customer never carries hidden leftovers.
-    if settings.columns != old_columns {
-        for sheet in step.list("kind", Kind::Lopa.as_str())? {
-            let mut values = sheet.values.clone();
-            values.retain(|column, value| keeps_value(&old_columns, &settings.columns, column, value));
-            step.put(Record { values, ..sheet })?;
-        }
-    }
+    drop_values(step, Kind::Lopa.as_str(), &old_columns, &settings.columns)?;
     if let Some(key) = removed_check {
         for layer in step.list("kind", Kind::Layer.as_str())? {
             let mut values = layer.values.clone();

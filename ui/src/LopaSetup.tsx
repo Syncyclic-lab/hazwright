@@ -2,6 +2,7 @@
 import { Button } from '@carbon/react';
 import type { Action } from './api';
 import { ColumnEditor } from './ColumnEditor';
+import { valueKey } from './hazop';
 import { formatNumber, setupOf, sheetsOf, targetFor, type Library, type LopaEdit } from './lopa';
 import type { Entries } from './model';
 import { matrixOf } from './risk';
@@ -181,7 +182,7 @@ export function LopaSetup({ entries, send }: { entries: Entries; send: (action: 
         <ColumnEditor
           columns={setup.columns}
           onChange={(columns) => change({ change: 'setColumns', columns })}
-          used={(column) => sheets.filter((sheet) => sheet.values[column]).length}
+          used={(column) => sheets.filter((sheet) => sheet.values[valueKey(column)]).length}
         />
       </section>
     </div>

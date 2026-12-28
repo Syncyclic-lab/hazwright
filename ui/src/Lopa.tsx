@@ -3,6 +3,7 @@
 import { Button } from '@carbon/react';
 import type { Action } from './api';
 import { Cell } from './Cell';
+import { valueKey } from './hazop';
 import {
   asChance,
   asFrequency,
@@ -401,8 +402,8 @@ function SheetView(props: SheetProps) {
                   {column.name}
                   {column.type === 'list' ? (
                     <select
-                      value={sheet.values[column.id] ?? ''}
-                      onChange={(e) => setValues(sheet.id, { [column.id]: e.target.value })}
+                      value={sheet.values[valueKey(column.id)] ?? ''}
+                      onChange={(e) => setValues(sheet.id, { [valueKey(column.id)]: e.target.value })}
                     >
                       <option value="">Choose…</option>
                       {column.choices.map((choice) => (
@@ -412,8 +413,8 @@ function SheetView(props: SheetProps) {
                       ))}
                     </select>
                   ) : (
-                    field(`${sheet.id}:${column.id}`, column.name, sheet.values[column.id] ?? '', (value) =>
-                      setValues(sheet.id, { [column.id]: value }),
+                    field(`${sheet.id}:${valueKey(column.id)}`, column.name, sheet.values[valueKey(column.id)] ?? '', (value) =>
+                      setValues(sheet.id, { [valueKey(column.id)]: value }),
                     )
                   )}
                 </label>

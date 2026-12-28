@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import type { LopaEdit } from './lopa';
+import type { HazopEdit } from './hazop';
 import type { ItemKind, Opened, Patch, RoomData } from './model';
 import type { MatrixEdit } from './risk';
 
@@ -18,12 +19,15 @@ export type Action =
   | { do: 'copyLopa'; id: string }
   | { do: 'addLopaRow'; lopa: string; kind: 'layer' | 'modifier'; name: string; values: Record<string, string> }
   | { do: 'lopa'; edit: LopaEdit }
+  | { do: 'hazop'; edit: HazopEdit }
+  | { do: 'useSetup'; json: string }
   | { do: 'addItem'; scenario: string; kind: ItemKind; text: string }
   | { do: 'editItem'; link: string; text: string; everywhere: boolean }
   | { do: 'delete'; id: string }
   | { do: 'move'; id: string; by: number };
 
 const filters = [{ name: 'Hazwright study', extensions: ['hazw'] }];
+const setupFilters = [{ name: 'Hazwright setup', extensions: ['hazsetup'] }];
 
 export const api = {
   start: () => invoke<Opened | null>('start'),
@@ -37,6 +41,11 @@ export const api = {
   openRoom: () => invoke<void>('open_room'),
   pickNewFile: (suggested: string) => save({ filters, defaultPath: suggested }),
   pickFile: () => open({ filters, multiple: false }),
+  /** Writes the study's settings, and none of its words, to a setup file. */
+  saveSetup: (path: string) => invoke<void>('save_setup', { path }),
+  readSetup: (path: string) => invoke<string>('read_setup', { path }),
+  pickNewSetupFile: () => save({ filters: setupFilters, defaultPath: 'Our setup.hazsetup' }),
+  pickSetupFile: () => open({ filters: setupFilters, multiple: false }),
 };
 
 // The two windows talk through events.

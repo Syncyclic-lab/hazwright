@@ -1,11 +1,13 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
+use crate::hazop::{self, HazopEdit};
 use crate::history::{Patch, Step};
 use crate::lopa::{self, LopaEdit};
 use crate::matrix::{self, MatrixEdit};
 use crate::model::{Kind, Record, Values, clean, match_key};
 use crate::study::Study;
+use crate::template;
 
 /// Which text column of a record to change. See the table on `Record`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,6 +77,14 @@ pub enum Action {
     Lopa {
         edit: LopaEdit,
     },
+    /// One change to how the HAZOP is laid out.
+    Hazop {
+        edit: HazopEdit,
+    },
+    /// Takes every setting from a setup file saved from another study.
+    UseSetup {
+        json: String,
+    },
     /// Adds a safeguard or recommendation, reusing one with the same wording.
     AddItem {
         scenario: String,
@@ -115,6 +125,8 @@ impl Action {
             Action::AddLopaRow { kind: Kind::Layer, .. } => "add protection layer",
             Action::AddLopaRow { .. } => "add modifier",
             Action::Lopa { .. } => "change LOPA setup",
+            Action::Hazop { .. } => "change HAZOP setup",
+            Action::UseSetup { .. } => "load setup file",
             Action::AddItem { kind: Kind::Safeguard, .. } => "add safeguard",
             Action::AddItem { .. } => "add recommendation",
             Action::EditItem { everywhere: true, .. } => "reword everywhere",
@@ -192,6 +204,8 @@ impl Study {
             Action::CopyLopa { id } => lopa::copy_sheet(step, &id),
             Action::AddLopaRow { lopa, kind, name, values } => lopa::add_row(step, &lopa, kind, &name, values),
             Action::Lopa { edit } => lopa::apply(step, edit),
+            Action::Hazop { edit } => hazop::apply(step, edit),
+            Action::UseSetup { json } => template::apply(step, &json),
             Action::AddItem { scenario, kind, text } => {
                 expect(step, &scenario, Kind::Scenario)?;
                 if !kind.is_item() {
