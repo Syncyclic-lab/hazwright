@@ -1,0 +1,141 @@
+// Without this line, Windows would open a black console window beside the program.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+//! The thin layer between the screen and the study file.
+//! Each `#[tauri::command]` below is something the screen can call by name.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+
+use hazwright_core::{Action, Opened, Patch, Study};
+use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
+
+/// The study that is open now, if any.
+struct Current(Mutex<Option<Study>>);
+
+/// The screen receives errors as plain sentences.
+type Answer<T> = Result<T, String>;
+
+impl Current {
+    fn lock(&self) -> MutexGuard<'_, Option<Study>> {
+        // If another command crashed while holding the lock, the file itself is still sound.
+        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn with<T>(&self, work: impl FnOnce(&mut Study) -> hazwright_core::Result<T>) -> Answer<T> {
+        let mut current = self.lock();
+        let study = current.as_mut().ok_or("Open a study first.")?;
+        work(study).map_err(|error| error.to_string())
+    }
+
+    /// Switches to another study. If it cannot be opened, the current one stays open.
+    fn switch(&self, open: impl FnOnce() -> hazwright_core::Result<Study>) -> Answer<Opened> {
+        let mut current = self.lock();
+        let study = open().map_err(|error| error.to_string())?;
+        let opened = study.load().map_err(|error| error.to_string())?;
+        *current = Some(study);
+        Ok(opened)
+    }
+}
+
+/// Opens the file the program was started with, such as by double-clicking a study.
+/// After a screen reload it returns the study that is already open.
+#[tauri::command]
+fn start(current: State<Current>) -> Answer<Option<Opened>> {
+    if current.lock().is_some() {
+        return current.with(|study| study.load()).map(Some);
+    }
+    match std::env::args_os().nth(1) {
+        Some(path) => current.switch(|| Study::open(Path::new(&path))).map(Some),
+        None => Ok(None),
+    }
+}
+
+#[tauri::command]
+fn create_study(current: State<Current>, path: PathBuf, title: String) -> Answer<Opened> {
+    current.switch(|| Study::create(&path, &title))
+}
+
+#[tauri::command]
+fn open_study(current: State<Current>, path: PathBuf) -> Answer<Opened> {
+    if current.lock().as_ref().is_some_and(|study| study.path() == path) {
+        return current.with(|study| study.load());
+    }
+    current.switch(|| Study::open(&path))
+}
+
+#[tauri::command]
+fn apply(current: State<Current>, action: Action) -> Answer<Patch> {
+    current.with(|study| study.apply(action))
+}
+
+#[tauri::command]
+fn undo(current: State<Current>) -> Answer<Patch> {
+    current.with(|study| study.undo())
+}
+
+#[tauri::command]
+fn redo(current: State<Current>) -> Answer<Patch> {
+    current.with(|study| study.redo())
+}
+
+#[tauri::command]
+fn save_draft(current: State<Current>, draft: Option<String>) -> Answer<()> {
+    current.with(|study| study.save_draft(draft.as_deref()))
+}
+
+#[tauri::command]
+fn save_copy(current: State<Current>, path: PathBuf) -> Answer<()> {
+    current.with(|study| study.save_copy(&path))
+}
+
+/// Opens the projector window, on the second screen when there is one.
+/// It is `async` because creating a window inside an ordinary command freezes on Windows.
+#[tauri::command]
+async fn open_room(app: AppHandle) -> Answer<()> {
+    if let Some(room) = app.get_webview_window("room") {
+        return room.set_focus().map_err(|error| error.to_string());
+    }
+    let room = WebviewWindowBuilder::new(&app, "room", WebviewUrl::App("index.html#room".into()))
+        .title("Hazwright Room view")
+        .inner_size(1280.0, 720.0)
+        .build()
+        .map_err(|error| error.to_string())?;
+    let main = app.get_webview_window("main").and_then(|window| window.current_monitor().ok().flatten());
+    let other = room
+        .available_monitors()
+        .unwrap_or_default()
+        .into_iter()
+        .find(|screen| main.as_ref().is_some_and(|main| main.position() != screen.position()));
+    if let Some(screen) = other {
+        // Failing to move is harmless: the person can still drag the window.
+        let _ = room.set_position(*screen.position());
+        let _ = room.maximize();
+    }
+    Ok(())
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(Current(Mutex::new(None)))
+        .invoke_handler(tauri::generate_handler![
+            start,
+            create_study,
+            open_study,
+            apply,
+            undo,
+            redo,
+            save_draft,
+            save_copy,
+            open_room
+        ])
+        .on_window_event(|window, event| {
+            // Closing the main window ends the program, so the projector window goes too.
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                window.app_handle().exit(0);
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("Hazwright could not start");
+}

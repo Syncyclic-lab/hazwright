@@ -1,0 +1,282 @@
+use serde::{Deserialize, Serialize};
+
+use crate::error::{Error, Result};
+use crate::history::{Patch, Step};
+use crate::model::{Kind, Record, clean, match_key};
+use crate::study::Study;
+
+/// Which text column of a record to change. See the table on `Record`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Field {
+    Text,
+    Detail,
+}
+
+/// Everything a person can do to a study. The screen sends one of these as JSON,
+/// for example `{"do":"addScenario","deviation":"...","cause":"Pump stops"}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "camelCase")]
+pub enum Action {
+    /// Adds a node with a deviation for each name given.
+    AddNode {
+        name: String,
+        intent: String,
+        deviations: Vec<String>,
+    },
+    AddDeviation {
+        node: String,
+        name: String,
+    },
+    /// Adds a scenario below `after`, or last when `after` is empty.
+    AddScenario {
+        deviation: String,
+        after: Option<String>,
+        cause: String,
+    },
+    /// Copies a scenario below itself. Safeguards stay shared, not duplicated.
+    CopyScenario {
+        id: String,
+    },
+    /// Changes a node, deviation or scenario.
+    SetText {
+        id: String,
+        field: Field,
+        value: String,
+    },
+    /// Adds a safeguard or recommendation, reusing one with the same wording.
+    AddItem {
+        scenario: String,
+        kind: Kind,
+        text: String,
+    },
+    /// Rewords the item behind a link, in every scenario or only in this one.
+    EditItem {
+        link: String,
+        text: String,
+        everywhere: bool,
+    },
+    /// Deletes a record and everything beneath it.
+    Delete {
+        id: String,
+    },
+    /// Moves a record up (-1) or down (1) among its neighbours.
+    Move {
+        id: String,
+        by: i64,
+    },
+}
+
+impl Action {
+    /// Shown beside Undo, as in "Undo: delete scenario".
+    fn label(&self) -> &'static str {
+        match self {
+            Action::AddNode { .. } => "add node",
+            Action::AddDeviation { .. } => "add deviation",
+            Action::AddScenario { .. } => "add cause",
+            Action::CopyScenario { .. } => "copy scenario",
+            Action::SetText { .. } => "edit text",
+            Action::AddItem { kind: Kind::Safeguard, .. } => "add safeguard",
+            Action::AddItem { .. } => "add recommendation",
+            Action::EditItem { everywhere: true, .. } => "reword everywhere",
+            Action::EditItem { .. } => "reword here",
+            Action::Delete { .. } => "delete",
+            Action::Move { .. } => "move",
+        }
+    }
+}
+
+impl Study {
+    pub fn apply(&mut self, action: Action) -> Result<Patch> {
+        let label = action.label();
+        self.step(label, |step| match action {
+            Action::AddNode { name, intent, deviations } => {
+                let mut node = Record::new(Kind::Node, None, &clean(&name));
+                node.detail = clean(&intent);
+                node.position = next_position(&step.list("kind", "node")?);
+                let id = node.id.clone();
+                step.put(node)?;
+                for (position, name) in deviations.iter().enumerate() {
+                    let mut deviation = Record::new(Kind::Deviation, Some(&id), &clean(name));
+                    deviation.position = position as i64;
+                    step.put(deviation)?;
+                }
+                Ok(())
+            }
+            Action::AddDeviation { node, name } => {
+                expect(step, &node, Kind::Node)?;
+                let deviation = Record::new(Kind::Deviation, Some(&node), &clean(&name));
+                insert(step, deviation, None)
+            }
+            Action::AddScenario { deviation, after, cause } => {
+                expect(step, &deviation, Kind::Deviation)?;
+                let scenario = Record::new(Kind::Scenario, Some(&deviation), &clean(&cause));
+                insert(step, scenario, after.as_deref())
+            }
+            Action::CopyScenario { id } => {
+                let source = expect(step, &id, Kind::Scenario)?;
+                let copy = Record { id: Record::new(Kind::Scenario, None, "").id, ..source };
+                let copy_id = copy.id.clone();
+                insert(step, copy, Some(&id))?;
+                for link in step.list("parent", &id)? {
+                    let new_id = Record::new(Kind::Link, None, "").id;
+                    step.put(Record { id: new_id, parent: Some(copy_id.clone()), ..link })?;
+                }
+                Ok(())
+            }
+            Action::SetText { id, field, value } => {
+                let mut record = step.get(&id)?;
+                if record.kind.is_item() || record.kind == Kind::Link {
+                    return Err(Error::WrongKind); // use EditItem, which handles sharing
+                }
+                match field {
+                    Field::Text => record.text = clean(&value),
+                    Field::Detail => record.detail = clean(&value),
+                }
+                step.put(record)
+            }
+            Action::AddItem { scenario, kind, text } => {
+                expect(step, &scenario, Kind::Scenario)?;
+                if !kind.is_item() {
+                    return Err(Error::WrongKind);
+                }
+                if clean(&text).is_empty() {
+                    return Ok(());
+                }
+                let item = find_or_add_item(step, kind, &text)?;
+                if is_linked(step, &scenario, &item)? {
+                    return Ok(());
+                }
+                let mut link = Record::new(Kind::Link, Some(&scenario), "");
+                link.item = Some(item);
+                insert(step, link, None)
+            }
+            Action::EditItem { link, text, everywhere } => edit_item(step, &link, &text, everywhere),
+            Action::Delete { id } => {
+                if step.get(&id)?.kind.is_item() {
+                    return Err(Error::WrongKind); // items go when their last link goes
+                }
+                delete(step, &id)
+            }
+            Action::Move { id, by } => {
+                let record = step.get(&id)?;
+                let mut group = siblings(step, &record)?;
+                let from = group.iter().position(|r| r.id == id).ok_or(Error::MissingRecord)?;
+                let to = (from as i64 + by).clamp(0, group.len() as i64 - 1) as usize;
+                let moved = group.remove(from);
+                group.insert(to, moved);
+                renumber(step, group)
+            }
+        })
+    }
+}
+
+fn expect(step: &Step, id: &str, kind: Kind) -> Result<Record> {
+    let record = step.get(id)?;
+    if record.kind == kind { Ok(record) } else { Err(Error::WrongKind) }
+}
+
+fn next_position(group: &[Record]) -> i64 {
+    group.last().map_or(0, |last| last.position + 1)
+}
+
+fn siblings(step: &Step, record: &Record) -> Result<Vec<Record>> {
+    match &record.parent {
+        Some(parent) => step.list("parent", parent),
+        None => step.list("kind", record.kind.as_str()),
+    }
+}
+
+/// Adds a record below `after`, or last, and keeps the order numbers tidy.
+fn insert(step: &mut Step, mut record: Record, after: Option<&str>) -> Result<()> {
+    let mut group = siblings(step, &record)?;
+    match after.and_then(|id| group.iter().position(|r| r.id == id)) {
+        Some(index) => {
+            group.insert(index + 1, record);
+            renumber(step, group)
+        }
+        None => {
+            record.position = next_position(&group);
+            step.put(record)
+        }
+    }
+}
+
+fn renumber(step: &mut Step, group: Vec<Record>) -> Result<()> {
+    for (position, mut record) in group.into_iter().enumerate() {
+        record.position = position as i64;
+        step.put(record)?; // unchanged records are skipped by `put`
+    }
+    Ok(())
+}
+
+fn delete(step: &mut Step, id: &str) -> Result<()> {
+    for child in step.list("parent", id)? {
+        delete(step, &child.id)?;
+    }
+    let item = step.get(id)?.item;
+    step.remove(id)?;
+    if let Some(item) = item {
+        drop_if_unused(step, &item)?;
+    }
+    Ok(())
+}
+
+fn drop_if_unused(step: &mut Step, item: &str) -> Result<()> {
+    if step.list("item", item)?.is_empty() { step.remove(item) } else { Ok(()) }
+}
+
+fn find_item(step: &Step, kind: Kind, text: &str) -> Result<Option<String>> {
+    let key = match_key(text);
+    Ok(step.list("kind", kind.as_str())?.into_iter().find(|item| match_key(&item.text) == key).map(|item| item.id))
+}
+
+fn find_or_add_item(step: &mut Step, kind: Kind, text: &str) -> Result<String> {
+    if let Some(id) = find_item(step, kind, text)? {
+        return Ok(id);
+    }
+    let item = Record::new(kind, None, &clean(text));
+    let id = item.id.clone();
+    step.put(item)?;
+    Ok(id)
+}
+
+fn is_linked(step: &Step, scenario: &str, item: &str) -> Result<bool> {
+    Ok(step.list("parent", scenario)?.iter().any(|link| link.item.as_deref() == Some(item)))
+}
+
+fn edit_item(step: &mut Step, link_id: &str, text: &str, everywhere: bool) -> Result<()> {
+    let link = expect(step, link_id, Kind::Link)?;
+    let old_id = link.item.clone().ok_or(Error::MissingRecord)?;
+    let old = step.get(&old_id)?;
+    if clean(text).is_empty() {
+        return delete(step, link_id); // clearing the text removes it from this scenario only
+    }
+    if clean(text) == old.text {
+        return Ok(());
+    }
+    let match_id = find_item(step, old.kind, text)?.filter(|id| *id != old_id);
+    if everywhere && match_id.is_none() {
+        return step.put(Record { text: clean(text), ..old });
+    }
+    // Otherwise point the link, or all links, at a different item.
+    let links = if everywhere { step.list("item", &old_id)? } else { vec![link] };
+    let new_id = match match_id {
+        Some(id) => id,
+        None => {
+            let item = Record::new(old.kind, None, &clean(text));
+            let id = item.id.clone();
+            step.put(item)?;
+            id
+        }
+    };
+    for link in links {
+        let scenario = link.parent.clone().ok_or(Error::MissingRecord)?;
+        if is_linked(step, &scenario, &new_id)? {
+            step.remove(&link.id)?; // the scenario already has it
+        } else {
+            step.put(Record { item: Some(new_id.clone()), ..link })?;
+        }
+    }
+    drop_if_unused(step, &old_id)
+}

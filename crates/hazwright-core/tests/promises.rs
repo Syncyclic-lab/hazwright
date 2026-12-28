@@ -1,0 +1,92 @@
+//! The charter's two hard promises: nothing saved is lost, and large studies stay quick.
+use std::io::{BufRead, BufReader};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use hazwright_core::{Action, Kind, Study};
+
+fn new_study(path: &Path) -> (Study, String) {
+    let mut study = Study::create(path, "Test").unwrap();
+    study.apply(Action::AddNode { name: "Drum".into(), intent: "".into(), deviations: vec!["High".into()] }).unwrap();
+    let deviation = study.load().unwrap().records.into_iter().find(|r| r.kind == Kind::Deviation).unwrap().id;
+    (study, deviation)
+}
+
+/// Not a test by itself. `killing_the_program_loses_nothing_saved` runs it as a
+/// separate program, so that it can be killed in the middle of its work.
+#[test]
+fn crash_child() {
+    let Ok(path) = std::env::var("HAZWRIGHT_CRASH_FILE") else { return };
+    let mut study = Study::open(Path::new(&path)).unwrap();
+    let records = study.load().unwrap().records;
+    let deviation = records.iter().find(|r| r.kind == Kind::Deviation).unwrap().id.clone();
+    let start = records.iter().filter(|r| r.kind == Kind::Scenario).count();
+    for number in start..1_000_000 {
+        study
+            .apply(Action::AddScenario { deviation: deviation.clone(), after: None, cause: format!("cause {number}") })
+            .unwrap();
+        println!("\nsaved {number}");
+    }
+}
+
+#[test]
+fn killing_the_program_loses_nothing_saved() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("crash.hazw");
+    drop(new_study(&path));
+    for round in 0..20 {
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["crash_child", "--exact", "--nocapture"])
+            .env("HAZWRIGHT_CRASH_FILE", &path)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok);
+        let last: usize = lines
+            .by_ref()
+            .filter_map(|line| line.strip_prefix("saved ")?.parse().ok())
+            .nth(3 + round % 5)
+            .expect("the child stopped early");
+        std::thread::sleep(Duration::from_micros(300 * round as u64)); // stop at a different moment each time
+        child.kill().unwrap();
+        child.wait().unwrap();
+
+        let records = Study::open(&path).unwrap().load().unwrap().records;
+        let causes: Vec<_> = records.iter().filter(|r| r.kind == Kind::Scenario).collect();
+        assert!(causes.len() > last, "round {round}: {} causes, but {last} was saved", causes.len());
+        assert!(causes.iter().enumerate().all(|(n, r)| r.text == format!("cause {n}")));
+    }
+}
+
+#[test]
+fn an_edit_in_a_ten_thousand_row_study_takes_under_50_ms() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("large.hazw");
+    let (study, _) = new_study(&path);
+    drop(study);
+    // Fill the file directly, because 10,000 separate saves would make the test slow.
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 9999)
+         INSERT INTO record SELECT 'd' || i, 'deviation', (SELECT id FROM record WHERE kind = 'node'), NULL, i + 1, 'Deviation ' || i, '' FROM n WHERE i < 1000
+         UNION ALL SELECT 's' || i, 'scenario', 'd' || (i / 10), NULL, i % 10, 'Cause ' || i, 'Consequence ' || i FROM n
+         UNION ALL SELECT 'g' || i, 'safeguard', NULL, NULL, 0, 'Safeguard ' || i, '' FROM n WHERE i < 3000
+         UNION ALL SELECT 'l' || i, 'link', 's' || i, 'g' || (i % 3000), 0, '', '' FROM n;",
+    )
+    .unwrap();
+    drop(db);
+
+    let mut study = Study::open(&path).unwrap();
+    let mut times: Vec<Duration> = (0..20)
+        .map(|i| {
+            let action = Action::AddItem { scenario: format!("s{i}"), kind: Kind::Safeguard, text: format!("New {i}") };
+            let start = Instant::now();
+            study.apply(action).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    times.sort();
+    println!("median {:?}, slowest {:?}", times[10], times[19]);
+    assert!(times[10] < Duration::from_millis(50), "median save took {:?}", times[10]);
+}

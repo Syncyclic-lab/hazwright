@@ -1,0 +1,421 @@
+// Holds the screen's copy of the study, sends each action to Rust,
+// and applies the small patch that comes back.
+import { Button, InlineNotification, Modal } from '@carbon/react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { api, room, type Action } from './api';
+import { Commands, type Command } from './Commands';
+import {
+  applyPatch,
+  buildIndex,
+  DEFAULT_DEVIATIONS,
+  linkedItems,
+  toEntries,
+  type Draft,
+  type Entries,
+  type Entry,
+  type Opened,
+  type Patch,
+  type RoomData,
+} from './model';
+import { Sheet, type Edits } from './Sheet';
+import { Welcome } from './Welcome';
+
+type Study = { path: string; title: string; entries: Entries; undo: string | null; redo: string | null };
+type Rewording = { link: Entry; text: string; causes: string[] };
+
+export function App() {
+  const [study, setStudy] = useState<Study | null>(null);
+  const [nodeId, setNodeId] = useState('');
+  const [deviationId, setDeviationId] = useState('');
+  const [restored, setRestored] = useState<Draft | null>(null);
+  const [rewording, setRewording] = useState<Rewording | null>(null);
+  const [commandsOpen, setCommandsOpen] = useState(false);
+  const [error, setError] = useState('');
+  const [note, setNote] = useState('');
+  const [revision, setRevision] = useState(0);
+
+  const index = useMemo(() => buildIndex(study?.entries ?? new Map()), [study?.entries]);
+  const node = index.nodes.find((n) => n.id === nodeId) ?? index.nodes[0];
+  const deviations = node ? index.childrenOf(node.id) : [];
+  const deviation = deviations.find((d) => d.id === deviationId) ?? deviations[0];
+
+  // Actions run one at a time and in the order they were made.
+  const queue = useRef(Promise.resolve());
+  const focusNext = useRef<string | null>(null);
+  const draftTimer = useRef(0);
+  const typing = useRef<{ scenario: string | null; text: string }>({ scenario: null, text: '' });
+  const roomData = useRef<RoomData | null>(null);
+
+  const run = useCallback((work: () => Promise<void>) => {
+    queue.current = queue.current.then(work).catch((reason) => setError(String(reason)));
+  }, []);
+
+  const receive = useCallback((patch: Patch) => {
+    setError('');
+    setStudy((s) => s && { ...s, entries: applyPatch(s.entries, patch), undo: patch.undo, redo: patch.redo });
+  }, []);
+
+  const send = useCallback(
+    (action: Action, after?: (patch: Patch) => void) => {
+      setRestored(null);
+      run(async () => {
+        const patch = await api.apply(action);
+        receive(patch);
+        after?.(patch);
+      });
+    },
+    [receive, run],
+  );
+
+  const show = useCallback((opened: Opened) => {
+    const entries = toEntries(opened.records);
+    let draft: Draft | null = null;
+    try {
+      draft = opened.draft ? (JSON.parse(opened.draft) as Draft) : null;
+    } catch {
+      draft = null; // a damaged safety copy must never stop the study from opening
+    }
+    const where = draft ? entries.get(draft.deviation) : undefined;
+    setStudy({ path: opened.path, title: opened.title, entries, undo: opened.undo, redo: opened.redo });
+    setNodeId(where?.parent ?? '');
+    setDeviationId(where?.id ?? '');
+    setRestored(where ? draft : null);
+    setNote(where && draft?.text ? `Recovered what you were typing: “${draft.text}”. Press Enter to keep it.` : '');
+    // Start where the scribe left off, or ready to type the first cause.
+    const first = [...entries.values()].filter((e) => e.kind === 'node').sort((a, b) => a.position - b.position)[0];
+    const firstDeviation = [...entries.values()]
+      .filter((e) => e.parent === first?.id)
+      .sort((a, b) => a.position - b.position)[0];
+    focusNext.current = where && draft ? draft.cell : firstDeviation ? `add:cause:${firstDeviation.id}` : null;
+  }, []);
+
+  useEffect(() => {
+    run(async () => {
+      const opened = await api.start();
+      if (opened) show(opened);
+    });
+  }, [run, show]);
+
+  // Put the cursor where the last action asked for it, once that cell is on screen.
+  useEffect(() => {
+    if (!focusNext.current) return;
+    const cell = document.querySelector<HTMLElement>(`[data-cell="${CSS.escape(focusNext.current)}"]`);
+    if (cell) {
+      cell.focus();
+      focusNext.current = null;
+    }
+  });
+
+  // ---- the projector window ----
+  const publishRoom = useCallback(() => {
+    if (roomData.current) room.show({ ...roomData.current, typing: typing.current.text });
+  }, []);
+
+  useEffect(() => {
+    if (!study || !node || !deviation) return;
+    const causes = index.childrenOf(deviation.id);
+    const current = causes.find((c) => c.id === typing.current.scenario) ?? causes[causes.length - 1];
+    const words = (kind: 'safeguard' | 'recommendation') =>
+      current ? linkedItems(study.entries, index, current.id, kind).map((l) => l.item.text) : [];
+    roomData.current = {
+      title: study.title,
+      node: node.text,
+      intent: node.detail,
+      deviation: deviation.text,
+      cause: current?.text ?? '',
+      consequence: current?.detail ?? '',
+      safeguards: words('safeguard'),
+      recommendations: words('recommendation'),
+      causeNumber: current ? causes.indexOf(current) + 1 : 0,
+      causeCount: causes.length,
+      deviationsDone: deviations.filter((d) => index.childrenOf(d.id).length > 0).length,
+      deviationCount: deviations.length,
+      typing: '',
+    };
+    publishRoom();
+  });
+
+  useEffect(() => {
+    const listening = room.onReady(publishRoom);
+    return () => void listening.then((stop) => stop());
+  }, [publishRoom]);
+
+  // ---- actions ----
+  /** Saves the cell being typed in, so that shortcuts act on what is visible. */
+  const flush = () => {
+    const active = document.activeElement as HTMLElement | null;
+    const cell = active?.dataset.cell ?? null;
+    const scenario = active?.closest<HTMLElement>('[data-scenario]')?.dataset.scenario ?? null;
+    active?.blur();
+    return { cell, scenario };
+  };
+
+  const goDeviation = (id: string, inNode?: string) => {
+    flush();
+    if (inNode) setNodeId(inNode);
+    setDeviationId(id);
+    setRestored(null);
+    typing.current = { scenario: null, text: '' };
+    focusNext.current = `add:cause:${id}`;
+  };
+
+  const goNode = (id: string) => goDeviation(index.childrenOf(id)[0]?.id ?? '', id);
+
+  const created = (patch: Patch, kind: Entry['kind']) =>
+    patch.changes.find((c) => !c.before && c.after?.kind === kind)?.after;
+
+  const newNode = () => {
+    flush();
+    const name = `Node ${index.nodes.length + 1}`;
+    send({ do: 'addNode', name, intent: '', deviations: DEFAULT_DEVIATIONS }, (patch) => {
+      const added = created(patch, 'node');
+      if (!added) return;
+      setNodeId(added.id);
+      setDeviationId('');
+      focusNext.current = `${added.id}:text`;
+    });
+  };
+
+  const newCause = (in_: string, after: string | null, cause: string) => {
+    send({ do: 'addScenario', deviation: in_, after, cause }, (patch) => {
+      const added = created(patch, 'scenario');
+      // After typing a cause, go on to its consequence. A blank row starts at the cause.
+      if (added) focusNext.current = `${added.id}:${cause ? 'detail' : 'text'}`;
+    });
+  };
+
+  const history = (way: 'undo' | 'redo') => {
+    const { cell } = flush();
+    run(async () => {
+      receive(await (way === 'undo' ? api.undo() : api.redo()));
+      focusNext.current = cell;
+    });
+  };
+
+  const onCause = (action: (scenario: string) => Action) => {
+    const { cell, scenario } = flush();
+    if (scenario) send(action(scenario), () => (focusNext.current = cell));
+  };
+
+  const openStudy = () => {
+    flush();
+    run(async () => {
+      const path = await api.pickFile();
+      if (path) show(await api.open(path));
+    });
+  };
+
+  const newStudy = () => {
+    flush();
+    run(async () => {
+      const path = await api.pickNewFile('New study.hazw');
+      if (!path) return;
+      const title = path
+        .split(/[\\/]/)
+        .pop()!
+        .replace(/\.hazw$/i, '');
+      const opened = await api.create(path, title);
+      show(opened);
+      receive(await api.apply({ do: 'addNode', name: 'Node 1', intent: '', deviations: DEFAULT_DEVIATIONS }));
+    });
+  };
+
+  const saveCopy = () => {
+    flush();
+    run(async () => {
+      const path = await api.pickNewFile(`${study?.title} copy.hazw`);
+      if (!path) return;
+      await api.saveCopy(path);
+      setNote(`Copy saved to ${path}`);
+    });
+  };
+
+  const openRoom = () => run(api.openRoom);
+
+  const edits: Edits = {
+    setText: (id, field, value) => send({ do: 'setText', id, field, value }),
+    addCause: newCause,
+    addItem: (scenario, kind, text) => send({ do: 'addItem', scenario, kind, text }),
+    editItem: (link, item, text, causes) => {
+      // A shared wording needs a decision. An unshared one, or a removal here, does not.
+      if (causes.length > 1 && text.trim()) setRewording({ link, text, causes });
+      else if (text !== item.text) send({ do: 'editItem', link: link.id, text, everywhere: true });
+    },
+    draft: (cell, text) => {
+      window.clearTimeout(draftTimer.current);
+      if (text === null) return run(() => api.saveDraft(null)); // entered or cancelled
+      if (!deviation) return;
+      const draft: Draft = { deviation: deviation.id, cell, text };
+      // A short pause keeps typing smooth, and loses well under a second in a power cut.
+      draftTimer.current = window.setTimeout(() => run(() => api.saveDraft(JSON.stringify(draft))), 250);
+    },
+    typing: (scenario, text) => {
+      typing.current = { scenario: scenario ?? typing.current.scenario, text };
+      publishRoom();
+    },
+  };
+
+  const commands: Command[] = study
+    ? [
+        { name: 'New cause', keys: 'Ctrl+Enter', run: () => deviation && newCause(deviation.id, null, '') },
+        { name: 'Copy cause', keys: 'Ctrl+D', run: () => onCause((id) => ({ do: 'copyScenario', id })) },
+        { name: 'Delete cause', keys: 'Ctrl+Shift+Delete', run: () => onCause((id) => ({ do: 'delete', id })) },
+        { name: 'Move cause up', keys: 'Alt+Up', run: () => onCause((id) => ({ do: 'move', id, by: -1 })) },
+        { name: 'Move cause down', keys: 'Alt+Down', run: () => onCause((id) => ({ do: 'move', id, by: 1 })) },
+        { name: 'Undo', keys: 'Ctrl+Z', run: () => history('undo') },
+        { name: 'Redo', keys: 'Ctrl+Y', run: () => history('redo') },
+        { name: 'New node', run: newNode },
+        {
+          name: 'New deviation',
+          run: () => {
+            flush();
+            if (node)
+              send({ do: 'addDeviation', node: node.id, name: 'New deviation' }, (patch) => {
+                const added = created(patch, 'deviation');
+                if (!added) return;
+                setDeviationId(added.id);
+                focusNext.current = `${added.id}:text`;
+              });
+          },
+        },
+        { name: 'Delete this deviation', run: () => deviation && send({ do: 'delete', id: deviation.id }) },
+        { name: 'Delete this node', run: () => node && send({ do: 'delete', id: node.id }) },
+        { name: 'Open Room view', run: openRoom },
+        { name: 'Save a copy', run: saveCopy },
+        { name: 'Open a study', run: openStudy },
+        { name: 'New study', run: newStudy },
+        ...index.nodes.flatMap((n) => [
+          { name: `Go to node: ${n.text}`, run: () => goNode(n.id) },
+          ...index.childrenOf(n.id).map((d) => ({
+            name: `Go to deviation: ${n.text}, ${d.text}`,
+            run: () => goDeviation(d.id, n.id),
+          })),
+        ]),
+      ]
+    : [];
+
+  // ---- keyboard shortcuts ----
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!study || rewording) return;
+      const key = event.key.toLowerCase();
+      const active = document.activeElement as HTMLElement | null;
+      const run_ = (name: string) => {
+        event.preventDefault();
+        commands.find((c) => c.name === name)?.run();
+      };
+      if (event.ctrlKey && key === 'k') {
+        event.preventDefault();
+        setCommandsOpen((open) => !open);
+      } else if (commandsOpen) {
+        return;
+      } else if (event.ctrlKey && key === 'enter') {
+        event.preventDefault();
+        const typedNewCause = active?.dataset.dirty && active.dataset.cell?.startsWith('add:cause:');
+        const { scenario } = flush(); // leaving the cell already adds a typed cause
+        if (deviation && !typedNewCause) newCause(deviation.id, scenario, '');
+      } else if (event.ctrlKey && (key === 'z' || key === 'y')) {
+        // While a cell has unsaved typing, Ctrl+Z undoes the typing, as in any text box.
+        if (active?.dataset.dirty) return;
+        run_(key === 'y' || event.shiftKey ? 'Redo' : 'Undo');
+      } else if (event.ctrlKey && key === 'd') run_('Copy cause');
+      else if (event.ctrlKey && event.shiftKey && key === 'delete') run_('Delete cause');
+      else if (event.altKey && key === 'arrowup') run_('Move cause up');
+      else if (event.altKey && key === 'arrowdown') run_('Move cause down');
+      else if (event.altKey && (key === 'pagedown' || key === 'pageup')) {
+        event.preventDefault();
+        const next = deviations[deviations.indexOf(deviation!) + (key === 'pagedown' ? 1 : -1)];
+        if (next) goDeviation(next.id);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  const cancelRewording = () => {
+    setRewording(null);
+    setRevision((r) => r + 1); // redraw the cells, which puts the old wording back
+    run(() => api.saveDraft(null));
+  };
+
+  const reword = (everywhere: boolean) => {
+    if (!rewording) return;
+    send({ do: 'editItem', link: rewording.link.id, text: rewording.text, everywhere });
+    setRewording(null);
+  };
+
+  if (!study) return <Welcome onNew={newStudy} onOpen={openStudy} error={error} />;
+
+  return (
+    <div className="app">
+      <header>
+        <strong>Hazwright</strong>
+        <span title={study.path}>{study.title}</span>
+        <span className="saved" role="status">
+          {error ? 'Check the message below' : 'Saved'}
+        </span>
+        <Button size="sm" kind="ghost" disabled={!study.undo} title={study.undo ?? ''} onClick={() => history('undo')}>
+          Undo
+        </Button>
+        <Button size="sm" kind="ghost" disabled={!study.redo} title={study.redo ?? ''} onClick={() => history('redo')}>
+          Redo
+        </Button>
+        <Button size="sm" kind="ghost" onClick={newNode}>
+          New node
+        </Button>
+        <Button size="sm" kind="ghost" onClick={openRoom}>
+          Room view
+        </Button>
+        <Button size="sm" onClick={() => setCommandsOpen(true)}>
+          Commands (Ctrl+K)
+        </Button>
+      </header>
+      {error && <InlineNotification kind="error" title={error} lowContrast onCloseButtonClick={() => setError('')} />}
+      {note && <InlineNotification kind="info" title={note} lowContrast onCloseButtonClick={() => setNote('')} />}
+      {node && deviation ? (
+        <Sheet
+          key={revision}
+          entries={study.entries}
+          index={index}
+          node={node}
+          deviation={deviation}
+          restored={restored}
+          edits={edits}
+          onNode={goNode}
+          onDeviation={(id) => goDeviation(id)}
+        />
+      ) : (
+        <div className="welcome">
+          <p>{node ? 'This node has no deviations.' : 'This study has no nodes yet.'}</p>
+          <Button onClick={node ? () => commands.find((c) => c.name === 'New deviation')?.run() : newNode}>
+            {node ? 'Add a deviation' : 'Add a node'}
+          </Button>
+        </div>
+      )}
+      <footer>
+        <span>Enter save and move on</span>
+        <span>Ctrl+Enter new cause</span>
+        <span>Down then Enter reuse wording</span>
+        <span>Ctrl+Z undo</span>
+        <span>Ctrl+K any command</span>
+      </footer>
+      {commandsOpen && <Commands commands={commands} onClose={() => setCommandsOpen(false)} />}
+      <Modal
+        open={rewording !== null}
+        modalHeading={`This wording is used by ${rewording?.causes.length} causes`}
+        primaryButtonText="Change everywhere"
+        secondaryButtonText="Change only here"
+        onRequestSubmit={() => reword(true)}
+        onSecondarySubmit={() => reword(false)}
+        onRequestClose={cancelRewording}
+      >
+        <p>New wording: “{rewording?.text}”</p>
+        <ul className="affected">
+          {rewording?.causes.map((cause, i) => (
+            <li key={i}>{cause}</li>
+          ))}
+        </ul>
+      </Modal>
+    </div>
+  );
+}

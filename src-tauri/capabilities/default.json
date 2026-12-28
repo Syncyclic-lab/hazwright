@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "What the two windows may ask Windows to do. Anything not listed is refused.",
+  "windows": ["main", "room"],
+  "permissions": ["core:default", "dialog:allow-open", "dialog:allow-save"]
+}

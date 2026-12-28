@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = ["crates/hazwright-core", "src-tauri"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Make the released exe small and fast.
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
+# Tests use a debug build. Optimising SQLite keeps their speed
+# close to the real program, so the speed test means something.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3

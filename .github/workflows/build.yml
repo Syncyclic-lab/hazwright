@@ -1,0 +1,48 @@
+# Tests the program and builds the Windows installer on GitHub's machines.
+name: build
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: rustup toolchain install stable --profile minimal
+      - run: npm ci
+      - run: npm test
+      - name: Show save times in the optimised build
+        run: cargo test --release -p hazwright-core --test promises an_edit -- --nocapture
+      - run: cargo test --workspace
+      - run: npm run build:exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hazwright-windows
+          path: |
+            target/release/hazwright.exe
+            target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+
+  app-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: rustup toolchain install stable --profile minimal
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev xvfb webkit2gtk-driver
+      - run: cargo install tauri-driver --locked
+      - run: npm ci
+      - run: npm run tauri build -- --no-bundle
+      - run: xvfb-run -a -s "-screen 0 1400x900x24" npm run test:app

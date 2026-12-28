@@ -1,0 +1,35 @@
+{
+  "name": "hazwright",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "tauri dev",
+    "build:exe": "tauri build",
+    "ui:dev": "vite ui",
+    "ui:build": "tsc -p ui && vite build ui",
+    "test": "vitest run --root ui",
+    "test:app": "node tests/app.mjs",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@carbon/icons-react": "11.94.0",
+    "@carbon/react": "1.123.0",
+    "@fontsource/ibm-plex-sans": "6.0.1",
+    "@tauri-apps/api": "2.13.0",
+    "@tauri-apps/plugin-dialog": "2.9.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-is": "19.3.1"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.1",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "sass": "1.109.0",
+    "selenium-webdriver": "4.55.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.6",
+    "vitest": "5.1.2"
+  }
+}
