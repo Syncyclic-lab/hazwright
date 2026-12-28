@@ -129,6 +129,12 @@ export function Sheet({ entries, index, node, deviation, restored, edits, onDevi
           </span>
         </div>
         <table>
+          {/* Widths in 24ths, after Ant Design's 24-column grid. */}
+          <colgroup>
+            {[6, 6, 7, 5].map((parts, i) => (
+              <col key={i} style={{ width: `${(parts / 24) * 100}%` }} />
+            ))}
+          </colgroup>
           <thead>
             <tr>
               <th>Cause</th>

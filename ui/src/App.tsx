@@ -21,6 +21,16 @@ import { latestEvery, replaces, typedText } from './saving';
 import { Sheet, type Edits } from './Sheet';
 import { Welcome } from './Welcome';
 
+/** The keys a scribe needs most. Ctrl+K lists everything else. */
+const KEY_HELP = [
+  ['Enter', 'Save and move on'],
+  ['Ctrl+Enter', 'New cause'],
+  ['Down, then Enter', 'Reuse wording'],
+  ['Ctrl+Z, Ctrl+Y', 'Undo, redo'],
+  ['Ctrl+D', 'Copy cause'],
+  ['Ctrl+K', 'Any command'],
+];
+
 type Study = { path: string; title: string; entries: Entries; undo: string | null; redo: string | null };
 type Rewording = { link: Entry; text: string; causes: string[] };
 /** Words that could not be saved, kept until they are, or until the person discards them. */
@@ -374,18 +384,45 @@ export function App() {
         <span className="saved" role="status">
           {unsaved.length ? 'Not saved' : error ? 'Check the message below' : 'Saved'}
         </span>
-        <Button size="sm" kind="ghost" disabled={!study.undo} title={study.undo ?? ''} onClick={() => history('undo')}>
-          Undo
-        </Button>
-        <Button size="sm" kind="ghost" disabled={!study.redo} title={study.redo ?? ''} onClick={() => history('redo')}>
-          Redo
-        </Button>
-        <Button size="sm" kind="ghost" onClick={newNode}>
-          New node
-        </Button>
-        <Button size="sm" kind="ghost" onClick={openRoom}>
-          Room view
-        </Button>
+        <span className="group">
+          <Button
+            size="sm"
+            kind="ghost"
+            disabled={!study.undo}
+            title={study.undo ?? ''}
+            onClick={() => history('undo')}
+          >
+            Undo
+          </Button>
+          <Button
+            size="sm"
+            kind="ghost"
+            disabled={!study.redo}
+            title={study.redo ?? ''}
+            onClick={() => history('redo')}
+          >
+            Redo
+          </Button>
+        </span>
+        <span className="group">
+          <Button size="sm" kind="ghost" onClick={newNode}>
+            New node
+          </Button>
+          <Button size="sm" kind="ghost" onClick={openRoom}>
+            Room view
+          </Button>
+        </span>
+        <details className="keys">
+          <summary>Keys</summary>
+          <dl>
+            {KEY_HELP.map(([keys, does]) => (
+              <div key={keys}>
+                <dt>{keys}</dt>
+                <dd>{does}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
         <Button size="sm" onClick={() => setCommandsOpen(true)}>
           Commands (Ctrl+K)
         </Button>
@@ -425,13 +462,6 @@ export function App() {
           </Button>
         </div>
       )}
-      <footer>
-        <span>Enter save and move on</span>
-        <span>Ctrl+Enter new cause</span>
-        <span>Down then Enter reuse wording</span>
-        <span>Ctrl+Z undo</span>
-        <span>Ctrl+K any command</span>
-      </footer>
       {commandsOpen && <Commands commands={commands} onClose={() => setCommandsOpen(false)} />}
       <Modal
         open={rewording !== null}

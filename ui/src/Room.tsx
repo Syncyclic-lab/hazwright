@@ -29,6 +29,10 @@ export function Room() {
           {data.node}. {data.deviation}
         </span>
       </header>
+      {/* Near the top: the bottom of a window is the first thing to fall off a screen. */}
+      <p className="typing" aria-live="off">
+        <strong>Scribe</strong> {data.typing}
+      </p>
       <div className="columns">
         <div>
           <h2>Cause {data.causeCount > 0 && `${data.causeNumber} of ${data.causeCount}`}</h2>
@@ -49,9 +53,6 @@ export function Room() {
           </p>
         </aside>
       </div>
-      <footer aria-live="off">
-        <strong>Scribe</strong> {data.typing}
-      </footer>
     </main>
   );
 }
