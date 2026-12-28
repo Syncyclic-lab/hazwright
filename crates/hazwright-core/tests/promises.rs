@@ -2,9 +2,19 @@
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use hazwright_core::{Action, Kind, Study};
+
+/// Both promises lean hard on the disk, and tests normally run side by side. Run that
+/// way, the kill test's saves slow the timed ones and the speed test fails for no fault
+/// of the program. Each holds this while it works, so they take turns.
+static DISK: Mutex<()> = Mutex::new(());
+
+fn disk_to_myself() -> MutexGuard<'static, ()> {
+    DISK.lock().unwrap_or_else(PoisonError::into_inner) // one test failing must not fail the other
+}
 
 fn new_study(path: &Path) -> (Study, String) {
     let mut study = Study::create(path, "Test").unwrap();
@@ -32,6 +42,7 @@ fn crash_child() {
 
 #[test]
 fn killing_the_program_loses_nothing_saved() {
+    let _turn = disk_to_myself();
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("crash.hazw");
     drop(new_study(&path));
@@ -61,6 +72,7 @@ fn killing_the_program_loses_nothing_saved() {
 
 #[test]
 fn an_edit_in_a_ten_thousand_row_study_takes_under_50_ms() {
+    let _turn = disk_to_myself();
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("large.hazw");
     let (study, _) = new_study(&path);
