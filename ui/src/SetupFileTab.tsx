@@ -1,8 +1,8 @@
 // Saving a study's setup to a file, and loading it into another study.
 // It moves every part of the setup, and none of the study's words.
-import { Button } from '@carbon/react';
 import { useState } from 'react';
 import { api, type Action } from './api';
+import { Button } from './ui';
 
 export function SetupFileTab({ send }: { send: (action: Action) => void }) {
   const [said, setSaid] = useState('');
@@ -40,10 +40,10 @@ export function SetupFileTab({ send }: { send: (action: Action) => void }) {
         brings everything back.
       </p>
       <div className="row">
-        <Button size="sm" onClick={save}>
+        <Button kind="primary" onClick={save}>
           Save setup to a file
         </Button>
-        <Button size="sm" kind="tertiary" onClick={load}>
+        <Button kind="secondary" onClick={load}>
           Load setup from a file
         </Button>
       </div>

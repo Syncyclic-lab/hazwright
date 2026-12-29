@@ -134,7 +134,7 @@
   .screen header button:nth-of-type(3) {
     display: none;
   }
-  .screen header .cds--btn {
+  .screen header .btn {
     min-width: 0;
     padding-left: 6px;
     padding-right: 6px;

@@ -1,11 +1,11 @@
 // The LOPA tab of Study setup: the team's own targets, usual values, checks, names and boxes.
-import { Button } from '@carbon/react';
 import type { Action } from './api';
 import { ColumnEditor } from './ColumnEditor';
 import { valueKey } from './hazop';
 import { formatNumber, setupOf, sheetsOf, targetFor, type Library, type LopaEdit } from './lopa';
 import type { Entries } from './model';
 import { matrixOf } from './risk';
+import { Button } from './ui';
 import './lopa.scss';
 
 const LIBRARIES: { list: Library; title: string; value: string }[] = [
@@ -107,11 +107,7 @@ export function LopaSetup({ entries, send }: { entries: Entries; send: (action: 
                     />
                   </td>
                   <td>
-                    <Button
-                      size="sm"
-                      kind="danger--ghost"
-                      onClick={() => change({ change: 'removeRow', list, id: row.id })}
-                    >
+                    <Button kind="danger" onClick={() => change({ change: 'removeRow', list, id: row.id })}>
                       Remove
                     </Button>
                   </td>
@@ -119,7 +115,7 @@ export function LopaSetup({ entries, send }: { entries: Entries; send: (action: 
               ))}
             </tbody>
           </table>
-          <Button size="sm" kind="tertiary" onClick={() => change({ change: 'addRow', list })}>
+          <Button kind="secondary" onClick={() => change({ change: 'addRow', list })}>
             Add a row
           </Button>
         </section>
@@ -147,11 +143,7 @@ export function LopaSetup({ entries, send }: { entries: Entries; send: (action: 
                   />
                 </td>
                 <td>
-                  <Button
-                    size="sm"
-                    kind="danger--ghost"
-                    onClick={() => change({ change: 'removeCheck', id: check.id })}
-                  >
+                  <Button kind="danger" onClick={() => change({ change: 'removeCheck', id: check.id })}>
                     Remove
                   </Button>
                 </td>
@@ -159,7 +151,7 @@ export function LopaSetup({ entries, send }: { entries: Entries; send: (action: 
             ))}
           </tbody>
         </table>
-        <Button size="sm" kind="tertiary" onClick={() => change({ change: 'addCheck' })}>
+        <Button kind="secondary" onClick={() => change({ change: 'addCheck' })}>
           Add a check
         </Button>
       </section>

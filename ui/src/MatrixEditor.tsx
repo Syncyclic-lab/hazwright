@@ -1,6 +1,6 @@
 // Study setup, "Risk matrix": the grid as the team draws it, edited in place.
 // Every change is sent on its own and saved at once, so Undo works here too.
-import { Button, Modal } from '@carbon/react';
+import { Button, Dialog } from './ui';
 import { useEffect, useRef, useState } from 'react';
 import { Field } from './Field';
 import type { Entries } from './model';
@@ -70,8 +70,7 @@ export function MatrixEditor({ entries, send, files }: SetupProps) {
           {(['3x3', '4x4', '5x5'] as const).map((template) => (
             <Button
               key={template}
-              size="sm"
-              kind="tertiary"
+              kind="secondary"
               disabled={off}
               onClick={() =>
                 replace(`Start again from a ${template.replace('x', '×')} matrix?`, { change: 'useTemplate', template })
@@ -82,17 +81,16 @@ export function MatrixEditor({ entries, send, files }: SetupProps) {
           ))}
         </span>
         <span className="group">
-          <Button size="sm" kind="ghost" onClick={files.saveMatrix}>
+          <Button kind="subtle" onClick={files.saveMatrix}>
             Save to a file
           </Button>
-          <Button size="sm" kind="ghost" disabled={off} onClick={() => replace('Load a matrix from a file?')}>
+          <Button kind="subtle" disabled={off} onClick={() => replace('Load a matrix from a file?')}>
             Load from a file
           </Button>
         </span>
         <span className="group">
           <Button
-            size="sm"
-            kind="ghost"
+            kind="subtle"
             disabled={off}
             onClick={() => change({ change: 'setSeverityOnRows', on_rows: !matrix.severityOnRows })}
           >
@@ -152,8 +150,7 @@ export function MatrixEditor({ entries, send, files }: SetupProps) {
               </td>
               <td>
                 <Button
-                  size="sm"
-                  kind="ghost"
+                  kind="subtle"
                   disabled={off || matrix.risks.length <= 2}
                   onClick={() => change({ change: 'removeRisk', id: risk.id })}
                 >
@@ -164,12 +161,7 @@ export function MatrixEditor({ entries, send, files }: SetupProps) {
           ))}
         </tbody>
       </table>
-      <Button
-        size="sm"
-        kind="tertiary"
-        disabled={off || matrix.risks.length >= 8}
-        onClick={() => change({ change: 'addRisk' })}
-      >
+      <Button kind="secondary" disabled={off || matrix.risks.length >= 8} onClick={() => change({ change: 'addRisk' })}>
         Add rank
       </Button>
 
@@ -266,20 +258,22 @@ export function MatrixEditor({ entries, send, files }: SetupProps) {
         </tbody>
       </table>
 
-      <Modal
-        open={question !== null}
-        modalHeading={question?.heading ?? ''}
-        primaryButtonText={question?.load ? 'Choose a file' : 'Yes'}
-        secondaryButtonText="Cancel"
-        onRequestClose={() => setQuestion(null)}
-        onRequestSubmit={() => {
-          if (question?.edit) change(question.edit);
-          else if (question?.load) files.loadMatrix();
-          setQuestion(null);
-        }}
-      >
-        <p>{question?.body}</p>
-      </Modal>
+      {question && (
+        <Dialog
+          title={question.heading}
+          primaryText={question.load ? 'Choose a file' : 'Yes'}
+          secondaryText="Cancel"
+          onClose={() => setQuestion(null)}
+          onSecondary={() => setQuestion(null)}
+          onPrimary={() => {
+            if (question.edit) change(question.edit);
+            else if (question.load) files.loadMatrix();
+            setQuestion(null);
+          }}
+        >
+          <p>{question.body}</p>
+        </Dialog>
+      )}
     </div>
   );
 }
@@ -358,8 +352,7 @@ function Grid({ matrix, change, remove }: PartProps) {
 
   const add = (axis: Axis) => (
     <Button
-      size="sm"
-      kind="tertiary"
+      kind="secondary"
       disabled={off || levels(axis).length >= 10}
       onClick={() => change({ change: 'addLevel', axis })}
     >
@@ -459,8 +452,7 @@ function Names({
             onCommit={(name) => change({ change: 'setName', list, id: entry.id, name })}
           />
           <Button
-            size="sm"
-            kind="ghost"
+            kind="subtle"
             disabled={off || names.length <= 1}
             onClick={() => remove({ change: 'removeName', list, id: entry.id }, entry.name, uses(entry.id))}
           >
@@ -469,8 +461,7 @@ function Names({
         </div>
       ))}
       <Button
-        size="sm"
-        kind="tertiary"
+        kind="secondary"
         disabled={off || names.length >= max}
         onClick={() => change({ change: 'addName', list })}
       >

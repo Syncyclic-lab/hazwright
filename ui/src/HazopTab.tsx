@@ -1,12 +1,12 @@
 // The HAZOP tab of Study setup, where a team builds its own version of the worksheet.
 // Every change is saved at once, and Undo takes it back.
-import { Button } from '@carbon/react';
 import { useState } from 'react';
 import type { Action } from './api';
 import { ColumnEditor } from './ColumnEditor';
 import { layout, newNodeType, setupOf, valueKey, type HazopEdit, type NodeType } from './hazop';
 import type { Entries, Kind } from './model';
 import { matrixOf } from './risk';
+import { Button } from './ui';
 
 type Props = { entries: Entries; send: (action: Action) => void };
 
@@ -89,8 +89,7 @@ export function HazopTab({ entries, send }: Props) {
                 onSave={(deviations) => changeType(type.id, { deviations })}
               />
               <Button
-                size="sm"
-                kind="danger--ghost"
+                kind="danger"
                 disabled={types.length === 1}
                 onClick={() => saveTypes(types.filter((t) => t.id !== type.id))}
               >
@@ -114,7 +113,7 @@ export function HazopTab({ entries, send }: Props) {
             value={typeName}
             onChange={(e) => setTypeName(e.target.value)}
           />
-          <Button size="sm" type="submit" disabled={!typeName.trim()}>
+          <Button kind="primary" type="submit" disabled={!typeName.trim()}>
             Add node type
           </Button>
         </form>
