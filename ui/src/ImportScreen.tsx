@@ -152,8 +152,12 @@ export function Import({ onDone, onCancel }: Props) {
                 <strong>Open-PHA:</strong> choose the .opha file.
               </li>
               <li>
-                <strong>PHA-Pro, PHAWorks and others:</strong> export the worksheets from that program to Excel, Word,
-                CSV or a web page, then choose the export. Their own project files cannot be read.
+                <strong>PHA-Pro:</strong> choose the .phapro, .pha, .mdb, .accdb, or .phax file directly for forced
+                conversion with preview and a full import report.
+              </li>
+              <li>
+                <strong>PHAWorks and other tools:</strong> export the worksheets to Excel, Word, CSV, or HTML, then
+                choose the export.
               </li>
               <li>
                 <strong>Your own spreadsheet:</strong> choose it as it is.
@@ -401,6 +405,7 @@ export function Import({ onDone, onCancel }: Props) {
         <NewStudy
           title="What should the update start from?"
           action="Continue"
+          showModes={false}
           onCreate={startWith}
           onClose={() => setAsking(false)}
         />

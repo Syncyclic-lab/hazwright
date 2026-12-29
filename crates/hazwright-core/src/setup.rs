@@ -25,6 +25,22 @@ use crate::model::{Kind, Record};
 use crate::report::{self, ReportSetup};
 use crate::study::Study;
 
+/// V2 study sections stored as validated JSON objects in `setup:<section>`.
+pub(crate) const V2_SECTIONS: [&str; 5] = ["project", "pid", "checklists", "bowties", "methodologies"];
+
+const MAX_SECTION_BYTES: usize = 4_000_000;
+const MAX_PID_SECTION_BYTES: usize = 16_000_000;
+
+const DEFAULT_PROJECT: &str = "{}";
+const DEFAULT_PID: &str = r#"{"version":1,"documents":[],"markups":[],"bookmarks":[],"quickLinks":[],"pins":[],"defaultPinMode":"cause","layers":{"nodes":true,"flow":true,"tags":true,"notes":true}}"#;
+const DEFAULT_CHECKLISTS: &str = r#"{"checklists":[]}"#;
+const DEFAULT_BOWTIES: &str = r#"{"diagrams":[]}"#;
+const DEFAULT_METHODOLOGIES: &str = r#"{"assessments":[]}"#;
+
+pub(crate) fn is_v2_section(name: &str) -> bool {
+    V2_SECTIONS.contains(&name)
+}
+
 fn id(name: &str) -> String {
     format!("setup:{name}")
 }
@@ -37,13 +53,22 @@ pub(crate) fn seed(db: &Connection) -> Result<()> {
     add_if_missing(db, lopa::NAME, &LopaSetup::default())?;
     add_if_missing(db, report::NAME, &ReportSetup::default())?;
     add_if_missing(db, report::DETAILS, &std::collections::BTreeMap::<String, String>::new())?;
-    add_if_missing(db, governance::NAME, &GovernanceData::default())
+    add_if_missing(db, governance::NAME, &GovernanceData::default())?;
+    add_raw_if_missing(db, "project", DEFAULT_PROJECT)?;
+    add_raw_if_missing(db, "pid", DEFAULT_PID)?;
+    add_raw_if_missing(db, "checklists", DEFAULT_CHECKLISTS)?;
+    add_raw_if_missing(db, "bowties", DEFAULT_BOWTIES)?;
+    add_raw_if_missing(db, "methodologies", DEFAULT_METHODOLOGIES)
 }
 
 fn add_if_missing<T: Serialize>(db: &Connection, name: &str, settings: &T) -> Result<()> {
+    add_raw_if_missing(db, name, &serde_json::to_string(settings)?)
+}
+
+fn add_raw_if_missing(db: &Connection, name: &str, json: &str) -> Result<()> {
     db.execute(
         "INSERT OR IGNORE INTO record (id, kind, position, text, detail) VALUES (?1, ?2, 0, ?3, ?4)",
-        params![id(name), Kind::Setup.as_str(), name, serde_json::to_string(settings)?],
+        params![id(name), Kind::Setup.as_str(), name, json],
     )?;
     Ok(())
 }
@@ -57,6 +82,27 @@ pub(crate) fn read<T: DeserializeOwned>(step: &Step, name: &str) -> Result<T> {
 pub(crate) fn write<T: Serialize>(step: &mut Step, name: &str, settings: &T) -> Result<()> {
     let record = step.get(&id(name))?;
     step.put(Record { detail: serde_json::to_string(settings)?, ..record })
+}
+
+/// Validates and writes a v2 setup section JSON object as part of a step.
+pub(crate) fn write_section(step: &mut Step, section: &str, json: &str) -> Result<()> {
+    if !is_v2_section(section) {
+        return Err(Error::Rule("Unknown setup section."));
+    }
+    let limit = if section == "pid" { MAX_PID_SECTION_BYTES } else { MAX_SECTION_BYTES };
+    if json.len() > limit {
+        return Err(if section == "pid" {
+            Error::Rule("That P&ID section is too large (over 16 MB).")
+        } else {
+            Error::Rule("That setup section is too large (over 4 MB).")
+        });
+    }
+    let value: serde_json::Value =
+        serde_json::from_str(json).map_err(|_| Error::Rule("Setup section must be valid JSON."))?;
+    if !value.is_object() {
+        return Err(Error::Rule("Setup section must be a JSON object."));
+    }
+    write(step, section, &value)
 }
 
 impl Study {

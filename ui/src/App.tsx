@@ -32,14 +32,14 @@ import { Setup, TABS } from './Setup';
 import { Sheet, type Edits } from './Sheet';
 import { StudyTree } from './StudyTree';
 import { Welcome } from './Welcome';
-import { NewStudy } from './NewStudy';
+import { NewStudy, type NewStudyChoice } from './NewStudy';
 import { Import } from './ImportScreen';
-import { withNumbers, type StartFrom } from './standard';
+import { withNumbers } from './standard';
 import { DropHint, useFileDrop } from './drop';
 import { addTemplate, remember, sortDropped, tally } from './recent';
 import { FindReplace } from './FindReplace';
 import { GovernanceScreen, QuickParkingLot } from './GovernanceScreen';
-import type { ParkingItem } from './governance';
+import { governanceOf, type ParkingItem } from './governance';
 import type { CausePastePlan } from './paste';
 import {
   auditStudy,
@@ -51,6 +51,47 @@ import {
 } from './quality';
 import { QualityScreen } from './QualityScreen';
 import { RegistersScreen } from './RegistersScreen';
+import { newId } from './columns';
+import { AiAssistant } from './AiAssistant';
+import type { AiSuggestion, AiTaskId } from './ai';
+import { BowtieScreen } from './BowtieScreen';
+import { applyBowtieEdit, bowtiesOf, createBlankDiagram, type BowtieDiagram } from './bowtie';
+import { ChecklistsScreen } from './ChecklistsScreen';
+import {
+  applyChecklistEdit,
+  checklistsOf,
+  createChecklistFromTemplate,
+  migrateFromGovernance,
+  newChecklistQuestion,
+  type ChecklistEdit,
+  type ChecklistQuestion,
+} from './checklists';
+import { MethodologyScreen } from './MethodologyScreen';
+import { applyMethodologyEdit, methodologiesOf, type MethodologyEdit } from './methodologies';
+import {
+  PidStudioScreen,
+  ReturnToPidBanner,
+  type CreatePhaFromPinRequest,
+  type CreatePhaFromPinResult,
+} from './PidStudioScreen';
+import {
+  applyPidEdit,
+  pidStudioOf,
+  sanitizePidStudioForSave,
+  type PidEdit,
+  type PidPhaPin,
+  type PidViewport,
+} from './pid-studio';
+import { ProjectsScreen } from './ProjectsScreen';
+import {
+  defaultModulesForMode,
+  projectOf,
+  serializeProjectConfig,
+  type LinkedFileKind,
+  type ModuleKey,
+  type ProjectConfig,
+  type StudyMode,
+} from './projects';
 
 /** The keys a scribe needs most. Ctrl+K lists everything else. */
 const KEY_HELP = [
@@ -62,6 +103,7 @@ const KEY_HELP = [
   ['Ctrl+E', 'Shared words: all rows or one'],
   ['Ctrl+F, Ctrl+H', 'Find, replace'],
   ['Ctrl+Shift+N', 'Quick parking lot'],
+  ['Ctrl+Shift+A', 'AI Assistant'],
   ['Ctrl+Shift+D', 'Row spacing'],
   ['Ctrl+Shift+P', 'Freeze Room view'],
   ['Ctrl+K', 'Any command'],
@@ -72,7 +114,42 @@ type Study = { path: string; title: string; entries: Entries; undo: string | nul
 type Unsaved = { action: Action; words: string; reason: string };
 
 /** Which screen is showing. */
-type View = 'hazop' | 'lopa' | 'registers' | 'quality' | 'governance' | 'report' | 'setup';
+type View =
+  | 'projects'
+  | 'hazop'
+  | 'lopa'
+  | 'pid'
+  | 'checklists'
+  | 'bowtie'
+  | 'methodologies'
+  | 'registers'
+  | 'quality'
+  | 'governance'
+  | 'report'
+  | 'setup';
+
+function primaryViewForMode(mode: StudyMode): View {
+  switch (mode) {
+    case 'lopa-only':
+      return 'lopa';
+    case 'pid-pha':
+      return 'pid';
+    case 'checklists-only':
+      return 'checklists';
+    case 'bowtie-only':
+      return 'bowtie';
+    case 'risk-assessment':
+      return 'methodologies';
+    case 'hazop-only':
+    case 'hazop-lopa':
+    default:
+      return 'hazop';
+  }
+}
+
+function viewForModule(module: ModuleKey): View {
+  return module === 'bowties' ? 'bowtie' : module;
+}
 
 export function App() {
   const [study, setStudy] = useState<Study | null>(null);
@@ -84,6 +161,10 @@ export function App() {
   const [commandsOpen, setCommandsOpen] = useState(false);
   const [findOpen, setFindOpen] = useState<'find' | 'replace' | null>(null);
   const [quickParkingOpen, setQuickParkingOpen] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [pidPdfBytes, setPidPdfBytes] = useState<Map<string, Uint8Array>>(() => new Map());
+  const [returnToPid, setReturnToPid] = useState<PidViewport | null>(null);
+  const [pidInitialViewport, setPidInitialViewport] = useState<PidViewport | null>(null);
   /** True while the New study dialog asks what the study starts from. */
   const [choosing, setChoosing] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -99,6 +180,18 @@ export function App() {
   const index = useMemo(() => buildIndex(study?.entries ?? new Map()), [study?.entries]);
   const sheets = useMemo(() => (study ? summarize(study.entries, index) : []), [study?.entries, index]);
   const audit = useMemo(() => (study ? auditStudy(study.entries, index) : null), [study?.entries, index]);
+  const projectConfig = useMemo(() => (study ? projectOf(study.entries) : null), [study?.entries]);
+  const modules = projectConfig?.enabledModules ?? defaultModulesForMode('hazop-lopa');
+  const pidData = useMemo(() => pidStudioOf(study?.entries ?? new Map()), [study?.entries]);
+  const checklistsData = useMemo(() => {
+    if (!study) return { checklists: [] };
+    const stored = checklistsOf(study.entries);
+    if (stored.checklists.length > 0) return stored;
+    const gov = governanceOf(study.entries);
+    return gov.checklists.length > 0 ? migrateFromGovernance(gov.checklists) : stored;
+  }, [study?.entries]);
+  const bowtiesData = useMemo(() => bowtiesOf(study?.entries ?? new Map()), [study?.entries]);
+  const methodologiesData = useMemo(() => methodologiesOf(study?.entries ?? new Map()), [study?.entries]);
   const node = index.nodes.find((n) => n.id === nodeId) ?? index.nodes[0];
   const deviations = node ? index.childrenOf(node.id) : [];
   const deviation = deviations.find((d) => d.id === deviationId) ?? deviations[0];
@@ -160,15 +253,20 @@ export function App() {
       draft = null; // a damaged safety copy must never stop the study from opening
     }
     const where = draft ? entries.get(draft.deviation) : undefined;
+    const savedMode = projectOf(entries).studyMode;
     setError(''); // an earlier attempt to open something may have failed
     setStudy({ path: opened.path, title: opened.title, entries, undo: opened.undo, redo: opened.redo });
     setNodeId(where?.parent ?? '');
     setDeviationId(where?.id ?? '');
     setRestored(where ? draft : null);
-    setView(where?.kind === 'lopa' ? 'lopa' : 'hazop');
+    setView(where?.kind === 'lopa' ? 'lopa' : where ? 'hazop' : primaryViewForMode(savedMode));
     setSheetId(where?.kind === 'lopa' ? where.id : '');
     setFindOpen(null);
     setQuickParkingOpen(false);
+    setAiOpen(false);
+    setPidPdfBytes(new Map());
+    setReturnToPid(null);
+    setPidInitialViewport(null);
     const recovered =
       where && draft?.text ? `Recovered what you were typing: “${draft.text}”. Press Enter to keep it.` : '';
     setNote([opened.notice, recovered].filter(Boolean).join(' '));
@@ -441,6 +539,10 @@ export function App() {
       if (stayOpen.current) return;
       setNote('');
       setError('');
+      setAiOpen(false);
+      setPidPdfBytes(new Map());
+      setReturnToPid(null);
+      setPidInitialViewport(null);
       setStudy(null);
     });
   };
@@ -468,7 +570,7 @@ export function App() {
     setChoosing(true);
   };
 
-  const createStudy = (from: StartFrom) => {
+  const createStudy = (from: NewStudyChoice) => {
     if (unsaved.length) return;
     setChoosing(false);
     stayOpen.current = false;
@@ -487,12 +589,320 @@ export function App() {
         .replace(/\.hazw$/i, '');
       const opened = await api.create(path, title, template);
       show(opened);
-      setView('hazop');
-      // The template's first node type decides which deviations the first node gets.
-      const type = setupOf(toEntries(opened.records)).nodeTypes[0];
-      const deviations = type?.deviations ?? DEFAULT_DEVIATIONS;
-      receive(await api.apply({ do: 'addNode', name: 'Node 1', intent: '', deviations }));
+      const mode: StudyMode = from.studyMode ?? 'hazop-lopa';
+      const baseProject = projectOf(toEntries(opened.records));
+      const nextProject: ProjectConfig = {
+        ...baseProject,
+        projectName: baseProject.projectName || title,
+        studyMode: mode,
+        enabledModules: defaultModulesForMode(mode),
+      };
+      if (mode !== 'hazop-lopa') {
+        receive(await api.apply({ do: 'setSection', section: 'project', json: serializeProjectConfig(nextProject) }));
+      }
+      if (nextProject.enabledModules.hazop) {
+        // The template's first node type decides which deviations the first node gets.
+        const type = setupOf(toEntries(opened.records)).nodeTypes[0];
+        const deviations = type?.deviations ?? DEFAULT_DEVIATIONS;
+        receive(await api.apply({ do: 'addNode', name: 'Node 1', intent: '', deviations }));
+      }
+      setView(primaryViewForMode(mode));
     });
+  };
+
+  // ---- v2 module handlers ----
+  const handlePidEdit = useCallback(
+    (edit: PidEdit) => {
+      if (!study) return;
+      const current = pidStudioOf(study.entries);
+      const next = sanitizePidStudioForSave(applyPidEdit(current, edit));
+      send({ do: 'setSection', section: 'pid', json: JSON.stringify(next) });
+    },
+    [study, send],
+  );
+
+  const handlePdfLoaded = useCallback((docId: string, bytes: Uint8Array) => {
+    setPidPdfBytes((prev) => {
+      const next = new Map(prev);
+      next.set(docId, bytes);
+      return next;
+    });
+  }, []);
+
+  const handleCreatePhaFromPin = async (req: CreatePhaFromPinRequest): Promise<CreatePhaFromPinResult | null> => {
+    if (!study) return null;
+    try {
+      let targetNodeId = req.nodeId && index.nodes.some((n) => n.id === req.nodeId) ? req.nodeId : '';
+      let firstCreatedDevId = '';
+      if (!targetNodeId) {
+        if (req.newNodeName?.trim() || index.nodes.length === 0) {
+          const name = req.newNodeName?.trim() || `Node ${index.nodes.length + 1}`;
+          const deviationsList = setup.nodeTypes[0]?.deviations ?? DEFAULT_DEVIATIONS;
+          const nPatch = await api.apply({ do: 'addNode', name, intent: '', deviations: deviationsList });
+          receive(nPatch);
+          const addedNode = created(nPatch, 'node');
+          const addedDev = created(nPatch, 'deviation');
+          if (!addedNode) return null;
+          targetNodeId = addedNode.id;
+          if (addedDev) firstCreatedDevId = addedDev.id;
+        } else {
+          targetNodeId = node?.id ?? index.nodes[0]!.id;
+        }
+      }
+
+      let targetDevId =
+        req.deviationId && study.entries.get(req.deviationId)?.parent === targetNodeId ? req.deviationId : '';
+      if (!targetDevId) {
+        if (req.newDeviationName?.trim()) {
+          const dPatch = await api.apply({ do: 'addDeviation', node: targetNodeId, name: req.newDeviationName.trim() });
+          receive(dPatch);
+          const addedDev = created(dPatch, 'deviation');
+          if (!addedDev) return null;
+          targetDevId = addedDev.id;
+        } else {
+          const existingDevs = index.childrenOf(targetNodeId);
+          targetDevId = existingDevs[0]?.id ?? firstCreatedDevId;
+          if (!targetDevId) {
+            const dPatch = await api.apply({ do: 'addDeviation', node: targetNodeId, name: 'General' });
+            receive(dPatch);
+            const addedDev = created(dPatch, 'deviation');
+            if (!addedDev) return null;
+            targetDevId = addedDev.id;
+          }
+        }
+      }
+
+      const causeText = req.pinMode === 'cause' ? req.text : '';
+      const sPatch = await api.apply({ do: 'addScenario', deviation: targetDevId, after: null, cause: causeText });
+      receive(sPatch);
+      const addedScenario = created(sPatch, 'scenario');
+      if (!addedScenario) return null;
+      if (req.pinMode === 'consequence') {
+        const cPatch = await api.apply({ do: 'setText', id: addedScenario.id, field: 'detail', value: req.text });
+        receive(cPatch);
+      }
+      setNodeId(targetNodeId);
+      setDeviationId(targetDevId);
+      return {
+        nodeId: targetNodeId,
+        deviationId: targetDevId,
+        scenarioId: addedScenario.id,
+        label: req.text,
+      };
+    } catch (reason) {
+      setError(String(reason));
+      return null;
+    }
+  };
+
+  const handleOpenFullWorksheetFromPid = (pin: PidPhaPin | null, returnViewport: PidViewport) => {
+    setReturnToPid(returnViewport);
+    if (pin) {
+      setNodeId(pin.nodeId);
+      setDeviationId(pin.deviationId);
+      focusNext.current = pin.pinMode === 'consequence' ? `${pin.scenarioId}:detail` : `${pin.scenarioId}:text`;
+    }
+    goView('hazop');
+  };
+
+  const handleChecklistEdit = useCallback(
+    (edit: ChecklistEdit) => {
+      const next = applyChecklistEdit(checklistsData, edit);
+      send({ do: 'setSection', section: 'checklists', json: JSON.stringify(next) });
+    },
+    [checklistsData, send],
+  );
+
+  const promoteChecklistQuestion = (checklistId: string, question: ChecklistQuestion, targetNodeId?: string) => {
+    const recText = (question.recommendationText || question.prompt).trim();
+    if (!recText) return;
+    const targetNode =
+      index.nodes.find((n) => n.id === (targetNodeId || question.linkedNodeId)) ?? node ?? index.nodes[0];
+    if (!targetNode) {
+      setNote('Add a node and deviation before promoting a checklist item to a recommendation.');
+      return;
+    }
+    const targetDevs = index.childrenOf(targetNode.id);
+    const dev = targetDevs[0];
+    if (!dev) {
+      setNote(`Node “${targetNode.text || 'Unnamed node'}” has no deviations yet.`);
+      return;
+    }
+    const existingCause = targetDevs.flatMap((d) => index.childrenOf(d.id))[0];
+    const mark = (promotedItemId: string) =>
+      handleChecklistEdit({ change: 'markPromoted', checklistId, questionId: question.id, promotedItemId });
+    if (existingCause) {
+      send({ do: 'addItem', scenario: existingCause.id, kind: 'recommendation', text: recText }, (patch) => {
+        const added = created(patch, 'recommendation');
+        mark(added?.id ?? '');
+        setNote(`Promoted checklist gap to recommendation on “${targetNode.text || 'Unnamed node'}”.`);
+      });
+      return;
+    }
+    run(async () => {
+      const sPatch = await api.apply({ do: 'addScenario', deviation: dev.id, after: null, cause: 'Checklist follow-up' });
+      receive(sPatch);
+      const scenario = created(sPatch, 'scenario');
+      if (!scenario) return;
+      const iPatch = await api.apply({ do: 'addItem', scenario: scenario.id, kind: 'recommendation', text: recText });
+      receive(iPatch);
+      const added = created(iPatch, 'recommendation');
+      const next = applyChecklistEdit(checklistsData, {
+        change: 'markPromoted',
+        checklistId,
+        questionId: question.id,
+        promotedItemId: added?.id ?? '',
+      });
+      receive(await api.apply({ do: 'setSection', section: 'checklists', json: JSON.stringify(next) }));
+      setNote(`Promoted checklist gap to recommendation on “${targetNode.text || 'Unnamed node'}”.`);
+    });
+  };
+
+  const handleExportBowtieSvg = (diagram: BowtieDiagram, svg: string) => {
+    run(async () => {
+      const safeName = (diagram.name.trim() || 'bowtie').replace(/[^a-z0-9-_]+/gi, '-').toLowerCase();
+      const path = await api.pickExportFile(`${safeName}.svg`, 'SVG image', 'svg');
+      if (!path) return;
+      await api.saveBytes(path, new TextEncoder().encode(svg));
+      setNote(`Bowtie SVG saved to ${path}.`);
+    });
+  };
+
+  const handleMethodologyEdit = useCallback(
+    (edit: MethodologyEdit) => {
+      const next = applyMethodologyEdit(methodologiesData, edit);
+      send({ do: 'setSection', section: 'methodologies', json: JSON.stringify(next) });
+    },
+    [methodologiesData, send],
+  );
+
+  const handlePickLinkedFile = async (kind: LinkedFileKind): Promise<{ name: string; path: string } | null> => {
+    try {
+      const path =
+        kind === 'pid-pdf'
+          ? (await api.pickPdfFiles())?.[0] ?? null
+          : kind === 'study'
+            ? await api.pickFile()
+            : await api.pickImportFile();
+      if (!path) return null;
+      const name = path.split(/[\\/]/).pop() ?? path;
+      return { name, path };
+    } catch (reason) {
+      setError(String(reason));
+      return null;
+    }
+  };
+
+  const handleApplyAiSuggestion = async (suggestion: AiSuggestion, _taskId: AiTaskId) => {
+    if (!study) return;
+    if (suggestion.kind === 'hazop-scenario') {
+      const targetDev = deviation ?? (node ? index.childrenOf(node.id)[0] : undefined);
+      if (!targetDev) {
+        setNote('Open or add a node with a deviation to apply HAZOP suggestions.');
+        return;
+      }
+      const cause = suggestion.fields.cause || suggestion.title || suggestion.body;
+      const sPatch = await api.apply({ do: 'addScenario', deviation: targetDev.id, after: null, cause });
+      receive(sPatch);
+      const added = created(sPatch, 'scenario');
+      if (!added) return;
+      const followUps: Action[] = [];
+      if (suggestion.fields.consequence) {
+        followUps.push({ do: 'setText', id: added.id, field: 'detail', value: suggestion.fields.consequence });
+      }
+      if (suggestion.fields.safeguards) {
+        for (const sg of suggestion.fields.safeguards.split(/\r?\n|;/).map((s) => s.trim()).filter(Boolean)) {
+          followUps.push({ do: 'addItem', scenario: added.id, kind: 'safeguard', text: sg });
+        }
+      }
+      if (suggestion.fields.recommendations) {
+        for (const rec of suggestion.fields.recommendations.split(/\r?\n|;/).map((s) => s.trim()).filter(Boolean)) {
+          followUps.push({ do: 'addItem', scenario: added.id, kind: 'recommendation', text: rec });
+        }
+      }
+      if (followUps.length) {
+        receive(await api.apply({ do: 'batch', label: 'apply AI HAZOP suggestion', actions: followUps }));
+      }
+      setNote(`Added AI-suggested scenario to “${targetDev.text || 'Deviation'}”.`);
+      return;
+    }
+
+    if (suggestion.kind === 'lopa-layer') {
+      const activeSheet = sheets.find((s) => s.sheet.id === sheetId)?.sheet ?? sheets[0]?.sheet;
+      if (!activeSheet) {
+        setNote('Create or open a LOPA sheet before applying a LOPA layer suggestion.');
+        return;
+      }
+      const role = (suggestion.fields.role || '').toLowerCase();
+      const kind = role.includes('modifier') ? 'modifier' : 'layer';
+      const name = suggestion.fields.name || suggestion.title;
+      const val = suggestion.fields.value || '';
+      receive(
+        await api.apply({
+          do: 'addLopaRow',
+          lopa: activeSheet.id,
+          kind,
+          name,
+          values: val ? { [kind === 'layer' ? 'pfd' : 'value']: val } : {},
+        }),
+      );
+      setNote(`Added AI-suggested ${kind} “${name}” to LOPA sheet.`);
+      return;
+    }
+
+    if (suggestion.kind === 'checklist-item') {
+      const targetChecklist =
+        checklistsData.checklists[0] ?? createChecklistFromTemplate('blank', { title: 'AI Suggested Checklist' });
+      const baseData =
+        checklistsData.checklists.length > 0
+          ? checklistsData
+          : applyChecklistEdit(checklistsData, { change: 'addChecklist', checklist: targetChecklist });
+      const section = suggestion.fields.section || targetChecklist.sections[0] || 'General';
+      const q = newChecklistQuestion({
+        section,
+        prompt: suggestion.fields.prompt || suggestion.title || suggestion.body,
+        notes: suggestion.fields.rationale || '',
+      });
+      const next = applyChecklistEdit(baseData, { change: 'addQuestion', checklistId: targetChecklist.id, question: q });
+      send({ do: 'setSection', section: 'checklists', json: JSON.stringify(next) });
+      setNote(`Added AI-suggested question to checklist “${targetChecklist.title}”.`);
+      return;
+    }
+
+    if (suggestion.kind === 'bowtie-element') {
+      let data = bowtiesData;
+      let targetDiagram = data.diagrams[0];
+      if (!targetDiagram) {
+        targetDiagram = createBlankDiagram(study.title || 'Bowtie');
+        data = { diagrams: [targetDiagram] };
+      }
+      const kind = (suggestion.fields.kind || suggestion.fields.type || '').toLowerCase();
+      const label = suggestion.fields.title || suggestion.title || suggestion.body;
+      let next = data;
+      if (kind.includes('consequence')) {
+        next = applyBowtieEdit(data, { change: 'addConsequence', diagramId: targetDiagram.id, consequence: { title: label } });
+      } else {
+        next = applyBowtieEdit(data, { change: 'addThreat', diagramId: targetDiagram.id, threat: { title: label } });
+      }
+      send({ do: 'setSection', section: 'bowties', json: JSON.stringify(next) });
+      setNote(`Added AI-suggested element to bowtie “${targetDiagram.name}”.`);
+      return;
+    }
+
+    // audit-finding, summary-draft, custom-note -> Governance parking lot
+    const item: ParkingItem = {
+      id: newId(),
+      text: `${suggestion.title}: ${suggestion.body}`.trim(),
+      category: suggestion.kind === 'audit-finding' ? 'action' : 'follow-up',
+      nodeId: node?.id,
+      deviationId: deviation?.id,
+      owner: '',
+      status: 'open',
+      resolution: '',
+      createdAt: new Date().toISOString().slice(0, 10),
+    };
+    send({ do: 'governance', edit: { change: 'addParkingItem', item } });
+    setNote('Saved AI suggestion to Governance Parking Lot.');
   };
 
   const saveCopy = () => {
@@ -627,8 +1037,33 @@ export function App() {
       : [];
   const commands: Command[] = study
     ? [
+        { group: 'Go to', name: 'Go to Project', keywords: 'hub modules study mode files', run: () => goView('projects') },
         { group: 'Go to', name: 'Go to HAZOP', run: () => goView('hazop') },
         { group: 'Go to', name: 'Go to LOPA', keys: 'Ctrl+L', run: () => goView('lopa') },
+        {
+          group: 'Go to',
+          name: 'Go to P&ID Studio',
+          keywords: 'pid drawings pdf markup nodes pins bookmarks',
+          run: () => goView('pid'),
+        },
+        {
+          group: 'Go to',
+          name: 'Go to Checklists',
+          keywords: 'osha human factors facility siting compliance builder',
+          run: () => goView('checklists'),
+        },
+        {
+          group: 'Go to',
+          name: 'Go to Bowtie',
+          keywords: 'barriers threats top event consequences degradation svg',
+          run: () => goView('bowtie'),
+        },
+        {
+          group: 'Go to',
+          name: 'Go to Risk Assessments',
+          keywords: 'tra jsa what-if fmea rpn swift custom methodology',
+          run: () => goView('methodologies'),
+        },
         {
           group: 'Go to',
           name: 'Go to Registers',
@@ -706,6 +1141,16 @@ export function App() {
         { group: 'Edit', name: 'New LOPA sheet', run: newLopa },
         {
           group: 'Workshop and projector',
+          name: 'Open AI Assistant',
+          keys: 'Ctrl+Shift+A',
+          keywords: 'ai ollama claude openai gemini local llm suggest brainstorm',
+          run: () => {
+            flush();
+            setAiOpen((open) => !open);
+          },
+        },
+        {
+          group: 'Workshop and projector',
           name: 'Quick parking lot',
           keys: 'Ctrl+Shift+N',
           keywords: 'note question follow up issue',
@@ -767,6 +1212,8 @@ export function App() {
         setCommandsOpen((open) => !open);
       } else if (commandsOpen) {
         return;
+      } else if (event.ctrlKey && event.shiftKey && key === 'a') {
+        run_('Open AI Assistant');
       } else if (event.ctrlKey && !event.shiftKey && key === 'f') {
         run_('Find in study');
       } else if (event.ctrlKey && !event.shiftKey && key === 'h') {
@@ -864,6 +1311,16 @@ export function App() {
       }
     : undefined;
 
+  const moduleCounts: Partial<Record<ModuleKey, number>> = {
+    hazop: index.nodes.length,
+    lopa: sheets.length,
+    pid: pidData.documents.length,
+    checklists: checklistsData.checklists.length,
+    bowties: bowtiesData.diagrams.length,
+    methodologies: methodologiesData.assessments.length,
+    quality: audit ? audit.counts.error + audit.counts.warning : 0,
+  };
+
   return (
     <div className="app">
       <header className="bar">
@@ -889,21 +1346,43 @@ export function App() {
           </Button>
         </span>
         <span className="group views">
-          <Button kind="subtle" aria-current={view === 'hazop' || undefined} onClick={() => goView('hazop')}>
-            HAZOP
+          <Button kind="subtle" aria-current={view === 'projects' || undefined} onClick={() => goView('projects')}>
+            Project
           </Button>
-          <Button kind="subtle" aria-current={view === 'lopa' || undefined} onClick={() => goView('lopa')}>
-            LOPA
-          </Button>
-          <Button kind="subtle" aria-current={view === 'registers' || undefined} onClick={() => goView('registers')}>
-            Registers
-          </Button>
-          <Button kind="subtle" aria-current={view === 'quality' || undefined} onClick={() => goView('quality')}>
-            Quality
-          </Button>
-          <Button kind="subtle" aria-current={view === 'governance' || undefined} onClick={() => goView('governance')}>
-            Governance
-          </Button>
+          {modules.hazop && (
+            <Button kind="subtle" aria-current={view === 'hazop' || undefined} onClick={() => goView('hazop')}>
+              HAZOP
+            </Button>
+          )}
+          {modules.lopa && (
+            <Button kind="subtle" aria-current={view === 'lopa' || undefined} onClick={() => goView('lopa')}>
+              LOPA
+            </Button>
+          )}
+          {modules.pid && (
+            <Button kind="subtle" aria-current={view === 'pid' || undefined} onClick={() => goView('pid')}>
+              P&amp;ID
+            </Button>
+          )}
+          {modules.checklists && (
+            <Button kind="subtle" aria-current={view === 'checklists' || undefined} onClick={() => goView('checklists')}>
+              Checklists
+            </Button>
+          )}
+          {modules.bowties && (
+            <Button kind="subtle" aria-current={view === 'bowtie' || undefined} onClick={() => goView('bowtie')}>
+              Bowtie
+            </Button>
+          )}
+          {modules.methodologies && (
+            <Button
+              kind="subtle"
+              aria-current={view === 'methodologies' || undefined}
+              onClick={() => goView('methodologies')}
+            >
+              Methods
+            </Button>
+          )}
           <Button kind="subtle" aria-current={view === 'report' || undefined} onClick={() => goView('report')}>
             Report
           </Button>
@@ -915,11 +1394,29 @@ export function App() {
             Study setup
           </Button>
         </span>
-        <span className="group">
-          <Button kind="subtle" onClick={() => newNode()}>
-            New node
-          </Button>
-        </span>
+        <Menu
+          label="More"
+          items={[
+            { name: 'Registers', run: () => goView('registers') },
+            { name: 'Quality', run: () => goView('quality') },
+            { name: 'Governance', run: () => goView('governance') },
+          ]}
+        />
+        {modules.hazop && (
+          <span className="group">
+            <Button kind="subtle" onClick={() => newNode()}>
+              New node
+            </Button>
+          </span>
+        )}
+        <Button
+          kind="subtle"
+          aria-pressed={aiOpen}
+          title="AI Assistant (Ctrl+Shift+A)"
+          onClick={() => setAiOpen((open) => !open)}
+        >
+          AI
+        </Button>
         <details className="keys">
           <summary>Keys</summary>
           <dl>
@@ -951,7 +1448,118 @@ export function App() {
           </Button>
         </div>
       ))}
-      {view === 'setup' ? (
+      {view === 'projects' ? (
+        <ProjectsScreen
+          config={projectConfig}
+          entries={study.entries}
+          index={index}
+          moduleCounts={moduleCounts}
+          currentStudyPath={study.path}
+          onEditProject={(_edit, nextConfig) =>
+            send({ do: 'setSection', section: 'project', json: serializeProjectConfig(nextConfig) })
+          }
+          onOpenModule={(mod) => goView(viewForModule(mod))}
+          onOpenStudy={openFile}
+          onCreateStudy={() => newStudy()}
+          onPickLinkedFile={handlePickLinkedFile}
+        />
+      ) : view === 'pid' ? (
+        <PidStudioScreen
+          data={pidData}
+          onEdit={handlePidEdit}
+          entries={study.entries}
+          index={index}
+          pdfBytes={pidPdfBytes}
+          onPdfLoaded={handlePdfLoaded}
+          initialViewport={pidInitialViewport}
+          onOpenFullWorksheet={handleOpenFullWorksheetFromPid}
+          onCreatePhaFromPin={handleCreatePhaFromPin}
+          onSelectPin={(pin) => {
+            setNodeId(pin.nodeId);
+            setDeviationId(pin.deviationId);
+          }}
+          renderWorksheetSlot={({ selectedPin, activeNodeId }) => {
+            const slotNode =
+              index.nodes.find((n) => n.id === (selectedPin?.nodeId || activeNodeId || node?.id)) ?? index.nodes[0];
+            const slotDevs = slotNode ? index.childrenOf(slotNode.id) : [];
+            const slotDev =
+              slotDevs.find((d) => d.id === (selectedPin?.deviationId || deviation?.id)) ?? slotDevs[0];
+            if (!slotNode || !slotDev) {
+              return (
+                <div className="pid-worksheet-empty">
+                  <h4>No HAZOP worksheet yet</h4>
+                  <p>Drop a PHA pin on the P&amp;ID or add a node to edit the worksheet beside the drawing.</p>
+                  <Button kind="primary" onClick={() => newNode()}>
+                    Add a node
+                  </Button>
+                </div>
+              );
+            }
+            return (
+              <div className="pid-split-sheet">
+                <div className="pid-split-sheet-bar">
+                  <select
+                    aria-label="Split view node"
+                    value={slotNode.id}
+                    onChange={(e) => {
+                      setNodeId(e.target.value);
+                      const firstDev = index.childrenOf(e.target.value)[0];
+                      if (firstDev) setDeviationId(firstDev.id);
+                    }}
+                  >
+                    {index.nodes.map((n) => (
+                      <option key={n.id} value={n.id}>
+                        {n.text || 'Unnamed node'}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Split view deviation"
+                    value={slotDev.id}
+                    onChange={(e) => setDeviationId(e.target.value)}
+                  >
+                    {slotDevs.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.text || 'Unnamed deviation'}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <Sheet
+                  entries={study.entries}
+                  index={index}
+                  node={slotNode}
+                  deviation={slotDev}
+                  setup={setup}
+                  matrix={matrixOf(study.entries)}
+                  restored={restored}
+                  edits={edits}
+                />
+              </div>
+            );
+          }}
+        />
+      ) : view === 'checklists' ? (
+        <ChecklistsScreen
+          entries={study.entries}
+          data={checklistsData}
+          onEdit={handleChecklistEdit}
+          onPromoteToRecommendation={promoteChecklistQuestion}
+          onJumpToNode={goNode}
+          undo={study.undo}
+          onUndo={() => history('undo')}
+        />
+      ) : view === 'bowtie' ? (
+        <BowtieScreen
+          entries={study.entries}
+          index={index}
+          data={bowtiesData}
+          onSave={(next) => send({ do: 'setSection', section: 'bowties', json: JSON.stringify(next) })}
+          onExportSvg={handleExportBowtieSvg}
+        />
+      ) : view === 'methodologies' ? (
+        <MethodologyScreen entries={study.entries} data={methodologiesData} onEdit={handleMethodologyEdit} />
+      ) : view === 'setup' ? (
         <Setup
           first={setupTab}
           entries={study.entries}
@@ -1016,47 +1624,63 @@ export function App() {
           onCause={(node, deviation) => goDeviation(deviation, node)}
           onSetup={() => openSetup('lopa')}
         />
-      ) : node ? (
-        <div className="body">
-          <StudyTree
-            key={study.path}
-            studyKey={study.path}
-            index={index}
-            setup={setup}
-            node={node}
-            deviationId={deviation?.id ?? ''}
-            onNode={goNode}
-            onDeviation={goDeviation}
-            onAddNode={newNode}
-            onAddDeviation={newDeviation}
-          />
-          {deviation ? (
-            <Sheet
-              entries={study.entries}
-              index={index}
-              node={node}
-              deviation={deviation}
-              setup={setup}
-              matrix={matrixOf(study.entries)}
-              restored={restored}
-              edits={edits}
-            />
-          ) : (
-            <main className="welcome">
-              <p>This node has no deviations.</p>
-              <Button kind="primary" onClick={() => commands.find((c) => c.name === 'New deviation')?.run()}>
-                Add a deviation
-              </Button>
-            </main>
-          )}
-        </div>
       ) : (
-        <div className="welcome">
-          <p>This study has no nodes yet.</p>
-          <Button kind="primary" onClick={() => newNode()}>
-            Add a node
-          </Button>
-        </div>
+        <>
+          {returnToPid && (
+            <ReturnToPidBanner
+              viewport={returnToPid}
+              docName={pidData.documents.find((d) => d.id === returnToPid.docId)?.name}
+              onReturn={(vp) => {
+                setPidInitialViewport(vp);
+                setReturnToPid(null);
+                goView('pid');
+              }}
+              onDismiss={() => setReturnToPid(null)}
+            />
+          )}
+          {node ? (
+            <div className="body">
+              <StudyTree
+                key={study.path}
+                studyKey={study.path}
+                index={index}
+                setup={setup}
+                node={node}
+                deviationId={deviation?.id ?? ''}
+                onNode={goNode}
+                onDeviation={goDeviation}
+                onAddNode={newNode}
+                onAddDeviation={newDeviation}
+              />
+              {deviation ? (
+                <Sheet
+                  entries={study.entries}
+                  index={index}
+                  node={node}
+                  deviation={deviation}
+                  setup={setup}
+                  matrix={matrixOf(study.entries)}
+                  restored={restored}
+                  edits={edits}
+                />
+              ) : (
+                <main className="welcome">
+                  <p>This node has no deviations.</p>
+                  <Button kind="primary" onClick={() => commands.find((c) => c.name === 'New deviation')?.run()}>
+                    Add a deviation
+                  </Button>
+                </main>
+              )}
+            </div>
+          ) : (
+            <div className="welcome">
+              <p>This study has no nodes yet.</p>
+              <Button kind="primary" onClick={() => newNode()}>
+                Add a node
+              </Button>
+            </div>
+          )}
+        </>
       )}
       {commandsOpen && <Commands commands={commands} onClose={() => setCommandsOpen(false)} />}
       {findOpen && (
@@ -1083,6 +1707,20 @@ export function App() {
           onClose={() => setQuickParkingOpen(false)}
         />
       )}
+      <AiAssistant
+        open={aiOpen}
+        onClose={() => setAiOpen(false)}
+        entries={study.entries}
+        index={index}
+        focus={{
+          studyTitle: study.title,
+          nodeId: node?.id,
+          deviationId: deviation?.id,
+          causeId: typing.current.scenario ?? undefined,
+        }}
+        transport={(req) => api.aiRequest(req)}
+        onApplySuggestion={handleApplyAiSuggestion}
+      />
       <StatusBar
         save={unsaved.length ? 'unsaved' : error ? 'error' : 'saved'}
         progress={progress}

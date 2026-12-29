@@ -18,6 +18,7 @@ use crate::leftover;
 use crate::lopa::{self, LopaEdit};
 use crate::matrix::{self, MatrixEdit};
 use crate::report::{self, ReportEdit};
+use crate::setup;
 use crate::study::Study;
 
 #[derive(Serialize, Deserialize)]
@@ -41,8 +42,8 @@ impl Study {
         let rows = query.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
         for row in rows {
             let (name, json) = row?;
-            // Cover details and workshop governance belong to this study, not to the next one.
-            if name == report::DETAILS || name == governance::NAME {
+            // Cover details, workshop governance, and v2 study sections belong to this study, not to the next one.
+            if name == report::DETAILS || name == governance::NAME || setup::is_v2_section(&name) {
                 continue;
             }
             sections.insert(name, serde_json::from_str(&json)?);

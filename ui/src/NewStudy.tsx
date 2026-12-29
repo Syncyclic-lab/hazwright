@@ -1,9 +1,10 @@
-// Every new study starts here: pick a standard template or a blank one for HAZOP and for
-// LOPA, or one of the team's own setup files, and say how LOPA numbers are written.
-// Nothing is chosen in advance.
+// Every new study starts here: pick a study mode and what each method starts from,
+// or one of the team's own setup files. Nothing in HAZOP/LOPA is chosen in advance
+// for the default HAZOP + LOPA mode.
 import { useEffect, useState } from 'react';
 import { api } from './api';
 import type { Numbers } from './lopa';
+import type { StudyMode } from './projects';
 import { fileName, templates } from './recent';
 import {
   HAZOP_METHODS,
@@ -17,15 +18,40 @@ import {
 import { Dialog } from './ui';
 import './new-study.scss';
 
+export type NewStudyChoice = StartFrom & { studyMode?: StudyMode };
+
+const MODE_OPTIONS: { id: StudyMode; name: string; about: string }[] = [
+  { id: 'hazop-lopa', name: 'HAZOP + LOPA', about: 'Full PHA suite with HAZOP worksheets, LOPA, P&ID, checklists, bowties, and reports.' },
+  { id: 'hazop-only', name: 'HAZOP only', about: 'Focused HAZOP facilitation without LOPA sheets or number style setup.' },
+  { id: 'lopa-only', name: 'LOPA only', about: 'Standalone LOPA sheets, IPL credits, and SIL gap checks.' },
+  { id: 'pid-pha', name: 'P&ID-based PHA', about: 'Start in P&ID Studio with drawing markups linked to HAZOP and LOPA.' },
+  { id: 'checklists-only', name: 'Checklists only', about: 'OSHA / CCPS compliance and custom checklists with action tracking.' },
+  { id: 'bowtie-only', name: 'Bowtie', about: 'Barrier-based bowtie diagrams mapping threats, top events, and consequences.' },
+  {
+    id: 'risk-assessment',
+    name: 'Risk assessment (TRA / What-If / FMEA / SWIFT / Custom)',
+    about: 'Non-HAZOP risk assessment methodologies and custom worksheets.',
+  },
+];
+
 type Props = {
-  onCreate: (from: StartFrom) => void;
+  onCreate: (from: NewStudyChoice) => void;
   onClose: () => void;
   /** Importing asks the same question, in its own words. */
   title?: string;
   action?: string;
+  /** Hide the study mode selector when choosing a template for PHA import. */
+  showModes?: boolean;
 };
 
-export function NewStudy({ onCreate, onClose, title = 'New study', action = 'Create study' }: Props) {
+export function NewStudy({
+  onCreate,
+  onClose,
+  title = 'New study',
+  action = 'Create study',
+  showModes = true,
+}: Props) {
+  const [studyMode, setStudyMode] = useState<StudyMode>('hazop-lopa');
   const [hazop, setHazop] = useState('');
   const [lopa, setLopa] = useState('');
   const [own, setOwn] = useState('');
@@ -34,7 +60,32 @@ export function NewStudy({ onCreate, onClose, title = 'New study', action = 'Cre
   /** How your own template writes numbers, which the dialog then starts on. */
   const [saved, setSaved] = useState<Numbers | ''>('');
   const style = numbers || (own ? saved : '');
-  const from = startFrom(own, hazop, lopa, style);
+
+  const needsHazop = studyMode === 'hazop-lopa' || studyMode === 'hazop-only' || studyMode === 'pid-pha';
+  const needsLopa = studyMode === 'hazop-lopa' || studyMode === 'lopa-only' || studyMode === 'pid-pha';
+
+  const from: NewStudyChoice | null = (() => {
+    if (studyMode === 'hazop-lopa') {
+      const base = startFrom(own, hazop, lopa, style);
+      return base ? { ...base, studyMode } : null;
+    }
+    if (studyMode === 'hazop-only') {
+      if (own) return { file: own, studyMode };
+      return hazop ? { hazop, lopa: 'blank', numbers: 'probability', studyMode } : null;
+    }
+    if (studyMode === 'lopa-only') {
+      if (!style) return null;
+      if (own) return { file: own, numbers: style, studyMode };
+      return lopa ? { hazop: 'blank', lopa, numbers: style, studyMode } : null;
+    }
+    if (studyMode === 'pid-pha') {
+      if (own) return { file: own, numbers: style || undefined, studyMode };
+      return hazop ? { hazop, lopa: lopa || 'blank', numbers: style || 'probability', studyMode } : null;
+    }
+    // checklists-only, bowtie-only, risk-assessment: ready immediately
+    if (own) return { file: own, studyMode };
+    return { hazop: 'blank', lopa: 'blank', numbers: 'probability', studyMode };
+  })();
 
   useEffect(() => {
     setSaved('');
@@ -80,20 +131,57 @@ export function NewStudy({ onCreate, onClose, title = 'New study', action = 'Cre
       onClose={onClose}
     >
       <div className="new-study">
-        <p>Choose what each method starts from. You can change all of it later in Study setup.</p>
-        <div className="both">
-          {methods('HAZOP', 'hazop', HAZOP_METHODS, hazop, setHazop)}
-          {methods('LOPA', 'lopa', LOPA_METHODS, lopa, setLopa)}
-        </div>
-        <fieldset>
-          <legend>LOPA numbers</legend>
-          <div className="both">
-            {NUMBER_STYLES.map((n) => choice('numbers', n.id, n.name, n.about, style === n.id, () => setNumbers(n.id)))}
-          </div>
-        </fieldset>
+        {showModes && (
+          <fieldset className="mode-fieldset">
+            <legend>Study mode</legend>
+            <div className="modes">
+              {MODE_OPTIONS.map((m) => (
+                <label key={m.id} className="mode-pill">
+                  <input
+                    type="radio"
+                    name="studyMode"
+                    value={m.id}
+                    checked={studyMode === m.id}
+                    onChange={() => setStudyMode(m.id)}
+                  />
+                  <span>
+                    <strong>{m.name}</strong>
+                    <small>{m.about}</small>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        )}
+
+        {(needsHazop || needsLopa) ? (
+          <>
+            <p>Choose what each method starts from. You can change all of it later in Study setup or Project.</p>
+            <div className={needsHazop && needsLopa ? 'both' : 'single'}>
+              {needsHazop && methods('HAZOP', 'hazop', HAZOP_METHODS, hazop, setHazop)}
+              {needsLopa && methods('LOPA', 'lopa', LOPA_METHODS, lopa, setLopa)}
+            </div>
+            {needsLopa && (
+              <fieldset>
+                <legend>LOPA numbers</legend>
+                <div className="both">
+                  {NUMBER_STYLES.map((n) =>
+                    choice('numbers', n.id, n.name, n.about, style === n.id, () => setNumbers(n.id)),
+                  )}
+                </div>
+              </fieldset>
+            )}
+          </>
+        ) : (
+          <p>
+            This study opens directly in <strong>{MODE_OPTIONS.find((m) => m.id === studyMode)?.name}</strong>. You can
+            enable additional modules (HAZOP, LOPA, P&amp;ID, Bowtie, Checklists, Risk Assessments) anytime in Project.
+          </p>
+        )}
+
         {setups.length > 0 && (
           <fieldset>
-            <legend>Your own templates, to use instead of the HAZOP and LOPA ones above</legend>
+            <legend>Your own templates, to use instead of the standard ones above</legend>
             {setups.map(({ path }) =>
               choice('own', path, fileName(path).replace(/\.hazsetup$/i, ''), path, own === path, () => {
                 setOwn(path);

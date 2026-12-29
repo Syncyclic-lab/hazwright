@@ -85,13 +85,31 @@ export const api: (typeof windows)['api'] = {
         ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
         : lower.endsWith('.pdf')
           ? 'application/pdf'
-          : 'application/octet-stream';
+          : lower.endsWith('.svg')
+            ? 'image/svg+xml'
+            : lower.endsWith('.csv')
+              ? 'text/csv'
+              : lower.endsWith('.hazcheck') || lower.endsWith('.hazmethod')
+                ? 'application/json'
+                : 'application/octet-stream';
     const link = document.createElement('a');
     const url = URL.createObjectURL(new Blob([bytes.slice()], { type }));
     link.href = url;
     link.download = name;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+  },
+  pickPdfFiles: async () => null,
+  readBinaryFile: async () => {
+    throw 'Reading local PDF files by path works only in the Windows program.';
+  },
+  aiRequest: async (request) => {
+    const response = await fetch(request.url, {
+      method: request.method,
+      headers: request.headers,
+      body: request.body,
+    });
+    return { status: response.status, ok: response.ok, body: await response.text() };
   },
   exportMatrix: async () => {},
   importMatrix: async () => {

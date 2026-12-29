@@ -133,7 +133,10 @@ export function Welcome({ onNew, onUseTemplate, onOpen, onImport, onOpenFile, er
           <Button className="add" onClick={onImport}>
             Import an existing PHA…
           </Button>
-          <p className="hint">New study asks for a HAZOP and a LOPA template (standard or blank) and how to write LOPA numbers.</p>
+          <p className="hint">
+            Start a full HAZOP + LOPA suite, P&amp;ID-based PHA, standalone LOPA, Checklists, Bowtie, or Risk Assessment
+            (TRA / What-If / FMEA / SWIFT) — or import directly from Open-PHA, PHA-Pro, Excel, or Word.
+          </p>
 
           <h2>Your templates</h2>
           {setups.length === 0 && (

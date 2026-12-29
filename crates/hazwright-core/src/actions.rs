@@ -8,6 +8,7 @@ use crate::lopa::{self, LopaEdit};
 use crate::matrix::{self, MatrixEdit};
 use crate::model::{Kind, Record, Values, clean, match_key};
 use crate::report::{self, ReportEdit};
+use crate::setup;
 use crate::study::Study;
 use crate::template;
 
@@ -96,6 +97,11 @@ pub enum Action {
     Governance {
         edit: GovernanceEdit,
     },
+    /// Replaces one of the v2 study sections (`project`, `pid`, `checklists`, `bowties`, `methodologies`).
+    SetSection {
+        section: String,
+        json: String,
+    },
     /// Takes every setting from a setup file saved from another study.
     UseSetup {
         json: String,
@@ -156,6 +162,14 @@ impl Action {
             Action::Hazop { .. } => "change HAZOP setup",
             Action::Report { .. } => "change report",
             Action::Governance { .. } => "change governance",
+            Action::SetSection { section, .. } => match section.as_str() {
+                "project" => "edit project",
+                "pid" => "edit P&ID",
+                "checklists" => "edit checklists",
+                "bowties" => "edit bowties",
+                "methodologies" => "edit risk assessment",
+                _ => "edit section",
+            },
             Action::UseSetup { .. } => "load setup file",
             Action::AddItem { kind: Kind::Safeguard, .. } => "add safeguard",
             Action::AddItem { .. } => "add recommendation",
@@ -262,6 +276,7 @@ fn apply_in_step(step: &mut Step, action: Action) -> Result<()> {
         Action::Hazop { edit } => hazop::apply(step, edit),
         Action::Report { edit } => report::apply(step, edit),
         Action::Governance { edit } => governance::apply(step, edit),
+        Action::SetSection { section, json } => setup::write_section(step, &section, &json),
         Action::UseSetup { json } => template::apply(step, &json),
         Action::AddItem { scenario, kind, text } => {
             expect(step, &scenario, Kind::Scenario)?;

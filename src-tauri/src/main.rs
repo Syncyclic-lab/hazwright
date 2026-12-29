@@ -4,11 +4,14 @@
 //! The thin layer between the screen and the study file.
 //! Each `#[tauri::command]` below is something the screen can call by name.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
 
 use hazwright_core::{Action, Opened, Patch, Study};
 use hazwright_import::{Plan, Preview};
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 /// The study that is open now, if any.
@@ -165,7 +168,7 @@ fn save_copy(current: State<Current>, path: PathBuf) -> Answer<()> {
     current.with(|study| study.save_copy(&path))
 }
 
-/// Writes binary output (PDF report, Excel workbook, or Word document) atomically.
+/// Writes binary or text export output atomically.
 /// The screen hands raw bytes over with the destination path percent-encoded in the `path` header.
 #[tauri::command]
 fn save_bytes(request: tauri::ipc::Request) -> Answer<()> {
@@ -173,12 +176,13 @@ fn save_bytes(request: tauri::ipc::Request) -> Answer<()> {
         return Err("The file could not be read.".into());
     };
     let path = request_path(&request).ok_or("Choose a file name first.")?;
-    let allowed = path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ["pdf", "xlsx", "docx"].iter().any(|ok| ext.eq_ignore_ascii_case(ok)));
+    let allowed = path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
+        ["pdf", "xlsx", "docx", "svg", "csv", "hazcheck", "hazmethod"]
+            .iter()
+            .any(|ok| ext.eq_ignore_ascii_case(ok))
+    });
     if !allowed {
-        return Err("Give the file a name ending in .pdf, .xlsx, or .docx.".into());
+        return Err("Give the file a name ending in .pdf, .xlsx, .docx, .svg, .csv, .hazcheck, or .hazmethod.".into());
     }
     write_atomic(&path, bytes).map_err(|error| {
         format!("The file could not be written. If it is open in another program, close it and try again. ({error})")
@@ -311,6 +315,117 @@ async fn open_room(app: AppHandle) -> Answer<()> {
     Ok(())
 }
 
+/// Largest PDF file read from disk for P&ID Studio (100 MB).
+const LARGEST_BINARY_FILE: u64 = 100 * 1024 * 1024;
+/// Largest response body accepted from an AI provider (10 MB).
+const LARGEST_AI_RESPONSE: usize = 10 * 1024 * 1024;
+/// Request timeout for AI provider calls (local Ollama models can take up to 2 minutes).
+const AI_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Reads a `.pdf` file from disk and streams its raw bytes to `pdfjs-dist`.
+#[tauri::command]
+async fn read_binary_file(path: PathBuf) -> Answer<tauri::ipc::Response> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use std::io::Read;
+        if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pdf")) {
+            return Err("Only .pdf files can be opened here.".into());
+        }
+        let file =
+            std::fs::File::open(&path).map_err(|error| format!("The PDF file could not be read: {error}"))?;
+        let metadata =
+            file.metadata().map_err(|error| format!("The PDF file could not be read: {error}"))?;
+        if metadata.len() > LARGEST_BINARY_FILE {
+            return Err("The PDF file is too large (over 100 MB).".into());
+        }
+        let mut bytes = Vec::with_capacity(metadata.len() as usize);
+        file.take(LARGEST_BINARY_FILE + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|error| format!("The PDF file could not be read: {error}"))?;
+        if bytes.len() as u64 > LARGEST_BINARY_FILE {
+            return Err("The PDF file is too large (over 100 MB).".into());
+        }
+        Ok(tauri::ipc::Response::new(bytes))
+    })
+    .await
+    .map_err(|error| format!("The PDF file could not be read: {error}"))?
+}
+
+#[derive(Deserialize)]
+struct AiHttpRequest {
+    url: String,
+    method: String,
+    headers: BTreeMap<String, String>,
+    body: String,
+}
+
+#[derive(Serialize)]
+struct AiHttpResponse {
+    status: u16,
+    ok: bool,
+    body: String,
+}
+
+/// Proxies an HTTP POST request to a user-configured AI provider (local Ollama, LM Studio,
+/// Anthropic, OpenAI, or Gemini) to bypass WebView CORS. Never logs headers or API keys.
+#[tauri::command]
+async fn ai_request(request: AiHttpRequest) -> Answer<AiHttpResponse> {
+    let url = request.url.trim();
+    let lower_url = url.to_ascii_lowercase();
+    if !lower_url.starts_with("http://") && !lower_url.starts_with("https://") {
+        return Err("AI requests must use an http:// or https:// URL.".into());
+    }
+    if request.method != "POST" {
+        return Err("AI requests must use POST.".into());
+    }
+
+    let client = reqwest::Client::builder()
+        .timeout(AI_REQUEST_TIMEOUT)
+        .build()
+        .map_err(|error| format!("The AI client could not be created: {error}"))?;
+
+    let mut header_map = reqwest::header::HeaderMap::new();
+    for (name, value) in &request.headers {
+        let header_name = reqwest::header::HeaderName::from_bytes(name.as_bytes())
+            .map_err(|_| "One of the AI request header names is invalid.".to_string())?;
+        let header_value = reqwest::header::HeaderValue::from_str(value)
+            .map_err(|_| "One of the AI request header values is invalid.".to_string())?;
+        header_map.insert(header_name, header_value);
+    }
+
+    let mut response = client
+        .post(url)
+        .headers(header_map)
+        .body(request.body)
+        .send()
+        .await
+        .map_err(|error| format!("The AI request failed: {error}"))?;
+
+    let status = response.status().as_u16();
+    let ok = response.status().is_success();
+
+    if response.content_length().is_some_and(|len| len > LARGEST_AI_RESPONSE as u64) {
+        return Err("The AI response is too large (over 10 MB).".into());
+    }
+
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| format!("The AI response could not be read: {error}"))?
+    {
+        if bytes.len().saturating_add(chunk.len()) > LARGEST_AI_RESPONSE {
+            return Err("The AI response is too large (over 10 MB).".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+
+    Ok(AiHttpResponse {
+        status,
+        ok,
+        body: String::from_utf8_lossy(&bytes).into_owned(),
+    })
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -328,6 +443,8 @@ fn main() {
             save_pdf,
             save_setup,
             read_setup,
+            read_binary_file,
+            ai_request,
             export_matrix,
             import_matrix,
             open_room,

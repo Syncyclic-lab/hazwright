@@ -1,6 +1,6 @@
 # Hazwright v2 PHA Platform — Master Architecture & Checkpoint Ledger
 
-> **Status:** Wave 1 in progress · **Last updated:** 2026-12-29 · **Owner:** `@architect` (ledger) / `@coordinator` (waves)
+> **Status:** Wave 1 & Wave 2 complete · Wave 3 pending · **Last updated:** 2026-12-29 · **Owner:** `@architect` (ledger) / `@coordinator` (waves)
 
 ---
 
@@ -101,45 +101,46 @@ Inspected `https://github.com/Syncyclic-lab/pid-editor` (`ARCHITECTURE.md`, `doc
 
 ---
 
-## 4. Wave 2 Unified Rust `setup:*` JSON Record Contract
+## 4. Wave 2 Unified Rust `setup:*` JSON Record Contract (Implemented)
 
-Every v2 feature persists in one `Kind::Setup` record inside the `.hazw` SQLite file. All structs use `#[serde(default, rename_all = "camelCase")]` so forward/backward schema evolution never breaks opening a study.
+Every v2 feature persists in one `Kind::Setup` record inside the `.hazw` SQLite file via the unified validated `Action::SetSection { section, json }` path (`{"do":"setSection","section":"...","json":"..."}`) in `crates/hazwright-core/src/{actions.rs,setup.rs}` (`FILE_VERSION` stays `2`).
 
-| Record ID | Rust Module | Rust `Action` Variant | Undo Label | `.hazsetup` Export | Primary Data Stored in `record.detail` |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `setup:project` | `project.rs` | `Action::Project { edit: ProjectEdit }` | `"update project"` | Excluded | `ProjectConfig`: `projectName`, `projectCode`, `client`, `site`, `facility`, `studyMode`, `enabledModules` (booleans for all views), `linkedFiles[]`, `notes`. |
-| `setup:pid` | `pid.rs` | `Action::Pid { edit: PidEdit }` | `"edit P&ID studio"` | Excluded | `PidStudioData`: `documents[]` (`id`, `name`, `filePath?`, `pageCount`, optional small `dataBase64?`), `markups[]` (normalized 0..1 `points`, `kind`, `nodeId?`, `color`, `text?`, `layer`), `bookmarks[]`, `quickLinks[]`, `pins[]` (`pinMode`, `nodeId`, `deviationId`, `scenarioId`, `label`), `defaultPinMode`, `visibleLayers`. |
-| `setup:checklists` | `checklists.rs` | `Action::Checklists { edit: ChecklistsEdit }` | `"edit checklist"` | Excluded | `ChecklistsData`: `checklists[]` (`id`, `title`, `standard`, `description`, `sections[]`, `questions[]` with `type`, `choices?`, `answer`, `status`, `evidence`, `notes`, `priority`, `recommendationText?`, `promotedItemId?`, `linkedNodeId?`). |
-| `setup:bowties` | `bowties.rs` | `Action::Bowties { edit: BowtiesEdit }` | `"edit bowtie"` | Excluded | `BowtieData`: `diagrams[]` (`id`, `title`, `hazard`, `topEvent`, `linkedNodeId?`, `linkedScenarioId?`, `linkedLopaId?`, `threats[]`, `consequences[]`, `barriers[]` with `barrierType`, `effectiveness`, `pfd?`, `owner`, `degradationFactors[]`). |
-| `setup:methodologies` | `methodologies.rs` | `Action::Methodologies { edit: MethodologiesEdit }` | `"edit risk assessment"` | Excluded | `MethodologiesData`: `assessments[]` (`id`, `name`, `schema: MethodologySchema`, `groups[]`, `rows[]` with cell values and risk ratings). |
+| Record ID | Allowlisted `section` | Default Seed (`setup::seed`) | Max JSON Cap | Undo Label | `.hazsetup` Export | Primary Data Stored in `record.detail` |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `setup:project` | `"project"` | `"{}"` | 4 MB | `"edit project"` | Excluded | `ProjectConfig`: `projectId`, `projectName`, `projectCode`, `client`, `site`, `facility`, `studyMode`, `enabledModules`, `linkedFiles[]`, `notes`. |
+| `setup:pid` | `"pid"` | `{"version":1,"documents":[],"markups":[],"bookmarks":[],"quickLinks":[],"pins":[],"defaultPinMode":"cause","layers":{"nodes":true,"flow":true,"tags":true,"notes":true}}` | 16 MB | `"edit P&ID"` | Excluded | `PidStudioData`: `documents[]`, `markups[]` (normalized 0..1 `points`), `bookmarks[]`, `quickLinks[]`, `pins[]`, `defaultPinMode`, `layers`. |
+| `setup:checklists` | `"checklists"` | `{"checklists":[]}` | 4 MB | `"edit checklists"` | Excluded | `ChecklistsData`: `checklists[]` (`sections[]`, `questions[]` with `type`, `choices?`, `answer`, `status`, `evidence`, `notes`, `priority`, `recommendationText?`, `promotedItemId?`, `linkedNodeId?`). |
+| `setup:bowties` | `"bowties"` | `{"diagrams":[]}` | 4 MB | `"edit bowties"` | Excluded | `BowtieData`: `diagrams[]` (`hazard`, `topEvent`, `linkedNodeId?`, `linkedScenarioId?`, `linkedLopaId?`, `threats[]`, `consequences[]`, `barriers[]` with `degradationFactors[]`). |
+| `setup:methodologies` | `"methodologies"` | `{"assessments":[]}` | 4 MB | `"edit risk assessment"` | Excluded | `MethodologiesData`: `studyMode?`, `assessments[]` (`schema: MethodologySchema`, `groups[]`, `rows[]` with `cells` and `riskValues`). |
 
-### Contract Rules for Wave 2 Rust Implementation
-1. **Exact JSON Parity:** Each Wave 1 TypeScript worker (`projects.ts`, `pid-studio.ts`, `checklists.ts`, `bowtie.ts`, `methodologies.ts`) defines the canonical TypeScript types and pure reducer. Wave 2 Rust modules must mirror those exact JSON keys and tagged edit variants (or support a `Replace { data }` edit plus typed granular edits, matching `matrix::apply` / `governance::apply`).
-2. **Size Safety on `setup:pid`:** Never bloat SQLite `record.detail` with huge embedded PDFs by default. Prefer storing `filePath` in `setup:pid` and reading bytes on demand via `read_binary_file`. If a user imports an in-memory PDF without a file path (e.g., browser test mode), enforce a strict size guard (e.g., reject > 25 MB base64 in `setup:pid`).
-3. **Migration from `setup:governance` Checklists:** Existing studies may already have checklists in `setup:governance`. `ChecklistsScreen` uses `migrateFromGovernance()` (from `ui/src/checklists.ts`) to offer one-click or automatic import into `setup:checklists` without deleting legacy data.
+### Implemented Contract Rules
+1. **Validated Generic Persistence (`Action::SetSection` + `setup::write_section`):** Rejects non-allowlisted section names, invalid JSON, non-object JSON roots, and payloads exceeding the per-section byte cap (`16 MB` for `pid`, `4 MB` for the other 4). Writes through `setup::write` inside `Study::step` for atomic SQLite durability and automatic Undo/Redo.
+2. **`.hazsetup` Template Exclusion (`template.rs`):** All 5 v2 section names are excluded from `Study::setup_file()` so study-specific data never leaks into `.hazsetup` files.
+3. **Size Safety on `setup:pid`:** `sanitizePidStudioForSave` skips inline base64 whenever `filePath` is present and enforces a 4 MB inline cap for browser/in-memory PDFs.
+4. **Migration from `setup:governance` Checklists:** `ChecklistsScreen` uses `migrateFromGovernance()` to pull legacy governance checklists into `setup:checklists` cleanly without data loss.
 
 ---
 
-## 5. Wave 2 Tauri Command Contract (`src-tauri/src/main.rs`)
+## 5. Wave 2 Tauri Command Contract (`src-tauri/src/main.rs`) (Implemented)
 
 ### 5.1 `ai_request` — CORS-Free Local & API AI Transport
-WebView `fetch()` blocks calls to `http://localhost:11434` (Ollama), `http://localhost:1234` (LM Studio), and `https://api.anthropic.com` due to CORS. A thin async Rust command solves this cleanly without storing secrets on disk:
+Implemented with `reqwest` `0.13` (`default-features = false`, `features = ["native-tls", "charset", "system-proxy"]` — Schannel on Windows, OpenSSL on Linux):
 
 ```rust
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiHttpRequest {
     pub url: String,
-    pub method: String,                  // "POST" | "GET"
+    pub method: String,                  // must be "POST"
     pub headers: BTreeMap<String, String>,
-    pub body: Option<String>,
-    pub timeout_ms: Option<u64>,         // default 60_000, max 180_000
+    pub body: String,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiHttpResponse {
     pub status: u16,
+    pub ok: bool,
     pub body: String,
 }
 
@@ -148,30 +149,23 @@ async fn ai_request(request: AiHttpRequest) -> Answer<AiHttpResponse>
 ```
 
 **Security & Reliability Guards:**
-- Allow **only** `http://` and `https://` URLs (reject `file://`, `ftp://`, etc.).
-- Run blocking HTTP I/O inside `tauri::async_runtime::spawn_blocking` so the UI never freezes.
-- Cap response body at **10 MB** (`take(10_000_001)`) and clamp timeout to `1_000..=180_000` ms.
-- Never log `Authorization`, `x-api-key`, or `body` contents.
-- Return non-2xx HTTP responses inside `Ok(AiHttpResponse { status, body })` so the TS parser can surface clear provider error messages (e.g., invalid API key, model not pulled in Ollama).
+- Allow **only** `http://` and `https://` URLs and `POST` method.
+- 120 s timeout, 10 MB streaming response body cap, zero header/API-key logging.
+- Returns non-2xx HTTP responses inside `Ok(AiHttpResponse { status, ok, body })` so the TS parser surfaces provider error messages cleanly.
 
-### 5.2 `read_binary_file` — Streaming Local P&ID PDFs to `pdfjs-dist`
+### 5.2 `read_binary_file` & Expanded `save_bytes`
 ```rust
-/// Reads a local PDF file and streams raw bytes to the WebView as ArrayBuffer/Uint8Array
-/// via `tauri::ipc::Response` (zero base64 overhead).
+/// Reads a local `.pdf` file (100 MB cap, metadata + bounded `.take()`) and streams
+/// raw bytes to the WebView as ArrayBuffer/Uint8Array via `tauri::ipc::Response`.
 #[tauri::command]
 async fn read_binary_file(path: PathBuf) -> Answer<tauri::ipc::Response>
 ```
+- `save_bytes` extension allowlist expanded to: `.pdf`, `.xlsx`, `.docx`, `.svg`, `.csv`, `.hazcheck`, `.hazmethod`.
 
-**Security & Reliability Guards:**
-- Restrict extension to `.pdf` (case-insensitive) — matches `save_pdf` / `save_bytes` allowlist philosophy.
-- Enforce a **100 MB** maximum file size (`LARGEST_PDF = 100_000_000`) to prevent OOM on corrupt/huge files.
-- Execute file read in `spawn_blocking`.
-
-### 5.3 `pick_pdf_files` (UI Dialog Wrapper in `ui/src/api.ts`)
-No extra Rust command is strictly required because `tauri-plugin-dialog` is already initialized in `main.rs`:
+### 5.3 UI IPC Wrappers (`ui/src/api.ts` & `web/api.ts`)
 ```ts
-pickPdfFiles: () => open({ filters: [{ name: 'P&ID PDF drawings', extensions: ['pdf'] }], multiple: true }),
-readBinaryFile: (path: string) => invoke<ArrayBuffer>('read_binary_file', { path }),
+pickPdfFiles: () => open({ filters: [{ name: 'PDF drawings', extensions: ['pdf'] }], multiple: true }),
+readBinaryFile: (path: string) => invoke<ArrayBuffer>('read_binary_file', { path }).then((buf) => new Uint8Array(buf)),
 aiRequest: (request: AiHttpRequest) => invoke<AiHttpResponse>('ai_request', { request }),
 ```
 
@@ -180,43 +174,43 @@ aiRequest: (request: AiHttpRequest) => invoke<AiHttpResponse>('ai_request', { re
 ## 6. Master 8-Epic Checkpoint Ledger
 
 ### Epic 1 — Master Architecture & Checkpoint Ledger (`@architect`)
-- [x] **Wave 1:** Inspect `Syncyclic-lab/pid-editor` PHA/PDF modules & audit Hazwright persistence/UI; author `docs/plans/v2-pha-platform.md` with resume protocol, `pid-editor` integration map, Rust `setup:*` contract, and Tauri command specs.
-- [ ] **Wave 2:** Update contract details if any Wave 1 worker refined field names during implementation.
+- [x] **Wave 1:** Inspect `Syncyclic-lab/pid-editor` PHA/PDF modules & audit Hazwright persistence/UI; author `docs/plans/v2-pha-platform.md` with resume protocol, `pid-editor` integration map, Rust `setup:*` contract, and Tauri command specs. (Committed at `4c3cf88`)
+- [x] **Wave 2:** Update contract details to document the implemented `Action::SetSection` path, `reqwest 0.13` `ai_request`, `read_binary_file`, and expanded `save_bytes`, and mark Wave 1 & Wave 2 complete.
 - [ ] **Wave 3:** Final checkbox audit before v2 sign-off.
 
 ### Epic 2 — Forced Conversion of PHA-Pro Files (`@phapro-import`)
-- [ ] **Wave 1:** Implement `crates/hazwright-import/src/phapro.rs` (Jet 3/4/ACE binary page reader + structured fallback, XML/ZIP `.phax`, SQLite-backed `.phapro`/`.pha`), wire `Source::PhaPro` in `read.rs`/`lib.rs`, and pass unit/fixture tests in `crates/hazwright-import/tests/phapro.rs`.
-- [ ] **Wave 2:** Add `phapro`, `pha`, `mdb`, `accdb`, `phax` to `IMPORT_FILES` in `ui/src/import.ts` and verify ImportScreen preview & create flow.
+- [x] **Wave 1:** Implement `crates/hazwright-import/src/phapro.rs` (Jet 3/4/ACE binary page reader + structured fallback, XML/ZIP `.phax`, SQLite-backed `.phapro`/`.pha`), wire `Source::PhaPro` in `read.rs`/`lib.rs`, and pass unit/fixture tests in `crates/hazwright-import/tests/phapro.rs`. (Committed at `4c3cf88`)
+- [x] **Wave 2:** Add `phapro`, `pha`, `mdb`, `accdb`, `phax` to `IMPORT_FILES` in `ui/src/import.ts` and update `ImportScreen.tsx` copy (`@v2-ui`).
 - [ ] **Wave 3:** Verify `cargo test -p hazwright-import`, `cargo clippy -p hazwright-import --all-targets -- -D warnings`, and UI import smoke test.
 
 ### Epic 3 — Dedicated Checklists Section & Customizable Builder (`@checklists`)
-- [ ] **Wave 1:** Build `ui/src/{checklists.ts,ChecklistsScreen.tsx,checklists.scss,checklists.test.ts}` (Human Factors, Facility Siting, Previous Incidents, Blank templates; Answer vs Builder mode; `.hazcheck` export/import; `migrateFromGovernance`; promote to recommendation).
-- [ ] **Wave 2:** Add `crates/hazwright-core/src/checklists.rs` (`setup:checklists`, `Action::Checklists`, exclude from `.hazsetup`), add `checklists` view in `App.tsx`, wire recommendation promotion.
+- [x] **Wave 1:** Build `ui/src/{checklists.ts,ChecklistsScreen.tsx,checklists.scss,checklists.test.ts}` (Human Factors, Facility Siting, Previous Incidents, Blank templates; Answer vs Builder mode; `.hazcheck` export/import; `migrateFromGovernance`; promote to recommendation). (Committed at `4c3cf88`)
+- [x] **Wave 2:** Seed & persist `setup:checklists` via `Action::SetSection` (`@v2-rust`, excluded from `.hazsetup`), wire `checklists` view, governance checklist migration, and recommendation promotion in `App.tsx` (`@v2-ui`).
 - [ ] **Wave 3:** Round-trip persistence + Undo/Redo tests in Rust & UI, `vitest`, `tsc`, `ui:build`.
 
 ### Epic 4 — Sleek Interactive Bowtie Builder (`@bowtie`)
-- [ ] **Wave 1:** Build `ui/src/{bowtie.ts,BowtieScreen.tsx,bowtie.scss,bowtie.test.ts}` (CCPS/EI model, 1-click generate from HAZOP cause / LOPA sheet, deterministic non-overlapping SVG layout + standalone SVG export, zoom/pan canvas + right inspector).
-- [ ] **Wave 2:** Add `crates/hazwright-core/src/bowties.rs` (`setup:bowties`, `Action::Bowties`, exclude from `.hazsetup`), add `bowties` view in `App.tsx`, wire SVG file save via `api.pickExportFile` / `save_bytes` (or browser download).
+- [x] **Wave 1:** Build `ui/src/{bowtie.ts,BowtieScreen.tsx,bowtie.scss,bowtie.test.ts}` (CCPS/EI model, 1-click generate from HAZOP cause / LOPA sheet, deterministic non-overlapping SVG layout + standalone SVG export, zoom/pan canvas + right inspector). (Committed at `4c3cf88`)
+- [x] **Wave 2:** Seed & persist `setup:bowties` via `Action::SetSection` (`@v2-rust`, excluded from `.hazsetup`), wire `bowtie` view and SVG export via `pickExportFile` / `saveBytes` in `App.tsx` (`@v2-ui`).
 - [ ] **Wave 3:** Verify SVG well-formedness, Rust persistence + Undo/Redo, `vitest`, `tsc`, `ui:build`.
 
 ### Epic 5 — Study Modes & Non-HAZOP Methodologies + Custom Builder (`@methodologies`)
-- [ ] **Wave 1:** Build `ui/src/{methodologies.ts,MethodologyScreen.tsx,MethodologyBuilder.tsx,methodologies.scss,methodologies.test.ts}` (`StudyMode` + `enabledModules`, TRA/JSA, What-If, FMEA with live RPN, SWIFT, custom schema builder, `.hazmethod` export/import, CSV export).
-- [ ] **Wave 2:** Add `crates/hazwright-core/src/methodologies.rs` (`setup:methodologies`, `Action::Methodologies`, exclude from `.hazsetup`); update `NewStudy.tsx` with Study Mode selector; wire `methodologies` view & dynamic view visibility in `App.tsx`.
+- [x] **Wave 1:** Build `ui/src/{methodologies.ts,MethodologyScreen.tsx,MethodologyBuilder.tsx,methodologies.scss,methodologies.test.ts}` (`StudyMode` + `enabledModules`, TRA/JSA, What-If, FMEA with live RPN, SWIFT, custom schema builder, `.hazmethod` export/import, CSV export). (Committed at `4c3cf88`)
+- [x] **Wave 2:** Seed & persist `setup:methodologies` via `Action::SetSection` (`@v2-rust`, excluded from `.hazsetup`); add Study Mode selector in `NewStudy.tsx`; wire `methodologies` view & dynamic module visibility in `App.tsx` (`@v2-ui`).
 - [ ] **Wave 3:** Verify HAZOP-only, LOPA-only, and Risk Assessment modes hide/show the right tabs, plus Rust persistence + Undo/Redo tests.
 
 ### Epic 6 — P&ID PDF Studio + `pid-editor` PHA Prep + Bookmarks/Quick Links + Single/Split-Screen PHA (`@pid-studio`)
-- [ ] **Wave 1:** Build `ui/src/{pid-studio.ts,PidStudioScreen.tsx,pid-studio.scss,pid-studio.test.ts}` (`pdfjs-dist` canvas + normalized 0..1 SVG overlay, node highlights, flow arrows, clouds, callouts, tags, layers, Bookmarks + Off-Page Quick Links + Back/Forward history, Cause/Consequence pin preference, Full / Split / Full-Worksheet-Return modes).
-- [ ] **Wave 2:** Add `crates/hazwright-core/src/pid.rs` (`setup:pid`, `Action::Pid`, exclude from `.hazsetup`); add `read_binary_file` Tauri command + `api.pickPdfFiles`; wire `pid` view, Split-Screen `Sheet` slot, and *"← Close Worksheet & Return to P&ID"* banner in `App.tsx`.
+- [x] **Wave 1:** Build `ui/src/{pid-studio.ts,PidStudioScreen.tsx,pid-studio.scss,pid-studio.test.ts}` (`pdfjs-dist` canvas + normalized 0..1 SVG overlay, node highlights, flow arrows, clouds, callouts, tags, layers, Bookmarks + Off-Page Quick Links + Back/Forward history, Cause/Consequence pin preference, Full / Split / Full-Worksheet-Return modes). (Committed at `4c3cf88`)
+- [x] **Wave 2:** Seed & persist `setup:pid` via `Action::SetSection` (`@v2-rust`, 16 MB cap, excluded from `.hazsetup`); add `read_binary_file` Tauri command + `api.pickPdfFiles`; wire `pid` view, Split-Screen `Sheet` slot, `onCreatePhaFromPin`, and `<ReturnToPidBanner>` in `App.tsx` (`@v2-ui`).
 - [ ] **Wave 3:** Verify multi-page PDF rendering, Quick Link jumps, pin-to-HAZOP creation, return-to-P&ID viewport restoration, and Undo/Redo.
 
 ### Epic 7 — Projects Hub & Unified Workspace (`@projects-ai` Part A)
-- [ ] **Wave 1:** Build `ui/src/{projects.ts,ProjectsScreen.tsx,projects.scss,projects.test.ts}` (`setup:project` `ProjectConfig`, `localStorage['hazwright.projects.v1']` multi-study registry, module toggles, linked files, progress rollup).
-- [ ] **Wave 2:** Add `crates/hazwright-core/src/project.rs` (`setup:project`, `Action::Project`, exclude from `.hazsetup`); wire `projects` view in `App.tsx` and project launcher on `Welcome.tsx` / header; connect `enabledModules` to header navigation.
+- [x] **Wave 1:** Build `ui/src/{projects.ts,ProjectsScreen.tsx,projects.scss,projects.test.ts}` (`setup:project` `ProjectConfig`, `localStorage['hazwright.projects.v1']` multi-study registry, module toggles, linked files, progress rollup). (Committed at `4c3cf88`)
+- [x] **Wave 2:** Seed & persist `setup:project` via `Action::SetSection` (`@v2-rust`, excluded from `.hazsetup`); wire `projects` view in `App.tsx`, `Welcome.tsx` integration, and `enabledModules` header navigation (`@v2-ui`).
 - [ ] **Wave 3:** Verify mode switching, linked file tracking, and multi-study project persistence.
 
 ### Epic 8 — Bring-Your-Own Local & API AI Assistant (`@projects-ai` Part B)
-- [ ] **Wave 1:** Build `ui/src/{ai.ts,AiAssistant.tsx,ai.scss,ai.test.ts}` (Ollama, LM Studio, local OpenAI, Anthropic, OpenAI, Gemini, OpenRouter; injectable `AiTransport`; 7 structured PHA tasks; explicit prompt preview; Review-Before-Apply suggestion cards).
-- [ ] **Wave 2:** Add `ai_request` Tauri command in `src-tauri/src/main.rs` + `api.aiRequest` in `ui/src/api.ts`; mount `AiAssistant` panel in `App.tsx` (header button + `Ctrl+K` command) and wire `onApplySuggestion` to `Action::Batch` / domain actions.
+- [x] **Wave 1:** Build `ui/src/{ai.ts,AiAssistant.tsx,ai.scss,ai.test.ts}` (Ollama, LM Studio, local OpenAI, Anthropic, OpenAI, Gemini, OpenRouter; injectable `AiTransport`; 7 structured PHA tasks; explicit prompt preview; Review-Before-Apply suggestion cards). (Committed at `4c3cf88`)
+- [x] **Wave 2:** Add `ai_request` Tauri command in `src-tauri/src/main.rs` (`@v2-rust`) + `api.aiRequest` in `ui/src/api.ts`; mount `AiAssistant` panel in `App.tsx` (header `AI` toggle, `Ctrl+Shift+A`, `Ctrl+K`) and wire `onApplySuggestion` (`@v2-ui`).
 - [ ] **Wave 3:** Verify mocked transport tests for all providers, zero-network-call offline invariant, and Tauri `ai_request` URL/size/timeout validation unit tests.
 
 ---
@@ -225,10 +219,10 @@ aiRequest: (request: AiHttpRequest) => invoke<AiHttpResponse>('ai_request', { re
 
 Before declaring Hazwright v2 complete, all of the following must exit `0`:
 
-- [ ] `cargo test --workspace` (all `hazwright-core`, `hazwright-import`, and `src-tauri` tests)
-- [ ] `cargo clippy --workspace --all-targets -- -D warnings`
-- [ ] `npx vitest run --root ui` (all v1 + v2 unit tests)
-- [ ] `npx tsc --noEmit -p ui`
-- [ ] `npm run ui:build`
+- [x] `cargo test --workspace` — **121 passed, 0 failed, 17 ignored** (including 5/5 in `v2_setup.rs`)
+- [x] `cargo clippy --workspace --all-targets -- -D warnings` — **0 warnings**
+- [x] `npx vitest run --root ui` (`npm test`) — **33 test files passed, 253 tests passed**
+- [x] `npx tsc --noEmit -p ui` — **0 errors**
+- [x] `npm run ui:build` — **passed**
 - [ ] `npm run test:app` (existing Selenium/e2e suites remain green)
 - [ ] Clean up temporary `/tmp/pid-editor` clone if still present on disk.

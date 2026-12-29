@@ -29,6 +29,7 @@ export type Action =
   | { do: 'hazop'; edit: HazopEdit }
   | { do: 'report'; edit: ReportEdit }
   | { do: 'governance'; edit: GovernanceEdit }
+  | { do: 'setSection'; section: 'project' | 'pid' | 'checklists' | 'bowties' | 'methodologies'; json: string }
   | { do: 'batch'; label: string; actions: Action[] }
   | { do: 'useSetup'; json: string }
   | { do: 'addItem'; scenario: string; kind: ItemKind; text: string }
@@ -71,6 +72,14 @@ export const api = {
     save({ filters: [{ name: label, extensions: [extension] }], defaultPath: suggested }),
   saveBytes: (path: string, bytes: Uint8Array) =>
     invoke<void>('save_bytes', bytes, { headers: { path: encodeURIComponent(path) } }),
+  pickPdfFiles: () =>
+    open({ filters: [{ name: 'PDF drawings', extensions: ['pdf'] }], multiple: true }).then((res) =>
+      Array.isArray(res) ? res : res ? [res] : null,
+    ),
+  readBinaryFile: (path: string) =>
+    invoke<ArrayBuffer>('read_binary_file', { path }).then((buf) => new Uint8Array(buf)),
+  aiRequest: (request: { url: string; method: 'POST'; headers: Record<string, string>; body: string }) =>
+    invoke<{ status: number; ok: boolean; body: string }>('ai_request', { request }),
   exportMatrix: (path: string) => invoke<void>('export_matrix', { path }),
   importMatrix: (path: string) => invoke<Patch>('import_matrix', { path }),
   pickNewMatrixFile: (suggested: string) => save({ filters: matrixFilters, defaultPath: suggested }),

@@ -2,7 +2,29 @@
 // The shapes match crates/hazwright-import/src/lib.rs, which does the reading.
 
 export const IMPORT_FILES = [
-  { name: 'PHA exports', extensions: ['opha', 'xlsx', 'xlsm', 'xls', 'xlsb', 'ods', 'csv', 'tsv', 'txt', 'docx', 'htm', 'html', 'xml'] },
+  {
+    name: 'PHA exports',
+    extensions: [
+      'opha',
+      'phapro',
+      'pha',
+      'mdb',
+      'accdb',
+      'phax',
+      'xlsx',
+      'xlsm',
+      'xls',
+      'xlsb',
+      'ods',
+      'csv',
+      'tsv',
+      'txt',
+      'docx',
+      'htm',
+      'html',
+      'xml',
+    ],
+  },
   { name: 'All files', extensions: ['*'] },
 ];
 
