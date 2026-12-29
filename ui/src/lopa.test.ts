@@ -6,6 +6,9 @@ import {
   formatNumber,
   needsFor,
   parseNumber,
+  scientific,
+  silFor,
+  sumOf,
   summarize,
   targetFor,
   unlisted,
@@ -130,4 +133,43 @@ it('works out each sheet in a study and links it back to its cause', () => {
   const sheet = entries.get('sheet')!;
   expect(causeOf(entries, sheet)?.node.id).toBe('n');
   expect(unlisted(entries, index, sheet).map((s) => s.id)).toEqual(['alarm']);
+});
+
+describe('the equation strip', () => {
+  it('shows each term, counting only what earns credit', () => {
+    const input = {
+      ...base,
+      modifiers: [{ name: 'Ignition', chance: '0.5' }],
+      layers: [layer('Alarm', '0.1'), layer('Trip', '0.01', []), layer('Valve', '0.01')],
+    };
+    expect(sumOf(input, SETUP)).toMatchObject({
+      frequency: 0.1,
+      modifiers: { counted: 1, total: 1, product: 0.5 },
+      layers: { counted: 2, total: 3, product: 0.001 },
+      mitigated: 5e-5,
+    });
+    expect(sumOf({ ...input, frequency: '' }, SETUP).mitigated).toBeNull();
+    expect(sumOf(input, { ...SETUP, showModifiers: false }).mitigated).toBe(1e-4);
+  });
+
+  it('writes numbers in scientific notation, all the same width', () => {
+    expect([0.1, 1, 1e-5, 0.000123456, 25].map(scientific)).toEqual([
+      '1.00E-01',
+      '1.00E+00',
+      '1.00E-05',
+      '1.23E-04',
+      '2.50E+01',
+    ]);
+  });
+
+  it('names the band a single safety function would need', () => {
+    expect([10, 11, 100, 1000, 10000, 10001].map(silFor)).toEqual([
+      'below SIL 1',
+      'SIL 1',
+      'SIL 1',
+      'SIL 2',
+      'SIL 3',
+      'beyond one function',
+    ]);
+  });
 });
