@@ -865,6 +865,299 @@ fn native_phapro_binary_study_decodes_matrix_and_worksheet_deterministically() {
 }
 
 #[test]
+fn native_phapro_multi_category_consequence_stays_on_one_row_with_all_safeguards() {
+    use md5::{Digest, Md5};
+    use std::io::{Cursor, Write};
+
+    fn push_varint16(out: &mut Vec<u8>, val: u32) {
+        out.extend_from_slice(&(val as u16).to_le_bytes());
+    }
+    fn push_uleb(out: &mut Vec<u8>, mut val: u64) {
+        loop {
+            let mut b = (val & 0x7F) as u8;
+            val >>= 7;
+            if val != 0 {
+                b |= 0x80;
+            }
+            out.push(b);
+            if val == 0 {
+                break;
+            }
+        }
+    }
+    fn push_ref_full(out: &mut Vec<u8>, val: u64) {
+        out.push(((val & 0x7F) as u8) | 0x80);
+        out.push((((val >> 7) & 0x7F) as u8) | 0x80);
+        out.push(((val >> 14) & 0x7F) as u8);
+    }
+    fn push_cstr(out: &mut Vec<u8>, s: &str) {
+        out.extend_from_slice(s.as_bytes());
+        out.push(0);
+    }
+    fn push_row0_hdr(out: &mut Vec<u8>, row_id: u32, col_mask: u64, parent_id: u32) {
+        push_varint16(out, (row_id << 2) | 1);
+        push_uleb(out, col_mask);
+        push_varint16(out, parent_id - 1);
+    }
+
+    let mut body = vec![0u8; 0x33];
+    body.extend_from_slice(&[0, 0, 0, 0, 0, 0, b'0', 0, 0]);
+    body.extend_from_slice(b"\x00\x00EDIT_HISTORY\x00\x00");
+
+    // Table 1: Severities (100 -> "2", 101 -> "1")
+    body.extend_from_slice(b"\x00\x001\x00\x3b\x03\x15\x00");
+    push_row0_hdr(&mut body, 100, 0b1010, 1);
+    body.extend_from_slice(&2.0f64.to_le_bytes());
+    push_cstr(&mut body, "2");
+    push_varint16(&mut body, 1 << 2);
+    push_varint16(&mut body, 0);
+    body.extend_from_slice(&1.0f64.to_le_bytes());
+    push_cstr(&mut body, "1");
+
+    // Table 4: Likelihoods (200 -> "2", 201 -> "1")
+    body.extend_from_slice(b"\x00\x004\x00\x15\x03\x00");
+    push_row0_hdr(&mut body, 200, 0b110, 1);
+    push_cstr(&mut body, "2");
+    push_cstr(&mut body, "Frequent");
+    push_varint16(&mut body, 1 << 2);
+    push_varint16(&mut body, 0);
+    push_cstr(&mut body, "1");
+    push_cstr(&mut body, "Rare");
+
+    // Table 13: Categories (300 -> "SAF - PUB", 301 -> "ENV")
+    body.extend_from_slice(b"\x00\x0013\x00\x15\x03\x00");
+    push_row0_hdr(&mut body, 300, 0b110, 1);
+    push_cstr(&mut body, "SAF - PUB");
+    push_cstr(&mut body, "Safety Public");
+    push_varint16(&mut body, 1 << 2);
+    push_varint16(&mut body, 0);
+    push_cstr(&mut body, "ENV");
+    push_cstr(&mut body, "Environment");
+
+    // Table 14: Risk Rankings (400 -> "High", 401 -> "Low")
+    body.extend_from_slice(b"\x00\x0014\x00\x3b\x15\x03\x00");
+    push_row0_hdr(&mut body, 400, 0b1100, 1);
+    push_cstr(&mut body, "High");
+    push_cstr(&mut body, "Action");
+    push_varint16(&mut body, 1 << 2);
+    push_varint16(&mut body, 0);
+    push_cstr(&mut body, "Low");
+    push_cstr(&mut body, "Acceptable");
+
+    // Table 2: Risk Grid
+    body.extend_from_slice(b"\x00\x002\x00\xa5\x2b\x00");
+    push_row0_hdr(&mut body, 500, 0b110, 100);
+    push_ref_full(&mut body, 200);
+    push_ref_full(&mut body, 400);
+    push_varint16(&mut body, 1 << 2);
+    push_varint16(&mut body, 0);
+    push_ref_full(&mut body, 201);
+    push_ref_full(&mut body, 401);
+
+    // Table 25: Recommendations Library
+    body.extend_from_slice(b"\x00\x0025\x00\x15\x00");
+    push_row0_hdr(&mut body, 700, 0b10, 1);
+    push_cstr(&mut body, "Install secondary containment");
+
+    // Table 45: Nodes
+    body.extend_from_slice(b"\x00\x0045\x00\x15\x00");
+    push_row0_hdr(&mut body, 800, 0b10, 1);
+    push_cstr(&mut body, "Node 1: Acid Storage Tank");
+
+    // Table 48: Deviations (parent=800)
+    body.extend_from_slice(b"\x00\x0048\x00\x15\x00");
+    push_row0_hdr(&mut body, 900, 0b10, 800);
+    push_cstr(&mut body, "High Level");
+
+    // Table 49: Causes (parent=900)
+    body.extend_from_slice(b"\x00\x0049\x00\x15\x00");
+    push_row0_hdr(&mut body, 1000, 0b10, 900);
+    push_cstr(&mut body, "Level transmitter fails low");
+
+    // Table 51: Consequences (parent=1000)
+    body.extend_from_slice(b"\x00\x0051\x00\x15\x00");
+    push_row0_hdr(&mut body, 1100, 0b10, 1000);
+    push_cstr(&mut body, "Tank overflow causing toxic release and spill");
+
+    // Table 50: Safeguards (two safeguards both under consequence 1100)
+    body.extend_from_slice(b"\x00\x0050\x00\x15\x00");
+    push_row0_hdr(&mut body, 1200, 0b10, 1100);
+    push_cstr(&mut body, "High level alarm LAH-101");
+    // Toggle PARENT_FIELD off (order=[0, PARENT_FIELD] -> bit 1 = 0b10) so parent stays 1100.
+    push_varint16(&mut body, (1 << 2) | 1);
+    push_uleb(&mut body, 0b10);
+    push_cstr(&mut body, "Independent high-high level trip LSHH-102");
+
+    // Table 53: RecLinks (parent=1100)
+    body.extend_from_slice(b"\x00\x0053\x00\xa5\x00");
+    push_row0_hdr(&mut body, 1300, 0b10, 1100);
+    push_ref_full(&mut body, 700);
+
+    // Table 52: RiskRatings — TWO categories rated for the SAME consequence 1100!
+    body.extend_from_slice(b"\x00\x0052\x00\xa5\x2b\xa5\x00");
+    // Row 0: SAF - PUB (300), S=2 (100), L=2 (200) -> High
+    push_row0_hdr(&mut body, 1500, 0b1110, 1100);
+    push_ref_full(&mut body, 200);
+    push_ref_full(&mut body, 100);
+    push_ref_full(&mut body, 300);
+    // Row 1: ENV (301), S=1 (101), L=1 (201) -> Low (toggle PARENT_FIELD off: order=[0,1,2,PARENT] -> bit 3 = 0b1000)
+    push_varint16(&mut body, (1 << 2) | 1);
+    push_uleb(&mut body, 0b1000);
+    push_ref_full(&mut body, 201);
+    push_ref_full(&mut body, 101);
+    push_ref_full(&mut body, 301);
+
+    body.extend_from_slice(&[0, 0, 0]);
+
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut comp = cfb::CompoundFile::create(&mut cursor).unwrap();
+        let digest = Md5::digest(&body);
+        let mut contents = comp.create_stream("/CONTENTS").unwrap();
+        contents.write_all(&body).unwrap();
+        contents.write_all(&digest).unwrap();
+        let mut md5sums = comp.create_stream("/MD5SUMS").unwrap();
+        md5sums.write_all(&1u32.to_le_bytes()).unwrap();
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let pha_path = dir.path().join("multi-cat.pha");
+    std::fs::write(&pha_path, cursor.into_inner()).unwrap();
+
+    let prev = preview(&pha_path, None, None).unwrap();
+    assert_eq!(prev.rows.len(), 1, "multi-category consequence must stay on ONE row, got {}", prev.rows.len());
+    assert_eq!(prev.rows[0].safeguards, ["High level alarm LAH-101", "Independent high-high level trip LSHH-102"]);
+    assert_eq!(prev.rows[0].recommendations, ["Install secondary containment"]);
+
+    let target = dir.path().join("MultiCat.hazw");
+    let created = create(&pha_path, None, None, &target, "MultiCat").unwrap();
+    let scenarios: Vec<_> = created.opened.records.iter().filter(|r| r.kind == Kind::Scenario).collect();
+    assert_eq!(scenarios.len(), 1, "expected exactly 1 scenario record");
+    let sc = scenarios[0];
+    assert_eq!(sc.values.get("risk.after.s.cat1").map(String::as_str), Some("s2"), "SAF severity missing");
+    assert_eq!(sc.values.get("risk.after.s.cat2").map(String::as_str), Some("s1"), "ENV severity missing");
+    assert_eq!(sc.values.get("risk.after.l").map(String::as_str), Some("l2"), "conservative likelihood expected");
+    assert_eq!(of(&created.opened.records, Kind::Safeguard).len(), 2);
+    assert_eq!(of(&created.opened.records, Kind::Recommendation).len(), 1);
+}
+
+#[test]
+fn native_phapro_reports_unimported_checklists_and_missing_core_tables() {
+    use md5::{Digest, Md5};
+    use std::io::{Cursor, Write};
+
+    fn push_varint16(out: &mut Vec<u8>, val: u32) {
+        out.extend_from_slice(&(val as u16).to_le_bytes());
+    }
+    fn push_uleb(out: &mut Vec<u8>, mut val: u64) {
+        loop {
+            let mut b = (val & 0x7F) as u8;
+            val >>= 7;
+            if val != 0 {
+                b |= 0x80;
+            }
+            out.push(b);
+            if val == 0 {
+                break;
+            }
+        }
+    }
+    fn push_cstr(out: &mut Vec<u8>, s: &str) {
+        out.extend_from_slice(s.as_bytes());
+        out.push(0);
+    }
+    fn push_row0_hdr(out: &mut Vec<u8>, row_id: u32, col_mask: u64, parent_id: u32) {
+        push_varint16(out, (row_id << 2) | 1);
+        push_uleb(out, col_mask);
+        push_varint16(out, parent_id - 1);
+    }
+
+    let mut body = vec![0u8; 0x33];
+    body.extend_from_slice(&[0, 0, 0, 0, 0, 0, b'0', 0, 0]);
+    body.extend_from_slice(b"\x00\x00EDIT_HISTORY\x00\x00");
+
+    // Table 27: Facility Siting checklist questions (2 rows)
+    body.extend_from_slice(b"\x00\x0027\x00\x15\x00");
+    push_row0_hdr(&mut body, 200, 0b10, 1);
+    push_cstr(&mut body, "Are control rooms sited away from toxic hazards?");
+    push_varint16(&mut body, 1 << 2);
+    push_varint16(&mut body, 0);
+    push_cstr(&mut body, "Is blast-resistant construction provided?");
+
+    // Table 40: Human Factors checklist questions (1 row)
+    body.extend_from_slice(b"\x00\x0040\x00\x15\x00");
+    push_row0_hdr(&mut body, 300, 0b10, 1);
+    push_cstr(&mut body, "Are emergency shutoff valves clearly labeled?");
+
+    // Table 45: Nodes, Table 48: Deviations, Table 49: Causes, Table 51: Consequences
+    // Intentionally OMIT Safeguards (50), Recommendations (53), and Risk Ratings (52)!
+    body.extend_from_slice(b"\x00\x0045\x00\x15\x00");
+    push_row0_hdr(&mut body, 800, 0b10, 1);
+    push_cstr(&mut body, "Node 1: Reactor");
+
+    body.extend_from_slice(b"\x00\x0048\x00\x15\x00");
+    push_row0_hdr(&mut body, 900, 0b10, 800);
+    push_cstr(&mut body, "High Temp");
+
+    body.extend_from_slice(b"\x00\x0049\x00\x15\x00");
+    push_row0_hdr(&mut body, 1000, 0b10, 900);
+    push_cstr(&mut body, "Cooling failure");
+
+    body.extend_from_slice(b"\x00\x0051\x00\x15\x00");
+    push_row0_hdr(&mut body, 1100, 0b10, 1000);
+    push_cstr(&mut body, "Runaway reaction");
+
+    body.extend_from_slice(&[0, 0, 0]);
+
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut comp = cfb::CompoundFile::create(&mut cursor).unwrap();
+        let digest = Md5::digest(&body);
+        let mut contents = comp.create_stream("/CONTENTS").unwrap();
+        contents.write_all(&body).unwrap();
+        contents.write_all(&digest).unwrap();
+        let mut md5sums = comp.create_stream("/MD5SUMS").unwrap();
+        md5sums.write_all(&1u32.to_le_bytes()).unwrap();
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let pha_path = dir.path().join("checklists-and-missing.pha");
+    std::fs::write(&pha_path, cursor.into_inner()).unwrap();
+
+    let prev = preview(&pha_path, None, None).unwrap();
+    let checklist_group = prev
+        .report
+        .left_out
+        .iter()
+        .find(|g| g.title == "Checklists (not imported)")
+        .expect("checklists must be reported in left_out");
+    assert!(
+        checklist_group
+            .lines
+            .iter()
+            .any(|l| l.contains("Facility Siting checklist questions") && l.contains("2 entries")),
+        "missing Facility Siting count in left_out: {:?}",
+        checklist_group.lines
+    );
+    assert!(
+        checklist_group.lines.iter().any(|l| l.contains("Human Factors checklist questions") && l.contains("1 entry")),
+        "missing Human Factors count in left_out: {:?}",
+        checklist_group.lines
+    );
+
+    for missing_table in ["Safeguards", "Recommendations", "Risk Ratings"] {
+        assert!(
+            prev.report.notes.iter().any(|n| n.contains(missing_table)),
+            "expected missing table note for {missing_table}: {:?}",
+            prev.report.notes
+        );
+        assert!(
+            prev.report.warnings.iter().any(|w| w.contains(missing_table)),
+            "expected missing table warning for {missing_table}: {:?}",
+            prev.report.warnings
+        );
+    }
+}
+
+#[test]
 fn phapro_study_xml_profile_imports_all_fields_categories_and_records_unknowns() {
     let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <Study>

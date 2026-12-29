@@ -122,11 +122,34 @@ describe('ai: privacy-first config, secret storage & HTTPS validation (R3)', () 
 });
 
 describe('ai: request builders & response parsers (Ollama, OpenAI, Anthropic, Gemini)', () => {
-  test('provider defaults use current non-retired models (B7)', () => {
+  test('provider defaults use current non-retired models (B7, N8)', () => {
     expect(defaultAiConfig('anthropic').model).toBe('claude-sonnet-5-6');
     expect(defaultAiConfig('openai').model).toBe('gpt-4.1');
     expect(defaultAiConfig('gemini').model).toBe('gemini-2.5-flash');
-    expect(defaultAiConfig('openrouter').model).toBe('anthropic/claude-sonnet-5-6');
+    expect(defaultAiConfig('openrouter').model).toBe('anthropic/claude-sonnet-4.6');
+  });
+
+  test('auto-upgrades retired saved AI models when loading from localStorage (N8)', () => {
+    const anthropicStore = memoryStorage({
+      [AI_STORAGE_KEY]: JSON.stringify({ provider: 'anthropic', model: 'claude-sonnet-4-20250514', enabled: true }),
+    });
+    expect(loadAiConfig(anthropicStore).model).toBe('claude-sonnet-5-6');
+
+    const openRouterDashStore = memoryStorage({
+      [AI_STORAGE_KEY]: JSON.stringify({ provider: 'openrouter', model: 'anthropic/claude-sonnet-5-6', enabled: true }),
+    });
+    expect(loadAiConfig(openRouterDashStore).model).toBe('anthropic/claude-sonnet-4.6');
+
+    const openRouterRetiredStore = memoryStorage({
+      [AI_STORAGE_KEY]: JSON.stringify({ provider: 'openrouter', model: 'anthropic/claude-sonnet-4-20250514', enabled: true }),
+    });
+    expect(loadAiConfig(openRouterRetiredStore).model).toBe('anthropic/claude-sonnet-4.6');
+
+    // Non-retired custom models are preserved
+    const customStore = memoryStorage({
+      [AI_STORAGE_KEY]: JSON.stringify({ provider: 'anthropic', model: 'claude-opus-4-6', enabled: true }),
+    });
+    expect(loadAiConfig(customStore).model).toBe('claude-opus-4-6');
   });
 
   test('Ollama request builder and response parser', () => {

@@ -95,6 +95,8 @@ export const api = {
   saveDraft: (draft: string | null) => invoke<void>('save_draft', { draft }).then(() => noteTyping(hasWords(draft))),
   saveCopy: (path: string) => invoke<void>('save_copy', { path }),
   encryptCopy: (path: string, passphrase: string) => invoke<void>('encrypt_copy', { path, passphrase }),
+  recoverDamagedCopy: (source: string, target: string, passphrase?: string) =>
+    invoke<void>('recover_damaged_copy', { source, target, passphrase: passphrase ?? null }),
   openRoom: () => invoke<void>('open_room'),
   pickReportFile: (suggested: string) =>
     save({ filters: [{ name: 'PDF', extensions: ['pdf'] }], defaultPath: suggested }),

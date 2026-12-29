@@ -104,14 +104,18 @@ describe('pid-studio persistence & size safety', () => {
     expect(sanitized.documents.find((d) => d.id === 'c')?.assetId).toBe('asset-c');
   });
 
-  it('detects UNC and network paths to prevent auto-reading remote shares (R1)', () => {
+  it('detects UNC and network paths to prevent auto-reading remote shares (R1, N5)', () => {
     expect(isNetworkPath('\\\\attacker\\share\\pid.pdf')).toBe(true);
     expect(isNetworkPath('//attacker/share/pid.pdf')).toBe(true);
+    expect(isNetworkPath('\\/server\\share\\pid.pdf')).toBe(true);
+    expect(isNetworkPath('/\\server\\share\\pid.pdf')).toBe(true);
     expect(isNetworkPath('\\\\?\\UNC\\server\\share\\pid.pdf')).toBe(true);
+    expect(isNetworkPath('\\??\\UNC\\server\\share\\pid.pdf')).toBe(true);
     expect(isNetworkPath('smb://server/share/pid.pdf')).toBe(true);
     expect(isNetworkPath('http://evil.example.com/pid.pdf')).toBe(true);
     expect(isNetworkPath('https://evil.example.com/pid.pdf')).toBe(true);
     expect(isNetworkPath('ftp://evil.example.com/pid.pdf')).toBe(true);
+    expect(isNetworkPath('file://server/share/pid.pdf')).toBe(true);
 
     expect(isNetworkPath('C:\\Users\\engineer\\pid.pdf')).toBe(false);
     expect(isNetworkPath('/home/engineer/drawings/pid.pdf')).toBe(false);

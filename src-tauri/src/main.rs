@@ -48,14 +48,16 @@ fn picked_key(raw: &str) -> String {
 
 fn is_network_path(raw: &str) -> bool {
     let lower = raw.trim_start().to_ascii_lowercase();
-    lower.starts_with("\\\\")
-        || lower.starts_with("//")
-        || lower.starts_with("smb://")
+    if lower.starts_with("smb://")
         || lower.starts_with("http://")
         || lower.starts_with("https://")
+        || lower.starts_with("ftp://")
         || lower.starts_with("file://")
-        || lower.starts_with("\\\\?\\unc\\")
-        || lower.starts_with("\\??\\unc\\")
+    {
+        return true;
+    }
+    let normalized = lower.replace('/', "\\");
+    normalized.starts_with("\\\\") || normalized.starts_with("\\\\?\\unc\\") || normalized.starts_with("\\??\\unc\\")
 }
 
 impl Current {
@@ -178,6 +180,16 @@ fn read_study_records(current: State<Current>, path: String, passphrase: Option<
         return current.with(|study| study.load()).map(|opened| opened.records);
     }
     Study::open_readonly(&path, passphrase.as_deref()).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn recover_damaged_copy(source: String, target: String, passphrase: Option<String>) -> Answer<()> {
+    let source_path = PathBuf::from(source);
+    let target_path = PathBuf::from(target);
+    if same_path(&source_path, &target_path) {
+        return Err("Choose a different file name so the original file is not overwritten.".into());
+    }
+    Study::recover_damaged_copy(&source_path, &target_path, passphrase.as_deref()).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -572,6 +584,7 @@ fn main() {
             create_study,
             open_study,
             read_study_records,
+            recover_damaged_copy,
             pick_hazw_file,
             pick_pdf_files,
             apply,
@@ -624,13 +637,20 @@ mod tests {
             r"\\evil-server\share\pid.pdf",
             r"\\?\UNC\evil-server\share\pid.pdf",
             r"\??\UNC\evil-server\share\pid.pdf",
+            r"\/server\share\a.pdf",
+            r"/\server\share\a.pdf",
+            "//?/UNC/evil-server/share/pid.pdf",
+            "/??/UNC/evil-server/share/pid.pdf",
             "//evil-server/share/pid.pdf",
             "smb://fileserver/drawings/pid.pdf",
             "SMB://fileserver/drawings/pid.pdf",
+            "ftp://fileserver/drawings/pid.pdf",
             "http://example.com/pid.pdf",
             "https://example.com/pid.pdf",
             "file://server/share/pid.pdf",
             "  \\\\server\\share\\pid.pdf",
+            "  \\/server\\share\\a.pdf",
+            "  /\\server\\share\\a.pdf",
         ] {
             assert!(is_network_path(blocked), "expected network path to be detected: {blocked}");
         }

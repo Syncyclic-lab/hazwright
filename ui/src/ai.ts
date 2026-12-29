@@ -9,9 +9,18 @@ const P_DATA = [
   ['anthropic', 'Anthropic Claude', 'api', `${HS}api.anthropic.com/v1/messages`, 'claude-sonnet-5-6', true, 'Anthropic API.'],
   ['openai', 'OpenAI', 'api', `${HS}api.openai.com${V1}`, 'gpt-4.1', true, 'OpenAI API.'],
   ['gemini', 'Google Gemini', 'api', `${HS}generativelanguage.googleapis.com/v1beta/models/{model}:generateContent`, 'gemini-2.5-flash', true, 'Gemini API.'],
-  ['openrouter', 'OpenRouter', 'api', `${HS}openrouter.ai/api${V1}`, 'anthropic/claude-sonnet-5-6', true, 'OpenRouter API.'],
+  ['openrouter', 'OpenRouter', 'api', `${HS}openrouter.ai/api${V1}`, 'anthropic/claude-sonnet-4.6', true, 'OpenRouter API.'],
   ['custom-openai', 'Custom API (OpenAI-Compatible)', 'api', `${HS}api.example.com${V1}`, 'gpt-4.1', false, 'Custom OpenAI API.'],
 ] as const;
+
+const RETIRED_MODELS: Record<string, string> = {
+  'claude-sonnet-4-20250514': 'claude-sonnet-5-6',
+  'claude-3-5-sonnet-20241022': 'claude-sonnet-5-6',
+  'claude-3-5-sonnet-20240620': 'claude-sonnet-5-6',
+  'anthropic/claude-sonnet-5-6': 'anthropic/claude-sonnet-4.6',
+  'anthropic/claude-sonnet-4-20250514': 'anthropic/claude-sonnet-4.6',
+  'anthropic/claude-3.5-sonnet': 'anthropic/claude-sonnet-4.6',
+};
 
 export const AI_STORAGE_KEY = 'hazwright.ai.v1';
 export const AI_SECRET_KEY = 'ai.apiKey';
@@ -70,6 +79,12 @@ export const defaultAiConfig = (p: AiProviderId = 'ollama'): AiConfig => {
   return { provider: m.id, endpoint: m.defaultEndpoint, model: m.defaultModel, apiKey: '', temperature: 0.2, maxTokens: 1600, enabled: false };
 };
 
+export function upgradeRetiredAiModel(provider: AiProviderId, model: string): string {
+  const trimmed = model.trim();
+  if (!trimmed) return providerMeta(provider).defaultModel;
+  return RETIRED_MODELS[trimmed.toLowerCase()] ?? trimmed;
+}
+
 const storeOf = (st?: StorageLike): StorageLike | null => {
   if (st) return st;
   try { return typeof localStorage !== 'undefined' ? localStorage : null; } catch { return null; }
@@ -99,8 +114,10 @@ export function loadAiConfig(st?: StorageLike): AiConfig {
   try {
     const p = JSON.parse(raw) as Partial<AiConfig>, id = VALID.has(p.provider as AiProviderId) ? (p.provider as AiProviderId) : 'ollama';
     const b = defaultAiConfig(id), t = n(p.temperature), k = n(p.maxTokens);
+    const savedModel = s(p.model).trim();
+    const model = savedModel ? upgradeRetiredAiModel(id, savedModel) : b.model;
     return {
-      provider: id, endpoint: s(p.endpoint).trim() ? s(p.endpoint) : b.endpoint, model: s(p.model).trim() ? s(p.model) : b.model,
+      provider: id, endpoint: s(p.endpoint).trim() ? s(p.endpoint) : b.endpoint, model,
       // Secrets are never persisted in localStorage; hydrated via loadAiConfigWithSecret.
       apiKey: '', temperature: t !== undefined ? Math.max(0, Math.min(2, t)) : b.temperature,
       maxTokens: k !== undefined && k > 0 ? Math.round(k) : b.maxTokens, enabled: p.enabled === true,

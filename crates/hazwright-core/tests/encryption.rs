@@ -201,3 +201,40 @@ fn encrypted_backup_restore_sets_aside_stale_wal_and_opens_cleanly() {
         .count();
     assert_eq!(set_aside_count, 1);
 }
+
+#[test]
+fn encrypted_crc_damaged_study_recovers_into_valid_encrypted_copy() {
+    let (_folder, path) = place("enc-damaged.hazw");
+    let key = "recover-enc-key-2026";
+    let mut study = Study::create_encrypted(&path, "Encrypted Plant", key).unwrap();
+    add_node(&mut study, "Reactor R-500");
+    let pdf = b"%PDF-1.7 secret drawing".to_vec();
+    study.save_pid_asset("pid-enc", "Secret.pdf", &pdf).unwrap();
+    drop(study);
+
+    // Tamper with record text inside the encrypted DB without updating record_crc.
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(&format!("PRAGMA key = '{key}';")).unwrap();
+    db.execute("UPDATE record SET text = 'Reactor R-500 (v2 edit)' WHERE kind = 'node'", []).unwrap();
+    drop(db);
+
+    let damaged_bytes = std::fs::read(&path).unwrap();
+    assert!(matches!(Study::open_with_key(&path, Some(key)), Err(Error::Damaged)));
+
+    let target = path.with_file_name("enc-recovered.hazw");
+    assert!(matches!(Study::recover_damaged_copy(&path, &target, None), Err(Error::PassphraseRequired)));
+    assert!(matches!(Study::recover_damaged_copy(&path, &target, Some("wrong")), Err(Error::WrongPassphrase)));
+    assert!(!target.exists());
+
+    Study::recover_damaged_copy(&path, &target, Some(key)).unwrap();
+
+    // Original encrypted file is untouched; recovered copy stays encrypted and opens cleanly.
+    assert_eq!(std::fs::read(&path).unwrap(), damaged_bytes);
+    assert!(is_encrypted(&target).unwrap());
+    let recovered = Study::open_with_key(&target, Some(key)).unwrap();
+    let opened = recovered.load().unwrap();
+    assert!(opened.encrypted);
+    assert_eq!(opened.title, "Encrypted Plant");
+    assert_eq!(opened.records.iter().find(|r| r.kind == Kind::Node).unwrap().text, "Reactor R-500 (v2 edit)");
+    assert_eq!(recovered.load_pid_asset("pid-enc").unwrap(), Some(("Secret.pdf".into(), pdf)));
+}

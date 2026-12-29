@@ -13,7 +13,7 @@ use crate::setup;
 /// Written into every study file so we can recognise our own ("HAZW" in ASCII).
 pub(crate) const APPLICATION_ID: i32 = 0x4841_5A57;
 /// Raise this when the tables below change, and add a step that upgrades old files.
-pub(crate) const FILE_VERSION: i32 = 2;
+pub(crate) const FILE_VERSION: i32 = 3;
 
 pub(crate) const TABLES: &str = "
     CREATE TABLE info (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -408,15 +408,172 @@ impl Study {
         Ok(records)
     }
 
+    /// Recovers all readable records, setup, and embedded P&ID assets from a damaged study file
+    /// into a brand-new valid v3 study at `target`, without ever modifying `source`.
+    ///
+    /// Opens `source` read-only without CRC rejection, copies all intact records and P&ID assets,
+    /// recalculates fresh per-record CRCs, and verifies that `target` opens cleanly.
+    pub fn recover_damaged_copy(source: &Path, target: &Path, key: Option<&str>) -> Result<()> {
+        if is_same_file(source, target) {
+            return Err(Error::AlreadyExists);
+        }
+        if !source.is_file() {
+            return Err(Error::NotFound);
+        }
+        let encrypted = is_encrypted(source)?;
+        let key = key.filter(|text| !text.is_empty());
+        if encrypted {
+            let Some(secret) = key else {
+                return Err(Error::PassphraseRequired);
+            };
+            if secret.contains('\0') {
+                return Err(Error::WrongPassphrase);
+            }
+        }
+        let active_key = if encrypted { key } else { None };
+
+        // Read everything intact from `source` strictly read-only, skipping CRC rejection.
+        let (title, records, pid_assets) = {
+            let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+            let db = Connection::open_with_flags(source, flags)?;
+            db.busy_timeout(Duration::from_millis(500))?;
+            if let Some(secret) = active_key {
+                apply_key(&db, secret)?;
+            }
+            db.execute_batch("PRAGMA query_only = ON;")?;
+            if encrypted {
+                let verify = db.query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get::<_, i64>(0));
+                if let Err(error) = verify {
+                    return Err(match error.sqlite_error_code() {
+                        Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked) => Error::InUse,
+                        _ => Error::WrongPassphrase,
+                    });
+                }
+            }
+            let number = |name: &str| db.pragma_query_value(None, name, |row| row.get::<_, i32>(0));
+            if number("application_id")? != APPLICATION_ID {
+                return Err(Error::NotAStudy);
+            }
+            let version = number("user_version")?;
+            if version > FILE_VERSION {
+                return Err(Error::TooNew);
+            }
+            let title: String = db
+                .query_row("SELECT value FROM info WHERE key = 'title'", [], |row| row.get(0))
+                .optional()?
+                .unwrap_or_default();
+
+            let sql = if version < 2 {
+                "SELECT id, kind, parent, item, position, text, detail, '{}' FROM record"
+            } else {
+                "SELECT id, kind, parent, item, position, text, detail, extra_values FROM record"
+            };
+            let mut stmt = db.prepare(sql)?;
+            let mut rows = stmt.query([])?;
+            let mut records = Vec::new();
+            while let Some(row) = rows.next()? {
+                if let Ok(record) = read_record(row) {
+                    records.push(record);
+                }
+            }
+            drop(rows);
+            drop(stmt);
+
+            let has_pid_assets: bool = db
+                .query_row(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pid_asset' LIMIT 1",
+                    [],
+                    |_| Ok(true),
+                )
+                .optional()?
+                .unwrap_or(false);
+            let mut pid_assets: Vec<(String, String, Vec<u8>)> = Vec::new();
+            if has_pid_assets {
+                let mut asset_stmt = db.prepare("SELECT id, name, bytes FROM pid_asset")?;
+                let mut asset_rows = asset_stmt.query([])?;
+                while let Some(row) = asset_rows.next()? {
+                    if let (Ok(id), Ok(name), Ok(bytes)) = (row.get(0), row.get(1), row.get(2)) {
+                        pid_assets.push((id, name, bytes));
+                    }
+                }
+            }
+            (title, records, pid_assets)
+        };
+
+        // Write a brand-new v3 study atomically to a sibling temp file, then rename into `target`.
+        let name = target.file_name().unwrap_or_default().to_string_lossy();
+        let working = target.with_file_name(format!("{name}.{}.part", uuid::Uuid::new_v4()));
+        let made = (|| -> Result<()> {
+            std::fs::File::create_new(&working)?;
+            let dest = Connection::open_with_flags(
+                &working,
+                OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
+            )?;
+            dest.busy_timeout(Duration::from_millis(500))?;
+            if let Some(secret) = active_key {
+                apply_key(&dest, secret)?;
+            }
+            dest.execute_batch(&format!(
+                "BEGIN; {TABLES}
+                 PRAGMA application_id = {APPLICATION_ID};
+                 PRAGMA user_version = {FILE_VERSION};
+                 COMMIT;"
+            ))?;
+            let tx = dest.unchecked_transaction()?;
+            dest.prepare_cached("INSERT OR REPLACE INTO info VALUES ('title', ?1)")?.execute([&title])?;
+            for record in &records {
+                let extra =
+                    if record.values.is_empty() { "{}".to_owned() } else { serde_json::to_string(&record.values)? };
+                dest.prepare_cached(
+                    "INSERT OR REPLACE INTO record (id, kind, parent, item, position, text, detail, extra_values) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                )?
+                .execute(params![
+                    record.id,
+                    record.kind.as_str(),
+                    record.parent,
+                    record.item,
+                    record.position,
+                    record.text,
+                    record.detail,
+                    extra,
+                ])?;
+                upsert_record_crc(&dest, record)?;
+            }
+            setup::seed(&dest)?;
+            for (id, asset_name, bytes) in &pid_assets {
+                dest.prepare_cached("INSERT OR REPLACE INTO pid_asset (id, name, bytes) VALUES (?1, ?2, ?3)")?
+                    .execute(params![id, asset_name, bytes])?;
+            }
+            leftover::mark(&dest, &[])?;
+            tx.commit()?;
+            dest.execute_batch("VACUUM;")?;
+            dest.close().map_err(|(_, error)| error)?;
+
+            std::fs::rename(&working, target)?;
+            let _ = std::fs::remove_file(leftover::side_file(target));
+            let mut shm = target.as_os_str().to_owned();
+            shm.push("-shm");
+            let _ = std::fs::remove_file(shm);
+            Ok(())
+        })();
+        if made.is_err() {
+            let _ = std::fs::remove_file(&working);
+            let _ = std::fs::remove_file(leftover::side_file(&working));
+            return made;
+        }
+
+        // Verify the recovered copy opens cleanly with valid v3 header and per-record CRCs.
+        Study::open_readonly(target, active_key)?;
+        Ok(())
+    }
+
     /// Brings a study made by an earlier version of Hazwright up to date, and adds
     /// the settings of any part of the program that it has not met yet.
     pub(crate) fn upgrade(&self, from: i32) -> Result<()> {
         self.write(|| {
             if from < 2 {
-                self.db.execute_batch(
-                    "ALTER TABLE record ADD COLUMN extra_values TEXT NOT NULL DEFAULT '{}';
-                     PRAGMA user_version = 2;",
-                )?;
+                self.db.execute_batch("ALTER TABLE record ADD COLUMN extra_values TEXT NOT NULL DEFAULT '{}';")?;
             }
             self.db.execute_batch(
                 "CREATE INDEX IF NOT EXISTS record_lookup ON record (kind, text COLLATE NOCASE, position)
@@ -436,6 +593,9 @@ impl Study {
             setup::seed(&self.db)?;
             if crc_count == 0 {
                 backfill_record_crcs(&self.db)?;
+            }
+            if from < FILE_VERSION {
+                self.db.execute_batch(&format!("PRAGMA user_version = {FILE_VERSION};"))?;
             }
             Ok(())
         })
@@ -666,8 +826,44 @@ impl Study {
     }
 }
 
-/// Empties the history of a study file that nothing else has open. The final `VACUUM`
-/// rewrites the file, so the old words are not left behind in unused space.
+/// Deletes any `pid_asset` rows not referenced by an `assetId` in `setup:pid`'s `documents` array.
+/// Called only on exported copies so the live study retains removed PDFs for Undo.
+fn prune_unreferenced_pid_assets(db: &Connection) -> Result<()> {
+    let has_table: bool = db
+        .query_row("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pid_asset' LIMIT 1", [], |_| Ok(true))
+        .optional()?
+        .unwrap_or(false);
+    if !has_table {
+        return Ok(());
+    }
+    let detail: Option<String> =
+        db.query_row("SELECT detail FROM record WHERE id = 'setup:pid'", [], |row| row.get(0)).optional()?;
+    let mut referenced = std::collections::HashSet::new();
+    if let Some(json) = detail
+        && let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&json)
+        && let Some(docs) = parsed.get("documents").and_then(|v| v.as_array())
+    {
+        for doc in docs {
+            if let Some(asset_id) = doc.get("assetId").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                referenced.insert(asset_id.to_owned());
+            }
+        }
+    }
+    let ids: Vec<String> = {
+        let mut stmt = db.prepare("SELECT id FROM pid_asset")?;
+        stmt.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?
+    };
+    for id in ids {
+        if !referenced.contains(&id) {
+            db.execute("DELETE FROM pid_asset WHERE id = ?1", [&id])?;
+        }
+    }
+    Ok(())
+}
+
+/// Empties the history and unreferenced P&ID assets of an exported study file that nothing else
+/// has open. The final `VACUUM` rewrites the file, so removed words and PDFs are not left behind
+/// in unused space.
 fn remove_history(path: &Path, passphrase: Option<&str>) -> Result<()> {
     let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     if let Some(key) = passphrase {
@@ -678,6 +874,7 @@ fn remove_history(path: &Path, passphrase: Option<&str>) -> Result<()> {
         ))?;
     }
     db.execute_batch("DELETE FROM history; DELETE FROM info WHERE key = 'draft';")?;
+    prune_unreferenced_pid_assets(&db)?;
     leftover::mark(&db, &[])?;
     db.execute_batch("VACUUM;")?;
     db.close().map_err(|(_, error)| error)?;

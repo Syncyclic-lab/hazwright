@@ -259,6 +259,8 @@ function sameTagCatalog(a: TagCatalogEntry[], b: TagCatalogEntry[]) {
 const isPassphraseError = (reason: unknown) =>
   /This study is encrypted|That passphrase did not unlock|PassphraseRequired/.test(String(reason));
 
+const isDamagedError = (reason: unknown) => /damaged/i.test(String(reason));
+
 function enclosingNodeId(entries: Entries, id: string | null | undefined): string | null {
   for (let cur = id ? entries.get(id) : undefined, g = 0; cur && g < 12; g++) {
     if (cur.kind === 'node') return cur.id;
@@ -337,11 +339,20 @@ export function withSessionStamp(entries: Entries, action: Action): Action {
   return { do: 'batch', label: undoLabelForAction(action), actions: [action, stampAction] };
 }
 
-/** Idempotently migrates legacy `setup:governance` parking lot, sessions, and checklists into unified stores (B5). */
+/** Idempotently migrates legacy `setup:governance` parking lot, sessions, and checklists into unified stores and clears the legacy copies (B5, N2). */
 export async function buildLegacyGovernanceMigration(entries: Entries): Promise<Action[]> {
   if (!entries.has('setup:governance')) return [];
   const gov = governanceOf(entries);
   const actions: Action[] = [];
+
+  const hasLegacyParking = gov.parkingLot.length > 0;
+  const hasLegacySessions = gov.sessions.length > 0;
+  const hasGovChecklistData = (c: (typeof gov.checklists)[number]) =>
+    !DEFAULT_GOV_CHECKLIST_IDS.has(c.id) ||
+    c.questions.some((q) => q.status !== 'unanswered' || q.notes.trim() || q.recommendationText?.trim());
+  const hasLegacyChecklists = gov.checklists.some(hasGovChecklistData);
+
+  if (!hasLegacyParking && !hasLegacySessions && !hasLegacyChecklists) return [];
 
   const curSessions = sessionsOf(entries);
   let nextSessions = curSessions;
@@ -405,11 +416,7 @@ export async function buildLegacyGovernanceMigration(entries: Entries): Promise<
     actions.push({ do: 'setSection', section: 'sessions', json: serializeSessionLog(nextSessions) });
   }
 
-  const hasGovChecklistData = (c: (typeof gov.checklists)[number]) =>
-    !DEFAULT_GOV_CHECKLIST_IDS.has(c.id) ||
-    c.questions.some((q) => q.status !== 'unanswered' || q.notes.trim() || q.recommendationText?.trim());
-
-  if (gov.checklists.some(hasGovChecklistData)) {
+  if (hasLegacyChecklists) {
     const cl = await import('./checklists');
     if (!entries.has('setup:checklists')) {
       const migrated = cl.migrateFromGovernance(gov.checklists);
@@ -430,6 +437,19 @@ export async function buildLegacyGovernanceMigration(entries: Entries): Promise<
       }
     }
   }
+
+  actions.push({
+    do: 'governance',
+    edit: {
+      change: 'replace',
+      data: {
+        ...gov,
+        parkingLot: [],
+        sessions: [],
+        checklists: [],
+      },
+    },
+  });
 
   return actions;
 }
@@ -468,6 +488,8 @@ export function App() {
   const [promote, setPromote] = useState<PromoteTarget | null>(null);
   const [setupTab, setSetupTab] = useState<string>();
   const [error, setError] = useState('');
+  const [damagedStudy, setDamagedStudy] = useState<{ path: string; passphrase?: string } | null>(null);
+  const [recovering, setRecovering] = useState(false);
   const [note, setNote] = useState('');
   const [unsaved, setUnsaved] = useState<Unsaved[]>([]);
   const [density, switchDensity] = useDensity();
@@ -635,6 +657,7 @@ export function App() {
       }
       const where = draft ? map.get(draft.deviation) : undefined;
       setError('');
+      setDamagedStudy(null);
       setTagCatalog(EMPTY_TAGS);
       setIdleAudit(null);
       setStudy(nextStudy);
@@ -900,10 +923,12 @@ export function App() {
   };
 
   const openPath = async (path: string) => {
+    setDamagedStudy(null);
     try {
       show(await api.open(path));
     } catch (reason) {
       if (isPassphraseError(reason)) return setUnlock({ kind: 'study', path, pass: '', busy: false, error: '' });
+      if (isDamagedError(reason)) setDamagedStudy({ path });
       throw reason;
     }
   };
@@ -925,8 +950,44 @@ export function App() {
       }
     } catch (reason) {
       if (isPassphraseError(reason)) setUnlock((u) => (u ? { ...u, busy: false, error: String(reason) } : null));
-      else { const done = unlock.resolve; setUnlock(null); setError(String(reason)); done?.(null); }
+      else {
+        const done = unlock.resolve;
+        if (unlock.kind === 'study' && isDamagedError(reason)) {
+          setDamagedStudy({ path: unlock.path, passphrase: unlock.pass });
+        } else {
+          setDamagedStudy(null);
+        }
+        setUnlock(null);
+        setError(String(reason));
+        done?.(null);
+      }
     }
+  };
+
+  const clearError = () => {
+    setError('');
+    setDamagedStudy(null);
+  };
+
+  const recoverDamaged = () => {
+    if (!damagedStudy || recovering) return;
+    const failed = damagedStudy;
+    setRecovering(true);
+    run(async () => {
+      try {
+        const base = baseFileName(failed.path).replace(/\.hazw$/i, '') || 'Study';
+        const target = await api.pickNewFile(`${base} recovered.hazw`);
+        if (!target) return;
+        await api.recoverDamagedCopy(failed.path, target, failed.passphrase);
+        setDamagedStudy(null);
+        setError('');
+        const opened = await api.open(target, failed.passphrase ?? null);
+        show(opened);
+        setNote(`Recovered copy saved to ${target}. Original file was not modified.`);
+      } finally {
+        setRecovering(false);
+      }
+    });
   };
 
   const cancelUnlock = () => { unlock?.resolve?.(null); setUnlock(null); };
@@ -937,7 +998,7 @@ export function App() {
     if (cur) remember(cur.path, tally(cur.entries, buildIndex(cur.entries)));
     studyRef.current = null;
     entriesRef.current = EMPTY_MAP;
-    setNote(''); setError(''); resetTransient(); setStudy(null);
+    setNote(''); setError(''); setDamagedStudy(null); resetTransient(); setStudy(null);
   }));
   const importPha = () => whenClean(() => setImporting(true));
   const newStudy = () => whenClean(() => setChoosing(true));
@@ -1538,10 +1599,23 @@ export function App() {
     );
   }
 
+  const damagedErrorBanner = error && damagedStudy ? (
+    <div className="message error" role="alert">
+      <p>{error}</p>
+      <Button kind="primary" disabled={recovering} onClick={recoverDamaged}>
+        {recovering ? 'Recovering…' : 'Recover copy anyway…'}
+      </Button>
+      <Button kind="subtle" aria-label="Close message" onClick={clearError}>
+        ✕
+      </Button>
+    </div>
+  ) : null;
+
   if (!study) {
     return (
       <>
-        <Welcome onNew={newStudy} onUseTemplate={(file) => createStudy({ file })} onOpen={openStudy} onImport={importPha} onOpenFile={openFile} error={error} onCloseError={() => setError('')} />
+        {damagedErrorBanner}
+        <Welcome onNew={newStudy} onUseTemplate={(file) => createStudy({ file })} onOpen={openStudy} onImport={importPha} onOpenFile={openFile} error={damagedStudy ? '' : error} onCloseError={clearError} />
         {newStudyDialog}
         {unlockDialog}
         {dragging && <DropHint />}
@@ -1610,7 +1684,7 @@ export function App() {
         <Button kind="primary" onClick={openRoom}>Room view</Button>
       </header>
       <SessionStampBar data={sessionsData} entries={study.entries} activeNodeId={node?.id ?? null} onChange={handleSessionsChange} onOpenWrapUp={() => setWrapUpOpen(true)} onOpenPsiDrawer={() => setPsiDrawerOpen((o) => !o)} />
-      {error && <Message kind="error" text={error} onClose={() => setError('')} />}
+      {damagedErrorBanner ?? (error && <Message kind="error" text={error} onClose={clearError} />)}
       {note && <Message kind="info" text={note} onClose={() => setNote('')} />}
       {unsaved.map((entry, i) => (
         <div className="unsaved" role="alert" key={i}>

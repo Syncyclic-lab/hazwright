@@ -228,14 +228,17 @@ fn pid_assets_live_outside_undo_history_and_copy_on_export() {
         vec![("pid-1".into(), "P&ID-101.pdf".into()), ("pid-2".into(), "P&ID-102.pdf".into())]
     );
 
+    // Reference both assets in setup:pid so save_copy / encrypt_copy retain them.
+    let pid_json = r#"{"version":1,"documents":[{"id":"d1","name":"P&ID-101.pdf","assetId":"pid-1","pageCount":1},{"id":"d2","name":"P&ID-102.pdf","assetId":"pid-2","pageCount":1}],"markups":[],"bookmarks":[],"quickLinks":[],"pins":[],"defaultPinMode":"cause","layers":{"nodes":true,"flow":true,"tags":true,"notes":true}}"#;
+    study.apply(Action::SetSection { section: "pid".into(), json: pid_json.into() }).unwrap();
+
     // Undo/redo must not affect pid_asset or store PDF blobs in history.
-    assert_eq!(study.load().unwrap().undo, None);
     add_node(&mut study, "Reactor R-101");
     study.undo().unwrap();
     assert_eq!(study.load_pid_asset("pid-1").unwrap(), Some(("P&ID-101.pdf".into(), pdf_a.clone())));
     study.redo().unwrap();
 
-    // save_copy and encrypt_copy both carry pid_asset rows into the exported study.
+    // save_copy and encrypt_copy both carry referenced pid_asset rows into the exported study.
     let copy = path.with_file_name("exported.hazw");
     study.save_copy(&copy).unwrap();
     let copy_study = Study::open(&copy).unwrap();
@@ -250,6 +253,47 @@ fn pid_assets_live_outside_undo_history_and_copy_on_export() {
     study.delete_pid_asset("pid-1").unwrap();
     assert_eq!(study.load_pid_asset("pid-1").unwrap(), None);
     assert_eq!(study.list_pid_assets().unwrap(), vec![("pid-2".into(), "P&ID-102.pdf".into())]);
+}
+
+#[test]
+fn orphaned_pid_assets_stay_in_live_study_for_undo_but_are_pruned_on_export() {
+    let (_folder, path) = place("pid-prune.hazw");
+    let mut study = Study::create(&path, "P&ID Prune Study").unwrap();
+    let kept_pdf = b"%PDF-1.7 KEPT-DRAWING-UNIQUE-MARKER".to_vec();
+    let removed_pdf = b"%PDF-1.7 CONFIDENTIAL-REMOVED-DRAWING-MARKER".to_vec();
+
+    study.save_pid_asset("pid-keep", "Kept.pdf", &kept_pdf).unwrap();
+    study.save_pid_asset("pid-removed", "Removed.pdf", &removed_pdf).unwrap();
+
+    let both_docs = r#"{"version":1,"documents":[{"id":"d1","name":"Kept.pdf","assetId":"pid-keep","pageCount":1},{"id":"d2","name":"Removed.pdf","assetId":"pid-removed","pageCount":1}],"markups":[],"bookmarks":[],"quickLinks":[],"pins":[],"defaultPinMode":"cause","layers":{"nodes":true,"flow":true,"tags":true,"notes":true}}"#;
+    study.apply(Action::SetSection { section: "pid".into(), json: both_docs.into() }).unwrap();
+
+    // Remove the second drawing from setup:pid without deleting the pid_asset row (so Undo works).
+    let only_kept = r#"{"version":1,"documents":[{"id":"d1","name":"Kept.pdf","assetId":"pid-keep","pageCount":1}],"markups":[],"bookmarks":[],"quickLinks":[],"pins":[],"defaultPinMode":"cause","layers":{"nodes":true,"flow":true,"tags":true,"notes":true}}"#;
+    study.apply(Action::SetSection { section: "pid".into(), json: only_kept.into() }).unwrap();
+
+    // Live study still holds the orphaned asset for Undo.
+    assert_eq!(study.load_pid_asset("pid-removed").unwrap(), Some(("Removed.pdf".into(), removed_pdf.clone())));
+
+    // Exported copy (plain and encrypted) must include ONLY referenced assets and scrub removed bytes.
+    let copy = path.with_file_name("exported-pruned.hazw");
+    study.save_copy(&copy).unwrap();
+    let raw_copy = std::fs::read(&copy).unwrap();
+    assert!(
+        !raw_copy
+            .windows(b"CONFIDENTIAL-REMOVED-DRAWING-MARKER".len())
+            .any(|w| w == b"CONFIDENTIAL-REMOVED-DRAWING-MARKER"),
+        "removed PDF bytes leaked into exported copy"
+    );
+    let copy_study = Study::open(&copy).unwrap();
+    assert_eq!(copy_study.list_pid_assets().unwrap(), vec![("pid-keep".into(), "Kept.pdf".into())]);
+    assert_eq!(copy_study.load_pid_asset("pid-removed").unwrap(), None);
+
+    let enc_copy = path.with_file_name("exported-pruned-enc.hazw");
+    study.encrypt_copy(&enc_copy, "prune-secret-key").unwrap();
+    let enc_study = Study::open_with_key(&enc_copy, Some("prune-secret-key")).unwrap();
+    assert_eq!(enc_study.list_pid_assets().unwrap(), vec![("pid-keep".into(), "Kept.pdf".into())]);
+    assert_eq!(enc_study.load_pid_asset("pid-removed").unwrap(), None);
 }
 
 #[test]
@@ -319,4 +363,73 @@ fn corrupted_record_text_is_rejected_as_damaged_on_open() {
     db.execute("DELETE FROM record_crc WHERE id IN (SELECT id FROM record WHERE kind = 'node')", []).unwrap();
     drop(db);
     assert!(matches!(Study::open(&path), Err(Error::Damaged)));
+}
+
+#[test]
+fn v2_study_upgrades_to_v3_with_crcs_and_v4_is_rejected() {
+    let (_folder, path) = place("legacy-v2.hazw");
+    let mut study = Study::create(&path, "V2 Upgrade Study").unwrap();
+    add_node(&mut study, "Legacy Vessel V-100");
+    drop(study);
+
+    // Simulate a legacy v2 file without record_crc rows.
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("DELETE FROM record_crc; PRAGMA user_version = 2;").unwrap();
+    drop(db);
+
+    // Opening upgrades cleanly to v3 and backfills per-record CRCs.
+    let upgraded = Study::open(&path).unwrap();
+    assert_eq!(
+        upgraded.load().unwrap().records.iter().find(|r| r.kind == Kind::Node).unwrap().text,
+        "Legacy Vessel V-100"
+    );
+    drop(upgraded);
+
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let version: i32 = db.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
+    let crc_count: i64 = db.query_row("SELECT count(*) FROM record_crc", [], |row| row.get(0)).unwrap();
+    let rec_count: i64 = db.query_row("SELECT count(*) FROM record", [], |row| row.get(0)).unwrap();
+    assert_eq!(version, 3);
+    assert_eq!(crc_count, rec_count);
+
+    // A future v4 file is rejected cleanly as TooNew.
+    db.pragma_update(None, "user_version", 4).unwrap();
+    drop(db);
+    assert!(matches!(Study::open(&path), Err(Error::TooNew)));
+    assert!(matches!(Study::open_readonly(&path, None), Err(Error::TooNew)));
+}
+
+#[test]
+fn recover_damaged_copy_salvages_crc_damaged_study_without_touching_original() {
+    let (_folder, path) = place("damaged-crc.hazw");
+    let mut study = Study::create(&path, "Recoverable Plant").unwrap();
+    add_node(&mut study, "Compressor K-301");
+    let pdf = b"%PDF-1.7 embedded drawing".to_vec();
+    study.save_pid_asset("pid-1", "P&ID-301.pdf", &pdf).unwrap();
+    drop(study);
+
+    // Simulate an older v2 build modifying a row without updating record_crc.
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute("UPDATE record SET text = 'Compressor K-301 (edited in v2)' WHERE kind = 'node'", []).unwrap();
+    drop(db);
+
+    let damaged_bytes = std::fs::read(&path).unwrap();
+    assert!(matches!(Study::open(&path), Err(Error::Damaged)));
+
+    // Refuses overwriting the source file itself.
+    assert!(matches!(Study::recover_damaged_copy(&path, &path, None), Err(Error::AlreadyExists)));
+
+    // Recover into a brand-new v3 copy.
+    let recovered_path = path.with_file_name("recovered.hazw");
+    Study::recover_damaged_copy(&path, &recovered_path, None).unwrap();
+
+    // Original file bytes are completely untouched.
+    assert_eq!(std::fs::read(&path).unwrap(), damaged_bytes);
+
+    // Recovered copy opens cleanly as v3 with valid CRCs, intact records, and intact pid_assets.
+    let recovered = Study::open(&recovered_path).unwrap();
+    let opened = recovered.load().unwrap();
+    assert_eq!(opened.title, "Recoverable Plant");
+    assert_eq!(opened.records.iter().find(|r| r.kind == Kind::Node).unwrap().text, "Compressor K-301 (edited in v2)");
+    assert_eq!(recovered.load_pid_asset("pid-1").unwrap(), Some(("P&ID-301.pdf".into(), pdf)));
 }

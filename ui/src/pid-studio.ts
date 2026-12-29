@@ -108,15 +108,16 @@ export function parsePidStudioJson(json: string): PidStudioData {
   } catch { return emptyPidStudio(); }
 }
 
-/** Returns true if a file path points to a UNC share or network URI that must never be auto-read (R1). */
+/** Returns true if a file path points to a UNC share or network URI that must never be auto-read (R1, N5). */
 export function isNetworkPath(filePath: string | undefined | null): boolean {
   const p = (filePath ?? '').trim();
   if (!p) return false;
+  if (/^(smb|http|https|ftp|file):\/\//i.test(p)) return true;
+  const norm = p.replace(/\//g, '\\');
   return (
-    p.startsWith('\\\\') ||
-    p.startsWith('//') ||
-    /^\\\\\?\\UNC\\/i.test(p) ||
-    /^(smb|http|https|ftp):\/\//i.test(p)
+    norm.startsWith('\\\\') ||
+    /^\\\\\?\\UNC\\/i.test(norm) ||
+    /^\\\?\?\\UNC\\/i.test(norm)
   );
 }
 

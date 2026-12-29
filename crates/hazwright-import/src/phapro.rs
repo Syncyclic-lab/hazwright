@@ -90,6 +90,9 @@ pub struct PhaScenario {
     pub severity_after: String,
     pub likelihood_after: String,
     pub risk_after: String,
+    /// Additional `(category, severity, likelihood, risk_rank)` ratings on the same consequence
+    /// so multi-category rows keep all category severities and safeguards on one scenario row.
+    pub category_ratings: Vec<(String, String, String, String)>,
     pub extra: Vec<(String, String)>,
 }
 
@@ -797,20 +800,21 @@ pub(crate) fn read_native_phapro(bytes: &[u8]) -> Result<Source, String> {
                             ..Default::default()
                         });
                     } else {
-                        for (idx, (cat, sev, like, rr)) in ratings.iter().enumerate() {
-                            dev_causes.entry(*pid).or_default().push(PhaScenario {
-                                cause: cause_text.clone(),
-                                consequence: cons_text.clone(),
-                                consequence_category: cat.clone(),
-                                safeguards: if idx == 0 { sgs.clone() } else { Vec::new() },
-                                recommendations: if idx == 0 { recs.clone() } else { Vec::new() },
-                                severity_after: sev.clone(),
-                                likelihood_after: like.clone(),
-                                risk_after: rr.clone(),
-                                extra: if idx == 0 { extra.clone() } else { Vec::new() },
-                                ..Default::default()
-                            });
-                        }
+                        let (cat, sev, like, rr) = &ratings[0];
+                        let category_ratings = if ratings.len() > 1 { ratings[1..].to_vec() } else { Vec::new() };
+                        dev_causes.entry(*pid).or_default().push(PhaScenario {
+                            cause: cause_text.clone(),
+                            consequence: cons_text.clone(),
+                            consequence_category: cat.clone(),
+                            safeguards: sgs,
+                            recommendations: recs,
+                            severity_after: sev.clone(),
+                            likelihood_after: like.clone(),
+                            risk_after: rr.clone(),
+                            category_ratings,
+                            extra,
+                            ..Default::default()
+                        });
                     }
                 }
             }
@@ -860,6 +864,7 @@ pub(crate) fn read_native_phapro(bytes: &[u8]) -> Result<Source, String> {
             .into());
     }
 
+    let mut warnings = Vec::new();
     let mut left_out = Vec::new();
     if let Some(t7) = tables.get("7") {
         for (_, _, vals) in &t7.rows {
@@ -871,6 +876,62 @@ pub(crate) fn read_native_phapro(bytes: &[u8]) -> Result<Source, String> {
                 left_out.push(("Team members".into(), parts.join(" — ")));
             }
         }
+    }
+
+    // Report all other non-empty user/study tables (checklists, sessions, etc.) in `left_out`
+    // so nothing in the `.pha` file is omitted silently.
+    const IMPORTED_TABLES: &[&str] =
+        &["1", "2", "4", "10", "13", "14", "25", "45", "47", "48", "49", "50", "51", "52", "53", "54"];
+    const LOOKUP_TABLES: &[&str] = &["5", "20", "21", "24", "28", "38"];
+    let mut unimported_study_tables = 0usize;
+    for (tid, table) in &tables {
+        let count = table.rows.len();
+        if count == 0 || tid == "7" || IMPORTED_TABLES.contains(&tid.as_str()) || LOOKUP_TABLES.contains(&tid.as_str())
+        {
+            continue;
+        }
+        unimported_study_tables += 1;
+        let (group, desc) = match tid.as_str() {
+            "26" => ("Checklists (not imported)", "Facility Siting checklist categories"),
+            "27" => ("Checklists (not imported)", "Facility Siting checklist questions"),
+            "34" => ("Checklists (not imported)", "Facility Siting checklist answers / comments"),
+            "39" => ("Checklists (not imported)", "Human Factors checklist categories"),
+            "40" => ("Checklists (not imported)", "Human Factors checklist questions"),
+            "41" => ("Checklists (not imported)", "Human Factors checklist answers / comments"),
+            "6" | "8" | "9" => ("Sessions / study metadata (not imported)", "Study session / attendance table"),
+            _ => ("Other PHA-Pro tables (not imported)", "Unmapped study table"),
+        };
+        let sample = table
+            .rows
+            .iter()
+            .find_map(|(_, _, vals)| {
+                let mut keys: Vec<usize> = vals.keys().copied().collect();
+                keys.sort_unstable();
+                keys.into_iter()
+                    .filter_map(|k| vals.get(&k))
+                    .map(|v| strip_phapro_rich_text(v.as_str()))
+                    .find(|s| !s.is_empty())
+            })
+            .map(|s| {
+                let clipped: String = s.chars().take(60).collect();
+                if s.chars().count() > 60 {
+                    format!(" — e.g. \"{clipped}…\"")
+                } else {
+                    format!(" — e.g. \"{clipped}\"")
+                }
+            })
+            .unwrap_or_default();
+        left_out.push((
+            group.into(),
+            format!("{desc} (table {tid}): {} {}{sample}", count, if count == 1 { "entry" } else { "entries" }),
+        ));
+    }
+    if unimported_study_tables > 0 {
+        warnings.push(
+            "Some PHA-Pro tables (such as checklists or other non-HAZOP sections) were not imported into the worksheet \
+             and are listed in the import report."
+                .into(),
+        );
     }
 
     let matrix = build_native_matrix(&tables);
@@ -886,11 +947,30 @@ pub(crate) fn read_native_phapro(bytes: &[u8]) -> Result<Source, String> {
         ));
     }
 
+    // Warn explicitly whenever an expected core HAZOP table is missing from the file.
+    for (tid, label) in [
+        ("48", "Deviations"),
+        ("49", "Causes"),
+        ("51", "Consequences"),
+        ("50", "Safeguards"),
+        ("53", "Recommendations"),
+        ("52", "Risk Ratings"),
+    ] {
+        if !tables.contains_key(tid) {
+            let msg = format!(
+                "Expected PHA-Pro HAZOP table \"{label}\" (table {tid}) was not found in this file; \
+                 if this template stores {label} differently, export to Word or Excel from PHA-Pro to verify."
+            );
+            notes.push(msg.clone());
+            warnings.push(msg);
+        }
+    }
+
     let study = PhaProStudy { matrix, nodes, lopa_sheets: Vec::new() };
     Ok(Source::PhaPro(Box::new(PhaProData {
         format: "PHA-Pro study (.pha)",
         payload: PhaProPayload::Structured(Box::new(study)),
-        warnings: Vec::new(),
+        warnings,
         notes,
         left_out,
     })))
@@ -2642,6 +2722,7 @@ fn assemble_relational_study(
                 severity_after: resolve(cell(row, sa)),
                 likelihood_after: resolve(cell(row, la)),
                 risk_after: resolve(cell(row, ra)),
+                category_ratings: Vec::new(),
                 extra: Vec::new(),
             };
             if !parent_id.is_empty() {
@@ -2946,20 +3027,24 @@ pub(crate) fn convert_structured(
                         }
                     }
                 }
-                let matched_cat = if !sc.consequence_category.trim().is_empty() {
-                    let key = match_key(&sc.consequence_category);
+                let match_category = |raw: &str| -> Option<&str> {
+                    if raw.trim().is_empty() {
+                        return None;
+                    }
+                    let key = match_key(raw);
+                    if key.is_empty() {
+                        return None;
+                    }
                     active_matrix
                         .categories
                         .iter()
                         .find(|c| {
                             let name = match_key(&c.name);
-                            !key.is_empty()
-                                && name.strip_prefix(&key).is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
+                            name.strip_prefix(&key).is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
                         })
                         .map(|c| c.id.as_str())
-                } else {
-                    None
                 };
+                let matched_cat = match_category(&sc.consequence_category);
                 if !sc.consequence_category.trim().is_empty() && matched_cat.is_none() {
                     let key = columns.by_name("phapro", "Consequence category");
                     build.value(&sc_id, &key, &sc.consequence_category);
@@ -2994,6 +3079,44 @@ pub(crate) fn convert_structured(
                     if !val.trim().is_empty() {
                         let key = columns.key(id, label);
                         build.value(&sc_id, &key, val);
+                    }
+                }
+                for (cat, sev, like, rr) in &sc.category_ratings {
+                    let cat_id = match_category(cat);
+                    if !cat.trim().is_empty() && cat_id.is_none() {
+                        let key = columns.by_name("phapro", "Consequence category");
+                        build.value(&sc_id, &key, cat);
+                    }
+                    if !sev.trim().is_empty() {
+                        let target_key = match (after_stage, cat_id) {
+                            (Some(st), Some(cid)) => Some(format!("risk.{st}.s.{cid}")),
+                            _ => None,
+                        };
+                        if let (Some(k), Some(lvl)) = (target_key, matching_level(sev, &active_matrix.severities)) {
+                            build.get(&sc_id).values.insert(k, lvl);
+                        } else {
+                            let key = columns.by_name("phapro", "Severity, in PHA-Pro");
+                            let fallback = if cat.trim().is_empty() { sev.clone() } else { format!("{cat}: {sev}") };
+                            build.value(&sc_id, &key, &fallback);
+                        }
+                    }
+                    if !like.trim().is_empty()
+                        && let (Some(st), Some(lvl)) = (after_stage, matching_level(like, &active_matrix.likelihoods))
+                    {
+                        let l_key = format!("risk.{st}.l");
+                        let existing_idx = build
+                            .get(&sc_id)
+                            .values
+                            .get(&l_key)
+                            .and_then(|cur| active_matrix.likelihoods.iter().position(|l| l.id == *cur));
+                        let new_idx = active_matrix.likelihoods.iter().position(|l| l.id == lvl);
+                        if existing_idx.is_none() || new_idx > existing_idx {
+                            build.get(&sc_id).values.insert(l_key, lvl);
+                        }
+                    }
+                    if !rr.trim().is_empty() {
+                        let key = columns.key("risk_after_phapro", "Risk rank, in PHA-Pro");
+                        build.value(&sc_id, &key, rr);
                     }
                 }
                 for (heading, value) in &sc.extra {

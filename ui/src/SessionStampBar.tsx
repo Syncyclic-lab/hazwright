@@ -7,6 +7,7 @@ import {
   stampNodeInActiveSession, startSession, suggestSessionLabel, updateAttendeeInSession,
   type AttendeeDiscipline, type SessionLogData,
 } from './session-log';
+import { BufferedInput } from './BufferedInput';
 import { Button } from './ui';
 import './session-log.scss';
 
@@ -184,7 +185,7 @@ export function SessionStampBar({ data, entries, activeNodeId, onChange, onOpenW
                         <div className="session-attendee-main">
                           <strong>{a.name}</strong>
                           <span className="session-attendee-meta">{a.role || a.discipline}{a.company ? ` · ${a.company}` : ''}</span>
-                          <input type="text" className="session-qual-input" aria-label={`Qualifications for ${a.name}`} value={a.qualifications} placeholder="Qualifications / credentials (e.g. PE, 12 yrs Ops)" onChange={(e) => onChange(updateAttendeeInSession(data, active.id, a.id, { qualifications: e.target.value }))} />
+                          <BufferedInput type="text" className="session-qual-input" aria-label={`Qualifications for ${a.name}`} resetKey={`${active.id}:${a.id}`} value={a.qualifications} placeholder="Qualifications / credentials (e.g. PE, 12 yrs Ops)" onCommit={(qualifications) => onChange(updateAttendeeInSession(data, active.id, a.id, { qualifications }))} />
                         </div>
                         <select aria-label={`Discipline for ${a.name}`} value={a.discipline} onChange={(e) => onChange(updateAttendeeInSession(data, active.id, a.id, { discipline: e.target.value as AttendeeDiscipline }))}>
                           {ATTENDEE_DISCIPLINES.map((d) => <option key={d} value={d}>{d}</option>)}

@@ -125,6 +125,9 @@ export function PidStudioScreen({
 
   const fileRef = useRef<HTMLInputElement>(null), relinkRef = useRef<HTMLInputElement>(null), wsRef = useRef<HTMLDivElement>(null);
   const b64Cache = useRef(new Map<string, { b64: string; bytes: Uint8Array }>());
+  const autoEmbeddedRef = useRef(new Set<string>());
+  const onEditRef = useRef(onEdit);
+  onEditRef.current = onEdit;
   const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
   const firstDevId = (nid: string) => (nid && nid !== '__new__' ? index.childrenOf(nid).find((c) => c.kind === 'deviation')?.id ?? '' : '');
@@ -210,6 +213,24 @@ export function PidStudioScreen({
         if (!dead) {
           setLocalBytes((p) => new Map(p).set(activeDoc.id, b));
           clearMissing(activeDoc.id);
+          // N4: Auto-embed legacy external PDFs into the study on first load so exports include them.
+          if (!activeDoc.assetId && assetApi.savePidAsset && !autoEmbeddedRef.current.has(activeDoc.id)) {
+            autoEmbeddedRef.current.add(activeDoc.id);
+            const assetId = newId();
+            const docToEmbed = activeDoc;
+            void assetApi.savePidAsset(assetId, docToEmbed.name, b).then(
+              () => {
+                onEditRef.current({
+                  change: 'updateDocument',
+                  id: docToEmbed.id,
+                  patch: { assetId, filePath: undefined, sizeBytes: b.byteLength, dataBase64: undefined },
+                });
+              },
+              () => {
+                autoEmbeddedRef.current.delete(docToEmbed.id);
+              },
+            );
+          }
         }
       } catch (e) {
         if (!dead) setMissingDocs((p) => ({ ...p, [activeDoc.id]: e instanceof Error ? e.message : String(e) }));
