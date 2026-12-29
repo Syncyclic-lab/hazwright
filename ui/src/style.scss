@@ -20,6 +20,7 @@ $page-edge: $spacing-05;
 header.bar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap; // a narrow window gets a second line, so no button is cut off
   gap: $spacing-03;
   min-height: $spacing-09;
   padding: $spacing-02 $spacing-03 $spacing-02 $page-edge;
@@ -30,6 +31,7 @@ header.bar {
   }
   // The study's name gives way first when the window is narrow.
   > span[title] {
+    max-width: 320px;
     overflow: hidden;
     text-overflow: ellipsis;
     color: var(--hw-ink-2);
@@ -209,6 +211,12 @@ header.bar {
   }
   .room-state {
     margin-left: auto;
+  }
+  // A long node name gives way, so the buttons on the right stay in sight.
+  .progress {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   button {
     min-height: 22px;
@@ -548,6 +556,10 @@ main.welcome {
       border-bottom: 1px solid var(--hw-stroke);
       overflow-wrap: anywhere;
     }
+    // Scrolling to a row must not leave it under the column titles.
+    tbody tr {
+      scroll-margin-top: 2.5em;
+    }
     tr[aria-current] td {
       background: var(--hw-surface-2);
     }
@@ -832,6 +844,9 @@ table.sheet tbody td {
 table.sheet tbody td:first-child {
   border-left: 0;
 }
+table.sheet tbody td:last-child {
+  border-right: 0; // half a border past the edge would bring up a scroll bar
+}
 table.sheet tbody td:not(.row-actions):hover {
   background: var(--hw-row-active);
 }
@@ -887,6 +902,11 @@ select.choice-box:focus-visible {
     align-items: center;
     gap: $spacing-03;
   }
+}
+.column-editor .shown {
+  display: inline-flex;
+  align-items: center;
+  gap: $spacing-02;
 }
 .column-editor li {
   padding: $spacing-02 0;

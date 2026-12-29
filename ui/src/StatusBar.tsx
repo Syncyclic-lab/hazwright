@@ -26,7 +26,7 @@ export function StatusBar({ save, progress, lopa, density, onDensity, roomOpen }
       <span className={save === 'saved' ? 'saved' : 'saved bad'} role="status">
         {SAVE_WORDS[save]}
       </span>
-      {progress && <span>{progress}</span>}
+      {progress && <span className="progress">{progress}</span>}
       {lopa && <span>{lopa}</span>}
       <span className={roomOpen ? 'room-state on' : 'room-state'}>Room view {roomOpen ? 'open' : 'closed'}</span>
       <button type="button" title="Change row spacing (Ctrl+Shift+D)" onClick={onDensity}>
