@@ -1,0 +1,291 @@
+//! Bringing in a PHA made with another program, so that an update starts from what
+//! is already known instead of from a blank sheet (docs/lessons/29-import.md).
+//!
+//! Read the modules in this order:
+//! 1. `read`    - what kind of file it is, and its words
+//! 2. `columns` - guessing what each column of a table holds
+//! 3. `tabular` - tables to a study
+//! 4. `openpha` - Open-PHA studies to a study
+//! 5. `build`   - putting records together
+//! 6. `report`  - what the person is told, including what was left out
+//!
+//! Two rules hold everywhere. Nothing is guessed silently: every guess is shown and
+//! can be changed. Nothing is dropped silently: words that get no place in the study
+//! are written to the import report.
+
+mod build;
+mod columns;
+mod openpha;
+mod read;
+mod report;
+mod tabular;
+
+use std::path::{Path, PathBuf};
+
+use hazwright_core::{Imported, Kind, Matrix, Opened, Record, Study};
+use serde::{Deserialize, Serialize};
+
+pub use columns::Role;
+pub use read::{Source, Table, read};
+pub use report::{Counts, LeftOut, Report};
+pub use tabular::{RatingChoices, RatingValue, TablePlan, TableView};
+
+/// The person's choices. The default asks for everything to be guessed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Plan {
+    pub tables: Vec<TablePlan>,
+    pub ratings: RatingChoices,
+    /// Each line in a safeguard or recommendation box is an entry of its own.
+    pub split_lines: bool,
+    /// Adds a "Review" column for going through the old study.
+    pub review_column: bool,
+}
+
+impl Default for Plan {
+    fn default() -> Plan {
+        Plan { tables: Vec::new(), ratings: RatingChoices::default(), split_lines: true, review_column: true }
+    }
+}
+
+/// A study ready to be made, and what to tell the person about it.
+pub struct Outcome {
+    pub imported: Imported,
+    pub report: Report,
+}
+
+/// One cause as it will appear, for the person to check.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct PreviewRow {
+    pub node: String,
+    pub deviation: String,
+    pub cause: String,
+    pub consequence: String,
+    pub safeguards: Vec<String>,
+    pub recommendations: Vec<String>,
+    /// Ratings and the team's own columns, as "heading: words".
+    pub other: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LevelChoice {
+    pub id: String,
+    pub label: String,
+}
+
+/// Everything the import screen shows.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Preview {
+    /// Such as "Excel workbook".
+    pub format: String,
+    /// The choices as they stand, to send back with any change.
+    pub plan: Plan,
+    /// Empty for an Open-PHA study, which needs no matching.
+    pub tables: Vec<TableView>,
+    pub ratings: Vec<RatingValue>,
+    pub severities: Vec<LevelChoice>,
+    pub likelihoods: Vec<LevelChoice>,
+    pub rows: Vec<PreviewRow>,
+    pub report: Report,
+}
+
+/// The most causes shown before the study is made.
+const PREVIEW_ROWS: usize = 100;
+
+struct Converted {
+    format: &'static str,
+    plan: Plan,
+    tables: Vec<TableView>,
+    ratings: Vec<RatingValue>,
+    outcome: Outcome,
+    matrix: Matrix,
+}
+
+/// Reads the file and works out the study it would make, with these choices.
+fn convert(path: &Path, plan: Option<Plan>, setup: Option<&str>) -> Result<Converted, String> {
+    let (matrix, hazop, lopa) = Study::settings_of(setup).map_err(|error| error.to_string())?;
+    let mut plan = plan.unwrap_or_default();
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    let converted = match read(path)? {
+        Source::OpenPha(study) => {
+            let outcome = openpha::convert(&study, &matrix, &hazop, &lopa, plan.review_column);
+            let matrix = outcome.imported.matrix.clone().unwrap_or(matrix);
+            Converted { format: "Open-PHA study", plan, tables: Vec::new(), ratings: Vec::new(), outcome, matrix }
+        }
+        Source::Tables { format, tables, document, notes } => {
+            plan.tables = tabular::settle(&tables, document, plan.tables);
+            let (mut outcome, ratings) = tabular::convert(tabular::Input {
+                tables: &tables,
+                plans: &plan.tables,
+                document,
+                stem: &stem,
+                matrix: &matrix,
+                setup: &hazop,
+                choices: &plan.ratings,
+                split_lines: plan.split_lines,
+                review_column: plan.review_column,
+            });
+            for note in notes {
+                outcome.report.warn(note);
+            }
+            let views = tabular::view(&tables, &plan.tables);
+            Converted { format, plan, tables: views, ratings, outcome, matrix }
+        }
+    };
+    Ok(converted)
+}
+
+pub fn preview(path: &Path, plan: Option<Plan>, setup: Option<&str>) -> Result<Preview, String> {
+    let done = convert(path, plan, setup)?;
+    let choices = |levels: &[hazwright_core::Level]| {
+        levels.iter().map(|l| LevelChoice { id: l.id.clone(), label: format!("{} {}", l.code, l.name) }).collect()
+    };
+    let rows = rows(&done.outcome.imported, &done.matrix);
+    Ok(Preview {
+        format: done.format.to_owned(),
+        plan: done.plan,
+        tables: done.tables,
+        ratings: done.ratings,
+        severities: choices(&done.matrix.severities),
+        likelihoods: choices(&done.matrix.likelihoods),
+        rows,
+        report: done.outcome.report,
+    })
+}
+
+/// What `create` made.
+pub struct Created {
+    pub study: Study,
+    pub opened: Opened,
+    /// Where the import report was written.
+    pub report: PathBuf,
+}
+
+/// Makes the study and writes the import report beside it. The file being imported
+/// is only read.
+pub fn create(
+    source: &Path,
+    plan: Option<Plan>,
+    setup: Option<&str>,
+    target: &Path,
+    title: &str,
+) -> Result<Created, String> {
+    let done = convert(source, plan, setup)?;
+    let mut report = done.outcome.report;
+    if report.counts.causes == 0 && report.counts.deviations == 0 {
+        return Err("Nothing to import: no table is chosen, or none has causes in it.".into());
+    }
+    let study = Study::create_imported(target, title, setup, &done.outcome.imported).map_err(|e| e.to_string())?;
+    let name = source.file_name().unwrap_or_default().to_string_lossy();
+    let path = free_name(target);
+    if let Err(error) = std::fs::write(&path, report.as_text(&name, done.format)) {
+        // The study is whole without it, so keep the study and say what happened.
+        report.warn(format!("The import report could not be written: {error}"));
+    }
+    let mut opened = study.load().map_err(|error| error.to_string())?;
+    let c = &report.counts;
+    let mut notice = format!(
+        "Imported {} under {} in {}. Check them against the original.",
+        report::number(c.causes, "cause"),
+        report::number(c.deviations, "deviation"),
+        report::number(c.nodes, "node")
+    );
+    if !report.left_out.is_empty() || !report.warnings.is_empty() {
+        let report_name = path.file_name().unwrap_or_default().to_string_lossy();
+        notice.push_str(&format!(" “{report_name}”, beside the study, lists what to look at."));
+    }
+    opened.notice = Some(notice);
+    Ok(Created { study, opened, report: path })
+}
+
+/// "Study import report.txt" beside the study, numbered if there is one already.
+fn free_name(study: &Path) -> PathBuf {
+    let stem = study.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    let mut path = study.with_file_name(format!("{stem} import report.txt"));
+    let mut n = 2;
+    while path.exists() {
+        path = study.with_file_name(format!("{stem} import report ({n}).txt"));
+        n += 1;
+    }
+    path
+}
+
+pub(crate) fn count(records: &[Record]) -> Counts {
+    let of = |kind: Kind| records.iter().filter(|r| r.kind == kind).count();
+    Counts {
+        nodes: of(Kind::Node),
+        deviations: of(Kind::Deviation),
+        causes: of(Kind::Scenario),
+        safeguards: of(Kind::Safeguard),
+        recommendations: of(Kind::Recommendation),
+        lopa: of(Kind::Lopa),
+    }
+}
+
+/// The first causes in study order, with everything that hangs from them.
+fn rows(imported: &Imported, matrix: &Matrix) -> Vec<PreviewRow> {
+    use std::collections::HashMap;
+    let mut children: HashMap<&str, Vec<&Record>> = HashMap::new();
+    let mut by_id: HashMap<&str, &Record> = HashMap::new();
+    let mut nodes = Vec::new();
+    for record in &imported.records {
+        by_id.insert(&record.id, record);
+        match &record.parent {
+            Some(parent) => children.entry(parent).or_default().push(record),
+            None if record.kind == Kind::Node => nodes.push(record),
+            None => {}
+        }
+    }
+    let columns: &[hazwright_core::Column] = imported.hazop.as_ref().map_or(&[], |h| &h.columns);
+    let under = |id: &str| children.get(id).cloned().unwrap_or_default();
+    let mut rows = Vec::new();
+    for node in nodes {
+        for deviation in under(&node.id) {
+            for scenario in under(&deviation.id) {
+                if rows.len() == PREVIEW_ROWS {
+                    return rows;
+                }
+                let mut row = PreviewRow {
+                    node: node.text.clone(),
+                    deviation: deviation.text.clone(),
+                    cause: scenario.text.clone(),
+                    consequence: scenario.detail.clone(),
+                    ..PreviewRow::default()
+                };
+                for link in under(&scenario.id) {
+                    let Some(item) = link.item.as_deref().and_then(|id| by_id.get(id)) else { continue };
+                    match item.kind {
+                        Kind::Safeguard => row.safeguards.push(item.text.clone()),
+                        _ => row.recommendations.push(item.text.clone()),
+                    }
+                }
+                for stage in &matrix.stages {
+                    let code = |levels: &[hazwright_core::Level], key: String| {
+                        scenario
+                            .values
+                            .get(&key)
+                            .and_then(|id| levels.iter().find(|l| l.id == *id))
+                            .map(|l| l.code.clone())
+                    };
+                    let severity = matrix
+                        .categories
+                        .iter()
+                        .find_map(|c| code(&matrix.severities, format!("risk.{}.s.{}", stage.id, c.id)));
+                    let likelihood = code(&matrix.likelihoods, format!("risk.{}.l", stage.id));
+                    if severity.is_some() || likelihood.is_some() {
+                        let part = |v: Option<String>| v.unwrap_or_else(|| "?".into());
+                        row.other.push(format!("{}: {}{}", stage.name, part(severity), part(likelihood)));
+                    }
+                }
+                for column in columns {
+                    if let Some(value) = scenario.values.get(&hazwright_core::value_key(&column.id)) {
+                        row.other.push(format!("{}: {value}", column.name));
+                    }
+                }
+                rows.push(row);
+            }
+        }
+    }
+    rows
+}

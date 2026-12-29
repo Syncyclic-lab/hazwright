@@ -1,0 +1,106 @@
+//! Starting a study from work done somewhere else.
+//!
+//! The `hazwright-import` crate reads another program's file and hands the result
+//! to this file as an `Imported`: ordinary records, and the settings they need.
+//! This file knows nothing about Excel or Word. It only makes the study, checking
+//! the settings by the same rules as a change made on screen.
+
+use std::path::Path;
+
+use crate::actions::Action;
+use crate::error::{Error, Result};
+use crate::hazop::{self, HazopEdit, HazopSetup};
+use crate::leftover;
+use crate::lopa::{self, LopaEdit, LopaSetup};
+use crate::matrix::{self, Matrix, MatrixEdit};
+use crate::model::{Kind, Record, clean};
+use crate::study::Study;
+
+/// Everything a new study is filled with. Settings left as `None` stay as the
+/// study would have them anyway: the standard ones, or those of the template.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Imported {
+    pub matrix: Option<Matrix>,
+    pub hazop: Option<HazopSetup>,
+    pub lopa: Option<LopaSetup>,
+    /// A record's `parent` and `item` point at other records in this list.
+    pub records: Vec<Record>,
+}
+
+impl Study {
+    /// A new study holding `imported`, starting from a setup file's text if given.
+    /// It is all saved or none of it: after a failure there is no file left behind.
+    /// The import is how the study begins, so Undo does not take it away.
+    pub fn create_imported(path: &Path, title: &str, setup: Option<&str>, imported: &Imported) -> Result<Study> {
+        let mut study = match setup {
+            Some(setup) => Study::create_with_setup(path, title, setup)?,
+            None => Study::create(path, title)?,
+        };
+        let filled = study.fill(imported).and_then(|()| {
+            study.write(|| {
+                study.db.execute("DELETE FROM history", [])?;
+                Ok(())
+            })
+        });
+        if let Err(error) = filled {
+            drop(study); // close the file before removing it
+            let _ = std::fs::remove_file(path);
+            let _ = std::fs::remove_file(leftover::side_file(path));
+            return Err(error);
+        }
+        let _ = study.tidy();
+        Ok(study)
+    }
+
+    fn fill(&mut self, imported: &Imported) -> Result<()> {
+        // Settings first: changing columns later would sweep away the values just put in.
+        if let Some(matrix) = imported.matrix.clone() {
+            self.apply(Action::Matrix { edit: MatrixEdit::Replace { matrix: Box::new(matrix) } })?;
+        }
+        if let Some(setup) = imported.hazop.clone() {
+            self.apply(Action::Hazop { edit: HazopEdit::Replace { setup: Box::new(setup) } })?;
+        }
+        if let Some(setup) = imported.lopa.clone() {
+            self.apply(Action::Lopa { edit: LopaEdit::Replace { setup: Box::new(setup) } })?;
+        }
+        self.step("import", |step| {
+            for record in &imported.records {
+                if record.kind == Kind::Setup {
+                    return Err(Error::WrongKind); // settings only come in above
+                }
+                let mut record = record.clone();
+                record.text = clean(&record.text);
+                record.detail = clean(&record.detail);
+                record.values = record
+                    .values
+                    .into_iter()
+                    .map(|(key, value)| (key, clean(&value)))
+                    .filter(|(_, value)| !value.is_empty())
+                    .collect();
+                step.put(record)?;
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    /// The study's settings, for an importer that has to fit its data to them.
+    pub fn settings_of(setup: Option<&str>) -> Result<(Matrix, HazopSetup, LopaSetup)> {
+        let mut settings = (Matrix::default(), HazopSetup::default(), LopaSetup::default());
+        let Some(setup) = setup else { return Ok(settings) };
+        let file: serde_json::Value =
+            serde_json::from_str(setup).map_err(|_| Error::Rule("That file is not a Hazwright setup file."))?;
+        let section = |name: &str| file.get("sections").and_then(|sections| sections.get(name)).cloned();
+        if let Some(value) = section(matrix::NAME) {
+            settings.0 = serde_json::from_value(value)?;
+            settings.0.check()?;
+        }
+        if let Some(value) = section(hazop::NAME) {
+            settings.1 = serde_json::from_value(value)?;
+        }
+        if let Some(value) = section(lopa::NAME) {
+            settings.2 = serde_json::from_value(value)?;
+        }
+        Ok(settings)
+    }
+}

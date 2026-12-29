@@ -7,6 +7,7 @@ import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import type { LopaEdit } from './lopa';
 import type { HazopEdit } from './hazop';
+import { IMPORT_FILES, type ImportPlan, type Preview } from './import';
 import type { ItemKind, Opened, Patch, RoomData } from './model';
 import type { MatrixEdit } from './risk';
 import { addTemplate, hasWords, noteOpened, noteTyping } from './recent';
@@ -74,6 +75,12 @@ export const api = {
   standardSetup: (hazop: string, lopa: string) => invoke<string>('standard_setup', { hazop, lopa }),
   missingFiles: (paths: string[]) => invoke<string[]>('missing_files', { paths }),
   version: () => getVersion(),
+  pickImportFile: () => open({ filters: IMPORT_FILES, multiple: false }),
+  /** `setup` is the text of the setup the new study starts from. No plan means guess one. */
+  importPreview: (source: string, plan: ImportPlan | null, setup: string) =>
+    invoke<Preview>('import_preview', { source, plan, setup }),
+  importCreate: (source: string, plan: ImportPlan, setup: string, path: string, title: string) =>
+    invoke<Opened>('import_create', { source, plan, setup, path, title }).then(opened),
   /** Files dragged from Windows onto this window. `over` says whether one is above it now. */
   onFileDrop: (over: (is: boolean) => void, dropped: (paths: string[]) => void) =>
     getCurrentWebview().onDragDropEvent(({ payload }) => {

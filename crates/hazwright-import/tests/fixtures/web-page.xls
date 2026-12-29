@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html><head><title>x</title><style>td{color:red}</style></head><body>
+<h2>Node: Boiler B-1</h2>
+<table border="1">
+ <thead><tr><th>Guide Word</th><th>Parameter</th><th>Cause</th><th>Consequence</th><th>Safeguards</th></tr></thead>
+ <tbody>
+  <tr><td rowspan="2">Low</td><td rowspan="2">Level</td><td>Feedwater pump fails</td>
+      <td>Tube damage</td><td>Low water cut-out<br>Second pump</td></tr>
+  <tr><td>Blowdown left open</td><td>Tube damage</td><td>Low water cut-out</td></tr>
+ </tbody>
+</table></body></html>

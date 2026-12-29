@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use hazwright_core::{Action, Opened, Patch, Study};
+use hazwright_import::{Plan, Preview};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 /// The study that is open now, if any.
@@ -153,6 +154,28 @@ fn import_matrix(app: AppHandle, current: State<Current>, path: PathBuf) -> Answ
     answer
 }
 
+/// Reads another program's file and says what study it would make. Nothing is written.
+/// `async`, as are the commands below, so that a big file does not freeze the window.
+#[tauri::command]
+async fn import_preview(source: PathBuf, plan: Option<Plan>, setup: Option<String>) -> Answer<Preview> {
+    hazwright_import::preview(&source, plan, setup.as_deref())
+}
+
+/// Makes a new study from another program's file and opens it.
+#[tauri::command]
+async fn import_create(
+    current: State<'_, Current>,
+    source: PathBuf,
+    plan: Option<Plan>,
+    setup: Option<String>,
+    path: PathBuf,
+    title: String,
+) -> Answer<Opened> {
+    let made = hazwright_import::create(&source, plan, setup.as_deref(), &path, &title)?;
+    *current.lock() = Some(made.study);
+    Ok(made.opened)
+}
+
 /// Gives the window Windows 11's "Mica" backdrop: a faint tint of the desktop behind
 /// the bars and side list. It answers `false` where that is not available, and the
 /// screen then keeps its solid colours.
@@ -215,7 +238,9 @@ fn main() {
             open_room,
             backdrop,
             missing_files,
-            standard_setup
+            standard_setup,
+            import_preview,
+            import_create
         ])
         .on_window_event(|window, event| {
             // Closing the main window ends the program, so the projector window goes too.

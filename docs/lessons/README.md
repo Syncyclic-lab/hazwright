@@ -1,7 +1,6 @@
 # Lessons
 
-27. [Probabilities or reduction factors](27-probabilities-or-factors.md)
-28. [Standard templates, and a choice before every study](28-standard-templates.md)
+Each lesson matches one commit, whose message starts with `Lesson 1:` to `Lesson 29:`.
 To put your folder in the state at the end of lesson 3:
 
 ```
@@ -38,11 +37,9 @@ Lessons 1 to 3 need Rust only. Run `git switch main` to come back.
 24. [A start screen that gets you into the meeting](24-start-screen.md)
 25. [Setup cards and a sorted command box](25-setup-cards-and-command-box.md)
 26. [Rows that give the words more room](26-hazop-rows.md)
-<<<<<<< HEAD
-28. [Standard templates, and a choice before every study](28-standard-templates.md)
-=======
 27. [Probabilities or reduction factors](27-probabilities-or-factors.md)
->>>>>>> origin/claude/project-thread-q5mc77
+28. [Standard templates, and a choice before every study](28-standard-templates.md)
+29. [Bring in an old PHA, to update it](29-import.md)
 
 ## Tools to install first (Windows 10 or 11)
 

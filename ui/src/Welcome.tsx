@@ -22,6 +22,7 @@ type Props = {
   /** A setup file of the team's own is a choice already made. */
   onUseTemplate: (path: string) => void;
   onOpen: () => void;
+  onImport: () => void;
   onOpenFile: (path: string) => void;
   error: string;
   onCloseError: () => void;
@@ -29,7 +30,7 @@ type Props = {
 
 const read = () => ({ studies: recentStudies(), setups: templates() });
 
-export function Welcome({ onNew, onUseTemplate, onOpen, onOpenFile, error, onCloseError }: Props) {
+export function Welcome({ onNew, onUseTemplate, onOpen, onImport, onOpenFile, error, onCloseError }: Props) {
   const [{ studies, setups }, setLists] = useState(read);
   const [missing, setMissing] = useState<string[]>([]);
   const [version, setVersion] = useState('');
@@ -129,6 +130,9 @@ export function Welcome({ onNew, onUseTemplate, onOpen, onOpenFile, error, onClo
             </Button>
           </div>
 
+          <Button className="add" onClick={onImport}>
+            Import an existing PHA…
+          </Button>
           <p className="hint">New study asks for a HAZOP and a LOPA template (standard or blank) and how to write LOPA numbers.</p>
 
           <h2>Your templates</h2>
