@@ -1,0 +1,555 @@
+// P&ID PDF Studio + PHA Prep + Split-Screen Workflow styles.
+// Uses --hw-* tokens from theme.scss so it matches the Windows 11 Fluent 2 look.
+
+.pid-studio {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--hw-shell);
+  color: var(--hw-ink);
+}
+
+// ---- Top toolbar ----
+.pid-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--hw-stroke);
+  background: var(--hw-shell);
+  flex-shrink: 0;
+}
+
+.pid-toolbar-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 8px;
+  border-right: 1px solid var(--hw-stroke);
+
+  &:last-child {
+    border-right: 0;
+    padding-right: 0;
+  }
+}
+
+.pid-toolbar-spacer {
+  flex: 1 1 auto;
+}
+
+.pid-segmented {
+  display: inline-flex;
+  border: 1px solid var(--hw-stroke);
+  border-radius: var(--hw-radius);
+  background: var(--hw-surface);
+  overflow: hidden;
+
+  button {
+    min-height: var(--hw-control-h);
+    padding: 0 9px;
+    border: 0;
+    border-right: 1px solid var(--hw-stroke);
+    border-radius: 0;
+    background: transparent;
+    font-size: 12px;
+    white-space: nowrap;
+
+    &:last-child {
+      border-right: 0;
+    }
+
+    &:hover:not(:disabled) {
+      background: var(--hw-hover);
+    }
+
+    &.is-active {
+      background: var(--hw-selected);
+      color: var(--hw-accent);
+      font-weight: 600;
+    }
+  }
+}
+
+.pid-page-select {
+  min-width: 78px;
+  font-size: 12px;
+}
+
+.pid-zoom-readout {
+  min-width: 48px;
+  padding: 0 6px;
+  font-size: 12px;
+  text-align: center;
+}
+
+.pid-tool-btn {
+  padding: 0 8px;
+  font-size: 12px;
+  white-space: nowrap;
+
+  &.is-active {
+    border-color: var(--hw-accent);
+    background: var(--hw-selected);
+    color: var(--hw-accent);
+    font-weight: 600;
+  }
+}
+
+.pid-layer-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: var(--hw-control-h);
+  padding: 0 8px;
+  border: 1px solid var(--hw-stroke);
+  border-radius: var(--hw-radius);
+  background: var(--hw-surface);
+  font-size: 12px;
+  cursor: pointer;
+
+  &.is-off {
+    opacity: 0.5;
+    text-decoration: line-through;
+  }
+}
+
+.pid-color-swatch {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1px solid rgb(0 0 0 / 25%);
+  cursor: pointer;
+  padding: 0;
+  min-height: 0;
+
+  &.is-active {
+    outline: 2px solid var(--hw-focus);
+    outline-offset: 1px;
+  }
+}
+
+.pid-palette {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border: 1px solid var(--hw-stroke);
+  border-radius: var(--hw-radius);
+  background: var(--hw-surface);
+}
+
+// ---- Main body (drawer + canvas + optional split worksheet) ----
+.pid-body {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+// ---- Left collapsible drawer ----
+.pid-drawer {
+  width: 268px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--hw-stroke);
+  background: var(--hw-surface-2);
+  min-height: 0;
+
+  &.is-collapsed {
+    width: 34px;
+    align-items: center;
+    padding-top: 6px;
+  }
+}
+
+.pid-drawer-tabs {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--hw-stroke);
+  background: var(--hw-shell);
+  padding: 4px 4px 0;
+  gap: 2px;
+
+  button {
+    flex: 1;
+    min-height: 28px;
+    padding: 0 6px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: var(--hw-radius) var(--hw-radius) 0 0;
+    background: transparent;
+    font-size: 12px;
+
+    &.is-active {
+      border-bottom-color: var(--hw-accent);
+      background: var(--hw-surface-2);
+      color: var(--hw-accent);
+      font-weight: 600;
+    }
+  }
+
+  .pid-drawer-collapse {
+    flex: 0 0 auto;
+    padding: 0 6px;
+  }
+}
+
+.pid-drawer-content {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pid-drawer-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--hw-stroke);
+  border-radius: var(--hw-radius);
+  background: var(--hw-surface);
+
+  &.is-active {
+    border-color: var(--hw-accent);
+    background: var(--hw-row-active);
+  }
+}
+
+.pid-drawer-item-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+
+  .pid-drawer-title {
+    flex: 1;
+    font-size: 13px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+}
+
+.pid-drawer-meta {
+  font-size: 11px;
+  color: var(--hw-ink-2);
+}
+
+.pid-page-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+
+  button {
+    min-height: 22px;
+    padding: 0 6px;
+    font-size: 11px;
+
+    &.is-active {
+      border-color: var(--hw-accent);
+      background: var(--hw-selected);
+      color: var(--hw-accent);
+      font-weight: 600;
+    }
+  }
+}
+
+.pid-inline-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--hw-stroke);
+  border-radius: var(--hw-radius);
+  background: var(--hw-surface);
+
+  label {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 11px;
+    color: var(--hw-ink-2);
+  }
+}
+
+.pid-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+// ---- Split container ----
+.pid-workspace {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+}
+
+.pid-canvas-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: #e5ebf1;
+  overflow: hidden;
+}
+
+.pid-splitter {
+  width: 6px;
+  flex-shrink: 0;
+  cursor: col-resize;
+  background: var(--hw-stroke);
+  transition: background 0.12s ease;
+
+  &:hover,
+  &.is-dragging {
+    background: var(--hw-accent);
+  }
+}
+
+.pid-worksheet-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--hw-surface);
+  overflow: auto;
+}
+
+.pid-worksheet-empty {
+  padding: 24px;
+  color: var(--hw-ink-2);
+  font-size: 13px;
+}
+
+// ---- Scrollable PDF viewport + SVG stage ----
+.pid-scroll {
+  flex: 1 1 auto;
+  overflow: auto;
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 24px;
+
+  &.tool-pan {
+    cursor: grab;
+
+    &.is-panning {
+      cursor: grabbing;
+    }
+  }
+
+  &.tool-draw {
+    cursor: crosshair;
+  }
+}
+
+.pid-sheet {
+  position: relative;
+  background: #fff;
+  box-shadow:
+    0 1px 4px rgb(0 0 0 / 12%),
+    0 8px 24px rgb(0 0 0 / 10%);
+  user-select: none;
+  flex-shrink: 0;
+
+  canvas {
+    display: block;
+    pointer-events: none;
+  }
+}
+
+.pid-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.pid-markup-hit {
+  cursor: pointer;
+
+  &.is-selected {
+    filter: drop-shadow(0 0 3px var(--hw-accent));
+  }
+}
+
+.pid-quicklink-badge {
+  cursor: pointer;
+
+  rect {
+    fill: var(--hw-accent);
+    stroke: #fff;
+    stroke-width: 1.5;
+    rx: 10;
+  }
+
+  &:hover rect {
+    fill: var(--hw-accent-hover);
+  }
+
+  text {
+    fill: #fff;
+    font-size: 11px;
+    font-weight: 600;
+    dominant-baseline: central;
+  }
+}
+
+.pid-pin-marker {
+  cursor: pointer;
+
+  circle {
+    stroke: #fff;
+    stroke-width: 2;
+  }
+
+  &.is-cause circle {
+    fill: #b45309;
+  }
+
+  &.is-consequence circle {
+    fill: #881337;
+  }
+
+  &.is-selected circle {
+    stroke: var(--hw-accent);
+    stroke-width: 3;
+  }
+
+  text {
+    fill: #fff;
+    font-size: 10px;
+    font-weight: 700;
+    text-anchor: middle;
+    dominant-baseline: central;
+    pointer-events: none;
+  }
+}
+
+// ---- Empty state when no PDF loaded ----
+.pid-empty-state {
+  margin: auto;
+  max-width: 420px;
+  padding: 28px;
+  border: 1px dashed var(--hw-stroke-strong);
+  border-radius: var(--hw-radius-lg);
+  background: var(--hw-surface);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+
+  h3 {
+    font-size: 16px;
+  }
+
+  p {
+    font-size: 13px;
+    color: var(--hw-ink-2);
+  }
+}
+
+// ---- Floating selection inspector bar ----
+.pid-selection-bar {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--hw-radius-lg);
+  background: var(--hw-flyout);
+  box-shadow: var(--hw-shadow-flyout);
+  backdrop-filter: blur(8px);
+  font-size: 12px;
+}
+
+// ---- Floating popover for Pin PHA / Quick Link / Callout / Tag ----
+.pid-popover {
+  position: absolute;
+  z-index: 30;
+  width: 300px;
+  padding: 12px;
+  border-radius: var(--hw-radius-lg);
+  background: var(--hw-surface);
+  box-shadow: var(--hw-shadow-flyout);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  label {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 12px;
+    color: var(--hw-ink-2);
+  }
+
+  textarea {
+    min-height: 58px;
+    resize: vertical;
+  }
+}
+
+.pid-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+
+  &.is-cause {
+    background: var(--hw-warn-tint);
+    color: var(--hw-warn);
+  }
+
+  &.is-consequence {
+    background: var(--hw-danger-tint);
+    color: var(--hw-danger);
+  }
+}
+
+// ---- One-click return banner shown in Full Worksheet tab ----
+.pid-return-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--hw-stroke);
+  background: var(--hw-row-active);
+  font-size: 13px;
+
+  .pid-return-meta {
+    flex: 1;
+    color: var(--hw-ink-2);
+    font-size: 12px;
+  }
+}

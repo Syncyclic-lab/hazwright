@@ -1,0 +1,323 @@
+import { describe, expect, test, vi } from 'vitest';
+import {
+  AI_STORAGE_KEY,
+  buildAiRequest,
+  buildContextFromEntries,
+  buildTaskPrompts,
+  defaultAiConfig,
+  extractSuggestions,
+  loadAiConfig,
+  parseAiResponse,
+  resetAiConfig,
+  runAiTask,
+  saveAiConfig,
+  testAiConnection,
+  validateAiConfig,
+  type AiHttpRequest,
+  type AiTransport,
+  type StorageLike,
+} from './ai';
+import { buildIndex, toEntries, type Entry } from './model';
+
+function memoryStorage(initial: Record<string, string> = {}): StorageLike & { data: Record<string, string> } {
+  const data: Record<string, string> = { ...initial };
+  return {
+    data,
+    getItem: (key) => (key in data ? data[key] : null),
+    setItem: (key, value) => {
+      data[key] = value;
+    },
+    removeItem: (key) => {
+      delete data[key];
+    },
+  };
+}
+
+function makeEntry(overrides: Partial<Entry> & Pick<Entry, 'id' | 'kind'>): Entry {
+  return {
+    parent: null,
+    item: null,
+    position: 0,
+    text: '',
+    detail: '',
+    values: {},
+    ...overrides,
+  };
+}
+
+describe('ai: privacy-first config & storage', () => {
+  test('defaults to offline Ollama config and persists/resets cleanly', () => {
+    const store = memoryStorage();
+    const initial = loadAiConfig(store);
+    expect(initial.provider).toBe('ollama');
+    expect(initial.enabled).toBe(false);
+    expect(validateAiConfig(initial)).toBeNull();
+
+    const apiCfg = { ...defaultAiConfig('anthropic'), apiKey: '' };
+    expect(validateAiConfig(apiCfg)).toContain('requires an API key');
+
+    const saved = saveAiConfig({ ...apiCfg, apiKey: 'sk-ant-test', enabled: true }, store);
+    expect(saved.enabled).toBe(true);
+    expect(loadAiConfig(store)).toMatchObject({
+      provider: 'anthropic',
+      apiKey: 'sk-ant-test',
+      enabled: true,
+    });
+
+    const reset = resetAiConfig(store);
+    expect(reset.enabled).toBe(false);
+    expect(store.data[AI_STORAGE_KEY]).toBeUndefined();
+  });
+
+  test('recovers safely from corrupted storage', () => {
+    const store = memoryStorage({ [AI_STORAGE_KEY]: '{broken' });
+    expect(loadAiConfig(store).provider).toBe('ollama');
+  });
+});
+
+describe('ai: request builders & response parsers (Ollama, OpenAI, Anthropic, Gemini)', () => {
+  test('Ollama request builder and response parser', () => {
+    const cfg = defaultAiConfig('ollama');
+    const req = buildAiRequest(cfg, 'System rules', 'Analyze high pressure');
+    expect(req.url).toBe('http://localhost:11434/api/chat');
+    expect(req.method).toBe('POST');
+    const body = JSON.parse(req.body);
+    expect(body.model).toBe('llama3.1');
+    expect(body.stream).toBe(false);
+    expect(body.messages).toEqual([
+      { role: 'system', content: 'System rules' },
+      { role: 'user', content: 'Analyze high pressure' },
+    ]);
+
+    const parsed = parseAiResponse('ollama', {
+      model: 'llama3.1',
+      message: { role: 'assistant', content: '[{"cause":"Blocked outlet"}]' },
+      prompt_eval_count: 120,
+      eval_count: 45,
+    });
+    expect(parsed.text).toBe('[{"cause":"Blocked outlet"}]');
+    expect(parsed.usage).toEqual({ inputTokens: 120, outputTokens: 45 });
+  });
+
+  test('OpenAI / LM Studio / OpenRouter request builder and response parser', () => {
+    const cfg = { ...defaultAiConfig('openai'), apiKey: 'sk-test-123', model: 'gpt-4o-mini' };
+    const req = buildAiRequest(cfg, 'Sys', 'User');
+    expect(req.url).toBe('https://api.openai.com/v1/chat/completions');
+    expect(req.headers.authorization).toBe('Bearer sk-test-123');
+    const body = JSON.parse(req.body);
+    expect(body.model).toBe('gpt-4o-mini');
+    expect(body.messages).toHaveLength(2);
+
+    const parsed = parseAiResponse('openai', {
+      model: 'gpt-4o-mini',
+      choices: [{ message: { role: 'assistant', content: 'OK' } }],
+      usage: { prompt_tokens: 15, completion_tokens: 2 },
+    });
+    expect(parsed.text).toBe('OK');
+    expect(parsed.usage).toEqual({ inputTokens: 15, outputTokens: 2 });
+
+    // OpenRouter includes x-title header
+    const orReq = buildAiRequest({ ...defaultAiConfig('openrouter'), apiKey: 'or-key' }, 'Sys', 'User');
+    expect(orReq.headers['x-title']).toBe('Hazwright PHA');
+  });
+
+  test('Anthropic request builder and response parser', () => {
+    const cfg = { ...defaultAiConfig('anthropic'), apiKey: 'sk-ant-xyz' };
+    const req = buildAiRequest(cfg, 'Safety engineer', 'Audit node 1');
+    expect(req.url).toBe('https://api.anthropic.com/v1/messages');
+    expect(req.headers['x-api-key']).toBe('sk-ant-xyz');
+    expect(req.headers['anthropic-version']).toBe('2023-06-01');
+    const body = JSON.parse(req.body);
+    expect(body.system).toBe('Safety engineer');
+    expect(body.messages).toEqual([{ role: 'user', content: 'Audit node 1' }]);
+
+    const parsed = parseAiResponse('anthropic', {
+      model: 'claude-sonnet-4-20250514',
+      content: [{ type: 'text', text: 'Finding 1' }],
+      usage: { input_tokens: 90, output_tokens: 30 },
+    });
+    expect(parsed.text).toBe('Finding 1');
+    expect(parsed.usage).toEqual({ inputTokens: 90, outputTokens: 30 });
+  });
+
+  test('Gemini request builder and response parser', () => {
+    const cfg = { ...defaultAiConfig('gemini'), apiKey: 'AIza-test', model: 'gemini-2.5-flash' };
+    const req = buildAiRequest(cfg, 'System prompt', 'Suggest LOPA layers');
+    expect(req.url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent');
+    expect(req.headers['x-goog-api-key']).toBe('AIza-test');
+    const body = JSON.parse(req.body);
+    expect(body.systemInstruction.parts[0].text).toBe('System prompt');
+    expect(body.contents[0].parts[0].text).toBe('Suggest LOPA layers');
+
+    const parsed = parseAiResponse('gemini', {
+      modelVersion: 'gemini-2.5-flash',
+      candidates: [{ content: { parts: [{ text: '[{"role":"ipl","name":"PSV-101","value":"0.01"}]' }] } }],
+      usageMetadata: { promptTokenCount: 80, candidatesTokenCount: 25 },
+    });
+    expect(parsed.text).toContain('PSV-101');
+    expect(parsed.usage).toEqual({ inputTokens: 80, outputTokens: 25 });
+  });
+
+  test('parseAiResponse throws descriptive errors on provider errors or empty responses', () => {
+    expect(() => parseAiResponse('openai', { error: { message: 'Invalid API key' } })).toThrow('Invalid API key');
+    expect(() => parseAiResponse('anthropic', { content: [] })).toThrow('no text content');
+    expect(() => parseAiResponse('ollama', {})).toThrow('empty response');
+  });
+});
+
+describe('ai: structured PHA tasks, context extraction & mocked transport', () => {
+  test('extractSuggestions parses raw JSON, fenced JSON, wrapped objects, and falls back gracefully', () => {
+    const hazop = extractSuggestions(
+      'suggest-hazop',
+      '```json\n[{"cause":"FV-101 fails closed","consequence":"Loss of cooling","safeguards":["FAL-101","TSH-102"],"recommendations":"Add redundant pump"}]\n```',
+    );
+    expect(hazop).toHaveLength(1);
+    expect(hazop[0]).toMatchObject({
+      kind: 'hazop-scenario',
+      title: 'FV-101 fails closed',
+      fields: {
+        cause: 'FV-101 fails closed',
+        consequence: 'Loss of cooling',
+        safeguards: 'FAL-101; TSH-102',
+        recommendations: 'Add redundant pump',
+      },
+    });
+
+    const lopa = extractSuggestions(
+      'suggest-lopa',
+      JSON.stringify({
+        layers: [
+          { role: 'initiating_event', name: 'BPCS loop failure', value: '0.1', rationale: 'CCPS generic' },
+          { role: 'ipl', name: 'PSV-201', value: '0.01', rationale: 'Mechanical relief' },
+        ],
+      }),
+    );
+    expect(lopa).toHaveLength(2);
+    expect(lopa[0].title).toContain('Initiating Event');
+    expect(lopa[1].fields.value).toBe('0.01');
+
+    const audit = extractSuggestions(
+      'audit-node',
+      JSON.stringify([{ severity: 'high', category: 'Independence', finding: 'BPCS credited twice', recommendation: 'Use independent SIS' }]),
+    );
+    expect(audit[0].kind).toBe('audit-finding');
+    expect(audit[0].title).toBe('[HIGH] Independence');
+
+    const bowtie = extractSuggestions(
+      'suggest-bowtie',
+      JSON.stringify([{ side: 'preventive_barrier', title: 'High level trip', detail: 'LSHH-101 closes XV-101' }]),
+    );
+    expect(bowtie[0].kind).toBe('bowtie-element');
+
+    const checklist = extractSuggestions(
+      'suggest-checklist',
+      JSON.stringify([{ question: 'Are PSV discharge lines sloped?', category: 'Relief', reference: 'API 520' }]),
+    );
+    expect(checklist[0].kind).toBe('checklist-item');
+    expect(checklist[0].title).toBe('Are PSV discharge lines sloped?');
+
+    // Prose fallback never crashes
+    const fallback = extractSuggestions('suggest-hazop', 'Consider thermal expansion on blocked-in lines.');
+    expect(fallback).toHaveLength(1);
+    expect(fallback[0].kind).toBe('custom-note');
+    expect(fallback[0].body).toContain('thermal expansion');
+  });
+
+  test('buildContextFromEntries extracts node, deviation, cause, and linked safeguards/recommendations', () => {
+    const entries = toEntries([
+      makeEntry({ id: 'n1', kind: 'node', text: 'Node 1: Feed Drum', detail: 'Feed surge at 10 barg' }),
+      makeEntry({ id: 'd1', kind: 'deviation', parent: 'n1', text: 'High pressure' }),
+      makeEntry({ id: 'c1', kind: 'scenario', parent: 'd1', text: 'Outlet valve closed', detail: 'Vessel rupture' }),
+      makeEntry({ id: 'sg1', kind: 'safeguard', text: 'PSV-101 set at 15 barg' }),
+      makeEntry({ id: 'rec1', kind: 'recommendation', text: 'Verify PSV-101 sizing' }),
+      makeEntry({ id: 'l1', kind: 'link', parent: 'c1', item: 'sg1' }),
+      makeEntry({ id: 'l2', kind: 'link', parent: 'c1', item: 'rec1' }),
+    ]);
+    const index = buildIndex(entries);
+    const ctx = buildContextFromEntries(entries, index, { studyTitle: 'Unit 100', causeId: 'c1' });
+    expect(ctx).toMatchObject({
+      studyTitle: 'Unit 100',
+      nodeName: 'Node 1: Feed Drum',
+      nodeIntent: 'Feed surge at 10 barg',
+      deviationName: 'High pressure',
+      causeText: 'Outlet valve closed',
+      consequenceText: 'Vessel rupture',
+      existingSafeguards: ['PSV-101 set at 15 barg'],
+      existingRecommendations: ['Verify PSV-101 sizing'],
+    });
+
+    const prompts = buildTaskPrompts('suggest-hazop', ctx);
+    expect(prompts.userPrompt).toContain('Node 1: Feed Drum');
+    expect(prompts.userPrompt).toContain('High pressure');
+  });
+
+  test('runAiTask & testAiConnection execute via mocked injectable AiTransport', async () => {
+    const seen: AiHttpRequest[] = [];
+    const mockTransport: AiTransport = vi.fn(async (req) => {
+      seen.push(req);
+      if (req.url.includes('localhost:11434')) {
+        return {
+          status: 200,
+          ok: true,
+          body: JSON.stringify({
+            model: 'llama3.1',
+            message: {
+              role: 'assistant',
+              content: JSON.stringify([
+                {
+                  cause: 'Control valve fails open',
+                  consequence: 'Downstream overpressure',
+                  safeguards: ['PAH-101', 'PSV-101'],
+                  recommendations: ['Verify PSV capacity for full-open CV'],
+                },
+              ]),
+            },
+          }),
+        };
+      }
+      return {
+        status: 200,
+        ok: true,
+        body: JSON.stringify({
+          model: 'claude-sonnet-4-20250514',
+          content: [{ type: 'text', text: 'OK' }],
+        }),
+      };
+    });
+
+    // Run HAZOP task against local Ollama
+    const res = await runAiTask(
+      defaultAiConfig('ollama'),
+      'suggest-hazop',
+      { nodeName: 'Reactor Feed', deviationName: 'More flow' },
+      mockTransport,
+    );
+    expect(seen).toHaveLength(1);
+    expect(res.suggestions).toHaveLength(1);
+    expect(res.suggestions[0].title).toBe('Control valve fails open');
+
+    // Test connection against Anthropic
+    const ping = await testAiConnection(
+      { ...defaultAiConfig('anthropic'), apiKey: 'sk-ant-test' },
+      mockTransport,
+    );
+    expect(ping).toEqual({ ok: true, reply: 'OK', model: 'claude-sonnet-4-20250514' });
+  });
+
+  test('runAiTask surfaces HTTP error status and provider error details', async () => {
+    const failingTransport: AiTransport = async () => ({
+      status: 401,
+      ok: false,
+      body: JSON.stringify({ error: { message: 'Unauthorized key' } }),
+    });
+
+    await expect(
+      runAiTask(
+        { ...defaultAiConfig('openai'), apiKey: 'bad-key' },
+        'draft-summary',
+        { nodeName: 'Node 1' },
+        failingTransport,
+      ),
+    ).rejects.toThrow('HTTP 401: Provider error: Unauthorized key');
+  });
+});

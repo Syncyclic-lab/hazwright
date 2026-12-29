@@ -27,6 +27,8 @@ pub struct Table {
 pub enum Source {
     /// An Open-PHA study, which is JSON.
     OpenPha(Box<Value>),
+    /// A PHA-Pro study (Jet/ACE database, XML/ZIP archive, or SQLite database).
+    PhaPro(Box<crate::phapro::PhaProData>),
     /// Anything laid out as tables.
     Tables {
         /// In words, such as "Excel workbook".
@@ -56,14 +58,17 @@ pub fn read(path: &Path) -> Result<Source, String> {
     if bytes.is_empty() {
         return Err("That file is empty.".into());
     }
+    if crate::phapro::is_jet_header(&bytes) {
+        return crate::phapro::read_jet(&bytes, &stem);
+    }
     if bytes.starts_with(b"SQLite format 3") {
-        return Err("That is already a Hazwright study. Open it, then use Save a copy to start the update.".into());
+        return crate::phapro::read_sqlite(path, &stem);
     }
     if bytes.starts_with(b"%PDF") {
         return Err("A PDF cannot be imported reliably. Export from the other program to Excel or Word instead.".into());
     }
     if bytes.starts_with(b"PK\x03\x04") {
-        return zipped(bytes);
+        return zipped(bytes, &stem);
     }
     // The container of the older Office files, and of password-protected new ones.
     if bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0]) {
@@ -85,6 +90,9 @@ pub fn read(path: &Path) -> Result<Source, String> {
         return Err("That file is not an Open-PHA study. It has no list of nodes.".into());
     }
     if start.starts_with('<') {
+        if crate::phapro::looks_like_phapro_xml(start) {
+            return crate::phapro::read_xml(start, &stem);
+        }
         return markup::read(start, &stem);
     }
     if extension == "opha" {
@@ -99,6 +107,9 @@ pub fn read(path: &Path) -> Result<Source, String> {
     if matches!(extension.as_str(), "csv" | "tsv" | "txt" | "tab") {
         return delimited::read(text, &stem);
     }
+    if matches!(extension.as_str(), "phapro" | "pha" | "mdb" | "accdb" | "phax") {
+        return crate::phapro::read_unknown_phapro(&bytes, &extension, &stem);
+    }
     Err(format!(
         "Hazwright cannot read .{extension} files. In the program that made it, export the worksheets to Excel, CSV, \
          Word or HTML, and import that."
@@ -111,7 +122,7 @@ fn looks_encrypted(text: &str) -> bool {
     text.len() > 200 && text.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=\r\n".contains(&b))
 }
 
-fn zipped(bytes: Vec<u8>) -> Result<Source, String> {
+fn zipped(bytes: Vec<u8>, stem: &str) -> Result<Source, String> {
     let names: Vec<String> = zip::ZipArchive::new(std::io::Cursor::new(&bytes))
         .map(|archive| archive.file_names().flatten().map(|name| name.into_owned()).collect())
         .map_err(|_| "That file is damaged.".to_owned())?;
@@ -125,7 +136,7 @@ fn zipped(bytes: Vec<u8>) -> Result<Source, String> {
     } else if has("content.xml") {
         excel::Format::Ods
     } else {
-        return Err("That file is a zip archive, not a workbook or a document.".into());
+        return crate::phapro::read_zip(bytes, stem);
     };
     excel::read(bytes, format)
 }

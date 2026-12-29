@@ -16,6 +16,7 @@
 mod build;
 mod columns;
 mod openpha;
+mod phapro;
 mod read;
 mod report;
 mod tabular;
@@ -113,6 +114,36 @@ fn convert(path: &Path, plan: Option<Plan>, setup: Option<&str>) -> Result<Conve
             let matrix = outcome.imported.matrix.clone().unwrap_or(matrix);
             Converted { format: "Open-PHA study", plan, tables: Vec::new(), ratings: Vec::new(), outcome, matrix }
         }
+        Source::PhaPro(data) => match &data.payload {
+            phapro::PhaProPayload::Structured(study) => {
+                let outcome = phapro::convert_structured(study, &data, &matrix, &hazop, &lopa, plan.review_column);
+                let matrix = outcome.imported.matrix.clone().unwrap_or(matrix);
+                Converted { format: data.format, plan, tables: Vec::new(), ratings: Vec::new(), outcome, matrix }
+            }
+            phapro::PhaProPayload::Tables { tables, document } => {
+                plan.tables = tabular::settle(tables, *document, plan.tables);
+                let (mut outcome, ratings) = tabular::convert(tabular::Input {
+                    tables,
+                    plans: &plan.tables,
+                    document: *document,
+                    stem: &stem,
+                    matrix: &matrix,
+                    setup: &hazop,
+                    choices: &plan.ratings,
+                    split_lines: plan.split_lines,
+                    review_column: plan.review_column,
+                });
+                for warning in &data.warnings {
+                    outcome.report.warn(warning.clone());
+                }
+                outcome.report.notes.extend(data.notes.iter().cloned());
+                for (title, line) in &data.left_out {
+                    outcome.report.leave_out(title, line.clone());
+                }
+                let views = tabular::view(tables, &plan.tables);
+                Converted { format: data.format, plan, tables: views, ratings, outcome, matrix }
+            }
+        },
         Source::Tables { format, tables, document, notes } => {
             plan.tables = tabular::settle(&tables, document, plan.tables);
             let (mut outcome, ratings) = tabular::convert(tabular::Input {

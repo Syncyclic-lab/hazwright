@@ -1,0 +1,404 @@
+import { describe, expect, it } from 'vitest';
+import type { Entry } from './model';
+import {
+  applyPidEdit,
+  base64ToBytes,
+  bookmarkToViewport,
+  buildRevisionCloudPath,
+  bytesToBase64,
+  canGoBack,
+  canGoForward,
+  clamp01,
+  currentViewport,
+  defaultLayerForKind,
+  denormalizePoint,
+  emptyNavHistory,
+  emptyPidStudio,
+  findBookmark,
+  goBack,
+  goForward,
+  linetypeDash,
+  markupsOnPage,
+  MAX_INLINE_PDF_BYTES,
+  MAX_NAV_HISTORY,
+  nextPinLabel,
+  NODE_COLORS,
+  NODE_MAX,
+  nodeStyle,
+  normalizePoint,
+  parsePidStudioJson,
+  PID_ID,
+  pidStudioOf,
+  pinsForNode,
+  pinsForScenario,
+  pinsOnPage,
+  pinToViewport,
+  pushJump,
+  quickLinksOnPage,
+  REDLINE_COLOR,
+  resolveQuickLink,
+  sanitizePidStudioForSave,
+  shouldInlinePdf,
+  type PidBookmark,
+  type PidDocument,
+  type PidMarkup,
+  type PidPhaPin,
+  type PidQuickLink,
+} from './pid-studio';
+
+const doc1: PidDocument = { id: 'doc-1', name: 'PID-101.pdf', pageCount: 3, filePath: '/drawings/PID-101.pdf' };
+const doc2: PidDocument = { id: 'doc-2', name: 'PID-102.pdf', pageCount: 2 };
+
+const makeEntry = (detail: string): Entry => ({
+  id: PID_ID,
+  kind: 'setup',
+  parent: null,
+  item: null,
+  position: 0,
+  text: '',
+  detail,
+  values: {},
+});
+
+describe('pid-studio persistence & size safety', () => {
+  it('reads defaults when setup:pid is absent or malformed', () => {
+    expect(pidStudioOf(new Map())).toEqual(emptyPidStudio());
+    expect(parsePidStudioJson('not json')).toEqual(emptyPidStudio());
+    expect(parsePidStudioJson('')).toEqual(emptyPidStudio());
+  });
+
+  it('parses and caches setup:pid JSON from study entries', () => {
+    const saved = applyPidEdit(emptyPidStudio(), { change: 'setDefaultPinMode', mode: 'consequence' });
+    const entry = makeEntry(JSON.stringify(saved));
+    const entries = new Map([[PID_ID, entry]]);
+    const first = pidStudioOf(entries);
+    const second = pidStudioOf(entries);
+    expect(first).toBe(second); // WeakMap cache hit
+    expect(first.defaultPinMode).toBe('consequence');
+    expect(first.layers).toEqual({ nodes: true, flow: true, tags: true, notes: true });
+  });
+
+  it('avoids inlining PDFs that have a local filePath or exceed MAX_INLINE_PDF_BYTES', () => {
+    expect(shouldInlinePdf(1024, undefined)).toBe(true);
+    expect(shouldInlinePdf(1024, '/path/to/pid.pdf')).toBe(false);
+    expect(shouldInlinePdf(MAX_INLINE_PDF_BYTES + 1, undefined)).toBe(false);
+
+    const data = applyPidEdit(
+      applyPidEdit(emptyPidStudio(), {
+        change: 'addDocument',
+        document: { id: 'a', name: 'linked.pdf', pageCount: 1, filePath: '/tmp/a.pdf', dataBase64: 'AAAA', sizeBytes: 100 },
+      }),
+      {
+        change: 'addDocument',
+        document: { id: 'b', name: 'small.pdf', pageCount: 1, dataBase64: 'BBBB', sizeBytes: 100 },
+      },
+    );
+    const sanitized = sanitizePidStudioForSave(data);
+    expect(sanitized.documents.find((d) => d.id === 'a')?.dataBase64).toBeUndefined();
+    expect(sanitized.documents.find((d) => d.id === 'b')?.dataBase64).toBe('BBBB');
+  });
+
+  it('round-trips Uint8Array bytes through base64', () => {
+    const src = new Uint8Array([0, 1, 2, 127, 128, 254, 255]);
+    const decoded = base64ToBytes(bytesToBase64(src));
+    expect(Array.from(decoded)).toEqual(Array.from(src));
+  });
+});
+
+describe('pid-editor aligned node styles & coordinates', () => {
+  it('provides 60 unique node styles without using redline red', () => {
+    expect(NODE_COLORS).not.toContain(REDLINE_COLOR);
+    const seen = new Set<string>();
+    for (let n = 1; n <= NODE_MAX; n++) {
+      const st = nodeStyle(n);
+      seen.add(`${st.color}|${st.linetype}`);
+    }
+    expect(seen.size).toBe(NODE_MAX);
+    expect(linetypeDash('CONTINUOUS')).toBeUndefined();
+    expect(linetypeDash('DASHED')).toBe('10 6');
+    expect(linetypeDash('DOT')).toBe('2 6');
+    expect(linetypeDash('DASHDOT')).toBe('10 4 2 4');
+  });
+
+  it('normalizes and denormalizes 0..1 coordinates across zoom/DPI changes', () => {
+    expect(clamp01(-0.5)).toBe(0);
+    expect(clamp01(1.8)).toBe(1);
+    expect(clamp01(Number.NaN)).toBe(0);
+
+    const pt = normalizePoint(250, 500, 1000, 1000);
+    expect(pt).toEqual({ x: 0.25, y: 0.5 });
+
+    // At 2x zoom/DPI, normalized coordinates map to exact doubled pixel positions
+    expect(denormalizePoint(pt, 2000, 2000)).toEqual({ x: 500, y: 1000 });
+  });
+});
+
+describe('applyPidEdit reducer', () => {
+  it('adds, updates, and removes documents with cascading cleanup', () => {
+    let state = emptyPidStudio();
+    state = applyPidEdit(state, { change: 'addDocument', document: doc1 });
+    state = applyPidEdit(state, { change: 'addDocument', document: doc2 });
+    state = applyPidEdit(state, { change: 'updateDocument', id: 'doc-1', patch: { name: 'PID-101-RevB.pdf' } });
+    expect(state.documents[0].name).toBe('PID-101-RevB.pdf');
+
+    const bm1: PidBookmark = { id: 'bm-1', label: 'Pump', docId: 'doc-1', page: 1, x: 0.3, y: 0.4, zoom: 1.5 };
+    const qlFromDoc2ToDoc1: PidQuickLink = {
+      id: 'ql-1',
+      docId: 'doc-2',
+      page: 1,
+      x: 0.1,
+      y: 0.2,
+      label: 'To PID-101',
+      targetBookmarkId: 'bm-1',
+    };
+    const mk1: PidMarkup = {
+      id: 'm-1',
+      docId: 'doc-1',
+      page: 1,
+      kind: 'node-highlight',
+      color: NODE_COLORS[0],
+      points: [
+        { x: -0.2, y: 0.5 },
+        { x: 1.5, y: 0.5 },
+      ],
+      layer: 'nodes',
+    };
+    const pin1: PidPhaPin = {
+      id: 'p-1',
+      docId: 'doc-1',
+      page: 1,
+      x: 0.4,
+      y: 0.6,
+      pinMode: 'cause',
+      nodeId: 'n1',
+      deviationId: 'd1',
+      scenarioId: 's1',
+      label: 'C-1',
+    };
+
+    state = applyPidEdit(state, { change: 'addBookmark', bookmark: bm1 });
+    state = applyPidEdit(state, { change: 'addQuickLink', quickLink: qlFromDoc2ToDoc1 });
+    state = applyPidEdit(state, { change: 'addMarkup', markup: mk1 });
+    state = applyPidEdit(state, { change: 'addPin', pin: pin1 });
+
+    // Clamped markup points on add
+    expect(state.markups[0].points).toEqual([
+      { x: 0, y: 0.5 },
+      { x: 1, y: 0.5 },
+    ]);
+
+    // Removing doc-1 cascades to markups, bookmarks, pins, and quick links targeting doc-1's bookmarks
+    state = applyPidEdit(state, { change: 'removeDocument', id: 'doc-1' });
+    expect(state.documents.map((d) => d.id)).toEqual(['doc-2']);
+    expect(state.markups).toHaveLength(0);
+    expect(state.bookmarks).toHaveLength(0);
+    expect(state.quickLinks).toHaveLength(0);
+    expect(state.pins).toHaveLength(0);
+  });
+
+  it('toggles layers and filters markupsOnPage accordingly', () => {
+    let state = emptyPidStudio();
+    state = applyPidEdit(state, {
+      change: 'addMarkup',
+      markup: {
+        id: 'm-node',
+        docId: 'doc-1',
+        page: 1,
+        kind: 'node-highlight',
+        color: NODE_COLORS[0],
+        points: [
+          { x: 0.1, y: 0.1 },
+          { x: 0.2, y: 0.2 },
+        ],
+        layer: defaultLayerForKind('node-highlight'),
+      },
+    });
+    state = applyPidEdit(state, {
+      change: 'addMarkup',
+      markup: {
+        id: 'm-flow',
+        docId: 'doc-1',
+        page: 1,
+        kind: 'flow-arrow',
+        color: '#0f6cbd',
+        points: [
+          { x: 0.3, y: 0.3 },
+          { x: 0.5, y: 0.3 },
+        ],
+        layer: defaultLayerForKind('flow-arrow'),
+      },
+    });
+
+    expect(markupsOnPage(state, 'doc-1', 1)).toHaveLength(2);
+
+    state = applyPidEdit(state, { change: 'toggleLayer', layer: 'nodes' });
+    expect(state.layers.nodes).toBe(false);
+    expect(markupsOnPage(state, 'doc-1', 1).map((m) => m.id)).toEqual(['m-flow']);
+    expect(markupsOnPage(state, 'doc-1', 1, { includeHidden: true })).toHaveLength(2);
+
+    // Clear only flow layer on page 1
+    state = applyPidEdit(state, { change: 'clearPageMarkups', docId: 'doc-1', page: 1, layer: 'flow' });
+    expect(state.markups.map((m) => m.id)).toEqual(['m-node']);
+  });
+
+  it('manages bookmarks, quick links, and jump resolution', () => {
+    let state = emptyPidStudio();
+    const bm: PidBookmark = {
+      id: 'bm-feed',
+      label: 'P&ID-102 Feed Tie-In',
+      docId: 'doc-2',
+      page: 2,
+      x: 0.15,
+      y: 0.85,
+      zoom: 2,
+    };
+    const ql: PidQuickLink = {
+      id: 'ql-feed',
+      docId: 'doc-1',
+      page: 1,
+      x: 0.92,
+      y: 0.5,
+      label: 'To P&ID-102 (Feed)',
+      targetBookmarkId: 'bm-feed',
+    };
+    state = applyPidEdit(state, { change: 'addBookmark', bookmark: bm });
+    state = applyPidEdit(state, { change: 'addQuickLink', quickLink: ql });
+
+    expect(findBookmark(state, 'bm-feed')?.label).toBe('P&ID-102 Feed Tie-In');
+    expect(quickLinksOnPage(state, 'doc-1', 1)).toHaveLength(1);
+    expect(resolveQuickLink(state, 'ql-feed')).toEqual(bookmarkToViewport(bm));
+
+    // Removing the target bookmark cleans up dangling quick links
+    state = applyPidEdit(state, { change: 'removeBookmark', id: 'bm-feed' });
+    expect(state.quickLinks).toHaveLength(0);
+    expect(resolveQuickLink(state, 'ql-feed')).toBeNull();
+  });
+
+  it('creates, updates, filters, and labels PHA pins', () => {
+    let state = emptyPidStudio();
+    expect(nextPinLabel(state.pins, 'cause')).toBe('C-1');
+    expect(nextPinLabel(state.pins, 'consequence')).toBe('Q-1');
+
+    state = applyPidEdit(state, {
+      change: 'addPin',
+      pin: {
+        id: 'pin-1',
+        docId: 'doc-1',
+        page: 1,
+        x: 0.25,
+        y: 0.75,
+        pinMode: 'cause',
+        nodeId: 'node-1',
+        deviationId: 'dev-1',
+        scenarioId: 'scen-1',
+        label: '1.1.1',
+      },
+    });
+    state = applyPidEdit(state, {
+      change: 'addPin',
+      pin: {
+        id: 'pin-2',
+        docId: 'doc-1',
+        page: 2,
+        x: 0.5,
+        y: 0.5,
+        pinMode: 'consequence',
+        nodeId: 'node-2',
+        deviationId: 'dev-2',
+        scenarioId: 'scen-2',
+        label: '2.1.1',
+      },
+    });
+
+    expect(nextPinLabel(state.pins, 'cause')).toBe('C-2');
+    expect(pinsOnPage(state, 'doc-1', 1).map((p) => p.id)).toEqual(['pin-1']);
+    expect(pinsForNode(state, 'node-2').map((p) => p.id)).toEqual(['pin-2']);
+    expect(pinsForScenario(state, 'scen-1').map((p) => p.id)).toEqual(['pin-1']);
+    expect(pinToViewport(state.pins[0], 1.75)).toEqual({
+      docId: 'doc-1',
+      page: 1,
+      x: 0.25,
+      y: 0.75,
+      zoom: 1.75,
+    });
+
+    state = applyPidEdit(state, { change: 'updatePin', id: 'pin-1', patch: { label: '1.1.2' } });
+    expect(state.pins[0].label).toBe('1.1.2');
+
+    state = applyPidEdit(state, { change: 'removePin', id: 'pin-1' });
+    expect(state.pins).toHaveLength(1);
+  });
+});
+
+describe('navigation history (back / forward jumps)', () => {
+  it('records jumps, navigates back/forward, and trims forward branch on new jump', () => {
+    const v1 = { docId: 'doc-1', page: 1, x: 0.5, y: 0.5, zoom: 1 };
+    const v2 = { docId: 'doc-2', page: 1, x: 0.2, y: 0.8, zoom: 1.5 };
+    const v3 = { docId: 'doc-2', page: 2, x: 0.7, y: 0.3, zoom: 2 };
+    const v4 = { docId: 'doc-1', page: 3, x: 0.1, y: 0.1, zoom: 1.25 };
+
+    let h = emptyNavHistory(v1);
+    expect(canGoBack(h)).toBe(false);
+    expect(canGoForward(h)).toBe(false);
+
+    // Pushing identical viewport is a no-op
+    h = pushJump(h, v1);
+    expect(h.entries).toHaveLength(1);
+
+    h = pushJump(h, v2);
+    h = pushJump(h, v3);
+    expect(canGoBack(h)).toBe(true);
+    expect(currentViewport(h)).toEqual(v3);
+
+    const b1 = goBack(h);
+    expect(b1.target).toEqual(v2);
+    h = b1.history;
+    expect(canGoForward(h)).toBe(true);
+
+    const f1 = goForward(h);
+    expect(f1.target).toEqual(v3);
+    h = f1.history;
+
+    // Step back to v2, then jump to v4 -> v3 is trimmed
+    h = goBack(h).history;
+    h = pushJump(h, v4);
+    expect(canGoForward(h)).toBe(false);
+    expect(h.entries).toEqual([v1, v2, v4]);
+  });
+
+  it('caps navigation history at MAX_NAV_HISTORY', () => {
+    let h = emptyNavHistory();
+    for (let i = 1; i <= MAX_NAV_HISTORY + 10; i++) {
+      h = pushJump(h, { docId: 'doc-1', page: i, x: 0.5, y: 0.5, zoom: 1 });
+    }
+    expect(h.entries).toHaveLength(MAX_NAV_HISTORY);
+    expect(h.index).toBe(MAX_NAV_HISTORY - 1);
+  });
+});
+
+describe('revision cloud path generator', () => {
+  it('generates a closed SVG arc path for valid 2-point bounds and empty for degenerate boxes', () => {
+    expect(buildRevisionCloudPath([{ x: 0.1, y: 0.1 }], 1000, 800)).toBe('');
+    expect(
+      buildRevisionCloudPath(
+        [
+          { x: 0.1, y: 0.1 },
+          { x: 0.101, y: 0.101 },
+        ],
+        1000,
+        800,
+      ),
+    ).toBe('');
+    const d = buildRevisionCloudPath(
+      [
+        { x: 0.1, y: 0.1 },
+        { x: 0.4, y: 0.3 },
+      ],
+      1000,
+      800,
+    );
+    expect(d.startsWith('M 100.0 80.0')).toBe(true);
+    expect(d.includes('A ')).toBe(true);
+    expect(d.endsWith('Z')).toBe(true);
+  });
+});
