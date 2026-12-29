@@ -32,6 +32,7 @@ import { Sheet, type Edits } from './Sheet';
 import { StudyTree } from './StudyTree';
 import { Welcome } from './Welcome';
 import { NewStudy } from './NewStudy';
+import { Import } from './Import';
 import type { StartFrom } from './standard';
 import { DropHint, useFileDrop } from './drop';
 import { addTemplate, remember, sortDropped, tally } from './recent';
@@ -66,6 +67,7 @@ export function App() {
   const [commandsOpen, setCommandsOpen] = useState(false);
   /** True while the New study dialog asks what the study starts from. */
   const [choosing, setChoosing] = useState(false);
+  const [importing, setImporting] = useState(false);
   /** The Study setup tab to start on, when a command names one. */
   const [setupTab, setSetupTab] = useState<string>();
   const [error, setError] = useState('');
@@ -341,6 +343,18 @@ export function App() {
     });
   };
 
+  const importPha = () => {
+    if (unsaved.length) return; // the "Not saved" notice is on screen
+    flush();
+    setImporting(true);
+  };
+
+  const imported = (opened: Opened) => {
+    setImporting(false);
+    show(opened);
+    setView('hazop');
+  };
+
   /** Every new study begins by choosing what it starts from. */
   const newStudy = () => {
     flush();
@@ -538,6 +552,7 @@ export function App() {
         },
         { group: 'File', name: 'Open a study', run: openStudy },
         { group: 'File', name: 'New study', run: newStudy },
+        { group: 'File', name: 'Import an existing PHA', run: importPha },
         { group: 'File', name: 'Go to start screen', run: closeStudy },
       ]
     : [];
@@ -605,6 +620,8 @@ export function App() {
     else setError('That is not a Hazwright study. Drop a .hazw file.');
   });
 
+  if (importing) return <Import onDone={imported} onCancel={() => setImporting(false)} />;
+
   if (!study)
     return (
       <>
@@ -612,6 +629,7 @@ export function App() {
           onNew={newStudy}
           onUseTemplate={(file) => createStudy({ file })}
           onOpen={openStudy}
+          onImport={importPha}
           onOpenFile={openFile}
           error={error}
           onCloseError={() => setError('')}
@@ -641,6 +659,7 @@ export function App() {
           items={[
             { name: 'New study', run: newStudy },
             { name: 'Open a study', run: openStudy },
+            { name: 'Import an existing PHA', run: importPha },
             { name: 'Save a copy', run: saveCopy },
             { name: 'Start screen', run: closeStudy },
           ]}

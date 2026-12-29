@@ -9,9 +9,12 @@ import './new-study.scss';
 type Props = {
   onCreate: (from: StartFrom) => void;
   onClose: () => void;
+  /** Importing asks the same question, in its own words. */
+  title?: string;
+  action?: string;
 };
 
-export function NewStudy({ onCreate, onClose }: Props) {
+export function NewStudy({ onCreate, onClose, title = 'New study', action = 'Create study' }: Props) {
   const [hazop, setHazop] = useState('');
   const [lopa, setLopa] = useState('');
   const [own, setOwn] = useState('');
@@ -42,8 +45,8 @@ export function NewStudy({ onCreate, onClose }: Props) {
 
   return (
     <Dialog
-      title="New study"
-      primaryText="Create study"
+      title={title}
+      primaryText={action}
       secondaryText="Cancel"
       primaryDisabled={!from}
       onPrimary={() => from && onCreate(from)}

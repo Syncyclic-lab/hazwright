@@ -1,0 +1,153 @@
+//! Word documents. A .docx is a zip holding XML; only the body text is read.
+
+use std::io::{Cursor, Read};
+
+use quick_xml::events::{BytesStart, Event};
+use quick_xml::reader::Reader;
+
+use super::{Source, Table};
+
+/// The most a document may unpack to. A small zip can otherwise unpack to gigabytes.
+const LARGEST_XML: u64 = 100_000_000;
+
+pub fn read(bytes: Vec<u8>) -> Result<Source, String> {
+    let damaged = || "The Word document could not be read.".to_owned();
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|_| damaged())?;
+    let mut notes = Vec::new();
+    if archive.file_names().flatten().any(|name| name == "word/comments.xml") {
+        notes.push("The document has comments. They are not imported.".to_owned());
+    }
+    notes.push("Page headers, footers, footnotes, pictures and list numbers are not read from Word files.".into());
+    let mut xml = String::new();
+    archive
+        .by_name("word/document.xml")
+        .map_err(|_| damaged())?
+        .take(LARGEST_XML)
+        .read_to_string(&mut xml)
+        .map_err(|_| damaged())?;
+    if xml.contains("<w:ins ") || xml.contains("<w:del ") {
+        notes.push(
+            "The document has tracked changes. They were read as if accepted: added words in, deleted words out."
+                .into(),
+        );
+    }
+    let tables = tables(&xml).map_err(|_| damaged())?;
+    Ok(Source::Tables { format: "Word document", tables, document: true, notes })
+}
+
+#[derive(Default)]
+struct Building {
+    rows: Vec<Vec<String>>,
+    row: Vec<String>,
+    cell: Vec<String>,
+    /// How many columns the current cell covers, and whether it continues the one above.
+    span: usize,
+    continues: bool,
+}
+
+/// Walks the body once. Paragraphs between tables are kept as one-cell rows at the
+/// top of the next table, because that is where "Node: ..." headings usually are.
+fn tables(xml: &str) -> Result<Vec<Table>, quick_xml::Error> {
+    let mut reader = Reader::from_str(xml);
+    let mut done: Vec<Table> = Vec::new();
+    let mut open: Vec<Building> = Vec::new();
+    let mut before: Vec<Vec<String>> = Vec::new();
+    let mut paragraph = String::new();
+    let mut in_text = false;
+    loop {
+        match reader.read_event()? {
+            Event::Start(tag) => match tag.local_name().as_ref() {
+                // A text box is stored twice, the second time for old programs.
+                "Fallback" => {
+                    reader.read_to_end(tag.name())?;
+                }
+                "tbl" => open.push(Building::default()),
+                "tc" => {
+                    if let Some(table) = open.last_mut() {
+                        table.span = 1;
+                        table.continues = false;
+                    }
+                }
+                "t" => in_text = true,
+                _ => property(&tag, open.last_mut()),
+            },
+            Event::Empty(tag) => match tag.local_name().as_ref() {
+                "tab" => paragraph.push(' '),
+                "br" | "cr" => paragraph.push('\n'),
+                "noBreakHyphen" => paragraph.push('-'),
+                _ => property(&tag, open.last_mut()),
+            },
+            Event::Text(text) if in_text => paragraph.push_str(&text),
+            Event::GeneralRef(entity) if in_text => {
+                if let Some(c) = entity.resolve_char_ref()? {
+                    paragraph.push(c);
+                } else if let Some(word) = quick_xml::escape::resolve_predefined_entity(&entity) {
+                    paragraph.push_str(word);
+                }
+            }
+            Event::End(tag) => match tag.local_name().as_ref() {
+                "t" => in_text = false,
+                "p" => {
+                    let text = std::mem::take(&mut paragraph);
+                    if !text.trim().is_empty() {
+                        match open.last_mut() {
+                            Some(table) => table.cell.push(text),
+                            None => before.push(vec![text]),
+                        }
+                    }
+                }
+                "tc" => {
+                    if let Some(table) = open.last_mut() {
+                        let text = std::mem::take(&mut table.cell).join("\n");
+                        let column = table.row.len();
+                        let above = table.rows.last().and_then(|row| row.get(column)).cloned();
+                        table.row.push(if table.continues && text.is_empty() {
+                            above.unwrap_or_default()
+                        } else {
+                            text
+                        });
+                        for _ in 1..table.span {
+                            table.row.push(String::new());
+                        }
+                    }
+                }
+                "tr" => {
+                    if let Some(table) = open.last_mut() {
+                        let row = std::mem::take(&mut table.row);
+                        table.rows.push(row);
+                    }
+                }
+                "tbl" => {
+                    if let Some(table) = open.pop() {
+                        let mut rows = std::mem::take(&mut before);
+                        rows.extend(table.rows);
+                        done.push(Table { name: format!("Table {}", done.len() + 1), rows });
+                    }
+                }
+                _ => {}
+            },
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    if !before.is_empty() {
+        done.push(Table { name: "Text after the last table".into(), rows: before });
+    }
+    Ok(done)
+}
+
+/// Notes how a cell is merged.
+fn property(tag: &BytesStart, table: Option<&mut Building>) {
+    let Some(table) = table else { return };
+    let value =
+        || tag.attributes().flatten().find(|a| a.key.local_name().as_ref() == "val").map(|a| a.value.into_owned());
+    match tag.local_name().as_ref() {
+        "gridSpan" => table.span = value().and_then(|v| v.parse().ok()).unwrap_or(1).clamp(1, 100),
+        "vMerge" => table.continues = value().is_none_or(|v| v != "restart"),
+        "gridBefore" => {
+            let skipped: usize = value().and_then(|v| v.parse().ok()).unwrap_or(0).min(100);
+            table.row.extend(std::iter::repeat_with(String::new).take(skipped));
+        }
+        _ => {}
+    }
+}
