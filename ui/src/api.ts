@@ -70,6 +70,8 @@ export const api = {
   pickSetupFile: () => open({ filters: setupFilters, multiple: false }),
   /** Asks Windows for the Mica backdrop. False where there is none, such as Windows 10. */
   backdrop: () => invoke<boolean>('backdrop'),
+  /** A standard HAZOP and LOPA template (see standard.ts), as the text of a setup file. */
+  standardSetup: (hazop: string, lopa: string) => invoke<string>('standard_setup', { hazop, lopa }),
   missingFiles: (paths: string[]) => invoke<string[]>('missing_files', { paths }),
   version: () => getVersion(),
   /** Files dragged from Windows onto this window. `over` says whether one is above it now. */

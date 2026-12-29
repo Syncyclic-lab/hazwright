@@ -63,6 +63,12 @@ fn create_study(current: State<Current>, path: PathBuf, title: String, setup: Op
     })
 }
 
+/// The text of a setup file for one standard HAZOP and one standard LOPA template.
+#[tauri::command]
+fn standard_setup(hazop: String, lopa: String) -> Answer<String> {
+    hazwright_core::standard_setup(&hazop, &lopa).map_err(|error| error.to_string())
+}
+
 /// Which of these files cannot be found now, such as one on a memory stick that was
 /// taken out. It is `async` so that a slow network drive does not freeze the window.
 #[tauri::command]
@@ -208,7 +214,8 @@ fn main() {
             import_matrix,
             open_room,
             backdrop,
-            missing_files
+            missing_files,
+            standard_setup
         ])
         .on_window_event(|window, event| {
             // Closing the main window ends the program, so the projector window goes too.

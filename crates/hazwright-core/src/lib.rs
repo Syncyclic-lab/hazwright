@@ -22,6 +22,7 @@ mod matrix;
 mod memory;
 mod model;
 mod setup;
+mod standard;
 mod study;
 mod template;
 
@@ -33,4 +34,5 @@ pub use history::{Change, Patch};
 pub use lopa::{Library, LibraryRow, LopaEdit, LopaNames, LopaSetup, Numbers, Part, RowField};
 pub use matrix::{Axis, Level, LevelField, List, Matrix, MatrixEdit, Named, RiskField, RiskLevel, Template};
 pub use model::{Kind, Record, Values};
+pub use standard::standard_setup;
 pub use study::{Opened, Study};
