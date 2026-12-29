@@ -2,8 +2,9 @@
 // in the columns the team chose, and every LOPA sheet with its answer.
 import { layout, ownText, setupOf, stageOf } from './hazop';
 import { KEY, asFrequency, formatNumber, notCounted, setupOf as lopaSetupOf, shortAnswer, summarize } from './lopa';
-import { linkedItems, type Entries, type Index, type ItemKind } from './model';
-import { matrixOf, ratingOf, ratingText } from './risk';
+import type { Column } from './columns';
+import { linkedItems, type Entries, type Entry, type Index, type ItemKind } from './model';
+import { matrixOf, ratingOf, ratingText, type Matrix } from './risk';
 
 export type RecordedDeviation = {
   id: string;
@@ -27,24 +28,26 @@ export type History = { columns: string[]; deviations: RecordedDeviation[]; lopa
 
 export const NOTHING: History = { columns: [], deviations: [], lopa: [] };
 
+/** What one column of the worksheet says for one cause, as lines of words. */
+export function linesFor(entries: Entries, index: Index, matrix: Matrix, column: Column, cause: Entry): string[] {
+  const words = (kind: ItemKind) => linkedItems(entries, index, cause.id, kind).map((l) => l.item.text);
+  if (column.id === 'cause') return [cause.text];
+  if (column.id === 'consequence') return [cause.detail];
+  if (column.id === 'safeguards') return words('safeguard');
+  if (column.id === 'recommendations') return words('recommendation');
+  if (column.type === 'risk') return [ratingText(ratingOf(matrix, cause, stageOf(column)))];
+  return [ownText(column, cause)];
+}
+
 export function recorded(entries: Entries, index: Index): History {
   const matrix = matrixOf(entries);
   const columns = layout(setupOf(entries), matrix.stages).filter((c) => !c.hidden);
-  const words = (scenario: string, kind: ItemKind) =>
-    linkedItems(entries, index, scenario, kind).map((l) => l.item.text);
 
   const deviations = index.nodes.flatMap((node) =>
     index.childrenOf(node.id).flatMap((deviation) => {
       const causes = index.childrenOf(deviation.id).map((s) => ({
         id: s.id,
-        cells: columns.map((column) => {
-          if (column.id === 'cause') return [s.text];
-          if (column.id === 'consequence') return [s.detail];
-          if (column.id === 'safeguards') return words(s.id, 'safeguard');
-          if (column.id === 'recommendations') return words(s.id, 'recommendation');
-          if (column.type === 'risk') return [ratingText(ratingOf(matrix, s, stageOf(column)))];
-          return [ownText(column, s)];
-        }),
+        cells: columns.map((column) => linesFor(entries, index, matrix, column, s)),
       }));
       return causes.length ? [{ id: deviation.id, node: node.text, deviation: deviation.text, causes }] : [];
     }),

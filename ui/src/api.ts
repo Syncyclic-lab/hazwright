@@ -66,4 +66,9 @@ export const room = {
   ready: () => emit('room-ready'),
   onReady: (handle: () => void) => listen('room-ready', handle),
   onClosed: (handle: () => void) => listen('room-closed', handle), // sent by main.rs
+  // Freeze: the scribe's window asks, the projector window says how it stands.
+  toggleFreeze: () => emit('room-freeze'),
+  onToggleFreeze: (handle: () => void) => listen('room-freeze', handle),
+  frozen: (frozen: boolean) => emit('room-frozen', frozen),
+  onFrozen: (handle: (frozen: boolean) => void) => listen<boolean>('room-frozen', (event) => handle(event.payload)),
 };

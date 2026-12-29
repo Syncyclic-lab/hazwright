@@ -32,6 +32,8 @@ Lessons 1 to 3 need Rust only. Run `git switch main` to come back.
 19. [The Windows 11 look](19-windows-11-look.md)
 20. [Pick severity and frequency, read the risk](20-severity-and-frequency.md)
 
+23. [The projector view, rebuilt](23-projector-view.md)
+
 ## Tools to install first (Windows 10 or 11)
 
 1. Git.

@@ -101,6 +101,8 @@ export const api: (typeof windows)['api'] = {
 const shown = new Set<(data: RoomData) => void>();
 const asked = new Set<() => void>();
 const looked = new Set<(history: History) => void>();
+const freezes = new Set<() => void>();
+const froze = new Set<(frozen: boolean) => void>();
 
 function listen<T>(list: Set<T>, handle: T) {
   list.add(handle);
@@ -115,4 +117,8 @@ export const room: (typeof windows)['room'] = {
   ready: async () => asked.forEach((handle) => handle()),
   onReady: (handle) => listen(asked, handle),
   onClosed: () => Promise.resolve(() => {}), // the phone's Room view is part of the same page
+  toggleFreeze: async () => freezes.forEach((handle) => handle()),
+  onToggleFreeze: (handle) => listen(freezes, handle),
+  frozen: async (frozen) => froze.forEach((handle) => handle(frozen)),
+  onFrozen: (handle) => listen(froze, handle),
 };
