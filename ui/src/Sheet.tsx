@@ -475,18 +475,12 @@ export function Sheet(props: Props) {
                     number={row + 1}
                     pill={pills.get(s.id) ?? NO_LOPA}
                     onLopa={() => edits.lopa(s.id)}
+                    onBowtie={
+                      props.onOpenBowtieFromScenario ? () => props.onOpenBowtieFromScenario!(s.id) : undefined
+                    }
                     menu={rowItems(s)}
                     onAddBelow={() => addBelow(s.id)}
                     quick={[
-                      ...(props.onOpenBowtieFromScenario
-                        ? [
-                            {
-                              label: 'BowTie',
-                              name: 'Open BowTie diagram for this cause',
-                              run: () => props.onOpenBowtieFromScenario!(s.id),
-                            },
-                          ]
-                        : []),
                       { label: 'Copy', name: 'Copy cause', keys: 'Ctrl+D', run: () => edits.copy(s.id) },
                       { ...up!, label: '↑' },
                       { ...down!, label: '↓' },

@@ -17,13 +17,14 @@ type Props = {
   number: number;
   pill: Pill;
   onLopa: () => void;
+  onBowtie?: () => void;
   menu: MenuItem[];
   quick: Quick[];
   /** The cause cannot go below its own words until they are saved. */
   onAddBelow: () => void;
 };
 
-export function RowHead({ number, pill, onLopa, menu, quick, onAddBelow }: Props) {
+export function RowHead({ number, pill, onLopa, onBowtie, menu, quick, onAddBelow }: Props) {
   const buttons: Quick[] = [
     {
       label: '+ Below',
@@ -39,6 +40,21 @@ export function RowHead({ number, pill, onLopa, menu, quick, onAddBelow }: Props
     <td className="row-head">
       <span>{number}</span>
       <Menu label="⋯" caret={false} name={`Actions for cause ${number}`} items={menu} />
+      {onBowtie && (
+        <button
+          type="button"
+          className="row-bowtie"
+          title="Open BowTie diagram for this cause"
+          aria-label={`Open BowTie diagram for cause ${number}`}
+          onMouseDown={hold}
+          onClick={() => {
+            leave();
+            onBowtie();
+          }}
+        >
+          ⋈
+        </button>
+      )}
       <div className="row-strip">
         <button
           type="button"

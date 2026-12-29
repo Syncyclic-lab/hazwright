@@ -20,6 +20,16 @@ table.sheet td.row-head {
     min-width: 32px;
     font-weight: 700;
   }
+  > .row-bowtie {
+    display: block;
+    width: 32px;
+    min-height: 20px;
+    margin: 0 auto 28px;
+    padding: 0 4px;
+    font-size: 13px;
+    line-height: 1;
+    color: var(--hw-accent);
+  }
 }
 // A strip along the foot of the row, wider than its cell. The first two columns
 // leave room for it.
