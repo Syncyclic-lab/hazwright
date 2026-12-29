@@ -32,7 +32,7 @@ import { Sheet, type Edits } from './Sheet';
 import { StudyTree } from './StudyTree';
 import { Welcome } from './Welcome';
 import { NewStudy } from './NewStudy';
-import { Import } from './Import';
+import { Import } from './ImportScreen';
 import { withNumbers, type StartFrom } from './standard';
 import { DropHint, useFileDrop } from './drop';
 import { addTemplate, remember, sortDropped, tally } from './recent';

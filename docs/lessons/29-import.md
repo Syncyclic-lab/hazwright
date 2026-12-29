@@ -5,7 +5,7 @@ program, or a spreadsheet, check how it was read, and get a new Hazwright study 
 it, with the old column layout.
 
 **Files.** New: the `crates/hazwright-import` crate, `crates/hazwright-core/src/import.rs`,
-`ui/src/Import.tsx`, `import.ts`, `import.test.ts`, `import.scss` and `tests/import-app.mjs`.
+`ui/src/ImportScreen.tsx`, `import.ts`, `import.test.ts`, `import.scss` and `tests/import-app.mjs`.
 `main.rs`, `api.ts`, `App.tsx`, `Welcome.tsx` and `NewStudy.tsx` changed.
 
 ## 0. What can be read
@@ -115,7 +115,7 @@ ever read.
 
 **Run it.** `cargo test -p hazwright-import`
 
-## 7. The screen (`Import.tsx`, `import.ts`)
+## 7. The screen (`ImportScreen.tsx`, `import.ts`)
 
 **Import an existing PHA** is on the start screen, in the File menu and in Ctrl+K. After
 the file, it asks the same question as a new study: what to start from. The template
