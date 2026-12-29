@@ -56,15 +56,19 @@ export const api: (typeof windows)['api'] = {
     isOpen = true;
     return opened;
   },
-  create: async (_path, title) => changed(read<Opened>(engine.create_study(title))),
+  create: async (_path, title, _setup = null, _passphrase = null) => changed(read<Opened>(engine.create_study(title))),
   // There are no files to choose from here, so "open" always means the sample study.
   // Picking a file loads the sample afresh; the start screen's list goes back to what is here.
-  open: async (path) => (path === 'sample.hazw' ? changed(createSample()) : read<Opened>(engine.load())),
+  open: async (path, _passphrase = null) =>
+    path === 'sample.hazw' ? changed(createSample()) : read<Opened>(engine.load()),
   apply: async (action) => changed(apply(action)),
   undo: async () => changed(read<Patch>(engine.undo())),
   redo: async () => changed(read<Patch>(engine.redo())),
   saveDraft: async (draft) => changed(engine.save_draft(draft)),
   saveCopy: async () => {},
+  encryptCopy: async () => {
+    throw 'Encrypted study files work only in the Windows program.';
+  },
   openRoom: async () => setState({ roomOpen: true }),
   pickReportFile: async (suggested) => suggested,
   pickExportFile: async (suggested) => suggested,

@@ -56,6 +56,9 @@ export function AiAssistant(props: AiAssistantProps) {
   // Tasks tab state
   const [taskId, setTaskId] = useState<AiTaskId>(props.initialTask ?? 'suggest-hazop');
   const [topic, setTopic] = useState('');
+  const [drawings, setDrawings] = useState('');
+  const [pidTags, setPidTags] = useState('');
+  const [scribeNotes, setScribeNotes] = useState('');
   const [customPrompt, setCustomPrompt] = useState('');
   const [showPreview, setShowPreview] = useState(false);
   const [running, setRunning] = useState(false);
@@ -101,10 +104,13 @@ export function AiAssistant(props: AiAssistantProps) {
   const effectiveContext = useMemo<AiTaskContext>(
     () => ({
       ...baseContext,
+      ...(drawings.trim() ? { drawings: drawings.trim() } : {}),
+      ...(pidTags.trim() ? { pidTags: pidTags.trim() } : {}),
+      ...(scribeNotes.trim() ? { scribeNotes: scribeNotes.trim() } : {}),
       ...(topic.trim() ? { topic: topic.trim() } : {}),
       ...(customPrompt.trim() ? { customPrompt: customPrompt.trim() } : {}),
     }),
-    [baseContext, topic, customPrompt],
+    [baseContext, drawings, pidTags, scribeNotes, topic, customPrompt],
   );
 
   const preview = useMemo(() => buildTaskPrompts(taskId, effectiveContext), [taskId, effectiveContext]);
@@ -312,6 +318,50 @@ export function AiAssistant(props: AiAssistantProps) {
                 <span className="ai-field-hint">{activeTask.description}</span>
               </div>
 
+              {activeTask.needsPidInput && (
+                <>
+                  <div className="ai-field">
+                    <label htmlFor="ai-drawings-input">P&amp;ID Drawings (Optional override)</label>
+                    <input
+                      id="ai-drawings-input"
+                      value={drawings}
+                      onChange={(e) => setDrawings(e.target.value)}
+                      placeholder={baseContext.drawings || 'e.g. PID-100-01 Rev 3, PID-100-02'}
+                    />
+                  </div>
+                  <div className="ai-field">
+                    <label htmlFor="ai-pid-tags-input">P&amp;ID Equipment &amp; Instrument Tags</label>
+                    <input
+                      id="ai-pid-tags-input"
+                      value={pidTags}
+                      onChange={(e) => setPidTags(e.target.value)}
+                      placeholder={baseContext.pidTags || 'e.g. V-101, P-101A/B, FV-102, PSV-101, LSHH-103'}
+                    />
+                    <span className="ai-field-hint">
+                      Suggests tailored deviations, Parking Lot pre-study questions, and likely equipment hazards.
+                    </span>
+                  </div>
+                </>
+              )}
+
+              {activeTask.needsScribeNotes && (
+                <div className="ai-field">
+                  <label htmlFor="ai-scribe-notes">Rough Workshop Shorthand Notes</label>
+                  <textarea
+                    id="ai-scribe-notes"
+                    className="ai-scribe-textarea"
+                    value={scribeNotes}
+                    onChange={(e) => setScribeNotes(e.target.value)}
+                    placeholder={
+                      'Paste rapid-fire notes, e.g.:\nFV-101 sticks closed -> P-101A deadheads -> seal leak/fire; ops sees FAL-101, PSV-101 on disch; rec: verify min-flow bypass sizing'
+                    }
+                  />
+                  <span className="ai-field-hint">
+                    Standardizes shorthand into Cause / Consequence / Safeguard / Recommendation cards ready for 1-click Apply.
+                  </span>
+                </div>
+              )}
+
               {activeTask.needsTopic && (
                 <div className="ai-field">
                   <label htmlFor="ai-topic-input">Topic / Equipment / Hazard Focus</label>
@@ -406,15 +456,37 @@ export function AiAssistant(props: AiAssistantProps) {
 
                   {result.suggestions.map((sug) => {
                     const isApplied = Boolean(appliedIds[sug.id]);
+                    const prepCat = sug.kind === 'pha-prep-item' ? sug.fields.category : '';
+                    const prepBadgeCls =
+                      prepCat === 'parking_lot_question'
+                        ? 'is-parking'
+                        : prepCat === 'equipment_hazard'
+                          ? 'is-hazard'
+                          : 'is-deviation';
+                    const prepBadgeLabel =
+                      prepCat === 'parking_lot_question'
+                        ? 'Parking Lot'
+                        : prepCat === 'equipment_hazard'
+                          ? 'Equipment Hazard'
+                          : 'Deviation';
                     return (
                       <article
                         key={sug.id}
                         className={`ai-suggestion-card${isApplied ? ' is-applied' : ''}`}
                       >
-                        <div className="card-title">{sug.title}</div>
+                        <div className="card-title">
+                          {sug.kind === 'pha-prep-item' ? (
+                            <>
+                              <span className={`ai-prep-badge ${prepBadgeCls}`}>{prepBadgeLabel}</span>
+                              {sug.fields.title || sug.title}
+                            </>
+                          ) : (
+                            sug.title
+                          )}
+                        </div>
                         <div className="card-fields">
                           {Object.entries(sug.fields)
-                            .filter(([, value]) => Boolean(value))
+                            .filter(([key, value]) => Boolean(value) && !(sug.kind === 'pha-prep-item' && (key === 'category' || key === 'title')))
                             .map(([key, value]) => (
                               <div key={key} className="card-field-row">
                                 <strong>{key.replace(/_/g, ' ')}:</strong>

@@ -10,12 +10,18 @@ publish.workspace = true
 memory = ["rusqlite/serialize"]
 
 [dependencies]
-# "bundled" compiles SQLite into the program, so nothing has to be installed first.
-rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+# "bundled-sqlcipher-vendored-openssl" compiles SQLCipher and OpenSSL statically into the program,
+# so encrypted and unencrypted studies work identically on Linux and Windows with no external DLLs.
+rusqlite = { version = "0.44", features = ["bundled-sqlcipher-vendored-openssl"] }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+rusqlite = { version = "0.44", features = ["bundled"] }
 
 [dev-dependencies]
 tempfile = "3"

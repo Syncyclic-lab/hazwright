@@ -1,10 +1,13 @@
 import { DOMParser } from '@xmldom/xmldom';
 import { strFromU8, unzipSync } from 'fflate';
 import { describe, expect, test } from 'vitest';
+import { BOWTIES_ID, type BowtieData } from './bowtie';
+import { CHECKLISTS_ID, type ChecklistsData } from './checklists';
 import { makeDocx } from './export-docx';
+import { METHODOLOGIES_ID, standardMethodology, type MethodologiesData } from './methodologies';
 import { toEntries, type Entry } from './model';
 import { EMPTY, type ReportSetup, type Section, type SectionKind } from './report';
-import { fromWord, type ReadXml } from './report-import';
+import { fromWord, toBase64, type ReadXml } from './report-import';
 
 let next = 0;
 const entry = (kind: Entry['kind'], more: Partial<Entry> = {}): Entry => ({
@@ -273,5 +276,346 @@ describe('makeDocx (.docx)', () => {
     expect(docXml).toContain('w:w="12240" w:h="15840" w:orient="portrait"');
     expect(docXml).toContain('Risk reduction factor');
     expect(docXml).toContain('1 in 1,000 years');
+  });
+
+  test('embeds PNG logo on cover page with exact aspect ratio, content type, rels, DrawingML, and fromWord round-trip', () => {
+    // Minimal PNG header + IHDR chunk (400 x 100 px -> 4:1 aspect ratio) + IEND
+    const pngBytes = new Uint8Array([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, // PNG signature
+      0x00, 0x00, 0x00, 0x0d, // IHDR length = 13
+      0x49, 0x48, 0x44, 0x52, // "IHDR"
+      0x00, 0x00, 0x01, 0x90, // width = 400
+      0x00, 0x00, 0x00, 0x64, // height = 100
+      0x08, 0x02, 0x00, 0x00, 0x00, // 8-bit RGB
+      0x00, 0x00, 0x00, 0x00, // CRC placeholder
+      0x00, 0x00, 0x00, 0x00, // IEND length = 0
+      0x49, 0x45, 0x4e, 0x44, // "IEND"
+      0xae, 0x42, 0x60, 0x82, // IEND CRC
+    ]);
+
+    const entries = realisticStudy('probability', { logo: 'pic:logo' });
+    entries.set(
+      'pic:logo',
+      entry('setup', {
+        id: 'pic:logo',
+        detail: JSON.stringify({
+          name: 'acme-logo.png',
+          mime: 'image/png',
+          data: toBase64(pngBytes),
+        }),
+      }),
+    );
+
+    const bytes = makeDocx(entries, 'Logo Study', '2026-12-29');
+    const files = unzipSync(bytes);
+
+    expect(files['word/media/logo.png']).toBeDefined();
+    expect(Array.from(files['word/media/logo.png']!)).toEqual(Array.from(pngBytes));
+
+    const docs = new Map<string, Document>();
+    for (const [path, data] of Object.entries(files)) {
+      if (path.endsWith('.xml') || path.endsWith('.rels')) {
+        docs.set(path, parseXmlStrict(path, data));
+      }
+    }
+
+    const contentTypesXml = strFromU8(files['[Content_Types].xml']!);
+    expect(contentTypesXml).toContain('<Default Extension="png" ContentType="image/png"/>');
+
+    const docRelsXml = strFromU8(files['word/_rels/document.xml.rels']!);
+    expect(docRelsXml).toContain(
+      'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/logo.png"',
+    );
+
+    // Every relationship target in word/_rels/document.xml.rels must exist under word/.
+    const docRels = docs.get('word/_rels/document.xml.rels')!;
+    let logoRelId = '';
+    for (const rel of Array.from(docRels.getElementsByTagName('Relationship'))) {
+      const target = rel.getAttribute('Target') ?? '';
+      expect(files[`word/${target}`], `missing rel target word/${target}`).toBeDefined();
+      if (target === 'media/logo.png') logoRelId = rel.getAttribute('Id') ?? '';
+    }
+    expect(logoRelId).toMatch(/^rId\d+$/);
+
+    const docXml = strFromU8(files['word/document.xml']!);
+    expect(docXml).toContain('<w:drawing><wp:inline');
+    expect(docXml).toContain(`<a:blip r:embed="${logoRelId}"/>`);
+    // 400x100 capped at max width 2.2 in (2011680 EMU) -> height = 502920 EMU (exact 4:1 ratio).
+    expect(docXml).toContain('<wp:extent cx="2011680" cy="502920"/>');
+
+    // Round-trip through fromWord() should recover the embedded PNG logo cleanly.
+    const imported = fromWord(bytes, EMPTY, readXmlForImport);
+    expect(imported.setup.logo).toBeTruthy();
+    const recoveredLogo = imported.pictures[imported.setup.logo];
+    expect(recoveredLogo).toBeDefined();
+    expect(recoveredLogo?.mime).toBe('image/png');
+    expect(recoveredLogo?.data).toBe(toBase64(pngBytes));
+  });
+
+  test('embeds JPEG logo and preserves aspect ratio from SOF0 header', () => {
+    // Minimal JPEG with SOI + SOF0 (width = 180, height = 180 -> 1:1 aspect ratio) + EOI
+    const jpgBytes = new Uint8Array([
+      0xff, 0xd8, // SOI
+      0xff, 0xc0, // SOF0
+      0x00, 0x0b, // length = 11
+      0x08, // 8-bit precision
+      0x00, 0xb4, // height = 180
+      0x00, 0xb4, // width = 180
+      0x01, 0x01, 0x11, 0x00, // 1 component
+      0xff, 0xd9, // EOI
+    ]);
+
+    const entries = realisticStudy('probability', { logo: 'pic:jpg' });
+    entries.set(
+      'pic:jpg',
+      entry('setup', {
+        id: 'pic:jpg',
+        detail: JSON.stringify({
+          name: 'badge.jpg',
+          mime: 'image/jpeg',
+          data: toBase64(jpgBytes),
+        }),
+      }),
+    );
+
+    const bytes = makeDocx(entries, 'JPEG Study', '2026-12-29');
+    const files = unzipSync(bytes);
+    for (const [path, data] of Object.entries(files)) {
+      if (path.endsWith('.xml') || path.endsWith('.rels')) parseXmlStrict(path, data);
+    }
+
+    expect(files['word/media/logo.jpg']).toBeDefined();
+    expect(strFromU8(files['[Content_Types].xml']!)).toContain(
+      '<Default Extension="jpg" ContentType="image/jpeg"/>',
+    );
+    // 180x180 capped at max height 0.9 in (822960 EMU) -> 822960 x 822960 EMU.
+    expect(strFromU8(files['word/document.xml']!)).toContain('<wp:extent cx="822960" cy="822960"/>');
+  });
+
+  test('renders v2 PHA appendices (Checklists, Bowtie Analyses, FMEA & TRA Risk Assessments) and polished EHS sign-off', () => {
+    const entries = realisticStudy('probability');
+
+    const checklistsData: ChecklistsData = {
+      checklists: [
+        {
+          id: 'chk-hf',
+          title: 'Human Factors Review',
+          standard: 'OSHA 1910.119(e)(3)(vi)',
+          description: 'Control room ergonomics & alarm review.',
+          sections: ['HMI & Controls', 'Procedures'],
+          questions: [
+            {
+              id: 'q1',
+              section: 'HMI & Controls',
+              prompt: 'Are emergency stop buttons clearly labeled & guarded?',
+              type: 'yes-no-na',
+              answer: 'yes',
+              status: 'compliant',
+              evidence: 'Field walkdown photo #12',
+              notes: 'Verified in Unit 200',
+              priority: 'low',
+            },
+            {
+              id: 'q2',
+              section: 'Procedures',
+              prompt: 'Are abnormal shutdown steps verified annually?',
+              type: 'yes-no-na',
+              answer: 'no',
+              status: 'gap',
+              evidence: 'SOP-204 last revised 2022',
+              notes: 'Overdue for revalidation',
+              priority: 'high',
+              recommendationText: 'Update SOP-204 before turnaround',
+            },
+          ],
+        },
+      ],
+    };
+
+    const bowtieData: BowtieData = {
+      diagrams: [
+        {
+          id: 'bt-1',
+          name: 'R-101 Thermal Runaway Bowtie',
+          hazard: { title: 'Exothermic Reaction in R-101', description: 'Polymerization at 120 °C' },
+          topEvent: { title: 'Loss of Temperature Control', description: 'Reactor exceeds 150 °C' },
+          threats: [
+            {
+              id: 't1',
+              title: 'Cooling water pump trip',
+              frequency: '0.1 /yr',
+              barriers: [
+                {
+                  id: 'b1',
+                  title: 'TSHH-101 Emergency Quench',
+                  barrierType: 'sis',
+                  effectiveness: 'effective',
+                  pfd: '0.01',
+                  owner: 'I&E Lead',
+                  degradationFactors: [
+                    {
+                      id: 'df1',
+                      factor: 'Quench valve fouled or bypassed',
+                      controls: ['Quarterly proof test', 'Bypass permit & alarm'],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+          consequences: [
+            {
+              id: 'c1',
+              title: 'Vessel rupture & toxic release',
+              severity: '4 Major',
+              riskColor: '#dc2626',
+              barriers: [
+                {
+                  id: 'b2',
+                  title: 'PSV-101 to Emergency Scrubber',
+                  barrierType: 'passive',
+                  effectiveness: 'degraded',
+                  owner: 'Mechanical Integrity',
+                  degradationFactors: [],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    const fmeaSchema = standardMethodology('fmea');
+    const traSchema = standardMethodology('tra');
+    const methodologiesData: MethodologiesData = {
+      studyMode: 'hazop-lopa',
+      assessments: [
+        {
+          id: 'asmt-fmea',
+          title: 'Cooling System FMEA',
+          schema: fmeaSchema,
+          createdAt: '2026-12-29',
+          updatedAt: '2026-12-29',
+          groups: [
+            {
+              id: 'g-fmea-1',
+              name: 'Cooling Loop P-201',
+              description: 'Primary jacket cooling circuit',
+              rows: [
+                {
+                  id: 'r-fmea-1',
+                  cells: {
+                    component: 'Pump P-201A',
+                    'failure-mode': 'Seal leak / loss of flow',
+                    effect: 'Loss of reactor jacket cooling',
+                    severity: '8',
+                    cause: 'Mechanical seal wear',
+                    occurrence: '5',
+                    controls: 'Vibration monitoring\nStandby pump P-201B auto-start',
+                    detection: '6',
+                    action: 'Install dual mechanical seal flush monitor',
+                  },
+                  riskValues: {},
+                },
+              ],
+            },
+          ],
+        },
+        {
+          id: 'asmt-tra',
+          title: 'Catalyst Charging TRA',
+          schema: traSchema,
+          createdAt: '2026-12-29',
+          updatedAt: '2026-12-29',
+          groups: [
+            {
+              id: 'g-tra-1',
+              name: 'Drum Transfer',
+              description: '',
+              rows: [
+                {
+                  id: 'r-tra-1',
+                  cells: {
+                    step: 'Connect transfer lance',
+                    hazard: 'Pyrophoric catalyst exposure',
+                    consequence: 'Flash fire & thermal burn',
+                    controls: 'Nitrogen purge\nFire-retardant PPE',
+                    action: 'Verify O2 analyzer < 1% prior to opening',
+                    owner: 'Ops Supervisor',
+                  },
+                  riskValues: {
+                    'risk.before.l': 'l3',
+                    'risk.before.s.people': 's4',
+                    'risk.after.l': 'l1',
+                    'risk.after.s.people': 's4',
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    entries.set(CHECKLISTS_ID, entry('setup', { id: CHECKLISTS_ID, detail: JSON.stringify(checklistsData) }));
+    entries.set(BOWTIES_ID, entry('setup', { id: BOWTIES_ID, detail: JSON.stringify(bowtieData) }));
+    entries.set(METHODOLOGIES_ID, entry('setup', { id: METHODOLOGIES_ID, detail: JSON.stringify(methodologiesData) }));
+
+    const bytes = makeDocx(entries, 'Full v2 Study', '2026-12-29');
+    const files = unzipSync(bytes);
+
+    // Every XML and .rels file in the archive must parse with 0 XML errors.
+    const docs = new Map<string, Document>();
+    for (const [path, data] of Object.entries(files)) {
+      if (path.endsWith('.xml') || path.endsWith('.rels')) {
+        docs.set(path, parseXmlStrict(path, data));
+      }
+    }
+
+    const docRels = docs.get('word/_rels/document.xml.rels')!;
+    for (const rel of Array.from(docRels.getElementsByTagName('Relationship'))) {
+      const target = rel.getAttribute('Target') ?? '';
+      expect(files[`word/${target}`], `missing rel target word/${target}`).toBeDefined();
+    }
+
+    const docXml = strFromU8(files['word/document.xml']!);
+
+    // Polished Corporate EHS Sign-Off table
+    expect(docXml).toContain('Role / Discipline');
+    expect(docXml).toContain('<w:trHeight w:val="640" w:hRule="atLeast"/>');
+
+    // Compliance Checklists Appendix
+    expect(docXml).toContain('Compliance Checklists');
+    expect(docXml).toContain('Human Factors Review (OSHA 1910.119(e)(3)(vi))');
+    expect(docXml).toContain('Evidence / Notes');
+    expect(docXml).toContain('FEE2E2'); // Gap shading
+    expect(docXml).toContain('DCFCE7'); // Compliant shading
+    expect(docXml).toContain('Update SOP-204 before turnaround');
+
+    // Bowtie Analyses Appendix
+    expect(docXml).toContain('Bowtie Analyses');
+    expect(docXml).toContain('R-101 Thermal Runaway Bowtie');
+    expect(docXml).toContain('Exothermic Reaction in R-101');
+    expect(docXml).toContain('Loss of Temperature Control');
+    expect(docXml).toContain('TSHH-101 Emergency Quench');
+    expect(docXml).toContain('Quench valve fouled or bypassed');
+    expect(docXml).toContain('Controls: Quarterly proof test; Bypass permit &amp; alarm');
+    expect(docXml).toContain('PSV-101 to Emergency Scrubber');
+    expect(docXml).toContain('Degraded');
+
+    // Risk Assessments Appendix (FMEA with RPN + TRA with matrix ratings)
+    expect(docXml).toContain('Risk Assessments');
+    expect(docXml).toContain('Cooling System FMEA (FMEA)');
+    expect(docXml).toContain('Pump P-201A');
+    expect(docXml).toContain('>240<'); // Auto-computed RPN = 8 * 5 * 6
+    expect(docXml).toContain('Catalyst Charging TRA (TRA / JSA)');
+    expect(docXml).toContain('Pyrophoric catalyst exposure');
+    expect(docXml).toContain('4C High');
+    expect(docXml).toContain('4A Low');
+
+    // Round-trip compatibility with fromWord()
+    const imported = fromWord(bytes, EMPTY, readXmlForImport);
+    expect(imported.setup.sections.some((s) => s.kind === 'hazop')).toBe(true);
+    expect(imported.setup.sections.some((s) => s.kind === 'signoff')).toBe(true);
   });
 });

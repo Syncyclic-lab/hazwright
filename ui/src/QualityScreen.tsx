@@ -67,7 +67,7 @@ export function QualityScreen({ entries, index, audit: providedAudit, onJump, on
           <div>
             <h1>Study quality</h1>
             <p>
-              Checks HAZOP completeness, risk ratings, revalidation review status, and HAZOP↔LOPA / IEC 61511 rules.
+              Checks unrated causes, missing safeguards, orphan recommendations, revalidation review status, and HAZOP↔LOPA / IPL rules.
             </p>
           </div>
           <div className={`quality-health ${healthClass}`} role="status" aria-live="polite">
@@ -177,7 +177,7 @@ export function QualityScreen({ entries, index, audit: providedAudit, onJump, on
             type="search"
             className="quality-search"
             aria-label="Search findings"
-            placeholder="Search findings, nodes, deviations, layers…"
+            placeholder="Search findings, nodes, deviations, safeguards, recommendations, layers…"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
@@ -204,7 +204,7 @@ export function QualityScreen({ entries, index, audit: providedAudit, onJump, on
                 {counts.total === 0
                   ? health.deviations === 0 && health.lopaSheets === 0
                     ? 'Add nodes, deviations, causes, or LOPA sheets to run completeness and consistency checks.'
-                    : 'Every deviation, cause, risk rating, and LOPA rule check passed.'
+                    : 'Every deviation, cause, safeguard, recommendation, risk rating, and LOPA/IPL check passed.'
                   : 'Try clearing your search or widening the severity and category filters.'}
               </p>
               {hasFilters && <Button onClick={resetFilters}>Clear filters</Button>}

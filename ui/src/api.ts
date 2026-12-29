@@ -50,9 +50,10 @@ const opened = (study: Opened) => {
 export const api = {
   start: () => invoke<Opened | null>('start').then((study) => study && opened(study)),
   /** `setup` is the text of a setup file to start from. */
-  create: (path: string, title: string, setup: string | null = null) =>
-    invoke<Opened>('create_study', { path, title, setup }).then(opened),
-  open: (path: string) => invoke<Opened>('open_study', { path }).then(opened),
+  create: (path: string, title: string, setup: string | null = null, passphrase: string | null = null) =>
+    invoke<Opened>('create_study', { path, title, setup, passphrase }).then(opened),
+  open: (path: string, passphrase: string | null = null) =>
+    invoke<Opened>('open_study', { path, passphrase }).then(opened),
   apply: (action: Action) =>
     invoke<Patch>('apply', { action }).then((patch) => {
       noteTyping(false); // saving clears the safety copy
@@ -62,6 +63,7 @@ export const api = {
   redo: () => invoke<Patch>('redo'),
   saveDraft: (draft: string | null) => invoke<void>('save_draft', { draft }).then(() => noteTyping(hasWords(draft))),
   saveCopy: (path: string) => invoke<void>('save_copy', { path }),
+  encryptCopy: (path: string, passphrase: string) => invoke<void>('encrypt_copy', { path, passphrase }),
   openRoom: () => invoke<void>('open_room'),
   pickReportFile: (suggested: string) =>
     save({ filters: [{ name: 'PDF', extensions: ['pdf'] }], defaultPath: suggested }),
@@ -78,8 +80,12 @@ export const api = {
     ),
   readBinaryFile: (path: string) =>
     invoke<ArrayBuffer>('read_binary_file', { path }).then((buf) => new Uint8Array(buf)),
-  aiRequest: (request: { url: string; method: 'POST'; headers: Record<string, string>; body: string }) =>
-    invoke<{ status: number; ok: boolean; body: string }>('ai_request', { request }),
+  aiRequest: (request: {
+    url: string;
+    method: 'POST' | 'PUT' | 'PATCH';
+    headers: Record<string, string>;
+    body: string;
+  }) => invoke<{ status: number; ok: boolean; body: string }>('ai_request', { request }),
   exportMatrix: (path: string) => invoke<void>('export_matrix', { path }),
   importMatrix: (path: string) => invoke<Patch>('import_matrix', { path }),
   pickNewMatrixFile: (suggested: string) => save({ filters: matrixFilters, defaultPath: suggested }),

@@ -1,8 +1,10 @@
 # Hazwright
 
-An offline HAZOP and LOPA tool for facilitators, scribes and their customers.
-It has the worksheet, the projector window, risk ratings on the team's own risk
-matrix, LOPA sheets and a PDF report builder. It does not yet do quality checks.
+An offline HAZOP, LOPA, Checklist and Bowtie PHA tool for facilitators, scribes and their customers.
+It includes the worksheet, custom methodologies, the projector window, risk ratings on the team's own
+risk matrix, LOPA sheets, study quality checks, a tiled `pdf.js` + `Konva.js` P&ID Studio, PDF/Word
+(`.docx`)/Excel (`.xlsx`) reporting, optional BYOK CMMS and AI Assist integrations, and optional
+SQLCipher encryption at rest.
 
 ## Get the Windows program
 
@@ -20,10 +22,9 @@ A new study asks what to start from: a standard template or a blank one for HAZO
 (equipment deviations, IEC 61882 guidewords, procedures) and for LOPA (harm to people, loss of
 containment, SIL determination), or one of your own setup files.
 
-**Updating an old study.** **Import an existing PHA** reads an Open-PHA study, or an export
-from another program in Excel, Word, CSV or HTML. You check how it was read before the new
-study is made, and anything left out is listed in a report beside it. Project files from
-PHA-Pro and PHAWorks and PDFs are not read: export from those programs first.
+**Updating an old study.** **Import an existing PHA** reads Open-PHA studies, PHA-Pro files/exports,
+or exports from other programs in Excel, Word, CSV or HTML. You check how it was read before the new
+study is made, and anything left out is listed in a report beside it.
 [Lesson 29](docs/lessons/29-import.md) says which formats have been tried on real files.
 
 | Key                      | What it does                                 |
@@ -60,11 +61,26 @@ node types, guidewords and parameters. **Save or load** puts the whole setup, wi
 the study's words, in a `.hazsetup` file for the next study. On the sheet, every action has
 a button: **Add cause**, **⋯** and the action bar on each row, **Add node** and **Add deviation**.
 
-**Reports.** **Report** shows the pages as you choose them: which sections, in what order,
+**Reports and exports.** **Report** shows the pages as you choose them: which sections, in what order,
 which columns and nodes, the cover details, paper, margins, colour, header, footer and
 logo. Import a Word file to take its headings, words, header and logo, or a PDF to use as
-letterhead. **Export PDF** saves what you see. **Export study file** saves the whole study
-to open in Hazwright on another PC.
+letterhead. Export to **PDF**, editable **Word (`.docx`)**, or **Excel (`.xlsx`)**, or use
+**Export study file** to share the study with another PC.
+
+**Quality checks.** Audits unrated causes across all risk matrix stages, missing consequences and
+safeguards, orphan/empty/dangling recommendations, revalidation review status, and HAZOP↔LOPA /
+IPL rules (excluded IPLs, unlisted safeguards, severity mismatches, BPCS double-counting, and
+aggressive alarm PFDs) with one-click jump-to-cell navigation.
+
+**P&ID Studio.** Tiled `pdf.js` + `Konva.js` vector P&ID viewer and node-markup studio for smooth
+pan/zoom inspection and linking drawing regions directly to HAZOP nodes.
+
+**Checklists, Bowtie & Custom Methodologies.** Run checklist studies, visualize barriers and
+escalation paths in Bowtie view, and configure custom PHA methodologies alongside HAZOP and LOPA.
+
+**BYOK CMMS & AI Assist.** Optionally connect your own API keys or endpoints to push recommendations
+to CMMS and issue trackers (SAP, Maximo, Jira, or custom webhooks) and run BYOK AI Assist while
+keeping offline studies local by default.
 
 **Room view.** A second window for the projector, light by default with a **Dark** button.
 It shows the cause being discussed in your own columns, with everything recorded so far
@@ -74,10 +90,10 @@ below. **Freeze** (status bar or Ctrl+Shift+P) holds the picture while you tidy 
 has got and whether the Room view is open. The **rows** button there switches between
 compact and comfortable.
 
-A study is one `.hazw` file (a SQLite database). To send it to someone else, use
-**Export study file** (File menu, or Ctrl+Shift+S). The copy leaves out the edit history, so
-deleted and earlier wording does not travel with it. The study file itself keeps the
-history, which is what lets you undo after reopening.
+A study is one `.hazw` file (a SQLite database, with optional SQLCipher encryption at rest). To send
+it to someone else, use **Export study file** (File menu, or Ctrl+Shift+S). The copy leaves out the
+edit history, so deleted and earlier wording does not travel with it. The study file itself keeps
+the history, which is what lets you undo after reopening.
 
 While a study is open there is a `-wal` file beside it. After a crash, open the study
 once before copying it, so that the last save is certainly inside the `.hazw` file. If you

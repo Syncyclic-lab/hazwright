@@ -142,7 +142,11 @@ fn deleting_a_node_with_forty_thousand_rows_is_quick() {
     study.apply(Action::Delete { id: "n".into() }).unwrap();
     let took = start.elapsed();
     assert!(study.load().unwrap().records.iter().all(|record| record.kind == Kind::Setup));
-    assert!(took.as_secs() < 4, "deleting took {took:?}");
+    #[cfg(debug_assertions)]
+    let limit_secs = 10;
+    #[cfg(not(debug_assertions))]
+    let limit_secs = 4;
+    assert!(took.as_secs() < limit_secs, "deleting took {took:?}");
 }
 
 #[test]

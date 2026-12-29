@@ -39,10 +39,51 @@ pub(crate) const TABLES: &str = "
     );
 ";
 
+/// Standard 16-byte header at the start of every unencrypted SQLite 3 database.
+const SQLITE_HEADER: &[u8; 16] = b"SQLite format 3\0";
+
+/// Returns `true` when `path` is a SQLCipher-encrypted study file (at least one 4096-byte page,
+/// page-aligned, and not starting with the plaintext `"SQLite format 3\0"` header).
+pub fn is_encrypted(path: &Path) -> Result<bool> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => Error::NotFound,
+        _ => Error::File(error),
+    })?;
+    let len = file.metadata()?.len();
+    if len < 4096 || len % 4096 != 0 {
+        return Ok(false);
+    }
+    let mut header = [0u8; 16];
+    file.read_exact(&mut header)?;
+    Ok(&header != SQLITE_HEADER)
+}
+
+fn validate_passphrase(passphrase: &str) -> Result<()> {
+    if passphrase.is_empty() {
+        return Err(Error::Rule("Enter a passphrase to encrypt this study."));
+    }
+    if passphrase.contains('\0') {
+        return Err(Error::Rule("Passphrases cannot contain NUL characters."));
+    }
+    Ok(())
+}
+
+fn sql_string(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''"))
+}
+
+fn apply_key(db: &Connection, passphrase: &str) -> Result<()> {
+    db.execute_batch(&format!("PRAGMA key = {};", sql_string(passphrase)))?;
+    Ok(())
+}
+
 /// An open study. While it is open, no other program can change the file.
 pub struct Study {
     pub(crate) db: Connection,
     pub(crate) path: PathBuf,
+    /// The passphrase used to unlock this study, if it is encrypted at rest.
+    pub(crate) passphrase: Option<String>,
     /// The stamps the study file itself may be holding (see `leftover`).
     pub(crate) in_file: RefCell<Vec<String>>,
     /// Something to tell the person about how this study was opened.
@@ -61,17 +102,29 @@ pub struct Opened {
     pub draft: Option<String>,
     /// Something the person should know about how the file was opened.
     pub notice: Option<String>,
+    /// True when the study file is encrypted at rest with SQLCipher.
+    pub encrypted: bool,
 }
 
 impl Study {
     pub fn create(path: &Path, title: &str) -> Result<Study> {
+        Study::create_inner(path, title, None)
+    }
+
+    /// Creates a new study encrypted at rest with SQLCipher using `passphrase`.
+    pub fn create_encrypted(path: &Path, title: &str, passphrase: &str) -> Result<Study> {
+        validate_passphrase(passphrase)?;
+        Study::create_inner(path, title, Some(passphrase))
+    }
+
+    fn create_inner(path: &Path, title: &str, passphrase: Option<&str>) -> Result<Study> {
         // `create_new` fails if the file exists, so we can never wipe someone's study.
         std::fs::File::create_new(path).map_err(|error| match error.kind() {
             std::io::ErrorKind::AlreadyExists => Error::AlreadyExists,
             _ => Error::File(error),
         })?;
         let made = (|| {
-            let study = Study::connect(path)?;
+            let study = Study::connect(path, passphrase, false)?;
             study.use_write_ahead_log()?;
             study.db.execute_batch(&format!(
                 "BEGIN; {TABLES}
@@ -94,15 +147,31 @@ impl Study {
     }
 
     pub fn open(path: &Path) -> Result<Study> {
+        Study::open_with_key(path, None)
+    }
+
+    /// Opens a study, unlocking it with `passphrase` when encrypted at rest.
+    /// Unencrypted studies open identically when `passphrase` is `None`.
+    pub fn open_with_key(path: &Path, passphrase: Option<&str>) -> Result<Study> {
         if !path.is_file() {
             return Err(Error::NotFound);
         }
         if std::fs::metadata(path)?.permissions().readonly() {
             return Err(Error::ReadOnly);
         }
+        let encrypted = is_encrypted(path)?;
+        let key = passphrase.filter(|text| !text.is_empty());
+        if encrypted {
+            let Some(secret) = key else {
+                return Err(Error::PassphraseRequired);
+            };
+            if secret.contains('\0') {
+                return Err(Error::WrongPassphrase);
+            }
+        }
         // This has to come first: opening the study would already use the side file.
-        let checked = leftover::check(path)?;
-        let study = Study::connect(path)?;
+        let checked = leftover::check(path, encrypted)?;
+        let study = Study::connect(path, if encrypted { key } else { None }, encrypted)?;
         let number = |name: &str| study.db.pragma_query_value(None, name, |row| row.get::<_, i32>(0));
         if number("application_id")? != APPLICATION_ID {
             return Err(Error::NotAStudy);
@@ -144,20 +213,40 @@ impl Study {
         })
     }
 
-    fn connect(path: &Path) -> Result<Study> {
+    fn connect(path: &Path, passphrase: Option<&str>, verify_key: bool) -> Result<Study> {
         let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         db.busy_timeout(Duration::from_millis(500))?;
+        if let Some(key) = passphrase {
+            apply_key(&db, key)?;
+            if verify_key {
+                let verify = db.query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get::<_, i64>(0));
+                if let Err(error) = verify {
+                    return Err(match error.sqlite_error_code() {
+                        Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked) => Error::InUse,
+                        _ => Error::WrongPassphrase,
+                    });
+                }
+            }
+        }
         // EXCLUSIVE keeps the lock until the study is closed.
         db.pragma_update(None, "locking_mode", "EXCLUSIVE")?;
         // FULL waits until the disk confirms each save, so a power cut cannot undo it.
         db.pragma_update(None, "synchronous", "FULL")?;
         // Only `tidy` moves saves into the study file, so we always know what it holds.
         db.pragma_update_and_check(None, "wal_autocheckpoint", 0, |_| Ok(()))?;
-        Ok(Study::around(db, path))
+        let mut study = Study::around(db, path);
+        study.passphrase = passphrase.map(str::to_owned);
+        Ok(study)
     }
 
     pub(crate) fn around(db: Connection, path: &Path) -> Study {
-        Study { db, path: path.to_owned(), in_file: RefCell::default(), notice: RefCell::default() }
+        Study {
+            db,
+            path: path.to_owned(),
+            passphrase: None,
+            in_file: RefCell::default(),
+            notice: RefCell::default(),
+        }
     }
 
     /// SQLite would empty a long side file by itself, but that is turned off (see
@@ -221,6 +310,7 @@ impl Study {
             redo: self.redo_label()?,
             draft: self.info("draft")?,
             notice: self.notice.borrow().clone(),
+            encrypted: self.passphrase.is_some(),
         })
     }
 
@@ -237,8 +327,20 @@ impl Study {
 
     /// Writes a second file that is safe to send to someone: the study as it is now,
     /// without the undo history (which holds deleted and earlier wording) or any
-    /// half-typed text.
+    /// half-typed text. If this study is encrypted, the copy stays encrypted with the
+    /// same passphrase.
     pub fn save_copy(&self, target: &Path) -> Result<()> {
+        self.export_copy(target, self.passphrase.as_deref())
+    }
+
+    /// Writes a clean, history-free encrypted copy of this study using `passphrase`.
+    /// Works on both unencrypted and already-encrypted studies.
+    pub fn encrypt_copy(&self, target: &Path, passphrase: &str) -> Result<()> {
+        validate_passphrase(passphrase)?;
+        self.export_copy(target, Some(passphrase))
+    }
+
+    fn export_copy(&self, target: &Path, passphrase: Option<&str>) -> Result<()> {
         if target.exists() {
             return Err(Error::AlreadyExists);
         }
@@ -246,14 +348,34 @@ impl Study {
         // finished but still holds the history.
         let name = target.file_name().unwrap_or_default().to_string_lossy();
         let working = target.with_file_name(format!("{name}.{}.part", uuid::Uuid::new_v4()));
-        let made = self
-            .db
-            .execute("VACUUM INTO ?1", [working.to_string_lossy()])
-            .map_err(Error::from)
-            .and_then(|_| remove_history(&working))
-            .and_then(|()| Ok(std::fs::rename(&working, target)?));
+        let made = (|| -> Result<()> {
+            if let Some(key) = passphrase {
+                // `self.db` was opened without `SQLITE_OPEN_CREATE`, so create the empty
+                // destination file first before `ATTACH DATABASE` opens it.
+                std::fs::File::create_new(&working)?;
+                let working_str = working.to_string_lossy();
+                self.db.execute_batch(&format!(
+                    "ATTACH DATABASE {} AS export_db KEY {};",
+                    sql_string(&working_str),
+                    sql_string(key),
+                ))?;
+                let exported = self
+                    .db
+                    .query_row("SELECT sqlcipher_export('export_db')", [], |_| Ok(()))
+                    .map_err(Error::from);
+                let _ = self.db.execute_batch("DETACH DATABASE export_db;");
+                exported?;
+                remove_history(&working, Some(key))?;
+            } else {
+                self.db.execute("VACUUM INTO ?1", [working.to_string_lossy()])?;
+                remove_history(&working, None)?;
+            }
+            std::fs::rename(&working, target)?;
+            Ok(())
+        })();
         if made.is_err() {
             let _ = std::fs::remove_file(&working);
+            let _ = std::fs::remove_file(leftover::side_file(&working));
         }
         made
     }
@@ -270,8 +392,16 @@ impl Study {
 
 /// Empties the history of a study file that nothing else has open. The final `VACUUM`
 /// rewrites the file, so the old words are not left behind in unused space.
-fn remove_history(path: &Path) -> Result<()> {
+fn remove_history(path: &Path, passphrase: Option<&str>) -> Result<()> {
     let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    if let Some(key) = passphrase {
+        apply_key(&db, key)?;
+        // `sqlcipher_export` does not copy `application_id`; ensure headers match.
+        db.execute_batch(&format!(
+            "PRAGMA application_id = {APPLICATION_ID};
+             PRAGMA user_version = {FILE_VERSION};"
+        ))?;
+    }
     db.execute_batch("DELETE FROM history; DELETE FROM info WHERE key = 'draft';")?;
     // The copy is a different file from the study, so it must not share its stamp.
     leftover::mark(&db, &[])?;

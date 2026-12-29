@@ -76,11 +76,14 @@ export type JumpTarget = {
 export type FindingRule =
   | 'empty-deviation'
   | 'missing-consequence'
+  | 'missing-safeguard'
+  | 'orphan-recommendation'
   | 'missing-risk'
   | 'risk-increased'
   | 'high-risk-unmitigated'
   | 'unreviewed-row'
   | 'lopa-unlisted-safeguard'
+  | 'lopa-unchecked-ipl'
   | 'lopa-severity-mismatch'
   | 'lopa-no-recommendation'
   | 'lopa-bpcs-double-count'
@@ -190,10 +193,11 @@ function stagePair(matrix: Matrix): { before?: Named; after?: Named; all: Named[
   const after =
     matrix.stages.find((s) => s.id === 'after') ??
     (matrix.stages.length > 1 ? matrix.stages[matrix.stages.length - 1] : undefined);
-  const all: Named[] = [];
-  if (before) all.push(before);
-  if (after && after.id !== before?.id) all.push(after);
-  return { before, after: after && after.id !== before?.id ? after : undefined, all };
+  return {
+    before,
+    after: after && after.id !== before?.id ? after : undefined,
+    all: matrix.stages,
+  };
 }
 
 function worstSeverityOf(matrix: Matrix, rating: Rating | undefined): Level | undefined {
@@ -210,6 +214,7 @@ function missingRatingDetail(rating: Rating, stageName: string, causeText: strin
   const hasLikelihood = Boolean(rating.likelihood);
   if (hasSeverity && !hasLikelihood) return `“${causeText}” is missing likelihood for ${stageName}.`;
   if (!hasSeverity && hasLikelihood) return `“${causeText}” is missing severity for ${stageName}.`;
+  if (hasSeverity && hasLikelihood) return `“${causeText}” has an incomplete ${stageName} risk rating.`;
   return `“${causeText}” has no ${stageName} risk rating yet.`;
 }
 
@@ -346,12 +351,41 @@ export function auditStudy(entries: Entries, index: Index): QualityAudit {
           });
         }
 
-        const beforeRating = stages.before ? ratingOf(matrix, scenario, stages.before.id) : undefined;
-        const afterRating = stages.after ? ratingOf(matrix, scenario, stages.after.id) : undefined;
+        const stageRatings = new Map<string, Rating>();
+        let hasAnyRating = false;
+        for (const stage of stages.all) {
+          const rating = ratingOf(matrix, scenario, stage.id);
+          stageRatings.set(stage.id, rating);
+          if (rating.worst || rating.likelihood || Object.keys(rating.severities).length > 0) {
+            hasAnyRating = true;
+          }
+        }
+        const beforeRating = stages.before ? stageRatings.get(stages.before.id) : undefined;
+        const afterRating = stages.after ? stageRatings.get(stages.after.id) : undefined;
+
+        const linkedSafeguards = linkedItems(entries, index, scenario.id, 'safeguard');
+        if ((hasConsequence || hasAnyRating) && linkedSafeguards.length === 0) {
+          findings.push({
+            id: `missing-safeguard:${scenario.id}`,
+            rule: 'missing-safeguard',
+            severity: 'warning',
+            category: 'hazop',
+            title: 'Cause has no safeguards',
+            detail: `“${causeText}” has no safeguards recorded.`,
+            location: devLocation,
+            target: {
+              view: 'hazop',
+              nodeId: node.id,
+              deviationId: dev.id,
+              scenarioId: scenario.id,
+              cell: `add:safeguard:${scenario.id}`,
+            },
+          });
+        }
 
         let allStagesRated = stages.all.length > 0;
         for (const stage of stages.all) {
-          const rating = stage.id === stages.before?.id ? beforeRating! : afterRating!;
+          const rating = stageRatings.get(stage.id)!;
           if (!rating.worst) {
             allStagesRated = false;
             findings.push({
@@ -447,6 +481,95 @@ export function auditStudy(entries: Entries, index: Index): QualityAudit {
     }
   }
 
+  // 1b. Orphan, dangling, or empty recommendations
+  const linksByItem = new Map<string, Entry[]>();
+  for (const entry of entries.values()) {
+    if (entry.kind !== 'link' || !entry.item) continue;
+    const list = linksByItem.get(entry.item);
+    if (list) list.push(entry);
+    else linksByItem.set(entry.item, [entry]);
+  }
+
+  for (const rec of index.items.recommendation) {
+    const recText = rec.text.trim();
+    const isEmpty = recText.length === 0;
+    const usageCount = index.usage.get(rec.id) ?? 0;
+
+    if (usageCount === 0) {
+      findings.push({
+        id: `orphan-recommendation:${rec.id}`,
+        rule: 'orphan-recommendation',
+        severity: 'warning',
+        category: 'hazop',
+        title: isEmpty ? 'Empty orphan recommendation' : 'Orphan recommendation',
+        detail: isEmpty
+          ? 'A recommendation has empty wording and is not linked to any cause.'
+          : `“${recText}” is not linked to any cause.`,
+        location: 'Recommendations',
+        target: { view: 'hazop' },
+      });
+      continue;
+    }
+
+    const links = linksByItem.get(rec.id) ?? [];
+    const liveScenarios: Entry[] = [];
+    let danglingCount = 0;
+    for (const link of links) {
+      const targetScenario = link.parent ? entries.get(link.parent) : undefined;
+      if (targetScenario && targetScenario.kind === 'scenario') {
+        liveScenarios.push(targetScenario);
+      } else {
+        danglingCount += 1;
+      }
+    }
+
+    if (danglingCount > 0) {
+      const recLabel = labelFor(rec, '(empty recommendation)');
+      findings.push({
+        id: `orphan-recommendation:dangling:${rec.id}`,
+        rule: 'orphan-recommendation',
+        severity: 'warning',
+        category: 'hazop',
+        title: liveScenarios.length === 0 ? 'Recommendation points to missing cause' : 'Recommendation has dangling link',
+        detail:
+          liveScenarios.length === 0
+            ? `“${recLabel}” only links to a deleted or missing cause.`
+            : `“${recLabel}” has ${danglingCount} ${danglingCount === 1 ? 'link' : 'links'} pointing to a deleted or missing cause.`,
+        location: 'Recommendations',
+        target: { view: 'hazop' },
+      });
+    }
+
+    if (isEmpty && liveScenarios.length > 0) {
+      const firstScenario = liveScenarios[0]!;
+      const dev = firstScenario.parent ? entries.get(firstScenario.parent) : undefined;
+      const node = dev?.parent ? entries.get(dev.parent) : undefined;
+      const recLocation =
+        node && dev
+          ? `${labelFor(node, '(unnamed node)')} · ${labelFor(dev, '(unnamed deviation)')}`
+          : 'Recommendations';
+      findings.push({
+        id: `orphan-recommendation:empty:${rec.id}`,
+        rule: 'orphan-recommendation',
+        severity: 'warning',
+        category: 'hazop',
+        title: 'Recommendation has empty wording',
+        detail: `A recommendation linked to “${labelFor(firstScenario, '(no cause written)')}” has no wording.`,
+        location: recLocation,
+        target:
+          node && dev
+            ? {
+                view: 'hazop',
+                nodeId: node.id,
+                deviationId: dev.id,
+                scenarioId: firstScenario.id,
+                cell: `add:recommendation:${firstScenario.id}`,
+              }
+            : { view: 'hazop' },
+      });
+    }
+  }
+
   // 2. HAZOP ↔ LOPA consistency and CCPS / IEC 61511 rule checks
   let lopaMet = 0;
   let lopaShort = 0;
@@ -534,10 +657,26 @@ export function auditStudy(entries: Entries, index: Index): QualityAudit {
       }
     }
 
-    // 2d. Counted protection layer rules: BPCS double-counting & aggressive operator/alarm PFD
-    const countedLayers = rowsOf(index, sheet.id, 'layer').filter(
-      (layer) => notCounted(layerInput(layer, lopaSetup), lopaSetup) === null,
-    );
+    // 2d. Protection layer rules: unchecked IPLs, BPCS double-counting & aggressive operator/alarm PFD
+    const countedLayers: Entry[] = [];
+    for (const layer of rowsOf(index, sheet.id, 'layer')) {
+      const reason = notCounted(layerInput(layer, lopaSetup), lopaSetup);
+      if (reason !== null) {
+        const layerName = labelFor(layer, '(unnamed layer)');
+        findings.push({
+          id: `lopa-unchecked-ipl:${sheet.id}:${layer.id}`,
+          rule: 'lopa-unchecked-ipl',
+          severity: 'warning',
+          category: 'lopa',
+          title: 'LOPA layer excluded from credit',
+          detail: `Layer “${layerName}” on “${sheetTitle}” is not counted (${reason}).`,
+          location,
+          target: { ...baseTarget, cell: `${layer.id}:${KEY.pfd}` },
+        });
+      } else {
+        countedLayers.push(layer);
+      }
+    }
     const countedBpcs = countedLayers.filter((layer) => mentionsBpcs(layer.text));
     const eventText = sheet.values[KEY.event] ?? '';
 

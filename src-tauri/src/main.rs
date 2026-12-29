@@ -60,10 +60,19 @@ fn start(current: State<Current>) -> Answer<Option<Opened>> {
 }
 
 #[tauri::command]
-fn create_study(current: State<Current>, path: PathBuf, title: String, setup: Option<String>) -> Answer<Opened> {
-    current.switch(|| match &setup {
-        Some(setup) => Study::create_with_setup(&path, &title, setup),
-        None => Study::create(&path, &title),
+fn create_study(
+    current: State<Current>,
+    path: PathBuf,
+    title: String,
+    setup: Option<String>,
+    passphrase: Option<String>,
+) -> Answer<Opened> {
+    let key = passphrase.as_deref().filter(|secret| !secret.is_empty());
+    current.switch(|| match (&setup, key) {
+        (Some(setup), Some(key)) => Study::create_encrypted_with_setup(&path, &title, setup, key),
+        (Some(setup), None) => Study::create_with_setup(&path, &title, setup),
+        (None, Some(key)) => Study::create_encrypted(&path, &title, key),
+        (None, None) => Study::create(&path, &title),
     })
 }
 
@@ -118,11 +127,11 @@ fn request_path(request: &tauri::ipc::Request) -> Option<PathBuf> {
 }
 
 #[tauri::command]
-fn open_study(current: State<Current>, path: PathBuf) -> Answer<Opened> {
+fn open_study(current: State<Current>, path: PathBuf, passphrase: Option<String>) -> Answer<Opened> {
     if current.lock().as_ref().is_some_and(|study| same_path(study.path(), &path)) {
         return current.with(|study| study.load());
     }
-    current.switch(|| Study::open(&path))
+    current.switch(|| Study::open_with_key(&path, passphrase.as_deref()))
 }
 
 /// Tidies the side file (see `Study::tidy`) after the screen has its answer,
@@ -166,6 +175,11 @@ fn save_draft(app: AppHandle, current: State<Current>, draft: Option<String>) ->
 #[tauri::command]
 fn save_copy(current: State<Current>, path: PathBuf) -> Answer<()> {
     current.with(|study| study.save_copy(&path))
+}
+
+#[tauri::command]
+fn encrypt_copy(current: State<Current>, path: PathBuf, passphrase: String) -> Answer<()> {
+    current.with(|study| study.encrypt_copy(&path, &passphrase))
 }
 
 /// Writes binary or text export output atomically.
@@ -365,8 +379,9 @@ struct AiHttpResponse {
     body: String,
 }
 
-/// Proxies an HTTP POST request to a user-configured AI provider (local Ollama, LM Studio,
-/// Anthropic, OpenAI, or Gemini) to bypass WebView CORS. Never logs headers or API keys.
+/// Proxies an HTTP POST, PUT, or PATCH request to a user-configured AI provider (local Ollama,
+/// LM Studio, Anthropic, OpenAI, or Gemini) or BYOK CMMS connector (SAP OData, Maximo, Jira,
+/// Webhooks) to bypass WebView CORS. Never logs headers or API keys.
 #[tauri::command]
 async fn ai_request(request: AiHttpRequest) -> Answer<AiHttpResponse> {
     let url = request.url.trim();
@@ -374,9 +389,12 @@ async fn ai_request(request: AiHttpRequest) -> Answer<AiHttpResponse> {
     if !lower_url.starts_with("http://") && !lower_url.starts_with("https://") {
         return Err("AI requests must use an http:// or https:// URL.".into());
     }
-    if request.method != "POST" {
-        return Err("AI requests must use POST.".into());
-    }
+    let method = match request.method.trim().to_ascii_uppercase().as_str() {
+        "POST" => reqwest::Method::POST,
+        "PUT" => reqwest::Method::PUT,
+        "PATCH" => reqwest::Method::PATCH,
+        _ => return Err("Requests must use POST, PUT, or PATCH.".into()),
+    };
 
     let client = reqwest::Client::builder()
         .timeout(AI_REQUEST_TIMEOUT)
@@ -393,7 +411,7 @@ async fn ai_request(request: AiHttpRequest) -> Answer<AiHttpResponse> {
     }
 
     let mut response = client
-        .post(url)
+        .request(method, url)
         .headers(header_map)
         .body(request.body)
         .send()
@@ -439,6 +457,7 @@ fn main() {
             redo,
             save_draft,
             save_copy,
+            encrypt_copy,
             save_bytes,
             save_pdf,
             save_setup,

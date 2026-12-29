@@ -4,10 +4,11 @@ import { Menu } from './Menu';
 import { recorded, NOTHING } from './lookback';
 import { useDensity } from './density';
 import { StatusBar } from './StatusBar';
-import { Button, Message } from './ui';
+import { Button, Dialog, Message } from './ui';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, room, type Action } from './api';
 import { Commands, type Command } from './Commands';
+import { CmmsScreen } from './CmmsScreen';
 import { Lopa } from './LopaScreen';
 import { formatNumber, summarize } from './lopa';
 import { lopaPills } from './row';
@@ -109,7 +110,14 @@ const KEY_HELP = [
   ['Ctrl+K', 'Any command'],
 ];
 
-type Study = { path: string; title: string; entries: Entries; undo: string | null; redo: string | null };
+type Study = {
+  path: string;
+  title: string;
+  entries: Entries;
+  undo: string | null;
+  redo: string | null;
+  encrypted: boolean;
+};
 /** Words that could not be saved, kept until they are, or until the person discards them. */
 type Unsaved = { action: Action; words: string; reason: string };
 
@@ -123,10 +131,16 @@ type View =
   | 'bowtie'
   | 'methodologies'
   | 'registers'
+  | 'cmms'
   | 'quality'
   | 'governance'
   | 'report'
   | 'setup';
+
+function isPassphraseError(reason: unknown): boolean {
+  const msg = String(reason);
+  return msg.includes('This study is encrypted') || msg.includes('That passphrase did not unlock');
+}
 
 function primaryViewForMode(mode: StudyMode): View {
   switch (mode) {
@@ -168,6 +182,12 @@ export function App() {
   /** True while the New study dialog asks what the study starts from. */
   const [choosing, setChoosing] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [unlockPrompt, setUnlockPrompt] = useState<{ path: string; error: string } | null>(null);
+  const [unlockPassphrase, setUnlockPassphrase] = useState('');
+  const [unlockBusy, setUnlockBusy] = useState(false);
+  const [encryptCopyOpen, setEncryptCopyOpen] = useState(false);
+  const [encryptCopyPass, setEncryptCopyPass] = useState('');
+  const [encryptCopyConfirm, setEncryptCopyConfirm] = useState('');
   /** The Study setup tab to start on, when a command names one. */
   const [setupTab, setSetupTab] = useState<string>();
   const [error, setError] = useState('');
@@ -255,7 +275,14 @@ export function App() {
     const where = draft ? entries.get(draft.deviation) : undefined;
     const savedMode = projectOf(entries).studyMode;
     setError(''); // an earlier attempt to open something may have failed
-    setStudy({ path: opened.path, title: opened.title, entries, undo: opened.undo, redo: opened.redo });
+    setStudy({
+      path: opened.path,
+      title: opened.title,
+      entries,
+      undo: opened.undo,
+      redo: opened.redo,
+      encrypted: Boolean(opened.encrypted),
+    });
     setNodeId(where?.parent ?? '');
     setDeviationId(where?.id ?? '');
     setRestored(where ? draft : null);
@@ -506,6 +533,39 @@ export function App() {
     if (scenario) send(action(scenario), () => (focusNext.current = cell));
   };
 
+  const openPath = async (path: string) => {
+    try {
+      show(await api.open(path));
+    } catch (reason) {
+      if (isPassphraseError(reason)) {
+        setUnlockPassphrase('');
+        setUnlockPrompt({ path, error: '' });
+        return;
+      }
+      throw reason;
+    }
+  };
+
+  const submitUnlock = async () => {
+    if (!unlockPrompt || !unlockPassphrase || unlockBusy) return;
+    setUnlockBusy(true);
+    try {
+      const opened = await api.open(unlockPrompt.path, unlockPassphrase);
+      setUnlockPrompt(null);
+      setUnlockPassphrase('');
+      show(opened);
+    } catch (reason) {
+      if (isPassphraseError(reason)) {
+        setUnlockPrompt((prev) => (prev ? { ...prev, error: String(reason) } : null));
+      } else {
+        setUnlockPrompt(null);
+        setError(String(reason));
+      }
+    } finally {
+      setUnlockBusy(false);
+    }
+  };
+
   const openFile = (path: string) => {
     if (unsaved.length) return;
     stayOpen.current = false;
@@ -513,7 +573,7 @@ export function App() {
     if (stayOpen.current) return; // a save failed: keep the study and the words on screen
     run(async () => {
       if (stayOpen.current) return;
-      show(await api.open(path));
+      await openPath(path);
     });
   };
 
@@ -525,7 +585,7 @@ export function App() {
     run(async () => {
       if (stayOpen.current) return;
       const path = await api.pickFile();
-      if (path) show(await api.open(path));
+      if (path) await openPath(path);
     });
   };
 
@@ -587,7 +647,7 @@ export function App() {
         .split(/[\\/]/)
         .pop()!
         .replace(/\.hazw$/i, '');
-      const opened = await api.create(path, title, template);
+      const opened = await api.create(path, title, template, from.passphrase ?? null);
       show(opened);
       const mode: StudyMode = from.studyMode ?? 'hazop-lopa';
       const baseProject = projectOf(toEntries(opened.records));
@@ -889,6 +949,37 @@ export function App() {
       return;
     }
 
+    if (suggestion.kind === 'pha-prep-item') {
+      const category = (suggestion.fields.category || '').toLowerCase();
+      if (category === 'deviation' && node) {
+        const devName = (
+          suggestion.fields.title ||
+          suggestion.title.replace(/^\[[^\]]+\]\s*/, '') ||
+          'New deviation'
+        ).trim();
+        send({ do: 'addDeviation', node: node.id, name: devName }, (patch) => {
+          const added = created(patch, 'deviation');
+          if (added) setDeviationId(added.id);
+        });
+        setNote(`Added AI-suggested deviation “${devName}” to “${node.text || 'Unnamed node'}”.`);
+        return;
+      }
+      const item: ParkingItem = {
+        id: newId(),
+        text: [suggestion.fields.title || suggestion.title, suggestion.body].filter(Boolean).join(': ').trim(),
+        category: category === 'parking_lot_question' ? 'question' : 'follow-up',
+        nodeId: node?.id,
+        deviationId: deviation?.id,
+        owner: '',
+        status: 'open',
+        resolution: '',
+        createdAt: new Date().toISOString().slice(0, 10),
+      };
+      send({ do: 'governance', edit: { change: 'addParkingItem', item } });
+      setNote('Saved PHA Prep item to Governance Parking Lot.');
+      return;
+    }
+
     // audit-finding, summary-draft, custom-note -> Governance parking lot
     const item: ParkingItem = {
       id: newId(),
@@ -912,6 +1003,27 @@ export function App() {
       if (!path) return;
       await api.saveCopy(path);
       setNote(`Study exported to ${path}. It opens in Hazwright on any PC, and leaves out the edit history.`);
+    });
+  };
+
+  const startEncryptCopy = () => {
+    flush();
+    setEncryptCopyPass('');
+    setEncryptCopyConfirm('');
+    setEncryptCopyOpen(true);
+  };
+
+  const confirmEncryptCopy = () => {
+    if (!encryptCopyPass || encryptCopyPass !== encryptCopyConfirm) return;
+    const pass = encryptCopyPass;
+    setEncryptCopyOpen(false);
+    setEncryptCopyPass('');
+    setEncryptCopyConfirm('');
+    run(async () => {
+      const path = await api.pickNewFile(`${study?.title} encrypted.hazw`);
+      if (!path) return;
+      await api.encryptCopy(path, pass);
+      setNote(`Encrypted study copy saved to ${path} (SQLCipher). Keep the passphrase safe — it cannot be recovered.`);
     });
   };
 
@@ -1072,6 +1184,12 @@ export function App() {
         },
         {
           group: 'Go to',
+          name: 'Go to CMMS / Action Sync',
+          keywords: 'sap pm maximo jira webhook work order notification actions sync',
+          run: () => goView('cmms'),
+        },
+        {
+          group: 'Go to',
           name: 'Go to Quality',
           keywords: 'audit completeness issues checks review',
           run: () => goView('quality'),
@@ -1186,6 +1304,13 @@ export function App() {
           note: { text: 'Leaves out undo history', tone: 'plain' },
           run: saveCopy,
         },
+        {
+          group: 'File',
+          name: 'Export encrypted copy…',
+          keywords: 'sqlcipher encrypt passphrase itar security backup',
+          note: { text: 'SQLCipher encrypted', tone: 'plain' },
+          run: startEncryptCopy,
+        },
         { group: 'File', name: 'Open a study', run: openStudy },
         { group: 'File', name: 'New study', run: newStudy },
         { group: 'File', name: 'Import an existing PHA', run: importPha },
@@ -1259,6 +1384,94 @@ export function App() {
 
   const newStudyDialog = choosing && <NewStudy onCreate={createStudy} onClose={() => setChoosing(false)} />;
 
+  const unlockDialog = unlockPrompt && (
+    <Dialog
+      title="Unlock encrypted study"
+      primaryText={unlockBusy ? 'Unlocking…' : 'Unlock'}
+      secondaryText="Cancel"
+      primaryDisabled={!unlockPassphrase || unlockBusy}
+      onPrimary={() => void submitUnlock()}
+      onSecondary={() => {
+        setUnlockPrompt(null);
+        setUnlockPassphrase('');
+      }}
+      onClose={() => {
+        setUnlockPrompt(null);
+        setUnlockPassphrase('');
+      }}
+    >
+      <div className="passphrase-dialog">
+        <p>Enter the passphrase to unlock {unlockPrompt.path.split(/[\\/]/).pop() ?? unlockPrompt.path}.</p>
+        <label>
+          <span>Passphrase</span>
+          <input
+            type="password"
+            className="field"
+            data-autofocus
+            autoComplete="current-password"
+            value={unlockPassphrase}
+            onChange={(e) => setUnlockPassphrase(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && unlockPassphrase && !unlockBusy) {
+                e.preventDefault();
+                void submitUnlock();
+              }
+            }}
+          />
+        </label>
+        {unlockPrompt.error && <p className="passphrase-error">{unlockPrompt.error}</p>}
+      </div>
+    </Dialog>
+  );
+
+  const encryptCopyMismatch = encryptCopyConfirm.length > 0 && encryptCopyPass !== encryptCopyConfirm;
+  const encryptCopyDialog = encryptCopyOpen && (
+    <Dialog
+      title="Export encrypted copy"
+      primaryText="Choose file…"
+      secondaryText="Cancel"
+      primaryDisabled={!encryptCopyPass || encryptCopyPass !== encryptCopyConfirm}
+      onPrimary={confirmEncryptCopy}
+      onSecondary={() => setEncryptCopyOpen(false)}
+      onClose={() => setEncryptCopyOpen(false)}
+    >
+      <div className="passphrase-dialog">
+        <p>
+          Save a clean SQLCipher-encrypted copy of this study (without edit history). Keep the passphrase safe — it
+          cannot be recovered.
+        </p>
+        <label>
+          <span>Passphrase</span>
+          <input
+            type="password"
+            className="field"
+            data-autofocus
+            autoComplete="new-password"
+            value={encryptCopyPass}
+            onChange={(e) => setEncryptCopyPass(e.target.value)}
+          />
+        </label>
+        <label>
+          <span>Confirm passphrase</span>
+          <input
+            type="password"
+            className="field"
+            autoComplete="new-password"
+            value={encryptCopyConfirm}
+            onChange={(e) => setEncryptCopyConfirm(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && encryptCopyPass && encryptCopyPass === encryptCopyConfirm) {
+                e.preventDefault();
+                confirmEncryptCopy();
+              }
+            }}
+          />
+        </label>
+        {encryptCopyMismatch && <p className="passphrase-error">Passphrases do not match.</p>}
+      </div>
+    </Dialog>
+  );
+
   // ---- files dragged onto the window ----
   const dragging = useFileDrop((paths) => {
     if (document.querySelector('dialog[open]')) return; // answer the question first
@@ -1284,6 +1497,7 @@ export function App() {
           onCloseError={() => setError('')}
         />
         {newStudyDialog}
+        {unlockDialog}
         {dragging && <DropHint />}
       </>
     );
@@ -1333,6 +1547,7 @@ export function App() {
             { name: 'Open a study', run: openStudy },
             { name: 'Import an existing PHA', run: importPha },
             { name: 'Export study file', run: saveCopy },
+            { name: 'Export encrypted copy…', run: startEncryptCopy },
             { name: 'Export PDF report', run: () => goView('report') },
             { name: 'Start screen', run: closeStudy },
           ]}
@@ -1398,6 +1613,7 @@ export function App() {
           label="More"
           items={[
             { name: 'Registers', run: () => goView('registers') },
+            { name: 'CMMS / Action Sync', run: () => goView('cmms') },
             { name: 'Quality', run: () => goView('quality') },
             { name: 'Governance', run: () => goView('governance') },
           ]}
@@ -1472,6 +1688,12 @@ export function App() {
           pdfBytes={pidPdfBytes}
           onPdfLoaded={handlePdfLoaded}
           initialViewport={pidInitialViewport}
+          activeNodeId={node?.id}
+          onSelectNode={(id) => {
+            setNodeId(id);
+            const firstDev = index.childrenOf(id)[0];
+            if (firstDev) setDeviationId(firstDev.id);
+          }}
           onOpenFullWorksheet={handleOpenFullWorksheetFromPid}
           onCreatePhaFromPin={handleCreatePhaFromPin}
           onSelectPin={(pin) => {
@@ -1584,6 +1806,14 @@ export function App() {
           onSend={(action) => send(action)}
           undo={study.undo}
           onUndo={() => history('undo')}
+        />
+      ) : view === 'cmms' ? (
+        <CmmsScreen
+          entries={study.entries}
+          studyTitle={study.title}
+          transport={(req) => api.aiRequest(req)}
+          onMarkSynced={(id, values) => send({ do: 'setValues', id, values })}
+          onJump={handleJump}
         />
       ) : view === 'quality' ? (
         <QualityScreen
@@ -1723,6 +1953,7 @@ export function App() {
       />
       <StatusBar
         save={unsaved.length ? 'unsaved' : error ? 'error' : 'saved'}
+        encrypted={study.encrypted}
         progress={progress}
         lopa={lopaTally}
         quality={qualityBadge}
@@ -1733,6 +1964,8 @@ export function App() {
         onFreeze={() => room.toggleFreeze()}
       />
       {newStudyDialog}
+      {unlockDialog}
+      {encryptCopyDialog}
       {dragging && <DropHint />}
     </div>
   );

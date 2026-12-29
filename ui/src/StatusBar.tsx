@@ -5,6 +5,8 @@ import type { Density } from './density';
 type Props = {
   /** `unsaved` wins over `error`: words that are not on disk matter most. */
   save: 'saved' | 'unsaved' | 'error';
+  /** True when the open study is encrypted at rest with SQLCipher. */
+  encrypted?: boolean;
   /** How far the node on screen has got, when there is one. */
   progress: string;
   /** How many LOPA sheets meet their target, when there are sheets. */
@@ -25,12 +27,28 @@ const SAVE_WORDS = {
   error: 'Check the message above',
 };
 
-export function StatusBar({ save, progress, lopa, quality, density, onDensity, roomOpen, frozen, onFreeze }: Props) {
+export function StatusBar({
+  save,
+  encrypted,
+  progress,
+  lopa,
+  quality,
+  density,
+  onDensity,
+  roomOpen,
+  frozen,
+  onFreeze,
+}: Props) {
   return (
     <footer className="statusbar">
       <span className={save === 'saved' ? 'saved' : 'saved bad'} role="status">
         {SAVE_WORDS[save]}
       </span>
+      {encrypted && (
+        <span className="encrypted-badge" title="Encrypted at rest with SQLCipher">
+          Encrypted
+        </span>
+      )}
       {progress && <span className="progress">{progress}</span>}
       {lopa && <span>{lopa}</span>}
       {quality && (

@@ -55,22 +55,32 @@ impl Study {
     /// begins, not a change made to it, so Undo does not take it away. If the setup is
     /// no good, no study is left behind.
     pub fn create_with_setup(path: &Path, title: &str, setup: &str) -> Result<Study> {
-        let mut study = Study::create(path, title)?;
-        let loaded = study.apply(Action::UseSetup { json: setup.into() }).and_then(|_| {
-            study.write(|| {
-                study.db.execute("DELETE FROM history", [])?;
-                Ok(())
-            })
-        });
-        if let Err(error) = loaded {
-            drop(study); // close the file before removing it
-            let _ = std::fs::remove_file(path);
-            let _ = std::fs::remove_file(leftover::side_file(path));
-            return Err(error);
-        }
-        let _ = study.tidy();
-        Ok(study)
+        let study = Study::create(path, title)?;
+        apply_initial_setup(study, path, setup)
     }
+
+    /// A new encrypted study that starts from the text of a setup file.
+    pub fn create_encrypted_with_setup(path: &Path, title: &str, setup: &str, passphrase: &str) -> Result<Study> {
+        let study = Study::create_encrypted(path, title, passphrase)?;
+        apply_initial_setup(study, path, setup)
+    }
+}
+
+fn apply_initial_setup(mut study: Study, path: &Path, setup: &str) -> Result<Study> {
+    let loaded = study.apply(Action::UseSetup { json: setup.into() }).and_then(|_| {
+        study.write(|| {
+            study.db.execute("DELETE FROM history", [])?;
+            Ok(())
+        })
+    });
+    if let Err(error) = loaded {
+        drop(study); // close the file before removing it
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(leftover::side_file(path));
+        return Err(error);
+    }
+    let _ = study.tidy();
+    Ok(study)
 }
 
 /// Loads each part through that part's own edit, so a file is checked by the same

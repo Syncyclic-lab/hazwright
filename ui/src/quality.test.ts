@@ -392,6 +392,143 @@ describe('HAZOP, risk, and revalidation rules', () => {
       target: { view: 'hazop', nodeId: 'n1', deviationId: 'd1', scenarioId: 'c1', cell: 'c1:col:review' },
     });
   });
+
+  it('flags missing-risk across all matrix stages including 3+ stages and partial ratings', () => {
+    const threeStageMatrix: Matrix = {
+      ...MATRIX,
+      stages: [
+        { id: 'before', name: 'Initial' },
+        { id: 'after', name: 'Mitigated' },
+        { id: 'target', name: 'Post-recommendation' },
+      ],
+    };
+
+    const result = audit([
+      ...setups(HAZOP, threeStageMatrix),
+      entry('n1', 'node', { text: 'Pump' }),
+      entry('d1', 'deviation', { parent: 'n1', text: 'Deadhead' }),
+      entry('c1', 'scenario', {
+        parent: 'd1',
+        text: 'Discharge valve closed',
+        detail: 'Seal failure',
+        values: {
+          [likelihoodKey('before')]: 'l2',
+          [severityKey('before', 'safety')]: 's2',
+          [likelihoodKey('after')]: 'l1', // partial: missing severity
+          // target completely unrated
+        },
+      }),
+    ]);
+
+    const missingRisks = result.findings.filter((f) => f.rule === 'missing-risk');
+    expect(missingRisks).toHaveLength(2);
+    expect(missingRisks[0]).toMatchObject({
+      severity: 'warning',
+      category: 'risk',
+      target: { view: 'hazop', nodeId: 'n1', deviationId: 'd1', scenarioId: 'c1', cell: 'c1:col:risk:after' },
+    });
+    expect(missingRisks[0]?.detail).toContain('missing severity');
+    expect(missingRisks[1]).toMatchObject({
+      severity: 'warning',
+      category: 'risk',
+      target: { view: 'hazop', nodeId: 'n1', deviationId: 'd1', scenarioId: 'c1', cell: 'c1:col:risk:target' },
+    });
+    expect(missingRisks[1]?.detail).toContain('no Post-recommendation risk rating');
+  });
+
+  it('flags missing-safeguard for causes with a consequence or rating and zero safeguards, with clean negative cases', () => {
+    const result = audit([
+      ...setups(),
+      entry('n1', 'node', { text: 'Separator' }),
+      entry('d1', 'deviation', { parent: 'n1', text: 'High pressure' }),
+      entry('sg1', 'safeguard', { text: 'PSV-101' }),
+      entry('c-with-cons', 'scenario', {
+        parent: 'd1',
+        text: 'Blocked outlet',
+        detail: 'Overpressure',
+      }),
+      entry('c-rated-only', 'scenario', {
+        parent: 'd1',
+        text: 'Control valve fails open',
+        detail: '',
+        values: rated('l2', 's2', 'l1', 's2'),
+      }),
+      entry('c-bare', 'scenario', {
+        parent: 'd1',
+        text: 'Draft cause only',
+        detail: '',
+      }),
+      entry('c-protected', 'scenario', {
+        parent: 'd1',
+        text: 'Thermal expansion',
+        detail: 'Minor weep',
+        values: rated('l1', 's1', 'l1', 's1'),
+      }),
+      entry('lk-sg', 'link', { parent: 'c-protected', item: 'sg1' }),
+    ]);
+
+    const missingSg = result.findings.filter((f) => f.rule === 'missing-safeguard');
+    expect(missingSg).toHaveLength(2);
+    expect(missingSg.map((f) => f.target.scenarioId)).toEqual(['c-with-cons', 'c-rated-only']);
+    expect(missingSg[0]).toMatchObject({
+      severity: 'warning',
+      category: 'hazop',
+      location: 'Separator · High pressure',
+      target: {
+        view: 'hazop',
+        nodeId: 'n1',
+        deviationId: 'd1',
+        scenarioId: 'c-with-cons',
+        cell: 'add:safeguard:c-with-cons',
+      },
+    });
+  });
+
+  it('flags orphan, empty, and dangling recommendations while allowing valid linked recommendations', () => {
+    const result = audit([
+      ...setups(),
+      entry('n1', 'node', { text: 'Reactor' }),
+      entry('d1', 'deviation', { parent: 'n1', text: 'High temperature' }),
+      entry('c1', 'scenario', {
+        parent: 'd1',
+        text: 'Cooling water loss',
+        detail: 'Runaway',
+        values: rated('l2', 's2', 'l1', 's2'),
+      }),
+      entry('sg1', 'safeguard', { text: 'TI-101 alarm' }),
+      entry('lk-sg', 'link', { parent: 'c1', item: 'sg1' }),
+      entry('rec-valid', 'recommendation', { text: 'Install redundant cooling pump' }),
+      entry('lk-valid', 'link', { parent: 'c1', item: 'rec-valid' }),
+      entry('rec-orphan', 'recommendation', { text: 'Review relief valve sizing' }),
+      entry('rec-orphan-empty', 'recommendation', { text: '   ' }),
+      entry('rec-dangling', 'recommendation', { text: 'Verify interlock trip point' }),
+      entry('lk-dangling', 'link', { parent: 'deleted-scenario', item: 'rec-dangling' }),
+      entry('rec-empty-linked', 'recommendation', { text: '' }),
+      entry('lk-empty', 'link', { parent: 'c1', item: 'rec-empty-linked' }),
+    ]);
+
+    const orphanFindings = result.findings.filter((f) => f.rule === 'orphan-recommendation');
+    expect(orphanFindings).toHaveLength(4);
+    expect(orphanFindings.every((f) => f.severity === 'warning' && f.category === 'hazop')).toBe(true);
+    expect(orphanFindings.find((f) => f.id === 'orphan-recommendation:rec-orphan')?.detail).toContain(
+      'Review relief valve sizing',
+    );
+    expect(orphanFindings.find((f) => f.id === 'orphan-recommendation:rec-orphan-empty')?.title).toContain('Empty');
+    expect(orphanFindings.find((f) => f.id === 'orphan-recommendation:dangling:rec-dangling')?.detail).toContain(
+      'deleted or missing cause',
+    );
+    expect(orphanFindings.find((f) => f.id === 'orphan-recommendation:empty:rec-empty-linked')).toMatchObject({
+      location: 'Reactor · High temperature',
+      target: {
+        view: 'hazop',
+        nodeId: 'n1',
+        deviationId: 'd1',
+        scenarioId: 'c1',
+        cell: 'add:recommendation:c1',
+      },
+    });
+    expect(orphanFindings.some((f) => f.id.includes('rec-valid'))).toBe(false);
+  });
 });
 
 describe('HAZOP-LOPA consistency and CCPS/IEC 61511 rules', () => {
@@ -602,6 +739,103 @@ describe('HAZOP-LOPA consistency and CCPS/IEC 61511 rules', () => {
       target: { view: 'lopa', sheetId: 'lopa1', cell: `lay-bad:${LOPA_KEY.pfd}` },
     });
   });
+
+  it('flags lopa-unchecked-ipl when layers fail required IPL checks or lack a valid PFD/RRF', () => {
+    const iplSetup: LopaSetup = {
+      ...LOPA,
+      checks: [
+        { id: 'indep', name: 'Independent' },
+        { id: 'audit', name: 'Auditable' },
+        { id: 'dep', name: 'Dependable' },
+        { id: 'spec', name: 'Specific' },
+      ],
+      requireChecks: true,
+    };
+
+    const result = audit([
+      ...setups(HAZOP, MATRIX, iplSetup),
+      entry('lopa1', 'lopa', {
+        text: 'Overpressure LOPA',
+        values: { [LOPA_KEY.event]: 'Blocked outlet', [LOPA_KEY.frequency]: '0.1', [LOPA_KEY.severity]: 's3' },
+      }),
+      entry('lay-valid', 'layer', {
+        parent: 'lopa1',
+        text: 'PSV-101',
+        values: {
+          [LOPA_KEY.pfd]: '0.01',
+          [LOPA_KEY.check('indep')]: 'yes',
+          [LOPA_KEY.check('audit')]: 'yes',
+          [LOPA_KEY.check('dep')]: 'yes',
+          [LOPA_KEY.check('spec')]: 'yes',
+        },
+      }),
+      entry('lay-unchecked', 'layer', {
+        parent: 'lopa1',
+        text: 'High pressure interlock',
+        values: {
+          [LOPA_KEY.pfd]: '0.01',
+          [LOPA_KEY.check('indep')]: 'yes',
+          [LOPA_KEY.check('spec')]: 'yes',
+          // missing audit and dep
+        },
+      }),
+      entry('lay-no-pfd', 'layer', {
+        parent: 'lopa1',
+        text: 'Rupture disc',
+        values: {
+          [LOPA_KEY.pfd]: '',
+          [LOPA_KEY.check('indep')]: 'yes',
+          [LOPA_KEY.check('audit')]: 'yes',
+          [LOPA_KEY.check('dep')]: 'yes',
+          [LOPA_KEY.check('spec')]: 'yes',
+        },
+      }),
+      entry('lay-bad-pfd', 'layer', {
+        parent: 'lopa1',
+        text: 'Check valve',
+        values: {
+          [LOPA_KEY.pfd]: '2.5', // invalid PFD (> 1)
+          [LOPA_KEY.check('indep')]: 'yes',
+          [LOPA_KEY.check('audit')]: 'yes',
+          [LOPA_KEY.check('dep')]: 'yes',
+          [LOPA_KEY.check('spec')]: 'yes',
+        },
+      }),
+    ]);
+
+    const unchecked = result.findings.filter((f) => f.rule === 'lopa-unchecked-ipl');
+    expect(unchecked).toHaveLength(3);
+    expect(unchecked.every((f) => f.severity === 'warning' && f.category === 'lopa')).toBe(true);
+    expect(unchecked.some((f) => f.id.includes('lay-valid'))).toBe(false);
+
+    const checkFail = unchecked.find((f) => f.id.includes('lay-unchecked'));
+    expect(checkFail).toMatchObject({
+      target: { view: 'lopa', sheetId: 'lopa1', cell: `lay-unchecked:${LOPA_KEY.pfd}` },
+    });
+    expect(checkFail?.detail).toContain('Not ticked: Auditable, Dependable');
+
+    const noPfd = unchecked.find((f) => f.id.includes('lay-no-pfd'));
+    expect(noPfd?.detail).toContain('No PFD yet');
+
+    const badPfd = unchecked.find((f) => f.id.includes('lay-bad-pfd'));
+    expect(badPfd?.detail).toContain('between 0 and 1');
+
+    // Negative case: when requireChecks is false and PFD is valid, no unchecked IPL findings
+    const relaxedSetup: LopaSetup = { ...iplSetup, requireChecks: false };
+    const relaxedResult = audit([
+      ...setups(HAZOP, MATRIX, relaxedSetup),
+      entry('lopa2', 'lopa', {
+        text: 'Relaxed LOPA',
+        values: { [LOPA_KEY.event]: 'Valve failure', [LOPA_KEY.frequency]: '0.01', [LOPA_KEY.severity]: 's2' },
+      }),
+      entry('lay-ok', 'layer', {
+        parent: 'lopa2',
+        text: 'PSV-202',
+        values: { [LOPA_KEY.pfd]: '0.01' },
+      }),
+    ]);
+    expect(relaxedResult.findings.filter((f) => f.rule === 'lopa-unchecked-ipl')).toEqual([]);
+  });
 });
 
 describe('sorting, summary text, and filtering', () => {
@@ -611,12 +845,14 @@ describe('sorting, summary text, and filtering', () => {
       entry('n1', 'node', { text: 'Feed drum' }),
       entry('d-empty', 'deviation', { parent: 'n1', text: 'Low level' }), // info
       entry('d-high', 'deviation', { parent: 'n1', text: 'High pressure' }),
+      entry('sg1', 'safeguard', { text: 'PSV-101' }),
       entry('c1', 'scenario', {
         parent: 'd-high',
         text: 'Blocked discharge',
         detail: '', // warning: missing consequence
         values: rated('l3', 's3', 'l2', 's3'), // error: high-risk-unmitigated
       }),
+      entry('lk-sg', 'link', { parent: 'c1', item: 'sg1' }),
     ]);
 
     expect(result.findings.map((f) => f.severity)).toEqual(['error', 'warning', 'info']);

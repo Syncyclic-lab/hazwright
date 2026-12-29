@@ -18,7 +18,7 @@ import {
 import { Dialog } from './ui';
 import './new-study.scss';
 
-export type NewStudyChoice = StartFrom & { studyMode?: StudyMode };
+export type NewStudyChoice = StartFrom & { studyMode?: StudyMode; passphrase?: string };
 
 const MODE_OPTIONS: { id: StudyMode; name: string; about: string }[] = [
   { id: 'hazop-lopa', name: 'HAZOP + LOPA', about: 'Full PHA suite with HAZOP worksheets, LOPA, P&ID, checklists, bowties, and reports.' },
@@ -59,12 +59,18 @@ export function NewStudy({
   const [numbers, setNumbers] = useState<Numbers | ''>('');
   /** How your own template writes numbers, which the dialog then starts on. */
   const [saved, setSaved] = useState<Numbers | ''>('');
+  const [encrypt, setEncrypt] = useState(false);
+  const [passphrase, setPassphrase] = useState('');
+  const [confirmPassphrase, setConfirmPassphrase] = useState('');
   const style = numbers || (own ? saved : '');
 
   const needsHazop = studyMode === 'hazop-lopa' || studyMode === 'hazop-only' || studyMode === 'pid-pha';
   const needsLopa = studyMode === 'hazop-lopa' || studyMode === 'lopa-only' || studyMode === 'pid-pha';
 
-  const from: NewStudyChoice | null = (() => {
+  const passphraseMismatch = encrypt && confirmPassphrase.length > 0 && passphrase !== confirmPassphrase;
+  const passphraseValid = !encrypt || (passphrase.length > 0 && passphrase === confirmPassphrase);
+
+  const baseFrom: NewStudyChoice | null = (() => {
     if (studyMode === 'hazop-lopa') {
       const base = startFrom(own, hazop, lopa, style);
       return base ? { ...base, studyMode } : null;
@@ -86,6 +92,9 @@ export function NewStudy({
     if (own) return { file: own, studyMode };
     return { hazop: 'blank', lopa: 'blank', numbers: 'probability', studyMode };
   })();
+
+  const from: NewStudyChoice | null =
+    baseFrom && passphraseValid ? (encrypt ? { ...baseFrom, passphrase } : baseFrom) : null;
 
   useEffect(() => {
     setSaved('');
@@ -190,6 +199,57 @@ export function NewStudy({
             )}
           </fieldset>
         )}
+
+        {showModes && (
+          <fieldset className="encrypt-section">
+            <legend>Security</legend>
+            <label className="encrypt-toggle">
+              <input
+                type="checkbox"
+                checked={encrypt}
+                onChange={(e) => {
+                  setEncrypt(e.target.checked);
+                  if (!e.target.checked) {
+                    setPassphrase('');
+                    setConfirmPassphrase('');
+                  }
+                }}
+              />
+              <span>Encrypt study at rest (SQLCipher — for sensitive / ITAR studies)</span>
+            </label>
+            {encrypt && (
+              <div className="passphrase-fields">
+                <label>
+                  <span>Passphrase</span>
+                  <input
+                    type="password"
+                    className="field"
+                    value={passphrase}
+                    autoComplete="new-password"
+                    placeholder="Enter a strong passphrase"
+                    onChange={(e) => setPassphrase(e.target.value)}
+                  />
+                </label>
+                <label>
+                  <span>Confirm passphrase</span>
+                  <input
+                    type="password"
+                    className="field"
+                    value={confirmPassphrase}
+                    autoComplete="new-password"
+                    placeholder="Re-enter passphrase"
+                    onChange={(e) => setConfirmPassphrase(e.target.value)}
+                  />
+                </label>
+                {passphraseMismatch && <p className="passphrase-error">Passphrases do not match.</p>}
+                <p className="note">
+                  Keep this passphrase safe. Encrypted studies cannot be recovered if the passphrase is lost.
+                </p>
+              </div>
+            )}
+          </fieldset>
+        )}
+
         <p className="note">
           Frequencies and PFDs in the templates are common example values. Check them against your company’s rules.
         </p>

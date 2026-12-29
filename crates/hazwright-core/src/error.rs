@@ -12,6 +12,10 @@ pub enum Error {
     TooNew,
     #[error("This study is open in another window or on another computer. Close it there first.")]
     InUse,
+    #[error("This study is encrypted. Enter its passphrase to open it.")]
+    PassphraseRequired,
+    #[error("That passphrase did not unlock this study.")]
+    WrongPassphrase,
     #[error("This study file is damaged. Open a backup or a saved copy instead.")]
     Damaged,
     #[error("This study is read-only. Turn off its read-only setting, or open a copy you can change.")]

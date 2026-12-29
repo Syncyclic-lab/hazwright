@@ -1,5 +1,5 @@
 // Interactive P&ID PDF Studio + PHA Prep markups + Bookmarks/Quick Links +
-// Single-Screen / Split-Screen P&ID-based PHA workflow.
+// Single-Screen / Split-Screen P&ID-based PHA workflow powered by tiled pdf.js + Konva.js.
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import {
@@ -17,7 +17,6 @@ import { DEFAULT_DEVIATIONS, type Entries, type Entry, type Index } from './mode
 import {
   base64ToBytes,
   bookmarkToViewport,
-  buildRevisionCloudPath,
   bytesToBase64,
   canGoBack,
   canGoForward,
@@ -31,7 +30,6 @@ import {
   goBack,
   goForward,
   LAYER_LABELS,
-  linetypeDash,
   MARKUP_LAYERS,
   markupsOnPage,
   newPidDocument,
@@ -39,6 +37,7 @@ import {
   NODE_COLORS,
   nodeStyle,
   normalizePoint,
+  pinsForNode,
   pinsOnPage,
   pinToViewport,
   pushJump,
@@ -61,6 +60,12 @@ import {
   type PidViewport,
   type PinMode,
 } from './pid-studio';
+import { boundsOfNodeMarkups, markupsForNode, pagesWithNode, type PageSize } from './pid-tiled';
+import {
+  PidTiledCanvas,
+  type PidCanvasSelection,
+  type PidDraftStroke,
+} from './pid-tiled-canvas';
 import { Button } from './ui';
 import './pid-studio.scss';
 
@@ -91,6 +96,10 @@ export type PidStudioScreenProps = {
   onEdit: (edit: PidEdit) => void;
   entries: Entries;
   index: Index;
+  /** Optional active HAZOP node ID from App/HAZOP for live highlight & markup linkage. */
+  activeNodeId?: string;
+  /** Called when the user selects a HAZOP node on the P&ID (via markup click, pin click, or toolbar). */
+  onSelectNode?: (nodeId: string) => void;
   /** Optional external in-memory PDF byte store keyed by PidDocument.id. */
   pdfBytes?: ReadonlyMap<string, Uint8Array>;
   /** Called when the user uploads a PDF so App/Tauri can retain bytes or file paths. */
@@ -113,12 +122,6 @@ export type PidStudioScreenProps = {
 
 type DrawerTab = 'drawings' | 'bookmarks' | 'pins';
 
-type Selection =
-  | { kind: 'markup'; id: string }
-  | { kind: 'quicklink'; id: string }
-  | { kind: 'pin'; id: string }
-  | null;
-
 type PendingPopover =
   | { kind: 'pin'; point: NormalizedPoint }
   | { kind: 'quick-link'; point: NormalizedPoint }
@@ -126,14 +129,9 @@ type PendingPopover =
   | { kind: 'callout'; points: NormalizedPoint[] }
   | null;
 
-type DraftStroke = {
-  kind: 'node-highlight' | 'flow-arrow' | 'cloud' | 'callout';
-  points: NormalizedPoint[];
-};
-
 const TOOLS: { id: MarkupTool; label: string; title: string }[] = [
   { id: 'select', label: 'Select', title: 'Select markups, quick links, or PHA pins' },
-  { id: 'pan', label: 'Pan', title: 'Drag to pan around the P&ID' },
+  { id: 'pan', label: 'Pan', title: 'Drag to pan around the P&ID (or hold Space / middle-click)' },
   { id: 'node-highlight', label: 'Node Highlight', title: 'Highlight piping or equipment for the active node' },
   { id: 'flow-arrow', label: 'Flow Arrow', title: 'Draw process flow direction arrow' },
   { id: 'cloud', label: 'Cloud', title: 'Draw redline revision cloud' },
@@ -143,7 +141,7 @@ const TOOLS: { id: MarkupTool; label: string; title: string }[] = [
   { id: 'pin-pha', label: 'Pin PHA', title: 'Click to drop a PHA Cause or Consequence pin' },
 ];
 
-const ZOOM_STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4];
+const ZOOM_STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6];
 
 /** Drop-in banner for App.tsx when viewing the Full Worksheet tab from a P&ID pin. */
 export function ReturnToPidBanner({
@@ -179,6 +177,8 @@ export function PidStudioScreen({
   onEdit,
   entries,
   index,
+  activeNodeId: activeNodeIdProp,
+  onSelectNode,
   pdfBytes,
   onPdfLoaded,
   initialViewport,
@@ -195,8 +195,12 @@ export function PidStudioScreen({
   const [docId, setDocId] = useState<string>(initialViewport?.docId || firstDocId);
   const [page, setPage] = useState<number>(initialViewport?.page ?? 1);
   const [zoom, setZoom] = useState<number>(initialViewport?.zoom ?? 1);
-  const [pendingFocus, setPendingFocus] = useState<{ x: number; y: number } | null>(
-    initialViewport ? { x: initialViewport.x, y: initialViewport.y } : null,
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 24, y: 24 });
+  const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>({ width: 900, height: 640 });
+  const [pendingFocus, setPendingFocus] = useState<{ x: number; y: number; zoom: number } | null>(
+    initialViewport
+      ? { x: initialViewport.x, y: initialViewport.y, zoom: initialViewport.zoom }
+      : { x: 0.5, y: 0.5, zoom: 1 },
   );
 
   const [history, setHistory] = useState<PidNavHistory>(() =>
@@ -215,18 +219,18 @@ export function PidStudioScreen({
   const [drawerOpen, setDrawerOpen] = useState<boolean>(true);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('drawings');
 
-  const [activeNodeId, setActiveNodeId] = useState<string>(index.nodes[0]?.id ?? '');
+  const [activeNodeId, setActiveNodeId] = useState<string>(activeNodeIdProp || index.nodes[0]?.id || '');
+  const [dimOtherNodes, setDimOtherNodes] = useState<boolean>(false);
   const [activeColor, setActiveColor] = useState<string>(NODE_COLORS[0]);
   const [activeLinetype, setActiveLinetype] = useState<NodeLinetype>('CONTINUOUS');
 
-  const [selection, setSelection] = useState<Selection>(null);
-  const [draft, setDraft] = useState<DraftStroke | null>(null);
+  const [selection, setSelection] = useState<PidCanvasSelection>(null);
   const [popover, setPopover] = useState<PendingPopover>(null);
   const [statusError, setStatusError] = useState<string>('');
 
   // PDF document proxy & natural page dimensions at scale=1
   const [pdfProxy, setPdfProxy] = useState<PDFDocumentProxy | null>(null);
-  const [pageSize, setPageSize] = useState<{ width: number; height: number }>({ width: 1100, height: 850 });
+  const [pageSize, setPageSize] = useState<PageSize>({ width: 1100, height: 850 });
 
   // Bookmark inline form state
   const [bookmarkFormOpen, setBookmarkFormOpen] = useState<boolean>(false);
@@ -245,11 +249,22 @@ export function PidStudioScreen({
 
   // Refs
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
   const workspaceRef = useRef<HTMLDivElement>(null);
-  const panStateRef = useRef<{ startX: number; startY: number; scrollLeft: number; scrollTop: number } | null>(null);
-  const [isPanning, setIsPanning] = useState<boolean>(false);
+
+  // Sync external activeNodeId prop when provided by App/HAZOP
+  useEffect(() => {
+    if (activeNodeIdProp !== undefined && activeNodeIdProp !== activeNodeId) {
+      setActiveNodeId(activeNodeIdProp);
+    }
+  }, [activeNodeIdProp]);
+
+  const selectNode = useCallback(
+    (nodeId: string) => {
+      setActiveNodeId(nodeId);
+      if (nodeId) onSelectNode?.(nodeId);
+    },
+    [onSelectNode],
+  );
 
   // Keep active doc valid when documents change
   useEffect(() => {
@@ -269,13 +284,13 @@ export function PidStudioScreen({
     setDocId(initialViewport.docId);
     setPage(initialViewport.page);
     setZoom(initialViewport.zoom);
-    setPendingFocus({ x: initialViewport.x, y: initialViewport.y });
+    setPendingFocus({ x: initialViewport.x, y: initialViewport.y, zoom: initialViewport.zoom });
     setHistory((h) => pushJump(h, initialViewport));
   }, [initialViewport]);
 
   // Sync active node style with pid-editor's 60-style palette when switching activeNodeId
   useEffect(() => {
-    if (!activeNodeId && index.nodes[0]) {
+    if (!activeNodeId && activeNodeIdProp === undefined && index.nodes[0]) {
       setActiveNodeId(index.nodes[0].id);
       return;
     }
@@ -285,7 +300,7 @@ export function PidStudioScreen({
       setActiveColor(st.color);
       setActiveLinetype(st.linetype);
     }
-  }, [activeNodeId, index.nodes]);
+  }, [activeNodeId, activeNodeIdProp, index.nodes]);
 
   const activeDoc = useMemo(() => data.documents.find((d) => d.id === docId) ?? null, [data.documents, docId]);
 
@@ -334,76 +349,31 @@ export function PidStudioScreen({
 
   useEffect(() => () => void pdfProxy?.loadingTask.destroy(), [pdfProxy]);
 
-  // Render active page to canvas via pdfjs-dist
+  const stageWidth = Math.max(1, Math.round(pageSize.width * zoom));
+  const stageHeight = Math.max(1, Math.round(pageSize.height * zoom));
+
+  // Center pendingFocus (x, y normalized) inside the Konva viewport
   useEffect(() => {
-    if (!pdfProxy || !canvasRef.current) return;
-    let cancelled = false;
-    let renderTask: { cancel: () => void } | undefined;
-    let loadedPage: { cleanup: () => void } | undefined;
-    const clampedPage = Math.max(1, Math.min(pdfProxy.numPages, page));
-
-    void (async () => {
-      const pdfPage = await pdfProxy.getPage(clampedPage);
-      loadedPage = pdfPage;
-      if (cancelled || !canvasRef.current) {
-        pdfPage.cleanup();
-        return;
-      }
-      const baseViewport = pdfPage.getViewport({ scale: 1 });
-      setPageSize({ width: baseViewport.width, height: baseViewport.height });
-
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const renderViewport = pdfPage.getViewport({ scale: zoom * dpr });
-      const canvas = canvasRef.current;
-      canvas.width = Math.round(renderViewport.width);
-      canvas.height = Math.round(renderViewport.height);
-      canvas.style.width = `${Math.round(baseViewport.width * zoom)}px`;
-      canvas.style.height = `${Math.round(baseViewport.height * zoom)}px`;
-
-      const task = pdfPage.render({ canvas, viewport: renderViewport });
-      renderTask = task;
-      await task.promise;
-    })()
-      .catch(() => {})
-      .finally(() => {
-        if (cancelled) loadedPage?.cleanup();
-      });
-
-    return () => {
-      cancelled = true;
-      renderTask?.cancel();
-      loadedPage?.cleanup();
-    };
-  }, [pdfProxy, page, zoom]);
-
-  const stageWidth = Math.round(pageSize.width * zoom);
-  const stageHeight = Math.round(pageSize.height * zoom);
-
-  // Scroll to pendingFocus (x, y normalized) after page/zoom changes
-  useEffect(() => {
-    if (!pendingFocus || !scrollRef.current) return;
-    const el = scrollRef.current;
-    const targetX = pendingFocus.x * stageWidth - el.clientWidth / 2 + 24;
-    const targetY = pendingFocus.y * stageHeight - el.clientHeight / 2 + 24;
-    el.scrollTo({
-      left: Math.max(0, targetX),
-      top: Math.max(0, targetY),
-      behavior: 'smooth',
+    if (!pendingFocus || viewportSize.width <= 0 || viewportSize.height <= 0) return;
+    const sw = Math.max(1, Math.round(pageSize.width * pendingFocus.zoom));
+    const sh = Math.max(1, Math.round(pageSize.height * pendingFocus.zoom));
+    setPan({
+      x: Math.round(viewportSize.width / 2 - pendingFocus.x * sw),
+      y: Math.round(viewportSize.height / 2 - pendingFocus.y * sh),
     });
     setPendingFocus(null);
-  }, [pendingFocus, stageWidth, stageHeight]);
+  }, [pendingFocus, pageSize, viewportSize]);
 
   // Compute current center viewport for bookmarks, jumps, and Full Worksheet return
   const captureCurrentViewport = useCallback((): PidViewport => {
-    const el = scrollRef.current;
-    if (!el || stageWidth <= 0 || stageHeight <= 0) {
+    if (stageWidth <= 0 || stageHeight <= 0) {
       return { docId, page, x: 0.5, y: 0.5, zoom };
     }
-    const centerX = el.scrollLeft + el.clientWidth / 2 - 24;
-    const centerY = el.scrollTop + el.clientHeight / 2 - 24;
+    const centerX = -pan.x + viewportSize.width / 2;
+    const centerY = -pan.y + viewportSize.height / 2;
     const norm = normalizePoint(centerX, centerY, stageWidth, stageHeight);
     return { docId, page, x: norm.x, y: norm.y, zoom };
-  }, [docId, page, zoom, stageWidth, stageHeight]);
+  }, [docId, page, zoom, pan, viewportSize, stageWidth, stageHeight]);
 
   useEffect(() => {
     if (!docId || !onViewportChange) return;
@@ -419,7 +389,7 @@ export function PidStudioScreen({
       setDocId(target.docId);
       setPage(target.page);
       setZoom(target.zoom);
-      setPendingFocus({ x: target.x, y: target.y });
+      setPendingFocus({ x: target.x, y: target.y, zoom: target.zoom });
     },
     [captureCurrentViewport, docId],
   );
@@ -438,23 +408,78 @@ export function PidStudioScreen({
     jumpToViewport(res.target, false);
   };
 
+  const applyZoomAnchoredCenter = useCallback(
+    (nextZoom: number) => {
+      const clamped = Math.max(0.25, Math.min(6, Math.round(nextZoom * 100) / 100));
+      const cx = viewportSize.width / 2;
+      const cy = viewportSize.height / 2;
+      const pageX = (cx - pan.x) / zoom;
+      const pageY = (cy - pan.y) / zoom;
+      setZoom(clamped);
+      setPan({
+        x: Math.round(cx - pageX * clamped),
+        y: Math.round(cy - pageY * clamped),
+      });
+    },
+    [pan, zoom, viewportSize],
+  );
+
   const handleFitWidth = () => {
-    const el = scrollRef.current;
-    if (!el || pageSize.width <= 0) return;
-    const available = Math.max(200, el.clientWidth - 48);
-    const nextZoom = Math.max(0.25, Math.min(4, Math.round((available / pageSize.width) * 100) / 100));
+    if (pageSize.width <= 0) return;
+    const available = Math.max(200, viewportSize.width - 48);
+    const nextZoom = Math.max(0.25, Math.min(6, Math.round((available / pageSize.width) * 100) / 100));
     setZoom(nextZoom);
+    setPan({
+      x: Math.round((viewportSize.width - pageSize.width * nextZoom) / 2),
+      y: 24,
+    });
   };
 
   const stepZoom = (dir: -1 | 1) => {
     if (dir > 0) {
       const next = ZOOM_STEPS.find((z) => z > zoom + 0.01) ?? ZOOM_STEPS[ZOOM_STEPS.length - 1];
-      setZoom(next);
+      applyZoomAnchoredCenter(next);
     } else {
       const prev = [...ZOOM_STEPS].reverse().find((z) => z < zoom - 0.01) ?? ZOOM_STEPS[0];
-      setZoom(prev);
+      applyZoomAnchoredCenter(prev);
     }
   };
+
+  // Pan & zoom straight to the active HAZOP node's markups (jumping docs/pages if needed)
+  const activeNodeMarkupCount = useMemo(
+    () => (activeNodeId ? markupsForNode(data.markups, activeNodeId).length : 0),
+    [data.markups, activeNodeId],
+  );
+  const activeNodePinCount = useMemo(
+    () => (activeNodeId ? pinsForNode(data, activeNodeId).length : 0),
+    [data, activeNodeId],
+  );
+
+  const handleZoomToNode = useCallback(() => {
+    if (!activeNodeId) return;
+    // Prefer markups on the current doc/page first
+    if (docId) {
+      const onCurrent = boundsOfNodeMarkups(data.markups, docId, page, activeNodeId);
+      if (onCurrent) {
+        jumpToViewport(onCurrent.viewport, true);
+        return;
+      }
+    }
+    // Otherwise jump to the first page/doc that has markups for this HAZOP node
+    const refs = pagesWithNode(data.markups, activeNodeId);
+    if (refs.length > 0) {
+      const targetBounds = boundsOfNodeMarkups(data.markups, refs[0].docId, refs[0].page, activeNodeId);
+      if (targetBounds) {
+        jumpToViewport(targetBounds.viewport, true);
+        return;
+      }
+    }
+    // Fall back to the first PHA pin for this node
+    const nodePins = pinsForNode(data, activeNodeId);
+    if (nodePins.length > 0) {
+      jumpToViewport(pinToViewport(nodePins[0], Math.max(zoom, 1.5)), true);
+    }
+  }, [activeNodeId, docId, page, data, zoom, jumpToViewport]);
 
   // Handle PDF file upload(s)
   const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -491,6 +516,7 @@ export function PidStudioScreen({
         setDocId(doc.id);
         setPage(1);
         setZoom(1);
+        setPendingFocus({ x: 0.5, y: 0.5, zoom: 1 });
         setHistory((h) => pushJump(h, target));
       } catch (err) {
         setStatusError(`Failed to load ${file.name}: ${String(err)}`);
@@ -499,147 +525,106 @@ export function PidStudioScreen({
     event.target.value = '';
   };
 
-  // Pointer helpers for normalized SVG coords
-  const getNormalizedFromEvent = (event: ReactPointerEvent<SVGSVGElement>): NormalizedPoint => {
-    const rect = event.currentTarget.getBoundingClientRect();
-    return normalizePoint(event.clientX - rect.left, event.clientY - rect.top, rect.width, rect.height);
-  };
+  // Callbacks from PidTiledCanvas
+  const handleZoomAndPanChange = useCallback((nextZoom: number, nextPan: { x: number; y: number }) => {
+    setZoom(nextZoom);
+    setPan(nextPan);
+  }, []);
 
-  const handleOverlayPointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
-    if (!docId || event.button !== 0) return;
+  const handlePointToolClick = useCallback(
+    (clickedTool: 'tag' | 'quick-link' | 'pin-pha', pt: NormalizedPoint) => {
+      if (!docId) return;
+      if (clickedTool === 'pin-pha') {
+        setPopPinMode(data.defaultPinMode);
+        setPopText('');
+        setPopNodeId(activeNodeId || index.nodes[0]?.id || '');
+        setPopNewNode('');
+        const firstDev = activeNodeId ? index.childrenOf(activeNodeId)[0]?.id ?? '' : '';
+        setPopDeviationId(firstDev);
+        setPopNewDeviation('');
+        setPopover({ kind: 'pin', point: pt });
+        return;
+      }
+      if (clickedTool === 'quick-link') {
+        setPopText('');
+        setPopTargetBookmarkId(data.bookmarks[0]?.id ?? '');
+        setPopover({ kind: 'quick-link', point: pt });
+        return;
+      }
+      if (clickedTool === 'tag') {
+        setPopText('');
+        setPopover({ kind: 'tag', point: pt });
+      }
+    },
+    [docId, data.defaultPinMode, data.bookmarks, activeNodeId, index],
+  );
 
-    if (tool === 'pan') {
-      const el = scrollRef.current;
-      if (!el) return;
-      panStateRef.current = {
-        startX: event.clientX,
-        startY: event.clientY,
-        scrollLeft: el.scrollLeft,
-        scrollTop: el.scrollTop,
+  const handleCompleteDraft = useCallback(
+    (finished: PidDraftStroke) => {
+      if (!docId) return;
+      const pts = finished.points;
+      const dist = Math.hypot(pts[pts.length - 1].x - pts[0].x, pts[pts.length - 1].y - pts[0].y);
+
+      if (finished.kind === 'callout') {
+        setPopText('');
+        setPopover({
+          kind: 'callout',
+          points:
+            dist < 0.01
+              ? [pts[0], { x: Math.min(0.95, pts[0].x + 0.08), y: Math.max(0.05, pts[0].y - 0.06) }]
+              : [pts[0], pts[pts.length - 1]],
+        });
+        return;
+      }
+
+      if (dist < 0.006) return;
+
+      const kind: MarkupKind = finished.kind;
+      const color =
+        kind === 'node-highlight'
+          ? activeColor
+          : kind === 'cloud'
+            ? REDLINE_COLOR
+            : kind === 'flow-arrow'
+              ? DEFAULT_FLOW_COLOR
+              : DEFAULT_NOTE_COLOR;
+
+      const markup: PidMarkup = {
+        id: newId(),
+        docId,
+        page,
+        kind,
+        nodeId: activeNodeId || undefined,
+        color,
+        linetype: kind === 'node-highlight' ? activeLinetype : undefined,
+        points: finished.points,
+        strokeWidth: kind === 'node-highlight' ? 14 : kind === 'flow-arrow' ? 3 : 2.5,
+        layer: defaultLayerForKind(kind),
+        visible: true,
       };
-      setIsPanning(true);
-      event.currentTarget.setPointerCapture(event.pointerId);
-      return;
-    }
+      onEdit({ change: 'addMarkup', markup });
+      setSelection({ kind: 'markup', id: markup.id });
+    },
+    [docId, page, activeNodeId, activeColor, activeLinetype, onEdit],
+  );
 
-    if (tool === 'select') {
-      if (event.target === event.currentTarget) setSelection(null);
-      return;
-    }
+  const handleClickQuickLink = useCallback(
+    (ql: PidQuickLink) => {
+      setSelection({ kind: 'quicklink', id: ql.id });
+      const target = resolveQuickLink(data, ql.id);
+      if (target) jumpToViewport(target, true);
+    },
+    [data, jumpToViewport],
+  );
 
-    const pt = getNormalizedFromEvent(event);
-
-    if (tool === 'pin-pha') {
-      setPopPinMode(data.defaultPinMode);
-      setPopText('');
-      setPopNodeId(activeNodeId || index.nodes[0]?.id || '');
-      setPopNewNode('');
-      const firstDev = activeNodeId ? index.childrenOf(activeNodeId)[0]?.id ?? '' : '';
-      setPopDeviationId(firstDev);
-      setPopNewDeviation('');
-      setPopover({ kind: 'pin', point: pt });
-      return;
-    }
-
-    if (tool === 'quick-link') {
-      setPopText('');
-      setPopTargetBookmarkId(data.bookmarks[0]?.id ?? '');
-      setPopover({ kind: 'quick-link', point: pt });
-      return;
-    }
-
-    if (tool === 'tag') {
-      setPopText('');
-      setPopover({ kind: 'tag', point: pt });
-      return;
-    }
-
-    if (tool === 'node-highlight' || tool === 'flow-arrow' || tool === 'cloud' || tool === 'callout') {
-      setPopover(null);
-      setDraft({ kind: tool, points: [pt, pt] });
-      event.currentTarget.setPointerCapture(event.pointerId);
-    }
-  };
-
-  const handleOverlayPointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
-    if (isPanning && panStateRef.current && scrollRef.current) {
-      const dx = event.clientX - panStateRef.current.startX;
-      const dy = event.clientY - panStateRef.current.startY;
-      scrollRef.current.scrollLeft = panStateRef.current.scrollLeft - dx;
-      scrollRef.current.scrollTop = panStateRef.current.scrollTop - dy;
-      return;
-    }
-    if (!draft) return;
-    const pt = getNormalizedFromEvent(event);
-    if (draft.kind === 'node-highlight') {
-      const last = draft.points[draft.points.length - 1];
-      const dist = Math.hypot(pt.x - last.x, pt.y - last.y);
-      if (dist > 0.004) {
-        setDraft({ ...draft, points: [...draft.points, pt] });
-      }
-    } else {
-      setDraft({ ...draft, points: [draft.points[0], pt] });
-    }
-  };
-
-  const handleOverlayPointerUp = (event: ReactPointerEvent<SVGSVGElement>) => {
-    if (isPanning) {
-      setIsPanning(false);
-      panStateRef.current = null;
-      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-        event.currentTarget.releasePointerCapture(event.pointerId);
-      }
-      return;
-    }
-    if (!draft || !docId) return;
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-    const pts = draft.points;
-    const dist = Math.hypot(pts[pts.length - 1].x - pts[0].x, pts[pts.length - 1].y - pts[0].y);
-    const finished = draft;
-    setDraft(null);
-
-    if (finished.kind === 'callout') {
-      setPopText('');
-      setPopover({
-        kind: 'callout',
-        points:
-          dist < 0.01
-            ? [pts[0], { x: Math.min(0.95, pts[0].x + 0.08), y: Math.max(0.05, pts[0].y - 0.06) }]
-            : [pts[0], pts[pts.length - 1]],
-      });
-      return;
-    }
-
-    if (dist < 0.006) return;
-
-    const kind: MarkupKind = finished.kind;
-    const color =
-      kind === 'node-highlight'
-        ? activeColor
-        : kind === 'cloud'
-          ? REDLINE_COLOR
-          : kind === 'flow-arrow'
-            ? DEFAULT_FLOW_COLOR
-            : DEFAULT_NOTE_COLOR;
-
-    const markup: PidMarkup = {
-      id: newId(),
-      docId,
-      page,
-      kind,
-      nodeId: kind === 'node-highlight' ? activeNodeId || undefined : undefined,
-      color,
-      linetype: kind === 'node-highlight' ? activeLinetype : undefined,
-      points: finished.points,
-      strokeWidth: kind === 'node-highlight' ? 14 : kind === 'flow-arrow' ? 3 : 2.5,
-      layer: defaultLayerForKind(kind),
-      visible: true,
-    };
-    onEdit({ change: 'addMarkup', markup });
-    setSelection({ kind: 'markup', id: markup.id });
-  };
+  const handleClickPin = useCallback(
+    (pin: PidPhaPin) => {
+      setSelection({ kind: 'pin', id: pin.id });
+      if (pin.nodeId) selectNode(pin.nodeId);
+      onSelectPin?.(pin);
+    },
+    [selectNode, onSelectPin],
+  );
 
   // Draggable vertical splitter in Split Screen mode
   const handleSplitterPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -814,156 +799,21 @@ export function PidStudioScreen({
     onOpenFullWorksheet?.(pin, captureCurrentViewport());
   };
 
-  // Render one markup element in SVG
-  const renderMarkup = (m: PidMarkup, isDraft = false) => {
-    const isSelected = !isDraft && selection?.kind === 'markup' && selection.id === m.id;
-    const onSelect = isDraft
-      ? undefined
-      : (ev: ReactPointerEvent<SVGGElement>) => {
-          if (tool !== 'select') return;
-          ev.stopPropagation();
-          setSelection({ kind: 'markup', id: m.id });
-        };
-
-    if (m.kind === 'node-highlight') {
-      const pts = m.points
-        .map((p) => {
-          const d = denormalizePoint(p, stageWidth, stageHeight);
-          return `${d.x.toFixed(1)},${d.y.toFixed(1)}`;
-        })
-        .join(' ');
-      return (
-        <g key={m.id} className={`pid-markup-hit${isSelected ? ' is-selected' : ''}`} onPointerDown={onSelect}>
-          <polyline
-            points={pts}
-            fill="none"
-            stroke={m.color}
-            strokeWidth={(m.strokeWidth ?? 14) * zoom}
-            strokeOpacity={0.38}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeDasharray={linetypeDash(m.linetype)}
-          />
-        </g>
-      );
-    }
-
-    if (m.kind === 'flow-arrow' && m.points.length >= 2) {
-      const p0 = denormalizePoint(m.points[0], stageWidth, stageHeight);
-      const p1 = denormalizePoint(m.points[m.points.length - 1], stageWidth, stageHeight);
-      const angle = Math.atan2(p1.y - p0.y, p1.x - p0.x);
-      const headLen = 12 * Math.max(0.8, zoom);
-      const ax1 = p1.x - headLen * Math.cos(angle - Math.PI / 6);
-      const ay1 = p1.y - headLen * Math.sin(angle - Math.PI / 6);
-      const ax2 = p1.x - headLen * Math.cos(angle + Math.PI / 6);
-      const ay2 = p1.y - headLen * Math.sin(angle + Math.PI / 6);
-      return (
-        <g key={m.id} className={`pid-markup-hit${isSelected ? ' is-selected' : ''}`} onPointerDown={onSelect}>
-          <line
-            x1={p0.x}
-            y1={p0.y}
-            x2={p1.x}
-            y2={p1.y}
-            stroke={m.color}
-            strokeWidth={(m.strokeWidth ?? 3) * Math.max(0.8, zoom)}
-            strokeLinecap="round"
-          />
-          <polygon points={`${p1.x},${p1.y} ${ax1},${ay1} ${ax2},${ay2}`} fill={m.color} />
-        </g>
-      );
-    }
-
-    if (m.kind === 'cloud' && m.points.length >= 2) {
-      const d = buildRevisionCloudPath(m.points, stageWidth, stageHeight);
-      if (!d) return null;
-      return (
-        <g key={m.id} className={`pid-markup-hit${isSelected ? ' is-selected' : ''}`} onPointerDown={onSelect}>
-          <path d={d} fill={m.color} fillOpacity={0.07} stroke={m.color} strokeWidth={2.2} />
-        </g>
-      );
-    }
-
-    if (m.kind === 'callout' && m.points.length >= 2) {
-      const tip = denormalizePoint(m.points[0], stageWidth, stageHeight);
-      const box = denormalizePoint(m.points[m.points.length - 1], stageWidth, stageHeight);
-      const label = m.text || 'Note';
-      const boxW = Math.max(76, Math.min(240, label.length * 7.2 + 18));
-      const boxH = 26;
-      return (
-        <g key={m.id} className={`pid-markup-hit${isSelected ? ' is-selected' : ''}`} onPointerDown={onSelect}>
-          <line x1={tip.x} y1={tip.y} x2={box.x} y2={box.y} stroke={m.color} strokeWidth={2} />
-          <circle cx={tip.x} cy={tip.y} r={3.5} fill={m.color} />
-          <rect
-            x={box.x - boxW / 2}
-            y={box.y - boxH / 2}
-            width={boxW}
-            height={boxH}
-            rx={4}
-            fill="#fff"
-            stroke={m.color}
-            strokeWidth={1.8}
-          />
-          <text
-            x={box.x}
-            y={box.y}
-            textAnchor="middle"
-            dominantBaseline="central"
-            fontSize={12}
-            fill="#18212d"
-            fontWeight={600}
-          >
-            {label}
-          </text>
-        </g>
-      );
-    }
-
-    if (m.kind === 'tag' && m.points.length >= 1) {
-      const pt = denormalizePoint(m.points[0], stageWidth, stageHeight);
-      const label = m.text || 'TAG';
-      const w = Math.max(46, label.length * 7.5 + 16);
-      return (
-        <g key={m.id} className={`pid-markup-hit${isSelected ? ' is-selected' : ''}`} onPointerDown={onSelect}>
-          <rect
-            x={pt.x - w / 2}
-            y={pt.y - 11}
-            width={w}
-            height={22}
-            rx={11}
-            fill="#fef3c7"
-            stroke={m.color}
-            strokeWidth={1.8}
-          />
-          <text
-            x={pt.x}
-            y={pt.y}
-            textAnchor="middle"
-            dominantBaseline="central"
-            fontSize={11}
-            fill={m.color}
-            fontWeight={700}
-          >
-            {label}
-          </text>
-        </g>
-      );
-    }
-
-    return null;
-  };
-
-  // Compute popover pixel position safely inside the sheet
+  // Compute popover pixel position safely inside the Konva canvas pane
   const popoverCoords = useMemo(() => {
     if (!popover) return null;
     const anchor = popover.kind === 'callout' ? popover.points[popover.points.length - 1] : popover.point;
     const px = denormalizePoint(anchor, stageWidth, stageHeight);
+    const maxLeft = Math.max(12, viewportSize.width - 316);
+    const maxTop = Math.max(12, viewportSize.height - 260);
     return {
-      left: Math.max(12, Math.min(Math.max(12, stageWidth - 316), px.x + 12)),
-      top: Math.max(12, Math.min(Math.max(12, stageHeight - 260), px.y + 12)),
+      left: Math.max(12, Math.min(maxLeft, pan.x + px.x + 12)),
+      top: Math.max(12, Math.min(maxTop, pan.y + px.y + 12)),
     };
-  }, [popover, stageWidth, stageHeight]);
+  }, [popover, stageWidth, stageHeight, pan, viewportSize]);
 
   const pageCount = pdfProxy?.numPages ?? activeDoc?.pageCount ?? 1;
+  const canZoomToNode = Boolean(activeNodeId && (activeNodeMarkupCount > 0 || activeNodePinCount > 0));
 
   return (
     <section className="pid-studio" aria-label="P&ID Studio">
@@ -1029,7 +879,7 @@ export function PidStudioScreen({
           <Button
             disabled={!activeDoc}
             className="pid-zoom-readout"
-            onClick={() => setZoom(1)}
+            onClick={() => applyZoomAnchoredCenter(1)}
             title="Reset zoom to 100%"
           >
             {Math.round(zoom * 100)}%
@@ -1061,14 +911,17 @@ export function PidStudioScreen({
           </div>
         </div>
 
-        {/* Node selector & color swatches for PHA Prep */}
-        {tool === 'node-highlight' && (
-          <div className="pid-toolbar-group">
-            {index.nodes.length > 0 && (
+        {/* Direct HAZOP Node markup linkage selector + Zoom to node + Focus filter */}
+        {index.nodes.length > 0 && (
+          <div className="pid-toolbar-group pid-node-linkage">
+            <label className="pid-toolbar-label">
+              <span>Node markup:</span>
+              <span className="pid-node-dot" style={{ background: activeColor }} aria-hidden="true" />
               <select
-                aria-label="Active PHA node"
+                className="pid-node-select"
+                aria-label="Node markup"
                 value={activeNodeId}
-                onChange={(e) => setActiveNodeId(e.target.value)}
+                onChange={(e) => selectNode(e.target.value)}
               >
                 {index.nodes.map((n, i) => (
                   <option key={n.id} value={n.id}>
@@ -1076,19 +929,41 @@ export function PidStudioScreen({
                   </option>
                 ))}
               </select>
+            </label>
+            <Button
+              disabled={!canZoomToNode}
+              onClick={handleZoomToNode}
+              title={
+                canZoomToNode
+                  ? `Pan & zoom to this HAZOP node (${activeNodeMarkupCount} markups, ${activeNodePinCount} pins)`
+                  : 'Draw a markup or drop a pin for this HAZOP node first'
+              }
+            >
+              Zoom to node
+            </Button>
+            <button
+              type="button"
+              className={`pid-layer-chip${dimOtherNodes ? ' is-focused' : ''}`}
+              aria-pressed={dimOtherNodes}
+              title="Dim markups from other HAZOP nodes"
+              onClick={() => setDimOtherNodes((v) => !v)}
+            >
+              Focus node
+            </button>
+            {tool === 'node-highlight' && (
+              <div className="pid-palette" role="group" aria-label="Node highlight colors">
+                {NODE_COLORS.slice(0, 8).map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    className={`pid-color-swatch${activeColor === c ? ' is-active' : ''}`}
+                    style={{ background: c }}
+                    aria-label={`Color ${c}`}
+                    onClick={() => setActiveColor(c)}
+                  />
+                ))}
+              </div>
             )}
-            <div className="pid-palette" role="group" aria-label="Node highlight colors">
-              {NODE_COLORS.slice(0, 8).map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  className={`pid-color-swatch${activeColor === c ? ' is-active' : ''}`}
-                  style={{ background: c }}
-                  aria-label={`Color ${c}`}
-                  onClick={() => setActiveColor(c)}
-                />
-              ))}
-            </div>
           </div>
         )}
 
@@ -1418,11 +1293,8 @@ export function PidStudioScreen({
             className="pid-canvas-pane"
             style={{ flex: layoutMode === 'split' ? `0 0 ${(splitRatio * 100).toFixed(2)}%` : '1 1 auto' }}
           >
-            <div
-              ref={scrollRef}
-              className={`pid-scroll${tool === 'pan' ? ' tool-pan' : tool !== 'select' ? ' tool-draw' : ''}${isPanning ? ' is-panning' : ''}`}
-            >
-              {!activeDoc ? (
+            {!activeDoc ? (
+              <div className="pid-empty-wrap">
                 <div className="pid-empty-state">
                   <h3>P&amp;ID PDF Studio</h3>
                   <p>
@@ -1433,267 +1305,211 @@ export function PidStudioScreen({
                     + Upload P&amp;ID PDF
                   </Button>
                 </div>
-              ) : (
-                <div className="pid-sheet" style={{ width: stageWidth, height: stageHeight }}>
-                  <canvas ref={canvasRef} />
-                  <svg
-                    className="pid-overlay"
-                    viewBox={`0 0 ${stageWidth} ${stageHeight}`}
-                    onPointerDown={handleOverlayPointerDown}
-                    onPointerMove={handleOverlayPointerMove}
-                    onPointerUp={handleOverlayPointerUp}
-                  >
-                    {/* Committed markups */}
-                    {pageMarkups.map((m) => renderMarkup(m, false))}
+              </div>
+            ) : (
+              <PidTiledCanvas
+                pdfProxy={pdfProxy}
+                docId={docId}
+                page={page}
+                pageSize={pageSize}
+                onPageSizeChange={setPageSize}
+                zoom={zoom}
+                pan={pan}
+                onPanChange={setPan}
+                onZoomAndPanChange={handleZoomAndPanChange}
+                onViewportSizeChange={setViewportSize}
+                tool={tool}
+                activeNodeId={activeNodeId || undefined}
+                activeColor={activeColor}
+                activeLinetype={activeLinetype}
+                dimOtherNodes={dimOtherNodes}
+                markups={pageMarkups}
+                quickLinks={pageQuickLinks}
+                pins={pagePins}
+                selection={selection}
+                onSelectItem={setSelection}
+                onSelectNode={selectNode}
+                onClickQuickLink={handleClickQuickLink}
+                onClickPin={handleClickPin}
+                onPointToolClick={handlePointToolClick}
+                onCompleteDraft={handleCompleteDraft}
+              />
+            )}
 
-                    {/* Live in-progress draft stroke */}
-                    {draft &&
-                      renderMarkup(
-                        {
-                          id: '__draft__',
-                          docId,
-                          page,
-                          kind: draft.kind,
-                          color:
-                            draft.kind === 'node-highlight'
-                              ? activeColor
-                              : draft.kind === 'cloud'
-                                ? REDLINE_COLOR
-                                : draft.kind === 'flow-arrow'
-                                  ? DEFAULT_FLOW_COLOR
-                                  : DEFAULT_NOTE_COLOR,
-                          linetype: draft.kind === 'node-highlight' ? activeLinetype : undefined,
-                          points: draft.points,
-                          strokeWidth: draft.kind === 'node-highlight' ? 14 : 3,
-                          layer: defaultLayerForKind(draft.kind),
-                        },
-                        true,
-                      )}
+            {/* Inline Popover for Pin PHA / Quick Link / Tag / Callout */}
+            {activeDoc && popover && popoverCoords && (
+              <div
+                className="pid-popover"
+                style={{ left: popoverCoords.left, top: popoverCoords.top }}
+                onPointerDown={(e) => e.stopPropagation()}
+              >
+                <header>
+                  <span>
+                    {popover.kind === 'pin'
+                      ? 'Add PHA Pin'
+                      : popover.kind === 'quick-link'
+                        ? 'Add Off-Page Quick Link'
+                        : popover.kind === 'tag'
+                          ? 'Add Equipment / Instrument Tag'
+                          : 'Add Callout Note'}
+                  </span>
+                  <Button kind="subtle" aria-label="Close popover" onClick={() => setPopover(null)}>
+                    ✕
+                  </Button>
+                </header>
 
-                    {/* Off-page Quick Link jump badges */}
-                    {pageQuickLinks.map((ql) => {
-                      const pt = denormalizePoint({ x: ql.x, y: ql.y }, stageWidth, stageHeight);
-                      const label = `↗ ${ql.label}`;
-                      const w = Math.max(88, label.length * 6.8 + 18);
-                      return (
-                        <g
-                          key={ql.id}
-                          className="pid-quicklink-badge"
-                          onPointerDown={(ev) => {
-                            ev.stopPropagation();
-                            setSelection({ kind: 'quicklink', id: ql.id });
-                            const target = resolveQuickLink(data, ql.id);
-                            if (target) jumpToViewport(target, true);
-                          }}
-                        >
-                          <rect x={pt.x - w / 2} y={pt.y - 12} width={w} height={24} />
-                          <text x={pt.x} y={pt.y} textAnchor="middle">
-                            {label}
-                          </text>
-                        </g>
-                      );
-                    })}
-
-                    {/* PHA Pins */}
-                    {pagePins.map((pin) => {
-                      const pt = denormalizePoint({ x: pin.x, y: pin.y }, stageWidth, stageHeight);
-                      const isSel = selection?.kind === 'pin' && selection.id === pin.id;
-                      return (
-                        <g
-                          key={pin.id}
-                          className={`pid-pin-marker is-${pin.pinMode}${isSel ? ' is-selected' : ''}`}
-                          onPointerDown={(ev) => {
-                            ev.stopPropagation();
-                            setSelection({ kind: 'pin', id: pin.id });
-                            onSelectPin?.(pin);
-                          }}
-                        >
-                          <circle cx={pt.x} cy={pt.y} r={14} />
-                          <text x={pt.x} y={pt.y}>
-                            {pin.label}
-                          </text>
-                        </g>
-                      );
-                    })}
-                  </svg>
-
-                  {/* Inline Popover for Pin PHA / Quick Link / Tag / Callout */}
-                  {popover && popoverCoords && (
-                    <div
-                      className="pid-popover"
-                      style={{ left: popoverCoords.left, top: popoverCoords.top }}
-                      onPointerDown={(e) => e.stopPropagation()}
-                    >
-                      <header>
-                        <span>
-                          {popover.kind === 'pin'
-                            ? 'Add PHA Pin'
-                            : popover.kind === 'quick-link'
-                              ? 'Add Off-Page Quick Link'
-                              : popover.kind === 'tag'
-                                ? 'Add Equipment / Instrument Tag'
-                                : 'Add Callout Note'}
-                        </span>
-                        <Button kind="subtle" aria-label="Close popover" onClick={() => setPopover(null)}>
-                          ✕
-                        </Button>
-                      </header>
-
-                      {popover.kind === 'pin' && (
-                        <>
-                          <div className="pid-segmented" role="group" aria-label="Pin entry type">
-                            <button
-                              type="button"
-                              className={popPinMode === 'cause' ? 'is-active' : ''}
-                              onClick={() => setPopPinMode('cause')}
-                            >
-                              Cause
-                            </button>
-                            <button
-                              type="button"
-                              className={popPinMode === 'consequence' ? 'is-active' : ''}
-                              onClick={() => setPopPinMode('consequence')}
-                            >
-                              Consequence
-                            </button>
-                          </div>
-
-                          <label>
-                            Node
-                            <select value={popNodeId} onChange={(e) => setPopNodeId(e.target.value)}>
-                              {index.nodes.map((n, i) => (
-                                <option key={n.id} value={n.id}>
-                                  N-{i + 1}: {n.text || 'Untitled'}
-                                </option>
-                              ))}
-                              <option value="__new__">+ New Node…</option>
-                            </select>
-                          </label>
-
-                          {popNodeId === '__new__' && (
-                            <label>
-                              New Node Name
-                              <input
-                                type="text"
-                                value={popNewNode}
-                                onChange={(e) => setPopNewNode(e.target.value)}
-                                placeholder="e.g. Feed Pump P-101 to Reactor"
-                              />
-                            </label>
-                          )}
-
-                          <label>
-                            Deviation
-                            <select value={popDeviationId} onChange={(e) => setPopDeviationId(e.target.value)}>
-                              {deviationsForPopNode.map((d) => (
-                                <option key={d.id} value={d.id}>
-                                  {d.text}
-                                </option>
-                              ))}
-                              <option value="__new__">+ New Deviation…</option>
-                            </select>
-                          </label>
-
-                          {(popDeviationId === '__new__' || deviationsForPopNode.length === 0) && (
-                            <label>
-                              Deviation Name
-                              <input
-                                type="text"
-                                list="pid-default-deviations"
-                                value={popNewDeviation}
-                                onChange={(e) => setPopNewDeviation(e.target.value)}
-                                placeholder="e.g. High pressure"
-                              />
-                              <datalist id="pid-default-deviations">
-                                {DEFAULT_DEVIATIONS.map((d) => (
-                                  <option key={d} value={d} />
-                                ))}
-                              </datalist>
-                            </label>
-                          )}
-
-                          <label>
-                            {popPinMode === 'cause' ? 'Cause description' : 'Consequence description'}
-                            <textarea
-                              autoFocus
-                              value={popText}
-                              onChange={(e) => setPopText(e.target.value)}
-                              placeholder={
-                                popPinMode === 'cause'
-                                  ? 'e.g. FV-101 fails closed on instrument air loss'
-                                  : 'e.g. Pump deadheads, seal failure and flammable release'
-                              }
-                            />
-                          </label>
-                        </>
-                      )}
-
-                      {popover.kind === 'quick-link' && (
-                        <>
-                          <label>
-                            Badge Label
-                            <input
-                              type="text"
-                              autoFocus
-                              value={popText}
-                              onChange={(e) => setPopText(e.target.value)}
-                              placeholder="e.g. To P&ID-102 (Feed)"
-                            />
-                          </label>
-                          <label>
-                            Target Bookmark
-                            <select
-                              value={popTargetBookmarkId}
-                              onChange={(e) => setPopTargetBookmarkId(e.target.value)}
-                            >
-                              {data.bookmarks.length === 0 && <option value="">(Create a bookmark first)</option>}
-                              {data.bookmarks.map((b) => (
-                                <option key={b.id} value={b.id}>
-                                  {b.label} (p.{b.page})
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                        </>
-                      )}
-
-                      {(popover.kind === 'tag' || popover.kind === 'callout') && (
-                        <label>
-                          {popover.kind === 'tag' ? 'Equipment / Instrument Tag' : 'Callout Text'}
-                          <input
-                            type="text"
-                            autoFocus
-                            value={popText}
-                            onChange={(e) => setPopText(e.target.value)}
-                            placeholder={popover.kind === 'tag' ? 'e.g. PSV-101' : 'e.g. Verify check valve'}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') void handleSubmitPopover();
-                            }}
-                          />
-                        </label>
-                      )}
-
-                      <div className="pid-form-actions">
-                        <Button kind="subtle" onClick={() => setPopover(null)}>
-                          Cancel
-                        </Button>
-                        <Button
-                          kind="primary"
-                          disabled={
-                            popSubmitting ||
-                            !popText.trim() ||
-                            (popover.kind === 'quick-link' && !popTargetBookmarkId)
-                          }
-                          onClick={() => void handleSubmitPopover()}
-                        >
-                          {popSubmitting ? 'Saving…' : 'Place'}
-                        </Button>
-                      </div>
+                {popover.kind === 'pin' && (
+                  <>
+                    <div className="pid-segmented" role="group" aria-label="Pin entry type">
+                      <button
+                        type="button"
+                        className={popPinMode === 'cause' ? 'is-active' : ''}
+                        onClick={() => setPopPinMode('cause')}
+                      >
+                        Cause
+                      </button>
+                      <button
+                        type="button"
+                        className={popPinMode === 'consequence' ? 'is-active' : ''}
+                        onClick={() => setPopPinMode('consequence')}
+                      >
+                        Consequence
+                      </button>
                     </div>
-                  )}
+
+                    <label>
+                      Node
+                      <select value={popNodeId} onChange={(e) => setPopNodeId(e.target.value)}>
+                        {index.nodes.map((n, i) => (
+                          <option key={n.id} value={n.id}>
+                            N-{i + 1}: {n.text || 'Untitled'}
+                          </option>
+                        ))}
+                        <option value="__new__">+ New Node…</option>
+                      </select>
+                    </label>
+
+                    {popNodeId === '__new__' && (
+                      <label>
+                        New Node Name
+                        <input
+                          type="text"
+                          value={popNewNode}
+                          onChange={(e) => setPopNewNode(e.target.value)}
+                          placeholder="e.g. Feed Pump P-101 to Reactor"
+                        />
+                      </label>
+                    )}
+
+                    <label>
+                      Deviation
+                      <select value={popDeviationId} onChange={(e) => setPopDeviationId(e.target.value)}>
+                        {deviationsForPopNode.map((d) => (
+                          <option key={d.id} value={d.id}>
+                            {d.text}
+                          </option>
+                        ))}
+                        <option value="__new__">+ New Deviation…</option>
+                      </select>
+                    </label>
+
+                    {(popDeviationId === '__new__' || deviationsForPopNode.length === 0) && (
+                      <label>
+                        Deviation Name
+                        <input
+                          type="text"
+                          list="pid-default-deviations"
+                          value={popNewDeviation}
+                          onChange={(e) => setPopNewDeviation(e.target.value)}
+                          placeholder="e.g. High pressure"
+                        />
+                        <datalist id="pid-default-deviations">
+                          {DEFAULT_DEVIATIONS.map((d) => (
+                            <option key={d} value={d} />
+                          ))}
+                        </datalist>
+                      </label>
+                    )}
+
+                    <label>
+                      {popPinMode === 'cause' ? 'Cause description' : 'Consequence description'}
+                      <textarea
+                        autoFocus
+                        value={popText}
+                        onChange={(e) => setPopText(e.target.value)}
+                        placeholder={
+                          popPinMode === 'cause'
+                            ? 'e.g. FV-101 fails closed on instrument air loss'
+                            : 'e.g. Pump deadheads, seal failure and flammable release'
+                        }
+                      />
+                    </label>
+                  </>
+                )}
+
+                {popover.kind === 'quick-link' && (
+                  <>
+                    <label>
+                      Badge Label
+                      <input
+                        type="text"
+                        autoFocus
+                        value={popText}
+                        onChange={(e) => setPopText(e.target.value)}
+                        placeholder="e.g. To P&ID-102 (Feed)"
+                      />
+                    </label>
+                    <label>
+                      Target Bookmark
+                      <select
+                        value={popTargetBookmarkId}
+                        onChange={(e) => setPopTargetBookmarkId(e.target.value)}
+                      >
+                        {data.bookmarks.length === 0 && <option value="">(Create a bookmark first)</option>}
+                        {data.bookmarks.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.label} (p.{b.page})
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </>
+                )}
+
+                {(popover.kind === 'tag' || popover.kind === 'callout') && (
+                  <label>
+                    {popover.kind === 'tag' ? 'Equipment / Instrument Tag' : 'Callout Text'}
+                    <input
+                      type="text"
+                      autoFocus
+                      value={popText}
+                      onChange={(e) => setPopText(e.target.value)}
+                      placeholder={popover.kind === 'tag' ? 'e.g. PSV-101' : 'e.g. Verify check valve'}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') void handleSubmitPopover();
+                      }}
+                    />
+                  </label>
+                )}
+
+                <div className="pid-form-actions">
+                  <Button kind="subtle" onClick={() => setPopover(null)}>
+                    Cancel
+                  </Button>
+                  <Button
+                    kind="primary"
+                    disabled={
+                      popSubmitting ||
+                      !popText.trim() ||
+                      (popover.kind === 'quick-link' && !popTargetBookmarkId)
+                    }
+                    onClick={() => void handleSubmitPopover()}
+                  >
+                    {popSubmitting ? 'Saving…' : 'Place'}
+                  </Button>
                 </div>
-              )}
-            </div>
+              </div>
+            )}
 
             {/* Floating selection bar */}
             {selection && (
@@ -1703,7 +1519,15 @@ export function PidStudioScreen({
                     <span>
                       Selected: <strong>{selectedMarkup.kind}</strong>
                       {selectedMarkup.text ? ` “${selectedMarkup.text}”` : ''}
+                      {selectedMarkup.nodeId && entries.get(selectedMarkup.nodeId)?.text
+                        ? ` · ${entries.get(selectedMarkup.nodeId)?.text}`
+                        : ''}
                     </span>
+                    {selectedMarkup.nodeId && (
+                      <Button onClick={() => selectNode(selectedMarkup.nodeId!)}>
+                        Go to Node →
+                      </Button>
+                    )}
                     <Button
                       kind="danger"
                       onClick={() => {

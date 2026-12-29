@@ -50,4 +50,4 @@ pub use report::{
     Margins, Paper, Picture, ReportEdit, ReportOption, ReportSetup, Section, SectionField, SectionKind, Slot,
 };
 pub use standard::standard_setup;
-pub use study::{Opened, Study};
+pub use study::{Opened, Study, is_encrypted};

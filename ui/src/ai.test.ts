@@ -320,4 +320,132 @@ describe('ai: structured PHA tasks, context extraction & mocked transport', () =
       ),
     ).rejects.toThrow('HTTP 401: Provider error: Unauthorized key');
   });
+
+  test('pha-prep builds P&ID prompts, extracts node drawing/tag values, and parses categorized prep cards', async () => {
+    const entries = toEntries([
+      makeEntry({
+        id: 'n1',
+        kind: 'node',
+        text: 'Node 2: Reactor Feed Pump',
+        detail: 'Pump hydrocarbon feed at 25 barg',
+        values: { drawing: 'PID-200-01 Rev 2', equipment_tags: 'P-201A/B, FV-201, PSV-201' },
+      }),
+    ]);
+    const index = buildIndex(entries);
+    const ctx = buildContextFromEntries(entries, index, { studyTitle: 'Unit 200', nodeId: 'n1' });
+    expect(ctx.drawings).toBe('PID-200-01 Rev 2');
+    expect(ctx.pidTags).toBe('P-201A/B, FV-201, PSV-201');
+
+    const prompts = buildTaskPrompts('pha-prep', ctx);
+    expect(prompts.userPrompt).toContain('PID-200-01 Rev 2');
+    expect(prompts.userPrompt).toContain('P-201A/B, FV-201, PSV-201');
+    expect(prompts.systemPrompt).toContain('parking_lot_question');
+
+    const mockTransport: AiTransport = async () => ({
+      status: 200,
+      ok: true,
+      body: JSON.stringify({
+        model: 'llama3.1',
+        message: {
+          role: 'assistant',
+          content: JSON.stringify([
+            {
+              category: 'deviation',
+              title: 'Reverse flow through standby pump P-201B',
+              detail: 'Check valve failure allows backflow from 25 barg header.',
+              rationale: 'Parallel centrifugal pumps require reverse-flow check.',
+            },
+            {
+              category: 'parking_lot_question',
+              title: 'Confirm PSV-201 set pressure vs pump shutoff head',
+              detail: 'Verify mechanical design pressure of suction/discharge piping.',
+              rationale: 'Needed before crediting relief on blocked discharge.',
+            },
+            {
+              category: 'equipment_hazard',
+              title: 'Deadheading / mechanical seal overheating on P-201A',
+              detail: 'Low-flow operation can flash hydrocarbon at seal faces.',
+              rationale: 'Hydrocarbon service requires minimum-flow protection.',
+            },
+          ]),
+        },
+      }),
+    });
+
+    const res = await runAiTask(defaultAiConfig('ollama'), 'pha-prep', ctx, mockTransport);
+    expect(res.suggestions).toHaveLength(3);
+    expect(res.suggestions[0]).toMatchObject({
+      kind: 'pha-prep-item',
+      title: '[Deviation] Reverse flow through standby pump P-201B',
+      fields: { category: 'deviation' },
+    });
+    expect(res.suggestions[1]).toMatchObject({
+      kind: 'pha-prep-item',
+      title: '[Parking Lot] Confirm PSV-201 set pressure vs pump shutoff head',
+      fields: { category: 'parking_lot_question' },
+    });
+    expect(res.suggestions[2]).toMatchObject({
+      kind: 'pha-prep-item',
+      title: '[Equipment Hazard] Deadheading / mechanical seal overheating on P-201A',
+      fields: { category: 'equipment_hazard' },
+    });
+  });
+
+  test('scribe-assist cleans rough workshop shorthand into 1-click-apply hazop-scenario cards', async () => {
+    const prompts = buildTaskPrompts('scribe-assist', {
+      nodeName: 'Node 1: Feed Drum',
+      deviationName: 'No flow',
+      scribeNotes: 'FV-101 sticks closed -> P-101A deadheads -> seal leak/fire; FAL-101, PSV-101; rec: check min flow bypass',
+    });
+    expect(prompts.userPrompt).toContain('FV-101 sticks closed');
+    expect(prompts.systemPrompt).toContain('1-click Apply');
+
+    const mockTransport: AiTransport = async () => ({
+      status: 200,
+      ok: true,
+      body: JSON.stringify({
+        model: 'gpt-4o-mini',
+        choices: [
+          {
+            message: {
+              role: 'assistant',
+              content: JSON.stringify([
+                {
+                  deviation: 'No flow',
+                  cause: 'Flow control valve FV-101 fails closed during normal operation',
+                  consequence: 'Feed pump P-101A deadheads, causing mechanical seal overheating, hydrocarbon release, and potential pool fire',
+                  safeguards: ['Low flow alarm FAL-101 with operator intervention', 'Discharge pressure relief valve PSV-101'],
+                  recommendations: ['Verify minimum-flow recirculation bypass sizing for P-101A'],
+                },
+              ]),
+            },
+          },
+        ],
+      }),
+    });
+
+    const res = await runAiTask(
+      { ...defaultAiConfig('openai'), apiKey: 'sk-test' },
+      'scribe-assist',
+      {
+        nodeName: 'Node 1: Feed Drum',
+        scribeNotes: 'FV-101 sticks closed -> P-101A deadheads -> seal leak/fire',
+      },
+      mockTransport,
+    );
+    expect(res.suggestions).toHaveLength(1);
+    expect(res.suggestions[0]).toMatchObject({
+      kind: 'hazop-scenario',
+      title: 'Flow control valve FV-101 fails closed during normal operation',
+      fields: {
+        deviation: 'No flow',
+        cause: 'Flow control valve FV-101 fails closed during normal operation',
+        consequence:
+          'Feed pump P-101A deadheads, causing mechanical seal overheating, hydrocarbon release, and potential pool fire',
+        safeguards: 'Low flow alarm FAL-101 with operator intervention; Discharge pressure relief valve PSV-101',
+        recommendations: 'Verify minimum-flow recirculation bypass sizing for P-101A',
+      },
+    });
+  });
 });
+

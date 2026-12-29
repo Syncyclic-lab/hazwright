@@ -472,6 +472,8 @@ export type AiTaskId =
   | 'suggest-hazop'
   | 'suggest-lopa'
   | 'audit-node'
+  | 'pha-prep'
+  | 'scribe-assist'
   | 'suggest-bowtie'
   | 'suggest-checklist'
   | 'draft-summary'
@@ -482,6 +484,8 @@ export type AiTaskMeta = {
   label: string;
   description: string;
   needsTopic?: boolean;
+  needsPidInput?: boolean;
+  needsScribeNotes?: boolean;
   isCustom?: boolean;
 };
 
@@ -490,6 +494,18 @@ export const AI_TASKS: AiTaskMeta[] = [
     id: 'suggest-hazop',
     label: 'Suggest HAZOP Scenarios',
     description: 'Propose credible causes, consequences, safeguards, and recommendations for the current node/deviation.',
+  },
+  {
+    id: 'pha-prep',
+    label: 'PHA Prep — Deviations & P&ID Check',
+    description: 'Suggest tailored deviations, Parking Lot pre-study questions, and likely equipment hazards from node intent and P&ID tags.',
+    needsPidInput: true,
+  },
+  {
+    id: 'scribe-assist',
+    label: 'Live Scribe Assist — Clean Up Notes',
+    description: 'Turn rough rapid-fire workshop shorthand into standardized Cause / Consequence / Safeguard / Recommendation cards ready for 1-click Apply.',
+    needsScribeNotes: true,
   },
   {
     id: 'suggest-lopa',
@@ -536,12 +552,19 @@ export type AiTaskContext = {
   existingSafeguards?: string[];
   existingRecommendations?: string[];
   nodeSummary?: string;
+  /** P&ID drawing numbers or sheet references for PHA Prep. */
+  drawings?: string;
+  /** Equipment or instrument tags (e.g. P-101A/B, PSV-101, FV-102) for PHA Prep. */
+  pidTags?: string;
+  /** Rough rapid-fire workshop shorthand notes for Live Scribe Assist. */
+  scribeNotes?: string;
   topic?: string;
   customPrompt?: string;
 };
 
 export type AiSuggestionKind =
   | 'hazop-scenario'
+  | 'pha-prep-item'
   | 'lopa-layer'
   | 'audit-finding'
   | 'bowtie-element'
@@ -581,6 +604,8 @@ export function buildTaskPrompts(
     ctxLines.push(`Existing Recommendations: ${context.existingRecommendations.join('; ')}`);
   }
   if (context.nodeSummary) ctxLines.push(`Node Summary:\n${context.nodeSummary}`);
+  if (context.drawings) ctxLines.push(`P&ID Drawings: ${context.drawings}`);
+  if (context.pidTags) ctxLines.push(`P&ID Equipment / Instrument Tags: ${context.pidTags}`);
   if (context.topic) ctxLines.push(`Topic / Focus: ${context.topic}`);
 
   const ctxBlock = ctxLines.length > 0 ? ctxLines.join('\n') : '(No study context selected)';
@@ -590,6 +615,16 @@ export function buildTaskPrompts(
       return {
         systemPrompt: `${SYSTEM_BASE}\nReturn ONLY a JSON array of 2 to 4 objects with keys: "cause", "consequence", "safeguards" (string or string[]), "recommendations" (string or string[]). No markdown prose outside the JSON.`,
         userPrompt: `Suggest credible HAZOP scenarios for the following context:\n\n${ctxBlock}`,
+      };
+    case 'pha-prep':
+      return {
+        systemPrompt: `${SYSTEM_BASE}\nYou are preparing a facilitator before a HAZOP/PHA workshop. Return ONLY a JSON array of 5 to 9 objects covering tailored deviations, pre-study questions for the Parking Lot, and likely equipment hazards. Each object must have keys: "category" ("deviation" | "parking_lot_question" | "equipment_hazard"), "title", "detail", "rationale". No markdown prose outside the JSON.`,
+        userPrompt: `Prepare tailored deviations, Parking Lot pre-study questions, and likely equipment hazards for this node and P&ID scope:\n\n${ctxBlock}`,
+      };
+    case 'scribe-assist':
+      return {
+        systemPrompt: `${SYSTEM_BASE}\nYou are a live PHA scribe assistant. Turn rough rapid-fire workshop shorthand into clean, standardized IEC 61882 HAZOP scenario cards ready for 1-click Apply. Preserve every plant tag mentioned by the scribe and do not invent tags. Return ONLY a JSON array of 1 to 5 objects with keys: "cause", "consequence", "safeguards" (string or string[]), "recommendations" (string or string[]), and optional "deviation". No markdown prose outside the JSON.`,
+        userPrompt: `Clean up and standardize the following rough workshop shorthand notes into HAZOP Cause / Consequence / Safeguard / Recommendation cards.\n\nRough Workshop Notes:\n${context.scribeNotes?.trim() || '(No shorthand notes pasted yet)'}\n\nStudy Context:\n${ctxBlock}`,
       };
     case 'suggest-lopa':
       return {
@@ -656,7 +691,7 @@ function tryParseJsonArray(rawText: string): Record<string, unknown>[] | null {
         if (objs.length > 0) return objs;
       } else if (parsed && typeof parsed === 'object') {
         const obj = parsed as Record<string, unknown>;
-        for (const key of ['suggestions', 'items', 'scenarios', 'findings', 'layers', 'elements']) {
+        for (const key of ['suggestions', 'items', 'scenarios', 'findings', 'layers', 'elements', 'cards', 'prep', 'deviations', 'questions', 'hazards']) {
           if (Array.isArray(obj[key])) {
             const objs = (obj[key] as unknown[]).filter(
               (item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'),
@@ -705,24 +740,57 @@ export function extractSuggestions(taskId: AiTaskId, rawText: string): AiSuggest
   return rows.map((row, idx): AiSuggestion => {
     const id = `${taskId}_${idx + 1}`;
     switch (taskId) {
-      case 'suggest-hazop': {
+      case 'suggest-hazop':
+      case 'scribe-assist': {
         const cause = asString(row.cause);
         const consequence = asString(row.consequence);
         const safeguards = asString(row.safeguards ?? row.safeguard);
         const recommendations = asString(row.recommendations ?? row.recommendation);
+        const deviation = asString(row.deviation);
+        const fields: Record<string, string> = {
+          cause,
+          consequence,
+          safeguards,
+          recommendations,
+        };
+        if (deviation) fields.deviation = deviation;
         return {
           id,
           kind: 'hazop-scenario',
-          title: cause || `HAZOP Scenario ${idx + 1}`,
-          body: [consequence && `Consequence: ${consequence}`, safeguards && `Safeguards: ${safeguards}`, recommendations && `Recommendations: ${recommendations}`]
+          title: cause || (taskId === 'scribe-assist' ? `Cleaned Scenario ${idx + 1}` : `HAZOP Scenario ${idx + 1}`),
+          body: [
+            deviation && `Deviation: ${deviation}`,
+            consequence && `Consequence: ${consequence}`,
+            safeguards && `Safeguards: ${safeguards}`,
+            recommendations && `Recommendations: ${recommendations}`,
+          ]
             .filter(Boolean)
             .join('\n'),
-          fields: {
-            cause,
-            consequence,
-            safeguards,
-            recommendations,
-          },
+          fields,
+        };
+      }
+      case 'pha-prep': {
+        const rawCat = asString(row.category ?? row.type).toLowerCase();
+        const category = rawCat.includes('park') || rawCat.includes('question')
+          ? 'parking_lot_question'
+          : rawCat.includes('hazard') || rawCat.includes('equip')
+            ? 'equipment_hazard'
+            : 'deviation';
+        const badge =
+          category === 'parking_lot_question'
+            ? 'Parking Lot'
+            : category === 'equipment_hazard'
+              ? 'Equipment Hazard'
+              : 'Deviation';
+        const title = asString(row.title ?? row.name ?? row.deviation ?? row.question) || `Prep Item ${idx + 1}`;
+        const detail = asString(row.detail ?? row.description ?? row.hazard);
+        const rationale = asString(row.rationale ?? row.notes ?? row.reference);
+        return {
+          id,
+          kind: 'pha-prep-item',
+          title: `[${badge}] ${title}`,
+          body: [detail, rationale && `Rationale: ${rationale}`].filter(Boolean).join('\n'),
+          fields: { category, title, detail, rationale },
         };
       }
       case 'suggest-lopa': {
@@ -800,6 +868,17 @@ export function buildContextFromEntries(
   if (node) {
     ctx.nodeName = node.text;
     if (node.detail) ctx.nodeIntent = node.detail;
+    const drawingParts: string[] = [];
+    const tagParts: string[] = [];
+    for (const [k, v] of Object.entries(node.values)) {
+      const val = v.trim();
+      if (!val) continue;
+      if (/drawing|dwg|p&?id/i.test(k)) drawingParts.push(val);
+      else if (/tag|equip|asset|line/i.test(k)) tagParts.push(val);
+    }
+    if (drawingParts.length) ctx.drawings = drawingParts.join(', ');
+    if (tagParts.length) ctx.pidTags = tagParts.join(', ');
+
     const devs = index.childrenOf(node.id).filter((e) => e.kind === 'deviation');
     if (devs.length > 0) {
       const summaryLines = devs.slice(0, 12).map((d) => {

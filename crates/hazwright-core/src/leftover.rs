@@ -44,7 +44,12 @@ pub(crate) struct Checked {
 
 /// Looks at a study before it is opened. Neither the study nor its side file is changed,
 /// except that a side file which is not this study's own is renamed. It is never deleted.
-pub(crate) fn check(path: &Path) -> Result<Checked> {
+pub(crate) fn check(path: &Path, encrypted: bool) -> Result<Checked> {
+    if encrypted {
+        // Encrypted files cannot be opened with `immutable=1` without a key, so let
+        // SQLCipher perform normal WAL recovery once the study is unlocked.
+        return Ok(Checked::default());
+    }
     let side = side_file(path);
     if std::fs::metadata(&side).map_or(true, |found| found.len() == 0) {
         return Ok(Checked::default());

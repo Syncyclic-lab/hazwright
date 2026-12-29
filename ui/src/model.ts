@@ -29,6 +29,8 @@ export type Opened = {
   draft: string | null;
   /** Something to tell the person about how the study was opened. */
   notice: string | null;
+  /** True when the `.hazw` file on disk is encrypted at rest with SQLCipher. */
+  encrypted?: boolean;
 };
 
 /** Half-typed text: which cell it was in, and what it said. */

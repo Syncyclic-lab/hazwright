@@ -355,3 +355,39 @@
     border-top: 1px solid var(--hw-stroke);
   }
 }
+
+.ai-scribe-textarea {
+  min-height: 112px;
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.ai-prep-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  margin-right: 6px;
+  vertical-align: middle;
+
+  &.is-deviation {
+    background: var(--hw-row-active);
+    color: var(--hw-accent);
+  }
+
+  &.is-parking {
+    background: var(--hw-warn-tint);
+    color: var(--hw-warn);
+  }
+
+  &.is-hazard {
+    background: var(--hw-danger-tint);
+    color: var(--hw-danger);
+  }
+}
+
