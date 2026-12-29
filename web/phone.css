@@ -158,11 +158,16 @@
     min-height: 44px;
   }
 
-  .heading {
-    gap: 4px;
+  /* The tree and node header have their own layout; see ui/src/hazop-nav.scss. */
+  .body > nav.tree {
+    display: none;
   }
-  .heading label {
-    flex: 1 1 100%;
+  body.places .body > nav.tree {
+    display: flex;
+  }
+  .node-banner.folded .banner-node,
+  .node-banner.folded .banner-deviation {
+    grid-column: 1 / -1;
   }
 
   /* Each cause becomes a card with its four boxes under one another. */

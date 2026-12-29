@@ -121,6 +121,56 @@ try {
   assert.equal(await has('Outlet valve LV-101 fails closed'), true);
   await shot('sheet');
 
+  // The tree's filter finds a line by node and deviation words, and Enter goes there.
+  const current = () =>
+    driver.executeScript(() => document.querySelector('.tree-deviation[aria-current] span').textContent);
+  const filter = () => driver.findElement(By.css('input[aria-label="Filter nodes and deviations"]'));
+  await filter().sendKeys('drum low level');
+  assert.equal((await driver.findElements(By.css('.tree-deviation'))).length, 1);
+  await filter().sendKeys(Key.ENTER);
+  await pause();
+  assert.equal(await current(), 'Low level');
+  assert.equal(await focused(), 'Add cause', 'ready to type a cause there');
+  assert.equal(await filter().getAttribute('value'), '', 'the filter is cleared');
+  // A node closes and opens, and stays as it was left.
+  const lines = async () => (await driver.findElements(By.css('.tree-deviation'))).length;
+  const toggle = () => driver.findElement(By.css('.tree-toggle'));
+  await toggle().click();
+  assert.equal(await lines(), 0);
+  await toggle().click();
+  assert.equal(await lines(), 3);
+  await chord(Key.ALT, Key.PAGE_UP);
+  await pause();
+  assert.equal(await current(), 'High level');
+
+  // The node header folds down to one line, and Enter skips the folded boxes.
+  const intent = async () => (await driver.findElements(By.css('[aria-label="Design intent"]'))).length;
+  // An earlier run that stopped half way may have left it folded: the choice is kept.
+  if (!(await intent())) await driver.findElement(By.css('button[aria-label="Node details"]')).click();
+  await driver.findElement(By.css('button[aria-label="Node details"]')).click();
+  assert.equal(await intent(), 0);
+  const preview = await driver.executeScript(() => document.querySelector('.banner-preview').textContent);
+  assert.match(preview, /Design intent: Remove liquid/);
+  await driver.findElement(By.css('[aria-label="Node name"]')).sendKeys(Key.ENTER);
+  assert.equal(await focused(), 'Deviation');
+  await shot('header-folded');
+  await driver.findElement(By.css('.banner-preview')).click();
+  assert.equal(await intent(), 1);
+
+  // The header stays put while the rows scroll under it.
+  const top = await driver.executeScript(() => {
+    const scroller = document.querySelector('.sheet-scroll');
+    scroller.style.maxHeight = '80px';
+    const before = document.querySelector('.node-banner').getBoundingClientRect().top;
+    scroller.scrollTop = 9999;
+    const after = document.querySelector('.node-banner').getBoundingClientRect().top;
+    const moved = scroller.scrollTop;
+    scroller.style.maxHeight = '';
+    return { before, after, moved };
+  });
+  assert.ok(top.moved > 0, 'the rows scrolled');
+  assert.equal(top.after, top.before);
+
   // The Room view follows the worksheet in a second window.
   const main = await driver.getWindowHandle();
   await driver.findElement(By.xpath('//button[normalize-space()="Room view"]')).click();
@@ -147,7 +197,6 @@ try {
   await type(Key.ESCAPE);
   await pause();
   assert.equal((await ratings())[1], '4B Medium');
-
 
   // The Room view shows the ratings of the cause being discussed.
   await driver.switchTo().window(room);
