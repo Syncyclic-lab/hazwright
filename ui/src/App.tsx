@@ -31,6 +31,8 @@ import { Setup, TABS } from './Setup';
 import { Sheet, type Edits } from './Sheet';
 import { StudyTree } from './StudyTree';
 import { Welcome } from './Welcome';
+import { NewStudy } from './NewStudy';
+import type { StartFrom } from './standard';
 import { DropHint, useFileDrop } from './drop';
 import { addTemplate, remember, sortDropped, tally } from './recent';
 
@@ -62,6 +64,8 @@ export function App() {
   const [deviationId, setDeviationId] = useState('');
   const [restored, setRestored] = useState<Draft | null>(null);
   const [commandsOpen, setCommandsOpen] = useState(false);
+  /** True while the New study dialog asks what the study starts from. */
+  const [choosing, setChoosing] = useState(false);
   /** The Study setup tab to start on, when a command names one. */
   const [setupTab, setSetupTab] = useState<string>();
   const [error, setError] = useState('');
@@ -337,23 +341,29 @@ export function App() {
     });
   };
 
-  /** `template` is a setup file to start from. */
-  const newStudy = (template?: string) => {
+  /** Every new study begins by choosing what it starts from. */
+  const newStudy = () => {
+    flush();
+    setChoosing(true);
+  };
+
+  const createStudy = (from: StartFrom) => {
+    setChoosing(false);
     flush();
     run(async () => {
       // Read first, so that a template which has gone does not cost a file name.
-      const template_ = template ? await api.readSetup(template) : null;
+      const template = 'file' in from ? await api.readSetup(from.file) : await api.standardSetup(from.hazop, from.lopa);
       const path = await api.pickNewFile('New study.hazw');
       if (!path) return;
       const title = path
         .split(/[\\/]/)
         .pop()!
         .replace(/\.hazw$/i, '');
-      const opened = await api.create(path, title, template_);
+      const opened = await api.create(path, title, template);
       show(opened);
       setView('hazop');
-      // A template's first node type decides which deviations the first node gets.
-      const type = template ? setupOf(toEntries(opened.records)).nodeTypes[0] : undefined;
+      // The template's first node type decides which deviations the first node gets.
+      const type = setupOf(toEntries(opened.records)).nodeTypes[0];
       const deviations = type?.deviations ?? DEFAULT_DEVIATIONS;
       receive(await api.apply({ do: 'addNode', name: 'Node 1', intent: '', deviations }));
     });
@@ -527,7 +537,7 @@ export function App() {
           run: saveCopy,
         },
         { group: 'File', name: 'Open a study', run: openStudy },
-        { group: 'File', name: 'New study', run: () => newStudy() },
+        { group: 'File', name: 'New study', run: newStudy },
         { group: 'File', name: 'Go to start screen', run: closeStudy },
       ]
     : [];
@@ -583,6 +593,8 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   });
 
+  const newStudyDialog = choosing && <NewStudy onCreate={createStudy} onClose={() => setChoosing(false)} />;
+
   // ---- files dragged onto the window ----
   const dragging = useFileDrop((paths) => {
     if (document.querySelector('dialog[open]')) return; // answer the question first
@@ -598,11 +610,13 @@ export function App() {
       <>
         <Welcome
           onNew={newStudy}
+          onUseTemplate={(file) => createStudy({ file })}
           onOpen={openStudy}
           onOpenFile={openFile}
           error={error}
           onCloseError={() => setError('')}
         />
+        {newStudyDialog}
         {dragging && <DropHint />}
       </>
     );
@@ -625,7 +639,7 @@ export function App() {
         <Menu
           label="File"
           items={[
-            { name: 'New study', run: () => newStudy() },
+            { name: 'New study', run: newStudy },
             { name: 'Open a study', run: openStudy },
             { name: 'Save a copy', run: saveCopy },
             { name: 'Start screen', run: closeStudy },
@@ -773,6 +787,7 @@ export function App() {
         frozen={roomFrozen}
         onFreeze={() => room.toggleFreeze()}
       />
+      {newStudyDialog}
       {dragging && <DropHint />}
     </div>
   );

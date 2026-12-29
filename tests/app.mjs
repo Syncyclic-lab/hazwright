@@ -622,6 +622,32 @@ try {
   assert.equal((await listed())[0], 'failing.hazw', 'the study just closed is at the top');
   assert.ok((await listed()).includes('steady.hazw'));
   await shot('start');
+
+  // A new study cannot be made until both methods are chosen, standard or blank.
+  const create = () => driver.findElement(By.xpath('//dialog[@open]//button[normalize-space()="Create study"]'));
+  const choose = (group, id) => driver.findElement(By.css(`dialog[open] input[name="${group}"][value="${id}"]`)).click();
+  await click2('//button[normalize-space()="New study"]');
+  await driver.wait(until.elementLocated(By.css('dialog[open] .new-study')), 5000);
+  assert.equal(await create().isEnabled(), false, 'nothing is chosen in advance');
+  await choose('hazop', 'guideword');
+  assert.equal(await create().isEnabled(), false, 'a LOPA method is still to choose');
+  await choose('lopa', 'blank');
+  assert.equal(await create().isEnabled(), true);
+  await shot('new-study');
+  // The program knows every template the dialog offers.
+  const ids = (group) =>
+    driver.executeScript((g) => [...document.querySelectorAll(`input[name="${g}"]`)].map((i) => i.value), group);
+  const invoke = (command, args) =>
+    driver.executeAsyncScript(
+      (command, args, done) => window.__TAURI_INTERNALS__.invoke(command, args).then(done, (e) => done(`failed: ${e}`)),
+      command,
+      args,
+    );
+  for (const hazop of await ids('hazop'))
+    for (const lopa of await ids('lopa'))
+      assert.match(await invoke('standard_setup', { hazop, lopa }), /"hazwright": "setup"/, `${hazop} with ${lopa}`);
+  await click2('//dialog[@open]//button[normalize-space()="Cancel"]');
+  await driver.wait(() => driver.executeScript(() => !document.querySelector('dialog[open]')), 5000);
   await click2('//button[contains(@class, "study")][.//strong[text()="steady.hazw"]]');
   await driver.wait(until.elementLocated(By.css('tbody textarea')), 10000);
   assert.equal(await open(), 'steady.hazw');

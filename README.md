@@ -13,8 +13,12 @@ The installer is not signed yet, so Windows will warn that the publisher is unkn
 ## Use it
 
 Hazwright opens on a start screen. Click a recent study to carry on with it, start a **New
-study** (or start from a **template**, which is a saved setup file), or drag a `.hazw` file
-onto the window. **File**, then **Start screen** brings you back.
+study**, or drag a `.hazw` file onto the window. **File**, then **Start screen** brings you
+back.
+
+A new study asks what to start from: a standard template or a blank one for HAZOP
+(equipment deviations, IEC 61882 guidewords, procedures) and for LOPA (harm to people, loss of
+containment, SIL determination), or one of your own setup files.
 
 | Key                      | What it does                                 |
 | ------------------------ | -------------------------------------------- |

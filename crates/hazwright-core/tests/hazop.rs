@@ -1,7 +1,8 @@
 //! A team building its own HAZOP worksheet.
 
 use hazwright_core::{
-    Action, Choice, Column, ColumnType, HazopEdit, HazopSetup, Kind, MatrixEdit, Patch, Record, Study, value_key,
+    Action, Choice, Column, ColumnType, HazopEdit, HazopSetup, Kind, MatrixEdit, Patch, Record, Study, standard_setup,
+    value_key,
 };
 
 fn study() -> (tempfile::TempDir, Study) {
@@ -127,4 +128,34 @@ fn a_new_study_can_start_from_a_setup_file() {
     let refused = folder.path().join("refused.hazw");
     assert!(Study::create_with_setup(&refused, "No", "{}").is_err());
     assert!(!refused.exists(), "a bad template leaves no study behind");
+}
+
+#[test]
+fn every_standard_template_starts_a_study() {
+    let folder = tempfile::tempdir().unwrap();
+    for hazop in ["equipment", "guideword", "procedure", "blank"] {
+        for lopa in ["harm", "release", "sil", "blank"] {
+            let file = standard_setup(hazop, lopa).unwrap();
+            let path = folder.path().join(format!("{hazop}-{lopa}.hazw"));
+            let study = Study::create_with_setup(&path, "T", &file).unwrap();
+            // What is saved is what the template says, so every rule accepted it unchanged.
+            let chosen: serde_json::Value = serde_json::from_str(&file).unwrap();
+            let kept: serde_json::Value = serde_json::from_str(&study.setup_file().unwrap()).unwrap();
+            for part in ["hazop", "lopa"] {
+                assert_eq!(kept["sections"][part], chosen["sections"][part], "{hazop} {lopa} {part}");
+            }
+        }
+    }
+    assert!(standard_setup("equipment", "nothing").is_err());
+}
+
+#[test]
+fn a_blank_template_starts_empty() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = standard_setup("blank", "blank").unwrap();
+    let study = Study::create_with_setup(&folder.path().join("b.hazw"), "B", &file).unwrap();
+    let blank = setup(&study);
+    assert!(blank.guidewords.is_empty() && blank.parameters.is_empty());
+    assert_eq!(blank.node_types.len(), 1);
+    assert!(blank.node_types[0].deviations.is_empty());
 }

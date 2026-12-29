@@ -92,6 +92,7 @@ export const api: (typeof windows)['api'] = {
     throw 'Setup files work only in the Windows program.';
   },
   backdrop: async () => false,
+  standardSetup: async () => '', // the phone build always starts with the standard setup
   missingFiles: async () => [],
   version: async () => '',
   onFileDrop: async () => () => {}, // a phone has no files to drag in
