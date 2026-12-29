@@ -295,7 +295,7 @@ const checks = {
       }
       const leave = await timed(() => document.activeElement.blur());
       const switching = await timed(() => {
-        const buttons = [...document.querySelectorAll('nav button')];
+        const buttons = [...document.querySelectorAll('.tree-deviation')];
         buttons.at(-1).click();
       });
       const palette = await timed(() =>

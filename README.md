@@ -26,6 +26,11 @@ The installer is not signed yet, so Windows will warn that the publisher is unkn
 | Ctrl+Z, Ctrl+Y           | Undo, redo (still works after reopening)     |
 | Ctrl+K                   | Find any action, node or deviation by name   |
 
+**Getting around.** The tree on the left lists every node and its deviations, with how
+many each node has started. Type in its filter box and press Enter to go to the first
+match; the arrow keys move through the tree. The node's header stays in view while the
+causes scroll, and its arrow folds it to one line.
+
 **Risk ratings.** Click **Rate** on a cause, then click a square of the grid or type the
 severity and likelihood codes, such as `4` then `C`. **Study setup** changes the matrix
 itself: levels, names, colours, ranks, categories and rating columns. It can be saved to a

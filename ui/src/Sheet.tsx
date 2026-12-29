@@ -1,11 +1,10 @@
-// The Scribe sheet: nodes and deviations on the left, one row per cause on the right.
+// The Scribe sheet: the node's header on top, one row per cause under it.
 // Which columns there are, and in what order, comes from the team's HAZOP setup.
-import { useState } from 'react';
-import { AddDeviation } from './AddDeviation';
 import { Cell } from './Cell';
 import { shares, type Column, type Width } from './columns';
 import { boxAfterCause, layout, ownText, stageOf, valueKey, type HazopSetup } from './hazop';
 import { Menu } from './Menu';
+import { NodeBanner } from './NodeBanner';
 import { formatNumber, setupOf, targetFor } from './lopa';
 import { RiskCell } from './RiskCell';
 import {
@@ -33,8 +32,6 @@ export type Edits = {
   lopa: (cause: string) => void;
   move: (id: string, by: number) => void;
   remove: (id: string) => void;
-  addNode: (nodeType: string) => void;
-  addDeviation: (node: string, name: string) => void;
   draft: (cell: string, text: string | null) => void;
   typing: (scenario: string | null, text: string) => void;
 };
@@ -48,8 +45,6 @@ type Props = {
   matrix: Matrix;
   restored: Draft | null;
   edits: Edits;
-  onDeviation: (id: string) => void;
-  onNode: (id: string) => void;
 };
 
 /** The narrowest each column may be, in pixels, before the sheet scrolls sideways. */
@@ -61,8 +56,7 @@ const RATING_WIDTHS: Record<Width, number> = { narrow: 148, normal: 168, wide: 2
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 export function Sheet(props: Props) {
-  const { entries, index, node, deviation, setup, matrix, restored, edits, onDeviation, onNode } = props;
-  const [addingDeviation, setAddingDeviation] = useState(false);
+  const { entries, index, node, deviation, setup, matrix, restored, edits } = props;
   const deviations = index.childrenOf(node.id);
   const causes = index.childrenOf(deviation.id);
   const saved = (cell: string) => (restored?.cell === cell ? restored.text : undefined);
@@ -211,65 +205,40 @@ export function Sheet(props: Props) {
     else edits.addCause(deviation.id, null, '');
   };
 
+  const nodeFields = setup.nodeFields.filter((field) => !field.hidden);
+  // What the folded header says on its one line.
+  const preview = [
+    node.detail && `Design intent: ${node.detail}`,
+    ...nodeFields.map((field) => ownText(field, node) && `${field.name}: ${ownText(field, node)}`),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const folds = [`${node.id}:detail`, ...nodeFields.map((field) => `${node.id}:col:${field.id}`)];
+
   return (
-    <div className="body">
-      <nav aria-label="Nodes and deviations">
-        <h2>Nodes</h2>
-        {index.nodes.map((n, i) => (
-          <button key={n.id} aria-current={n.id === node.id || undefined} onClick={() => onNode(n.id)}>
-            {i + 1} {n.text || '(unnamed node)'}
-          </button>
-        ))}
-        <div className="add">
-          <Menu
-            label="Add node"
-            items={setup.nodeTypes.map((type) => ({ name: type.name, run: () => edits.addNode(type.id) }))}
-          />
-        </div>
-        <h2>Deviations</h2>
-        {deviations.map((d) => (
-          <button key={d.id} aria-current={d.id === deviation.id || undefined} onClick={() => onDeviation(d.id)}>
-            {d.text || '(unnamed)'}
-            <span>{index.childrenOf(d.id).length || ''}</span>
-          </button>
-        ))}
-        <div className="add">
-          <button type="button" className="plain" onClick={() => setAddingDeviation(true)}>
-            Add deviation
-          </button>
-        </div>
-      </nav>
-      <main>
-        <div className="heading">
-          <label>
-            Node {cell(`${node.id}:text`, 'Node name', node.text, null, (t) => edits.setText(node.id, 'text', t))}
-          </label>
-          <label className="wide">
-            Design intent{' '}
-            {cell(`${node.id}:detail`, 'Design intent', node.detail, null, (t) => edits.setText(node.id, 'detail', t))}
-          </label>
-          {setup.nodeFields
-            .filter((field) => !field.hidden)
-            .map((field) => (
-              <label key={field.id}>
-                {field.name} {own(field, node, `${node.id}:col:${field.id}`, null)}
-              </label>
-            ))}
-          <label>
-            Deviation{' '}
-            {cell(`${deviation.id}:text`, 'Deviation', deviation.text, null, (t) =>
-              edits.setText(deviation.id, 'text', t),
-            )}
-          </label>
-          <div className="summary">
-            <span>
-              {plural(causes.length, 'cause')}, {plural(count('safeguard'), 'safeguard')},{' '}
-              {plural(count('recommendation'), 'recommendation')} here.
-            </span>
-            <Menu label="Node" items={placeItems(node, index.nodes, 'node')} />
-            <Menu label="This deviation" items={placeItems(deviation, deviations, 'deviation')} />
-          </div>
-        </div>
+    <main className="workbench">
+      <NodeBanner
+        number={index.nodes.findIndex((n) => n.id === node.id) + 1}
+        count={index.nodes.length}
+        name={cell(`${node.id}:text`, 'Node name', node.text, null, (t) => edits.setText(node.id, 'text', t))}
+        intent={cell(`${node.id}:detail`, 'Design intent', node.detail, null, (t) =>
+          edits.setText(node.id, 'detail', t),
+        )}
+        fields={nodeFields.map((field) => ({
+          id: field.id,
+          name: field.name,
+          box: own(field, node, `${node.id}:col:${field.id}`, null),
+        }))}
+        deviation={cell(`${deviation.id}:text`, 'Deviation', deviation.text, null, (t) =>
+          edits.setText(deviation.id, 'text', t),
+        )}
+        tally={`${plural(causes.length, 'cause')}, ${plural(count('safeguard'), 'safeguard')}, ${plural(count('recommendation'), 'recommendation')}`}
+        nodeMenu={<Menu label="Node" items={placeItems(node, index.nodes, 'node')} />}
+        deviationMenu={<Menu label="This deviation" items={placeItems(deviation, deviations, 'deviation')} />}
+        preview={preview}
+        mustOpen={folds.includes(restored?.cell ?? '')}
+      />
+      <div className="sheet-scroll">
         <table
           className="sheet"
           style={{ minWidth: ACTIONS_WIDTH + columns.reduce((sum, c) => sum + narrowest(c), 0) }}
@@ -351,15 +320,7 @@ export function Sheet(props: Props) {
             </tr>
           </tbody>
         </table>
-      </main>
-      {addingDeviation && (
-        <AddDeviation
-          setup={setup}
-          taken={deviations.map((d) => d.text)}
-          onAdd={(name) => edits.addDeviation(node.id, name)}
-          onClose={() => setAddingDeviation(false)}
-        />
-      )}
-    </div>
+      </div>
+    </main>
   );
 }

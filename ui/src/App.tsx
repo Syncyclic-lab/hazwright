@@ -29,6 +29,7 @@ import { matrixOf, ratingOf, ratingText, textOn } from './risk';
 import { latestEvery, replaces, typedText } from './saving';
 import { Setup, TABS } from './Setup';
 import { Sheet, type Edits } from './Sheet';
+import { StudyTree } from './StudyTree';
 import { Welcome } from './Welcome';
 
 /** The keys a scribe needs most. Ctrl+K lists everything else. */
@@ -398,8 +399,6 @@ export function App() {
       flush();
       send({ do: 'delete', id });
     },
-    addNode: newNode,
-    addDeviation: newDeviation,
     addItem: (scenario, kind, text) => send({ do: 'addItem', scenario, kind, text }),
     editItem: (link, item, text, causes) => {
       // A shared wording needs a decision. An unshared one, a removal here, or a change of
@@ -645,28 +644,45 @@ export function App() {
           onCause={(node, deviation) => goDeviation(deviation, node)}
           onSetup={() => openSetup('lopa')}
         />
-      ) : node && deviation ? (
-        <Sheet
-          key={revision}
-          entries={study.entries}
-          index={index}
-          node={node}
-          deviation={deviation}
-          setup={setup}
-          matrix={matrixOf(study.entries)}
-          restored={restored}
-          edits={edits}
-          onNode={goNode}
-          onDeviation={(id) => goDeviation(id)}
-        />
+      ) : node ? (
+        <div className="body">
+          <StudyTree
+            key={study.path}
+            index={index}
+            setup={setup}
+            node={node}
+            deviationId={deviation?.id ?? ''}
+            onNode={goNode}
+            onDeviation={goDeviation}
+            onAddNode={newNode}
+            onAddDeviation={newDeviation}
+          />
+          {deviation ? (
+            <Sheet
+              key={revision}
+              entries={study.entries}
+              index={index}
+              node={node}
+              deviation={deviation}
+              setup={setup}
+              matrix={matrixOf(study.entries)}
+              restored={restored}
+              edits={edits}
+            />
+          ) : (
+            <main className="welcome">
+              <p>This node has no deviations.</p>
+              <Button kind="primary" onClick={() => commands.find((c) => c.name === 'New deviation')?.run()}>
+                Add a deviation
+              </Button>
+            </main>
+          )}
+        </div>
       ) : (
         <div className="welcome">
-          <p>{node ? 'This node has no deviations.' : 'This study has no nodes yet.'}</p>
-          <Button
-            kind="primary"
-            onClick={node ? () => commands.find((c) => c.name === 'New deviation')?.run() : () => newNode()}
-          >
-            {node ? 'Add a deviation' : 'Add a node'}
+          <p>This study has no nodes yet.</p>
+          <Button kind="primary" onClick={() => newNode()}>
+            Add a node
           </Button>
         </div>
       )}
