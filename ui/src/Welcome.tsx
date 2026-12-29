@@ -129,7 +129,7 @@ export function Welcome({ onNew, onUseTemplate, onOpen, onOpenFile, error, onClo
             </Button>
           </div>
 
-          <p className="hint">New study asks for a HAZOP and a LOPA method: a standard template or a blank one.</p>
+          <p className="hint">New study asks for a HAZOP and a LOPA template (standard or blank) and how to write LOPA numbers.</p>
 
           <h2>Your templates</h2>
           {setups.length === 0 && (

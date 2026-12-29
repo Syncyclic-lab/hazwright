@@ -1,5 +1,6 @@
 // The standard templates as the New study dialog names them. What is in each one is in
 // crates/hazwright-core/src/standard.rs, under the same id.
+import type { Numbers } from './lopa';
 
 export type Method = { id: string; name: string; about: string };
 
@@ -41,11 +42,42 @@ export const LOPA_METHODS: Method[] = [
   { id: 'blank', name: 'Blank', about: 'Empty lists and no layer checks. You add your own.' },
 ];
 
-/** What a new study starts from: a setup file of the team's own, or one template of each method. */
-export type StartFrom = { file: string } | { hazop: string; lopa: string };
+/** How LOPA numbers are written (lesson 27). The ids are the values the study keeps. */
+export const NUMBER_STYLES: (Method & { id: Numbers })[] = [
+  { id: 'probability', name: 'Probabilities (PFD)', about: 'A layer is 0.01. Lower is better.' },
+  { id: 'factor', name: 'Reduction factors (RRF)', about: 'A layer is 100. Higher is better.' },
+];
+
+/**
+ * What a new study starts from: a setup file of the team's own, or one template of each
+ * method. Without `numbers`, a setup file keeps the way it writes them.
+ */
+export type StartFrom = { file: string; numbers?: Numbers } | { hazop: string; lopa: string; numbers: Numbers };
 
 /** The choice made in the dialog, or nothing while it is incomplete. */
-export function startFrom(own: string, hazop: string, lopa: string): StartFrom | null {
-  if (own) return { file: own };
-  return hazop && lopa ? { hazop, lopa } : null;
+export function startFrom(own: string, hazop: string, lopa: string, numbers: Numbers | ''): StartFrom | null {
+  if (!numbers) return null;
+  if (own) return { file: own, numbers };
+  return hazop && lopa ? { hazop, lopa, numbers } : null;
+}
+
+/** How a setup file writes LOPA numbers. One that does not say means probabilities. */
+export function numbersIn(setup: string): Numbers {
+  try {
+    return JSON.parse(setup).sections.lopa.numbers === 'factor' ? 'factor' : 'probability';
+  } catch {
+    return 'probability';
+  }
+}
+
+/** The setup file's text with the chosen way of writing numbers put into it. */
+export function withNumbers(setup: string, numbers?: Numbers): string {
+  if (!numbers) return setup;
+  try {
+    const file = JSON.parse(setup);
+    file.sections.lopa = { ...file.sections.lopa, numbers };
+    return JSON.stringify(file);
+  } catch {
+    return setup; // not a setup file: the program says so when it reads it
+  }
 }

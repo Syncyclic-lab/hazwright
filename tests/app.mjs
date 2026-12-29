@@ -632,6 +632,8 @@ try {
   await choose('hazop', 'guideword');
   assert.equal(await create().isEnabled(), false, 'a LOPA method is still to choose');
   await choose('lopa', 'blank');
+  assert.equal(await create().isEnabled(), false, 'how to write LOPA numbers is still to choose');
+  await choose('numbers', 'factor');
   assert.equal(await create().isEnabled(), true);
   await shot('new-study');
   // The program knows every template the dialog offers.

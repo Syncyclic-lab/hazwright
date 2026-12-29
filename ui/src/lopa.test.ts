@@ -4,9 +4,12 @@ import {
   causeOf,
   EMPTY_SETUP,
   formatNumber,
+  frequencyWords,
+  kept,
   needsFor,
   parseNumber,
   scientific,
+  shown,
   silFor,
   sumOf,
   summarize,
@@ -171,5 +174,50 @@ describe('the equation strip', () => {
       'SIL 3',
       'beyond one function',
     ]);
+  });
+});
+
+describe('writing by reduction factor', () => {
+  it('shows the inverse of what the study holds', () => {
+    expect(['0.01', '0.1', '1e-5', '1/100', '0.03', '', 'about ten'].map((v) => shown(v, 'factor'))).toEqual([
+      '100',
+      '10',
+      '100000',
+      '100',
+      '33.33',
+      '',
+      'about ten',
+    ]);
+    expect(shown('0.01', 'probability')).toBe('0.01');
+  });
+
+  it('keeps a typed factor as the probability it means', () => {
+    expect(['100', '1e5', '3/2', '', '0', 'ten'].map((v) => kept(v, 'factor'))).toEqual([
+      '1/100',
+      '1/1e5',
+      '2/3',
+      '',
+      '0',
+      'ten',
+    ]);
+    expect(kept('0.01', 'probability')).toBe('0.01');
+  });
+
+  it('gives the same verdict as probabilities for the same layers', () => {
+    const typed = (numbers: 'probability' | 'factor', frequency: string, pfd: string) =>
+      assess(
+        { ...base, frequency: kept(frequency, numbers), layers: [layer('Alarm', kept(pfd, numbers))] },
+        { ...SETUP, numbers },
+      );
+    // Once a year in 10 with a factor of 100 is 0.1 a year with a PFD of 0.01.
+    expect(typed('factor', '10', '100')).toMatchObject({ state: 'short', mitigated: 0.001, factor: 10 });
+    expect(typed('probability', '0.1', '0.01')).toMatchObject({ state: 'short', mitigated: 0.001, factor: 10 });
+  });
+
+  it('takes no credit for a factor below one, and says so in factor words', () => {
+    const verdict = assess({ ...base, layers: [layer('A', kept('0.5', 'factor'))] }, { ...SETUP, numbers: 'factor' });
+    expect(verdict).toMatchObject({ mitigated: 0.1, needs: expect.stringContaining('SIL') });
+    expect(frequencyWords(1e-5, 'factor')).toBe('1 in 100,000 years');
+    expect(frequencyWords(1, 'factor')).toBe('1 in 1 year');
   });
 });
