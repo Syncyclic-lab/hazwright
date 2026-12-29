@@ -29,6 +29,7 @@ Lessons 1 to 3 need Rust only. Run `git switch main` to come back.
 16. [Close the last gaps](16-last-gaps.md)
 17. [Look back from the Room view](17-room-history.md)
 18. [Put the sections together](18-putting-it-together.md)
+19. [The Windows 11 look](19-windows-11-look.md)
 
 ## Tools to install first (Windows 10 or 11)
 
