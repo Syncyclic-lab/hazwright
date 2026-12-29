@@ -784,8 +784,10 @@ export function App() {
         event.preventDefault(); // otherwise Windows offers to print
         room.toggleFreeze();
       } else if (event.ctrlKey && (key === 'z' || key === 'y')) {
-        // Inside any text input/textarea/contenteditable, let native undo/redo work first.
-        if (inTextInput) return;
+        // Inside a managed cell (`data-cell`), undo typing only while unsaved (`data-dirty`);
+        // once saved, Ctrl+Z/Ctrl+Y undoes or redoes the study step immediately.
+        // Inside any other text input/textarea/contenteditable, let native undo/redo work.
+        if (active?.dataset.cell ? active.dataset.dirty : inTextInput) return;
         run_(key === 'y' || event.shiftKey ? 'Redo' : 'Undo');
       } else if (view !== 'hazop') {
         return; // away from the worksheet, only global shortcuts above keep their keys
