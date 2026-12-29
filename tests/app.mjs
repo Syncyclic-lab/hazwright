@@ -497,7 +497,7 @@ try {
       bar.style.display = 'flex';
       const by = row.querySelector('.row-strip').getBoundingClientRect().right;
       bar.style.display = '';
-      return Math.round(by - row.children[2].getBoundingClientRect().right);
+      return Math.round(by - [...row.querySelectorAll('td.under-strip')].at(-1).getBoundingClientRect().right);
     });
   assert.ok((await overhang()) <= 0, `the strip hangs over by ${await overhang()} px`);
 
