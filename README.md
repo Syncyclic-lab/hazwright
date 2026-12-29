@@ -24,6 +24,7 @@ onto the window. **File**, then **Start screen** brings you back.
 | Down, then Enter         | Reuse an earlier safeguard or recommendation |
 | Ctrl+D                   | Copy the cause                               |
 | Ctrl+L                   | Go to the LOPA sheets                        |
+| Ctrl+E                   | Shared wording: change everywhere or one row |
 | Ctrl+Shift+S             | Save a copy without the edit history         |
 | Ctrl+Shift+D             | Compact or comfortable rows                  |
 | Ctrl+Shift+P             | Freeze or unfreeze the Room view             |
@@ -47,7 +48,7 @@ itself: levels, names, colours, ranks, categories and rating columns. It can be 
 columns, add your own words and pick-list columns, add boxes to each node, and edit the
 node types, guidewords and parameters. **Save or load** puts the whole setup, without any of
 the study's words, in a `.hazsetup` file for the next study. On the sheet, every action has
-a button: **Add cause**, **Actions** on each row, **Add node** and **Add deviation**.
+a button: **Add cause**, **⋯** and the action bar on each row, **Add node** and **Add deviation**.
 
 **Room view.** A second window for the projector, light by default with a **Dark** button.
 It shows the cause being discussed in your own columns, with everything recorded so far

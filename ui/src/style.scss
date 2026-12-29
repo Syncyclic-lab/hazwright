@@ -355,11 +355,6 @@ table {
     gap: $spacing-03;
   }
 }
-.affected {
-  margin-top: $spacing-04;
-  padding-left: $spacing-05;
-  list-style: disc;
-}
 
 .hint {
   color: var(--hw-ink-2);
@@ -442,20 +437,8 @@ table.sheet tbody td:first-child {
 table.sheet tbody td:last-child {
   border-right: 0; // half a border past the edge would bring up a scroll bar
 }
-table.sheet tbody td:not(.row-actions):hover {
+table.sheet tbody td:not(.row-head):hover {
   background: var(--hw-row-active);
-}
-table.sheet td.row-actions {
-  padding: $spacing-02 $spacing-03;
-  text-align: center;
-
-  // The number sits above its button, so neither is squeezed.
-  .menu,
-  .plain {
-    display: block;
-    width: fit-content;
-    margin: $spacing-02 auto 0;
-  }
 }
 select.choice-box {
   width: 100%;

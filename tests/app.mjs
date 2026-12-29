@@ -43,6 +43,7 @@ const shot = async (name) => {
   writeFileSync(join(shots, `${name}.png`), await driver.takeScreenshot(), 'base64');
 };
 const has = async (text) => (await values()).includes(text);
+const click = (xpath) => driver.findElement(By.xpath(xpath)).click();
 const addCause = () => driver.executeScript(() => document.querySelector('[aria-label="Add cause"]').focus());
 /** Ends the program without warning, as a crash would. */
 const crash = async () => {
@@ -92,24 +93,49 @@ try {
   await driver.executeScript(() => document.querySelector('[aria-label="Add cause"]').focus());
   await type('Thrown away', Key.ESCAPE);
   assert.equal(await has('Thrown away'), false);
-  // Shared wording asks first, and Cancel puts the old wording back.
-  await driver.executeScript(
-    () =>
-      document.querySelector('[aria-label="safeguard wording"]:nth-of-type(1)') &&
-      [...document.querySelectorAll('[aria-label="safeguard wording"]')]
-        .find((t) => t.value.startsWith('LSHH'))
-        .focus(),
-  );
-  await type(' changed', Key.ENTER);
+  // Words that two causes share offer a choice beside the box. Nothing pops up.
+  const shared = () =>
+    driver.executeScript(() => {
+      const box = [...document.querySelectorAll('[aria-label="safeguard wording"]')].find((t) =>
+        t.value.startsWith('LSHH'),
+      );
+      box.focus();
+      box.setSelectionRange(box.value.length, box.value.length);
+    });
+  const lshh = async () => (await values()).filter((v) => v.startsWith('LSHH')).sort();
+  const pressed = () =>
+    driver.executeScript(() => document.querySelector('.scope button[aria-pressed="true"]')?.textContent);
+  const original = 'LSHH-103 trip closes inlet valve XV-103';
+  await shared();
+  assert.equal(await pressed(), 'Only this row');
+  await shot('shared');
+  // Escape throws the typing away.
+  await type(' changed', Key.ESCAPE);
+  assert.deepEqual(await lshh(), [original, original]);
+  // Left alone, only the row being typed in changes.
+  await type(' here', Key.ENTER);
   await pause();
-  await shot('reword');
+  assert.deepEqual(await lshh(), [original, `${original} here`]);
+  assert.equal((await driver.findElements(By.css('dialog[open]'))).length, 0, 'no dialog');
+  await chord(Key.CONTROL, 'z');
+  await pause();
+  // Ctrl+E changes every row that uses the words.
+  await shared();
+  await chord(Key.CONTROL, 'e');
+  assert.equal(await pressed(), 'Edit everywhere (2)');
+  await shot('shared-everywhere');
+  await type(' both', Key.ENTER);
+  await pause();
+  assert.deepEqual(await lshh(), [`${original} both`, `${original} both`]);
+  await chord(Key.CONTROL, 'z');
+  await pause();
+  assert.deepEqual(await lshh(), [original, original]);
+  // So does the button, without losing the cursor.
+  await shared();
+  await driver.findElement(By.xpath('//div[@class="scope"]/button[starts-with(., "Edit everywhere")]')).click();
+  assert.equal(await focused(), 'safeguard wording');
+  assert.equal(await pressed(), 'Edit everywhere (2)');
   await type(Key.ESCAPE);
-  await pause();
-  assert.equal(
-    (await values()).some((v) => v.includes('changed')),
-    false,
-    'cancel restores the wording',
-  );
 
   // The command box finds a deviation by name.
   await chord(Key.CONTROL, 'k');
@@ -171,6 +197,64 @@ try {
   assert.ok(top.moved > 0, 'the rows scrolled');
   assert.equal(top.after, top.before);
 
+  // The row being worked on shows its actions. No column is given up to them.
+  // (This runs before the Room view opens: with no window manager, the main window
+  // would not get the keyboard back, and a window without it has no active row.)
+  const rowCount = () => driver.executeScript(() => document.querySelectorAll('tbody tr[data-scenario]').length);
+  const rowsBefore = await rowCount();
+  const barShown = (at) =>
+    driver.executeScript(
+      (n) => getComputedStyle(document.querySelectorAll('.row-bar')[n]).display !== 'none',
+      at,
+    );
+  await driver.executeScript(() => document.querySelector('[aria-label="Deviation"]').focus());
+  await driver.actions().move({ x: 5, y: 5 }).perform();
+  assert.equal(await barShown(0), false);
+  await driver.executeScript(() => document.querySelector('tbody tr textarea').focus());
+  assert.equal(await barShown(0), true);
+  assert.ok(await driver.executeScript(() => document.querySelector('td.row-head').offsetWidth < 70));
+  // Nothing the strip covers is a word box.
+  const covered = () =>
+    driver.executeScript(() => {
+      const strip = document.querySelector('.row-strip').getBoundingClientRect();
+      return [...document.querySelectorAll('tbody tr:first-child textarea, tbody tr:first-child .rating')].filter(
+        (box) => {
+          const r = box.getBoundingClientRect();
+          return r.left < strip.right && r.right > strip.left && r.top < strip.bottom - 1 && r.bottom > strip.top + 1;
+        },
+      ).length;
+    });
+  assert.equal(await covered(), 0);
+  await shot('row-actions');
+  await click('//button[@aria-label="Add cause below"]');
+  await pause();
+  assert.equal(await rowCount(), rowsBefore + 1);
+  assert.equal(await focused(), 'Cause');
+  // Moving keeps the cursor with the cause.
+  await type('Moved cause', Key.TAB);
+  await pause();
+  const causes = () =>
+    driver.executeScript(() =>
+      [...document.querySelectorAll('tbody tr[data-scenario] textarea[aria-label="Cause"]')].map((t) => t.value),
+    );
+  assert.equal((await causes())[1], 'Moved cause');
+  await driver.findElement(By.xpath('(//button[@aria-label="Move cause up"])[2]')).click();
+  await pause();
+  assert.equal((await causes())[0], 'Moved cause');
+  await driver.findElement(By.xpath('(//button[@aria-label="Delete cause"])[1]')).click();
+  await pause();
+  assert.equal(await rowCount(), rowsBefore);
+  // A right click on the row opens the same menu.
+  await driver.executeScript(() =>
+    document
+      .querySelector('tbody td.row-head')
+      .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 300 })),
+  );
+  await driver.wait(until.elementLocated(By.css('.menu.context')), 5000);
+  await shot('right-click');
+  await type(Key.ESCAPE);
+  assert.equal((await driver.findElements(By.css('.menu.context'))).length, 0);
+
   // The Room view follows the worksheet in a second window.
   const main = await driver.getWindowHandle();
   await driver.findElement(By.xpath('//button[normalize-space()="Room view"]')).click();
@@ -230,7 +314,6 @@ try {
 
   // Rate a cause: the grid opens from a button, and two keys fill it in.
   const ratings = () => driver.executeScript(() => [...document.querySelectorAll('.rating')].map((b) => b.textContent));
-  const click = (xpath) => driver.findElement(By.xpath(xpath)).click();
   assert.equal((await ratings())[0], '4D High', 'the sample cause is rated');
   await driver.executeScript(() => document.querySelectorAll('.rating')[1].click());
   await driver.wait(until.elementLocated(By.css('.picker')), 5000);
@@ -379,7 +462,7 @@ try {
   const rows = () => driver.executeScript(() => document.querySelectorAll('tbody tr[data-scenario]').length);
   const before = await rows();
   await click('//button[@aria-label="Actions for cause 1"]');
-  await click('//button[@role="menuitem"][normalize-space()="Copy cause"]');
+  await click('//button[@role="menuitem"][starts-with(normalize-space(), "Copy cause")]');
   await pause();
   assert.equal(await rows(), before + 1);
   assert.equal((await values()).filter((v) => v === 'Sam').length, 2);
@@ -387,6 +470,36 @@ try {
   await chord(Key.CONTROL, 'z');
   await pause();
   assert.equal(await rows(), before);
+
+  // Every cause has a LOPA pill. It starts a sheet once, then opens that sheet.
+  const pill = () => driver.executeScript(() => document.querySelector('.lopa-pill').textContent);
+  const sheets = () => driver.executeScript(() => document.querySelectorAll('nav .lopa-link').length);
+  assert.equal(await pill(), '+ LOPA');
+  await driver.findElement(By.css('.lopa-pill')).click();
+  await driver.wait(until.elementLocated(By.css('nav .lopa-link')), 5000);
+  await pause();
+  assert.equal(await sheets(), 1);
+  await click('//header//button[normalize-space()="HAZOP"]');
+  await pause();
+  assert.match(await pill(), /^LOPA: (Met|Gap|Not finished)/);
+  await shot('lopa-pill');
+  await driver.findElement(By.css('.lopa-pill')).click();
+  await pause();
+  assert.equal(await sheets(), 1, 'no second sheet');
+  await click('//header//button[normalize-space()="HAZOP"]');
+  await pause();
+  // Pill and actions together stay inside the two columns that leave room for them,
+  // so they never lie over a rating.
+  const overhang = () =>
+    driver.executeScript(() => {
+      const row = document.querySelector('tbody tr[data-scenario]');
+      const bar = row.querySelector('.row-bar');
+      bar.style.display = 'flex';
+      const by = row.querySelector('.row-strip').getBoundingClientRect().right;
+      bar.style.display = '';
+      return Math.round(by - row.children[2].getBoundingClientRect().right);
+    });
+  assert.ok((await overhang()) <= 0, `the strip hangs over by ${await overhang()} px`);
 
   // Removing a column takes its words with it, and one Undo brings both back.
   await click('//button[normalize-space()="Study setup"]');
