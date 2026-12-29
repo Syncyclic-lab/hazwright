@@ -1,6 +1,6 @@
 //! LOPA sheets: what carries over from HAZOP, what the settings refuse, and that it all undoes.
 
-use hazwright_core::{Action, Kind, Library, LopaEdit, LopaSetup, Record, RowField, Study, Values};
+use hazwright_core::{Action, Kind, Library, LopaEdit, LopaSetup, Numbers, Record, RowField, Study, Values};
 
 fn study() -> (tempfile::TempDir, Study) {
     let folder = tempfile::tempdir().unwrap();
@@ -138,6 +138,9 @@ fn the_screen_and_the_program_agree_on_the_wording_of_a_change() {
     let json = r#"{"do":"lopa","edit":{"change":"setRequireChecks","on":false}}"#;
     let action: Action = serde_json::from_str(json).unwrap();
     assert_eq!(action, Action::Lopa { edit: LopaEdit::SetRequireChecks { on: false } });
+    let json = r#"{"do":"lopa","edit":{"change":"setNumbers","numbers":"factor"}}"#;
+    let action: Action = serde_json::from_str(json).unwrap();
+    assert_eq!(action, Action::Lopa { edit: LopaEdit::SetNumbers { numbers: Numbers::Factor } });
     let json = r#"{"do":"addLopaRow","lopa":"x","kind":"layer","name":"Trip","values":{}}"#;
     serde_json::from_str::<Action>(json).unwrap();
 }
@@ -146,6 +149,7 @@ fn the_screen_and_the_program_agree_on_the_wording_of_a_change() {
 fn a_setup_file_carries_the_lopa_rules_to_another_study() {
     let (_folder, mut first) = study();
     first.apply(Action::Lopa { edit: LopaEdit::SetRequireChecks { on: false } }).unwrap();
+    first.apply(Action::Lopa { edit: LopaEdit::SetNumbers { numbers: Numbers::Factor } }).unwrap();
     first.apply(Action::Lopa { edit: LopaEdit::SetTarget { severity: "s5".into(), value: "1e-6".into() } }).unwrap();
     let json = first.setup_file().unwrap();
 
@@ -159,4 +163,27 @@ fn a_setup_file_carries_the_lopa_rules_to_another_study() {
     assert_ne!(wrong, json);
     assert!(third.apply(Action::UseSetup { json: wrong }).is_err());
     assert_eq!(settings(&third), LopaSetup::default());
+}
+
+#[test]
+fn the_way_numbers_are_written_is_a_setting_that_undoes() {
+    let (_folder, mut study) = study();
+    assert_eq!(settings(&study).numbers, Numbers::Probability);
+    let edit = |edit| Action::Lopa { edit };
+    study.apply(edit(LopaEdit::SetNumbers { numbers: Numbers::Factor })).unwrap();
+    assert_eq!(settings(&study).numbers, Numbers::Factor);
+
+    // The screen sends the inverse of a typed factor, and the study holds the PFD.
+    let row = settings(&study).layers[0].id.clone();
+    let value = |value: &str| {
+        edit(LopaEdit::SetRow { list: Library::Layers, id: row.clone(), field: RowField::Value, value: value.into() })
+    };
+    study.apply(value("1/100")).unwrap();
+    assert_eq!(settings(&study).layers[0].value, Some(0.01));
+    let refused = study.apply(value("1/0.5")).unwrap_err().to_string();
+    assert!(refused.contains("reduction factor of 1 or more"), "{refused}");
+
+    study.undo().unwrap();
+    study.undo().unwrap();
+    assert_eq!(settings(&study).numbers, Numbers::Probability);
 }

@@ -52,6 +52,18 @@ impl Default for LopaNames {
     }
 }
 
+/// How the team writes its numbers. The sheets hold the same probabilities either
+/// way (frequencies per year and PFDs), so the two can never give different answers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Numbers {
+    /// Events per year and PFDs. Lower is better.
+    #[default]
+    Probability,
+    /// "1 in N years" and risk reduction factors (1 / PFD). Higher is better.
+    Factor,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct LopaSetup {
@@ -62,6 +74,7 @@ pub struct LopaSetup {
     pub checks: Vec<Named>,
     pub require_checks: bool,
     pub show_modifiers: bool,
+    pub numbers: Numbers,
     pub names: LopaNames,
     /// The highest acceptable events per year, by severity id. A severity with
     /// nothing here gets a default from its place on the scale.
@@ -120,6 +133,7 @@ impl Default for LopaSetup {
             ],
             require_checks: true,
             show_modifiers: true,
+            numbers: Numbers::default(),
             names: LopaNames::default(),
             targets: BTreeMap::new(),
             columns: Vec::new(),
@@ -181,6 +195,9 @@ pub enum LopaEdit {
     SetShowModifiers {
         on: bool,
     },
+    SetNumbers {
+        numbers: Numbers,
+    },
     SetName {
         part: Part,
         name: String,
@@ -223,6 +240,9 @@ fn number(text: &str, most: f64, message: &'static str) -> Result<Option<f64>> {
 
 const FREQUENCY: &str = "Type a number of events per year above zero, such as 0.1 or 1e-5.";
 const CHANCE: &str = "Type a number above 0 and no more than 1, such as 0.1 or 1/100.";
+// The same two rules, for a team that types the inverse (the screen sends "1/N").
+const YEARS: &str = "Type the years between events, a number above zero, such as 10 or 100000.";
+const FACTOR: &str = "Type a reduction factor of 1 or more, such as 10 or 100.";
 
 fn named(name: &str) -> Result<String> {
     match clean(name) {
@@ -258,6 +278,10 @@ impl LopaSetup {
     }
 
     fn change(&mut self, edit: LopaEdit) -> Result<()> {
+        let (frequency, chance) = match self.numbers {
+            Numbers::Probability => (FREQUENCY, CHANCE),
+            Numbers::Factor => (YEARS, FACTOR),
+        };
         match edit {
             LopaEdit::AddRow { list } => {
                 let name = match list {
@@ -271,8 +295,8 @@ impl LopaSetup {
                 let row = self.library(list).iter_mut().find(|row| row.id == id).ok_or(Error::MissingRecord)?;
                 match field {
                     RowField::Name => row.name = named(&value)?,
-                    RowField::Value if list == Library::Events => row.value = number(&value, f64::MAX, FREQUENCY)?,
-                    RowField::Value => row.value = number(&value, 1.0, CHANCE)?,
+                    RowField::Value if list == Library::Events => row.value = number(&value, f64::MAX, frequency)?,
+                    RowField::Value => row.value = number(&value, 1.0, chance)?,
                 }
             }
             LopaEdit::RemoveRow { list, id } => self.library(list).retain(|row| row.id != id),
@@ -297,6 +321,7 @@ impl LopaSetup {
             LopaEdit::RemoveCheck { id } => self.checks.retain(|c| c.id != id),
             LopaEdit::SetRequireChecks { on } => self.require_checks = on,
             LopaEdit::SetShowModifiers { on } => self.show_modifiers = on,
+            LopaEdit::SetNumbers { numbers } => self.numbers = numbers,
             LopaEdit::SetName { part, name } => {
                 let name = named(&name)?;
                 match part {
@@ -304,7 +329,7 @@ impl LopaSetup {
                     Part::Layers => self.names.layers = name,
                 }
             }
-            LopaEdit::SetTarget { severity, value } => match number(&value, f64::MAX, FREQUENCY)? {
+            LopaEdit::SetTarget { severity, value } => match number(&value, f64::MAX, frequency)? {
                 Some(value) => {
                     self.targets.insert(severity, value);
                 }

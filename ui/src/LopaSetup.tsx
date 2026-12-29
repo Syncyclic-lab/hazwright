@@ -2,7 +2,18 @@
 import type { Action } from './api';
 import { ColumnEditor } from './ColumnEditor';
 import { valueKey } from './hazop';
-import { formatNumber, setupOf, sheetsOf, targetFor, type Library, type LopaEdit } from './lopa';
+import {
+  formatNumber,
+  frequencyWords,
+  kept,
+  setupOf,
+  sheetsOf,
+  shown,
+  targetFor,
+  type Library,
+  type LopaEdit,
+  type Numbers,
+} from './lopa';
 import type { Entries } from './model';
 import { matrixOf } from './risk';
 import { SettingsCard, SettingsExpander, SettingsGroup } from './SettingsCard';
@@ -10,10 +21,10 @@ import { columnsSummary, count } from './setup-summary';
 import { Button } from './ui';
 import './lopa.scss';
 
-const LIBRARIES: { list: Library; title: string; value: string }[] = [
-  { list: 'events', title: 'Usual initiating events', value: 'Times per year' },
-  { list: 'layers', title: 'Usual protection layers', value: 'PFD' },
-  { list: 'modifiers', title: 'Usual conditional modifiers', value: 'Chance' },
+const LIBRARIES: { list: Library; title: string; value: string; factor: string }[] = [
+  { list: 'events', title: 'Usual initiating events', value: 'Times per year', factor: 'Once in how many years' },
+  { list: 'layers', title: 'Usual protection layers', value: 'PFD', factor: 'RRF' },
+  { list: 'modifiers', title: 'Usual conditional modifiers', value: 'Chance', factor: 'Reduction factor' },
 ];
 
 /** A box that is saved on Enter or on leaving it. */
@@ -35,16 +46,46 @@ export function LopaSetup({ entries, send }: { entries: Entries; send: (action: 
   const setup = setupOf(entries);
   const severities = matrixOf(entries).severities;
   const change = (edit: LopaEdit) => send({ do: 'lopa', edit });
+  const defaultTarget = (severity: string) => {
+    const ids = severities.map((s) => s.id);
+    const perYear = targetFor({ ...setup, targets: {} }, ids, severity)!;
+    return setup.numbers === 'factor' ? frequencyWords(perYear, 'factor') : formatNumber(perYear);
+  };
   const sheets = sheetsOf(entries);
 
   const targets = severities.filter((severity) => setup.targets[severity.id] !== undefined).length;
+  const byFactor = setup.numbers === 'factor';
+  /** A stored number as this team types it, and back. */
+  const show = (value: number | null | undefined) =>
+    value === null || value === undefined ? '' : shown(String(value), setup.numbers);
+  const keep = (typed: string) => kept(typed, setup.numbers);
 
   return (
     <div className="lopa-setup">
+      <SettingsGroup title="Numbers">
+        <SettingsCard
+          title="How numbers are written"
+          about="Choose before you start. Either way gives the same verdicts; only the typing and reading change."
+        >
+          <select
+            aria-label="How numbers are written"
+            value={setup.numbers}
+            onChange={(e) => change({ change: 'setNumbers', numbers: e.target.value as Numbers })}
+          >
+            <option value="probability">Probabilities (PFD): lower is better</option>
+            <option value="factor">Reduction factors (RRF): higher is better</option>
+          </select>
+        </SettingsCard>
+      </SettingsGroup>
+
       <SettingsGroup title="Risk targets">
         <SettingsExpander
           title="Target frequency for each severity"
-          about="The most often each consequence may happen, per year. Leave empty for the default."
+          about={
+            byFactor
+              ? 'The fewest years allowed, on average, between events. Higher is safer. Leave empty for the default.'
+              : 'The most often each consequence may happen, per year. Leave empty for the default.'
+          }
           state={targets ? `${targets} of ${severities.length} set by you` : 'All default'}
           open
         >
@@ -52,7 +93,7 @@ export function LopaSetup({ entries, send }: { entries: Entries; send: (action: 
             <thead>
               <tr>
                 <th>Severity (from the risk matrix)</th>
-                <th>Events per year</th>
+                <th>{byFactor ? 'One event in this many years' : 'Events per year'}</th>
               </tr>
             </thead>
             <tbody>
@@ -64,15 +105,9 @@ export function LopaSetup({ entries, send }: { entries: Entries; send: (action: 
                   <td>
                     <Box
                       label={`Target for ${severity.name}`}
-                      value={setup.targets[severity.id]?.toString() ?? ''}
-                      hint={`Default ${formatNumber(
-                        targetFor(
-                          { ...setup, targets: {} },
-                          severities.map((s) => s.id),
-                          severity.id,
-                        )!,
-                      )}`}
-                      save={(value) => change({ change: 'setTarget', severity: severity.id, value })}
+                      value={show(setup.targets[severity.id])}
+                      hint={`Default ${defaultTarget(severity.id)}`}
+                      save={(value) => change({ change: 'setTarget', severity: severity.id, value: keep(value) })}
                     />
                   </td>
                 </tr>
@@ -83,50 +118,53 @@ export function LopaSetup({ entries, send }: { entries: Entries; send: (action: 
       </SettingsGroup>
 
       <SettingsGroup title="Usual values">
-        {LIBRARIES.map(({ list, title, value }) => (
-          <SettingsExpander
-            key={list}
-            title={title}
-            about="Offered when filling in a sheet. These are common examples: use your company’s own."
-            state={count(setup[list].length, 'entry', 'entries')}
-          >
-            <table>
-              <thead>
-                <tr>
-                  <th>Name</th>
-                  <th>{value}</th>
-                  <th>Change</th>
-                </tr>
-              </thead>
-              <tbody>
-                {setup[list].map((row) => (
-                  <tr key={row.id}>
-                    <td>
-                      <Box
-                        label="Name"
-                        value={row.name}
-                        save={(v) => change({ change: 'setRow', list, id: row.id, field: 'name', value: v })}
-                      />
-                    </td>
-                    <td>
-                      <Box
-                        label={`${value} of ${row.name}`}
-                        value={row.value?.toString() ?? ''}
-                        save={(v) => change({ change: 'setRow', list, id: row.id, field: 'value', value: v })}
-                      />
-                    </td>
-                    <td>
-                      <Button kind="danger" onClick={() => change({ change: 'removeRow', list, id: row.id })}>
-                        Remove
-                      </Button>
-                    </td>
+        {LIBRARIES.map(({ list, title, value: probability, factor }) => {
+          const value = byFactor ? factor : probability;
+          return (
+            <SettingsExpander
+              key={list}
+              title={title}
+              about="Offered when filling in a sheet. These are common examples: use your company’s own."
+              state={count(setup[list].length, 'entry', 'entries')}
+            >
+              <table>
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>{value}</th>
+                    <th>Change</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-            <Button onClick={() => change({ change: 'addRow', list })}>Add a row</Button>
-          </SettingsExpander>
-        ))}
+                </thead>
+                <tbody>
+                  {setup[list].map((row) => (
+                    <tr key={row.id}>
+                      <td>
+                        <Box
+                          label="Name"
+                          value={row.name}
+                          save={(v) => change({ change: 'setRow', list, id: row.id, field: 'name', value: v })}
+                        />
+                      </td>
+                      <td>
+                        <Box
+                          label={`${value} of ${row.name}`}
+                          value={show(row.value)}
+                          save={(v) => change({ change: 'setRow', list, id: row.id, field: 'value', value: keep(v) })}
+                        />
+                      </td>
+                      <td>
+                        <Button kind="danger" onClick={() => change({ change: 'removeRow', list, id: row.id })}>
+                          Remove
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <Button onClick={() => change({ change: 'addRow', list })}>Add a row</Button>
+            </SettingsExpander>
+          );
+        })}
       </SettingsGroup>
 
       <SettingsGroup title="Rules and wording">

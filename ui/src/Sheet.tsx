@@ -5,7 +5,7 @@ import { shares, type Column, type Width } from './columns';
 import { boxAfterCause, layout, ownText, stageOf, valueKey, type HazopSetup } from './hazop';
 import { Menu } from './Menu';
 import { NodeBanner } from './NodeBanner';
-import { formatNumber, setupOf, targetFor } from './lopa';
+import { frequencyWords, setupOf, targetFor } from './lopa';
 import { RiskCell } from './RiskCell';
 import {
   causesUsing,
@@ -70,7 +70,7 @@ export function Sheet(props: Props) {
   const severities = matrix.severities.map((level) => level.id);
   const lopaTarget = (severity: string) => {
     const target = targetFor(lopaSetup, severities, severity);
-    return target === null ? null : formatNumber(target);
+    return target === null ? null : frequencyWords(target, lopaSetup.numbers);
   };
   const count = (kind: ItemKind) =>
     new Set(causes.flatMap((c) => linkedItems(entries, index, c.id, kind).map((l) => l.item.id))).size;

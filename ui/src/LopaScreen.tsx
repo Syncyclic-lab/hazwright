@@ -9,14 +9,18 @@ import {
   asChance,
   asFrequency,
   causeOf,
+  count,
   formatNumber,
+  frequencyWords,
   KEY,
+  kept,
   layerInput,
   notCounted,
   rowsOf,
   scientific,
   setupOf,
   shortAnswer,
+  shown,
   silFor,
   sumOf,
   summarize,
@@ -25,6 +29,7 @@ import {
   type LibraryRow,
   type LopaInput,
   type LopaSetup,
+  type Numbers,
   type Verdict,
 } from './lopa';
 import { Menu } from './Menu';
@@ -178,6 +183,17 @@ function SheetView(props: SheetProps) {
   const missing = unlisted(entries, index, sheet);
   const severity = matrix.severities.find((s) => s.id === sheet.values[KEY.severity]);
   const setValues = (id: string, values: Record<string, string>) => send({ do: 'setValues', id, values });
+  // A team that works by reduction factor types and reads the inverse of each number.
+  const byFactor = setup.numbers === 'factor';
+  const words = byFactor
+    ? { howOften: 'Once in how many years', pfd: 'RRF', chance: 'Reduction factor' }
+    : { howOften: 'How often, per year', pfd: 'PFD', chance: 'Chance' };
+  /** A usual value as it is offered in a list: "0.01", "RRF 100" or "1 in 10 years". */
+  const usual = (value: number | null, isEvent = false) => {
+    if (value === null) return '';
+    if (!byFactor) return ` (${formatNumber(value)})`;
+    return ` (${isEvent ? frequencyWords(value, 'factor') : `RRF ${shown(String(value), 'factor')}`})`;
+  };
   // Up to five checks get a column each. More than that would squeeze the layer's name.
   const checks = setup.requireChecks ? setup.checks : [];
   const spread = checks.length <= 5;
@@ -206,8 +222,9 @@ function SheetView(props: SheetProps) {
     );
   const number = (entry: Entry, key: string, label: string, valid: (text: string) => number | null) => {
     const value = entry.values[key] ?? '';
-    const problem = value && valid(value) === null ? problemWith(valid) : undefined;
-    return field(`${entry.id}:${key}`, label, value, (next) => setValues(entry.id, { [key]: next }), problem);
+    const problem = value && valid(value) === null ? problemWith(valid, setup.numbers) : undefined;
+    const commit = (next: string) => setValues(entry.id, { [key]: kept(next, setup.numbers) });
+    return field(`${entry.id}:${key}`, label, shown(value, setup.numbers), commit, problem);
   };
 
   const addRow = (kind: 'layer' | 'modifier', name: string, values: Record<string, string>) =>
@@ -235,7 +252,7 @@ function SheetView(props: SheetProps) {
       {rows.map((row) => (
         <option key={row.id} value={row.id}>
           {row.name}
-          {row.value === null ? '' : ` (${formatNumber(row.value)})`}
+          {usual(row.value)}
         </option>
       ))}
       <option value="blank">A blank one</option>
@@ -354,7 +371,9 @@ function SheetView(props: SheetProps) {
             <p className="hint">The HAZOP cause now reads “{from.cause.text}”.</p>
           )}
           <div className="pair">
-            <label>How often, per year {number(sheet, KEY.frequency, 'How often, per year', asFrequency)}</label>
+            <label>
+              {words.howOften} {number(sheet, KEY.frequency, words.howOften, asFrequency)}
+            </label>
             <select
               aria-label="Use a usual value"
               value=""
@@ -368,7 +387,7 @@ function SheetView(props: SheetProps) {
               {setup.events.map((row) => (
                 <option key={row.id} value={row.id}>
                   {row.name}
-                  {row.value === null ? '' : ` (${formatNumber(row.value)})`}
+                  {usual(row.value, true)}
                 </option>
               ))}
               <option value="blank">Type my own</option>
@@ -385,7 +404,7 @@ function SheetView(props: SheetProps) {
               <thead>
                 <tr>
                   <th>What has to be true</th>
-                  <th className="number">Chance (0 to 1)</th>
+                  <th className="number">{byFactor ? 'Reduction factor' : 'Chance (0 to 1)'}</th>
                   <th className="change">
                     <span className="sr-only">Change</span>
                   </th>
@@ -395,7 +414,7 @@ function SheetView(props: SheetProps) {
                 {modifiers.map((modifier, i) => (
                   <tr key={modifier.id}>
                     <td>{text(modifier, 'Modifier')}</td>
-                    <td>{number(modifier, KEY.chance, 'Chance', asChance)}</td>
+                    <td>{number(modifier, KEY.chance, words.chance, asChance)}</td>
                     <td>{rowMenu('modifier', modifiers, i)}</td>
                   </tr>
                 ))}
@@ -437,7 +456,7 @@ function SheetView(props: SheetProps) {
             <thead>
               <tr>
                 <th>Layer</th>
-                <th className="number">PFD (0 to 1)</th>
+                <th className="number">{byFactor ? 'RRF (1 or more)' : 'PFD (0 to 1)'}</th>
                 {checks.length > 0 &&
                   (spread ? (
                     checks.map((check) => (
@@ -460,7 +479,7 @@ function SheetView(props: SheetProps) {
                 return (
                   <tr key={layer.id} className={why ? 'uncounted' : 'counted'}>
                     <td>{text(layer, 'Layer')}</td>
-                    <td>{number(layer, KEY.pfd, 'PFD', asChance)}</td>
+                    <td data-title={words.pfd}>{number(layer, KEY.pfd, words.pfd, asChance)}</td>
                     {checks.length > 0 &&
                       (spread ? (
                         checks.map((check) => (
@@ -533,8 +552,14 @@ function SheetView(props: SheetProps) {
   );
 }
 
-const problemWith = (valid: (text: string) => number | null) =>
-  valid === asChance ? 'Type a number above 0, up to 1, such as 0.1' : 'Type a number above 0, such as 0.1 or 1e-5';
+function problemWith(valid: (text: string) => number | null, numbers: Numbers) {
+  if (numbers === 'factor') {
+    return valid === asChance ? 'Type a factor of 1 or more, such as 10' : 'Type the years, such as 10 or 100000';
+  }
+  return valid === asChance
+    ? 'Type a number above 0, up to 1, such as 0.1'
+    : 'Type a number above 0, such as 0.1 or 1e-5';
+}
 
 /** The answer in a few words, beside the sheet's title. */
 function Badge({ verdict }: { verdict: Verdict }) {
@@ -553,21 +578,38 @@ function Badge({ verdict }: { verdict: Verdict }) {
 
 type EquationProps = { input: LopaInput; setup: LopaSetup; verdict: Verdict; event: string; severity?: string };
 
-/** The sum, one box for each term, in the order anyone in the room would say it. */
+/**
+ * The sum, one box for each term, in the order anyone in the room would say it.
+ * By probability it multiplies down to events per year, and lower is better. By
+ * reduction factor the same sum is upside down: years times factors, higher is better.
+ */
 function Equation({ input, setup, verdict, event, severity }: EquationProps) {
   const sum = sumOf(input, setup);
-  const perYear = (value: number | null) => (value === null ? '—' : `${scientific(value)} /yr`);
-  const counted = (part: { counted: number; total: number }) =>
-    part.total === 0 ? 'none listed' : `${part.counted} of ${part.total} counted`;
-  // How far the result is from the target, the same count whichever side it is on.
+  const byFactor = setup.numbers === 'factor';
+  const often = (value: number | null) => {
+    if (value === null) return '—';
+    return byFactor ? frequencyWords(value, 'factor') : `${scientific(value)} /yr`;
+  };
+  const part = (product: number) => (byFactor ? count(1 / product) : scientific(product));
+  const counted = (of: { counted: number; total: number }) =>
+    of.total === 0 ? 'none listed' : `${of.counted} of ${of.total} counted`;
+  // By factor, the layers also say what they have to add up to.
+  const needed =
+    byFactor && input.target !== null && sum.frequency !== null
+      ? (sum.frequency * sum.modifiers.product) / input.target
+      : null;
+  const layersNote = [counted(sum.layers), needed !== null && needed > 1 ? `${count(needed)} needed` : '']
+    .filter(Boolean)
+    .join(', ');
+  // How far the result is from the target, the same count whichever way up the numbers are.
   const distance =
     verdict.state === 'incomplete'
       ? 'not finished'
       : verdict.state === 'short'
-        ? `${times(verdict.factor)} above target`
+        ? `${times(verdict.factor)} short of target`
         : verdict.mitigated === input.target
           ? 'exactly on target'
-          : `${times(input.target! / verdict.mitigated)} below target`;
+          : `${times(input.target! / verdict.mitigated)} better than target`;
   const term = (label: string, value: string, note: string, className = '') => (
     <div className={`term ${className}`}>
       <span>{label}</span>
@@ -579,19 +621,28 @@ function Equation({ input, setup, verdict, event, severity }: EquationProps) {
   return (
     <>
       <div className="equation">
-        {term('Initiating event', perYear(sum.frequency), event || 'not described')}
+        {term('Initiating event', often(sum.frequency), event || 'not described')}
         {setup.showModifiers && (
           <>
             {sign('×')}
-            {term(setup.names.modifiers, scientific(sum.modifiers.product), counted(sum.modifiers))}
+            {term(
+              byFactor ? `${setup.names.modifiers}: factor` : setup.names.modifiers,
+              part(sum.modifiers.product),
+              counted(sum.modifiers),
+            )}
           </>
         )}
         {sign('×')}
-        {term(`${setup.names.layers}: PFD`, scientific(sum.layers.product), counted(sum.layers))}
+        {term(`${setup.names.layers}: ${byFactor ? 'RRF' : 'PFD'}`, part(sum.layers.product), layersNote)}
         {sign('=')}
-        {term('Mitigated frequency', perYear(sum.mitigated), distance, `result ${verdict.state}`)}
+        {term(
+          byFactor ? 'Mitigated (higher is better)' : 'Mitigated frequency',
+          often(sum.mitigated),
+          distance,
+          `result ${verdict.state}`,
+        )}
         {sign('vs')}
-        {term('Target (TMEL)', perYear(input.target), severity ?? 'choose a severity', 'target')}
+        {term('Target (TMEL)', often(input.target), severity ?? 'choose a severity', 'target')}
       </div>
       {verdict.state === 'incomplete' && <p className="needs">{verdict.reason}.</p>}
       {verdict.state === 'short' && <p className="needs">Needs: {verdict.needs}.</p>}

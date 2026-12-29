@@ -206,10 +206,12 @@ $page-edge: $spacing-05;
       font-size: 12px;
       color: var(--hw-ink-2);
     }
+    // Two lines at most: a long event name must not push the sheet down.
     small {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
       overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
     }
     b {
       font-size: 18px;
@@ -418,7 +420,7 @@ $page-edge: $spacing-05;
 
       // The column title has gone, so the box says what it is.
       &::before {
-        content: 'PFD';
+        content: attr(data-title);
       }
     }
     .name.in-column {

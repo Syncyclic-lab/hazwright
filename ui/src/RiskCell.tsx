@@ -254,7 +254,7 @@ function Flyout({ matrix, entry, stage, onRate, lopa, anchor, onClose }: FlyoutP
             {rank && rank.action && <p>{rank.action}</p>}
             {lopa && (
               <div className="lopa-link">
-                {target && <p>LOPA target for this severity: {target} per year.</p>}
+                {target && <p>LOPA target for this severity: {target}.</p>}
                 <button
                   type="button"
                   onClick={() => {
