@@ -84,7 +84,7 @@ try {
   await type(Key.BACK_SPACE, Key.ENTER);
   await pause();
   assert.equal((await values()).filter((v) => v.startsWith('LSHH-103')).length, 1);
-  assert.equal((await driver.findElements(By.css('.cds--inline-notification'))).length, 0, 'no error');
+  assert.equal((await driver.findElements(By.css('.message'))).length, 0, 'no error');
   await chord(Key.CONTROL, 'z');
   await pause();
 
@@ -178,12 +178,8 @@ try {
   await click('//button[@aria-label="Remove severity level Major"]');
   await driver.wait(until.elementLocated(By.xpath('//*[contains(text(),"rated with it")]')), 5000);
   await shot('remove-level');
-  await click('//div[contains(@class,"is-visible")]//button[normalize-space()="Cancel"]');
-  // The dialog fades out, and until it has gone it takes any click meant for what is under it.
-  await driver.wait(
-    () => driver.executeScript(() => getComputedStyle(document.querySelector('.cds--modal')).visibility === 'hidden'),
-    5000,
-  );
+  await click('//dialog[@open]//button[normalize-space()="Cancel"]');
+  await driver.wait(() => driver.executeScript(() => !document.querySelector('dialog[open]')), 5000);
   await shot('matrix-edited');
   await driver.executeScript(() => document.querySelector('.matrix').parentElement.scrollTo(0, 99999));
   await shot('matrix-lower');
@@ -256,7 +252,7 @@ try {
   await click('//label[starts-with(normalize-space(), "Guideword")]//option[normalize-space()="More"]');
   await click('//label[starts-with(normalize-space(), "Parameter")]//option[normalize-space()="Temperature"]');
   await shot('add-deviation');
-  await click('//div[contains(@class,"is-visible")]//button[normalize-space()="Add deviation"]');
+  await click('//dialog[@open]//button[normalize-space()="Add deviation"]');
   await pause();
   assert.ok((await deviationNames()).includes('More temperature'));
   await chord(Key.CONTROL, 'z');

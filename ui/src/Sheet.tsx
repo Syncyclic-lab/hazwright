@@ -62,7 +62,6 @@ export function Sheet(props: Props) {
   const [addingDeviation, setAddingDeviation] = useState(false);
   const deviations = index.childrenOf(node.id);
   const causes = index.childrenOf(deviation.id);
-  const done = deviations.filter((d) => index.childrenOf(d.id).length > 0).length;
   const saved = (cell: string) => (restored?.cell === cell ? restored.text : undefined);
   const all = layout(setup, matrix.stages);
   const columns = all.filter((c) => !c.hidden);
@@ -252,8 +251,7 @@ export function Sheet(props: Props) {
           <div className="summary">
             <span>
               {plural(causes.length, 'cause')}, {plural(count('safeguard'), 'safeguard')},{' '}
-              {plural(count('recommendation'), 'recommendation')} here. {done} of {deviations.length} deviations started
-              in this node.
+              {plural(count('recommendation'), 'recommendation')} here.
             </span>
             <Menu label="Node" items={placeItems(node, index.nodes, 'node')} />
             <Menu label="This deviation" items={placeItems(deviation, deviations, 'deviation')} />

@@ -19,6 +19,7 @@ The installer is not signed yet, so Windows will warn that the publisher is unkn
 | Ctrl+Enter               | New cause below this one                     |
 | Down, then Enter         | Reuse an earlier safeguard or recommendation |
 | Ctrl+D                   | Copy the cause                               |
+| Ctrl+Shift+D             | Compact or comfortable rows                  |
 | Ctrl+Shift+Delete        | Delete the cause                             |
 | Alt+Up, Alt+Down         | Move the cause                               |
 | Alt+PageUp, Alt+PageDown | Previous or next deviation                   |

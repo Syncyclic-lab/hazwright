@@ -1,6 +1,5 @@
 // The LOPA screen: the study's sheets on the left, and on the right one sheet laid
 // out in the order of the sum, with the answer always in view at the top.
-import { Button } from '@carbon/react';
 import type { Action } from './api';
 import { Cell } from './Cell';
 import { valueKey } from './hazop';
@@ -24,6 +23,7 @@ import {
 } from './lopa';
 import type { Draft, Entries, Entry, Index, Patch } from './model';
 import { matrixOf } from './risk';
+import { Button } from './ui';
 import './lopa.scss';
 
 type Props = {
@@ -70,7 +70,7 @@ export function Lopa(props: Props) {
     <div className="body">
       <nav aria-label="LOPA sheets">
         <div className="lopa-new">
-          <Button size="sm" onClick={() => add(null)}>
+          <Button kind="primary" onClick={() => add(null)}>
             New LOPA sheet
           </Button>
           <label>
@@ -99,7 +99,7 @@ export function Lopa(props: Props) {
           </button>
         ))}
         <div className="lopa-new">
-          <Button size="sm" kind="tertiary" onClick={props.onSetup}>
+          <Button kind="secondary" onClick={props.onSetup}>
             LOPA setup
           </Button>
         </div>
@@ -124,7 +124,9 @@ export function Lopa(props: Props) {
               whether that is enough.
             </p>
             <p>Start a blank sheet, or choose a HAZOP cause on the left to carry its words and safeguards over.</p>
-            <Button onClick={() => add(null)}>New LOPA sheet</Button>
+            <Button kind="primary" onClick={() => add(null)}>
+              New LOPA sheet
+            </Button>
           </div>
         )}
       </main>
@@ -212,13 +214,13 @@ function SheetView(props: SheetProps) {
   };
   const rowButtons = (rows: Entry[], at: number) => (
     <div className="row-buttons">
-      <Button size="sm" kind="ghost" disabled={at === 0} onClick={() => move(rows, at, -1)}>
+      <Button kind="subtle" disabled={at === 0} onClick={() => move(rows, at, -1)}>
         Up
       </Button>
-      <Button size="sm" kind="ghost" disabled={at === rows.length - 1} onClick={() => move(rows, at, 1)}>
+      <Button kind="subtle" disabled={at === rows.length - 1} onClick={() => move(rows, at, 1)}>
         Down
       </Button>
-      <Button size="sm" kind="danger--ghost" onClick={() => send({ do: 'delete', id: rows[at].id })}>
+      <Button kind="danger" onClick={() => send({ do: 'delete', id: rows[at].id })}>
         Remove
       </Button>
     </div>
@@ -234,7 +236,7 @@ function SheetView(props: SheetProps) {
           <p className="from">
             From HAZOP: {from.node.text} › {from.deviation.text}.{' '}
             {from.cause.text !== (sheet.values[KEY.event] ?? '') && `The cause now reads “${from.cause.text}”. `}
-            <Button size="sm" kind="ghost" onClick={() => props.onCause(from.node.id, from.deviation.id)}>
+            <Button kind="subtle" onClick={() => props.onCause(from.node.id, from.deviation.id)}>
               Go to the cause
             </Button>
           </p>
@@ -327,8 +329,7 @@ function SheetView(props: SheetProps) {
               The HAZOP cause has {missing.length} safeguard(s) not listed here: {missing.map((m) => m.text).join('; ')}
             </span>
             <Button
-              size="sm"
-              kind="tertiary"
+              kind="secondary"
               onClick={() =>
                 missing.forEach((item) =>
                   send({
@@ -442,21 +443,16 @@ function SheetView(props: SheetProps) {
       </section>
 
       <section className="sheet-actions">
-        <Button size="sm" kind="tertiary" onClick={() => send({ do: 'copyLopa', id: sheet.id })}>
+        <Button kind="secondary" onClick={() => send({ do: 'copyLopa', id: sheet.id })}>
           Copy this sheet
         </Button>
-        <Button
-          size="sm"
-          kind="ghost"
-          disabled={props.first}
-          onClick={() => send({ do: 'move', id: sheet.id, by: -1 })}
-        >
+        <Button kind="subtle" disabled={props.first} onClick={() => send({ do: 'move', id: sheet.id, by: -1 })}>
           Move up the list
         </Button>
-        <Button size="sm" kind="ghost" disabled={props.last} onClick={() => send({ do: 'move', id: sheet.id, by: 1 })}>
+        <Button kind="subtle" disabled={props.last} onClick={() => send({ do: 'move', id: sheet.id, by: 1 })}>
           Move down the list
         </Button>
-        <Button size="sm" kind="danger--tertiary" onClick={() => send({ do: 'delete', id: sheet.id })}>
+        <Button kind="danger" onClick={() => send({ do: 'delete', id: sheet.id })}>
           Delete this sheet (Undo brings it back)
         </Button>
       </section>

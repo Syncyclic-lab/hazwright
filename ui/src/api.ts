@@ -52,6 +52,8 @@ export const api = {
   readSetup: (path: string) => invoke<string>('read_setup', { path }),
   pickNewSetupFile: () => save({ filters: setupFilters, defaultPath: 'Our setup.hazsetup' }),
   pickSetupFile: () => open({ filters: setupFilters, multiple: false }),
+  /** Asks Windows for the Mica backdrop. False where there is none, such as Windows 10. */
+  backdrop: () => invoke<boolean>('backdrop'),
 };
 
 // The two windows talk through events.
@@ -63,4 +65,5 @@ export const room = {
   onHistory: (handle: (history: History) => void) => listen<History>('room-history', (event) => handle(event.payload)),
   ready: () => emit('room-ready'),
   onReady: (handle: () => void) => listen('room-ready', handle),
+  onClosed: (handle: () => void) => listen('room-closed', handle), // sent by main.rs
 };

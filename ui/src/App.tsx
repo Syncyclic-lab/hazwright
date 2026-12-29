@@ -2,12 +2,14 @@
 // and applies the small patch that comes back.
 import { Menu } from './Menu';
 import { recorded, NOTHING } from './lookback';
-import { Button, InlineNotification, Modal } from '@carbon/react';
+import { useDensity } from './density';
+import { StatusBar } from './StatusBar';
+import { Button, Dialog, Message } from './ui';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, room, type Action } from './api';
 import { Commands, type Command } from './Commands';
 import { Lopa } from './LopaScreen';
-import { sheetsOf } from './lopa';
+import { sheetsOf, summarize } from './lopa';
 import { setupOf } from './hazop';
 import {
   applyPatch,
@@ -36,6 +38,7 @@ const KEY_HELP = [
   ['Down, then Enter', 'Reuse wording'],
   ['Ctrl+Z, Ctrl+Y', 'Undo, redo'],
   ['Ctrl+D', 'Copy cause'],
+  ['Ctrl+Shift+D', 'Row spacing'],
   ['Ctrl+K', 'Any command'],
 ];
 
@@ -62,6 +65,8 @@ export function App() {
   const [note, setNote] = useState('');
   const [unsaved, setUnsaved] = useState<Unsaved[]>([]);
   const [revision, setRevision] = useState(0);
+  const [density, switchDensity] = useDensity();
+  const [roomOpen, setRoomOpen] = useState(false);
 
   const index = useMemo(() => buildIndex(study?.entries ?? new Map()), [study?.entries]);
   const node = index.nodes.find((n) => n.id === nodeId) ?? index.nodes[0];
@@ -200,11 +205,17 @@ export function App() {
 
   useEffect(() => {
     const listening = room.onReady(() => {
+      setRoomOpen(true);
       room.showHistory(soFar);
       publishRoom();
     });
     return () => void listening.then((stop) => stop());
   }, [publishRoom, soFar]);
+
+  useEffect(() => {
+    const listening = room.onClosed(() => setRoomOpen(false));
+    return () => void listening.then((stop) => stop());
+  }, []);
 
   // ---- actions ----
   /** Saves the cell being typed in, so that shortcuts act on what is visible. */
@@ -453,6 +464,7 @@ export function App() {
           },
         })),
         { name: 'Open Room view', run: openRoom },
+        { name: 'Switch row spacing: compact or comfortable', keys: 'Ctrl+Shift+D', run: switchDensity },
         { name: 'Save a copy', run: saveCopy },
         { name: 'Open a study', run: openStudy },
         { name: 'New study', run: newStudy },
@@ -469,8 +481,8 @@ export function App() {
   // ---- keyboard shortcuts ----
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      // The rating box has its own keys.
-      if (!study || rewording || document.querySelector('.picker')) return;
+      // The rating box and dialogs have their own keys.
+      if (!study || rewording || document.querySelector('.picker, dialog[open]')) return;
       const key = event.key.toLowerCase();
       const active = document.activeElement as HTMLElement | null;
       const run_ = (name: string) => {
@@ -482,6 +494,9 @@ export function App() {
         setCommandsOpen((open) => !open);
       } else if (commandsOpen) {
         return;
+      } else if (event.ctrlKey && event.shiftKey && key === 'd') {
+        event.preventDefault();
+        switchDensity(); // before Ctrl+D, and on every screen
       } else if (view !== 'hazop' && !(event.ctrlKey && (key === 'z' || key === 'y'))) {
         return; // away from the worksheet, only Undo and Redo keep their keys
       } else if (event.ctrlKey && key === 'enter') {
@@ -522,9 +537,20 @@ export function App() {
 
   if (!study) return <Welcome onNew={newStudy} onOpen={openStudy} error={error} />;
 
+  // The status bar's two tallies.
+  const started = deviations.filter((d) => index.childrenOf(d.id).length > 0).length;
+  const causeTotal = deviations.reduce((sum, d) => sum + index.childrenOf(d.id).length, 0);
+  const progress =
+    view === 'hazop' && node
+      ? `${node.text || 'Unnamed node'}: ${started} of ${deviations.length} deviations started, ${causeTotal} ${causeTotal === 1 ? 'cause' : 'causes'}`
+      : '';
+  const sheets = summarize(study.entries, index);
+  const met = sheets.filter((s) => s.verdict.state === 'met').length;
+  const lopaTally = sheets.length ? `LOPA: ${met} of ${sheets.length} meet target` : '';
+
   return (
     <div className="app">
-      <header>
+      <header className="bar">
         <strong>Hazwright</strong>
         <span title={study.path}>{study.title}</span>
         <Menu
@@ -535,39 +561,23 @@ export function App() {
             { name: 'Save a copy', run: saveCopy },
           ]}
         />
-        <span className="saved" role="status">
-          {unsaved.length ? 'Not saved' : error ? 'Check the message below' : 'Saved'}
-        </span>
-        <span className="group">
-          <Button
-            size="sm"
-            kind="ghost"
-            disabled={!study.undo}
-            title={study.undo ?? ''}
-            onClick={() => history('undo')}
-          >
+        <span className="group spacer">
+          <Button kind="subtle" disabled={!study.undo} title={study.undo ?? ''} onClick={() => history('undo')}>
             Undo
           </Button>
-          <Button
-            size="sm"
-            kind="ghost"
-            disabled={!study.redo}
-            title={study.redo ?? ''}
-            onClick={() => history('redo')}
-          >
+          <Button kind="subtle" disabled={!study.redo} title={study.redo ?? ''} onClick={() => history('redo')}>
             Redo
           </Button>
         </span>
         <span className="group views">
-          <Button size="sm" kind="ghost" aria-current={view === 'hazop' || undefined} onClick={() => goView('hazop')}>
+          <Button kind="subtle" aria-current={view === 'hazop' || undefined} onClick={() => goView('hazop')}>
             HAZOP
           </Button>
-          <Button size="sm" kind="ghost" aria-current={view === 'lopa' || undefined} onClick={() => goView('lopa')}>
+          <Button kind="subtle" aria-current={view === 'lopa' || undefined} onClick={() => goView('lopa')}>
             LOPA
           </Button>
           <Button
-            size="sm"
-            kind="ghost"
+            kind="subtle"
             aria-current={view === 'setup' || undefined}
             onClick={() => openSetup(view === 'lopa' ? 'lopa' : undefined)}
           >
@@ -575,11 +585,8 @@ export function App() {
           </Button>
         </span>
         <span className="group">
-          <Button size="sm" kind="ghost" onClick={() => newNode()}>
+          <Button kind="subtle" onClick={() => newNode()}>
             New node
-          </Button>
-          <Button size="sm" kind="ghost" onClick={openRoom}>
-            Room view
           </Button>
         </span>
         <details className="keys">
@@ -593,21 +600,22 @@ export function App() {
             ))}
           </dl>
         </details>
-        <Button size="sm" onClick={() => setCommandsOpen(true)}>
-          Commands (Ctrl+K)
+        <Button onClick={() => setCommandsOpen(true)}>Commands (Ctrl+K)</Button>
+        <Button kind="primary" onClick={openRoom}>
+          Room view
         </Button>
       </header>
-      {error && <InlineNotification kind="error" title={error} lowContrast onCloseButtonClick={() => setError('')} />}
-      {note && <InlineNotification kind="info" title={note} lowContrast onCloseButtonClick={() => setNote('')} />}
+      {error && <Message kind="error" text={error} onClose={() => setError('')} />}
+      {note && <Message kind="info" text={note} onClose={() => setNote('')} />}
       {unsaved.map((entry, i) => (
         <div className="unsaved" role="alert" key={i}>
           <p>
             <strong>Not saved:</strong> “{entry.words}”<small>{entry.reason}</small>
           </p>
-          <Button size="sm" onClick={() => send(entry.action)}>
+          <Button kind="primary" onClick={() => send(entry.action)}>
             Try again
           </Button>
-          <Button size="sm" kind="ghost" onClick={() => setUnsaved((list) => list.filter((u) => u !== entry))}>
+          <Button kind="subtle" onClick={() => setUnsaved((list) => list.filter((u) => u !== entry))}>
             Discard
           </Button>
         </div>
@@ -654,28 +662,40 @@ export function App() {
       ) : (
         <div className="welcome">
           <p>{node ? 'This node has no deviations.' : 'This study has no nodes yet.'}</p>
-          <Button onClick={node ? () => commands.find((c) => c.name === 'New deviation')?.run() : () => newNode()}>
+          <Button
+            kind="primary"
+            onClick={node ? () => commands.find((c) => c.name === 'New deviation')?.run() : () => newNode()}
+          >
             {node ? 'Add a deviation' : 'Add a node'}
           </Button>
         </div>
       )}
       {commandsOpen && <Commands commands={commands} onClose={() => setCommandsOpen(false)} />}
-      <Modal
-        open={rewording !== null}
-        modalHeading={`This wording is used by ${rewording?.causes.length} causes`}
-        primaryButtonText="Change everywhere"
-        secondaryButtonText="Change only here"
-        onRequestSubmit={() => reword(true)}
-        onSecondarySubmit={() => reword(false)}
-        onRequestClose={cancelRewording}
-      >
-        <p>New wording: “{rewording?.text}”</p>
-        <ul className="affected">
-          {rewording?.causes.map((cause, i) => (
-            <li key={i}>{cause}</li>
-          ))}
-        </ul>
-      </Modal>
+      <StatusBar
+        save={unsaved.length ? 'unsaved' : error ? 'error' : 'saved'}
+        progress={progress}
+        lopa={lopaTally}
+        density={density}
+        onDensity={switchDensity}
+        roomOpen={roomOpen}
+      />
+      {rewording && (
+        <Dialog
+          title={`This wording is used by ${rewording.causes.length} causes`}
+          primaryText="Change everywhere"
+          secondaryText="Change only here"
+          onPrimary={() => reword(true)}
+          onSecondary={() => reword(false)}
+          onClose={cancelRewording}
+        >
+          <p>New wording: “{rewording.text}”</p>
+          <ul className="affected">
+            {rewording.causes.map((cause, i) => (
+              <li key={i}>{cause}</li>
+            ))}
+          </ul>
+        </Dialog>
+      )}
     </div>
   );
 }
