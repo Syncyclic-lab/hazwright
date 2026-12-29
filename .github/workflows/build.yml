@@ -41,7 +41,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: rustup toolchain install stable --profile minimal
-      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev xvfb webkit2gtk-driver
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev xvfb webkit2gtk-driver poppler-utils
       - run: cargo install tauri-driver --locked
       - run: npm ci
       - run: npm run tauri build -- --no-bundle

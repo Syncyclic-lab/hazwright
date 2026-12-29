@@ -9,6 +9,7 @@ import type { LopaEdit } from './lopa';
 import type { HazopEdit } from './hazop';
 import { IMPORT_FILES, type ImportPlan, type Preview } from './import';
 import type { ItemKind, Opened, Patch, RoomData } from './model';
+import type { ReportEdit } from './report';
 import type { MatrixEdit } from './risk';
 import { addTemplate, hasWords, noteOpened, noteTyping } from './recent';
 
@@ -25,6 +26,7 @@ export type Action =
   | { do: 'addLopaRow'; lopa: string; kind: 'layer' | 'modifier'; name: string; values: Record<string, string> }
   | { do: 'lopa'; edit: LopaEdit }
   | { do: 'hazop'; edit: HazopEdit }
+  | { do: 'report'; edit: ReportEdit }
   | { do: 'useSetup'; json: string }
   | { do: 'addItem'; scenario: string; kind: ItemKind; text: string }
   | { do: 'editItem'; link: string; text: string; everywhere: boolean }
@@ -57,6 +59,11 @@ export const api = {
   saveDraft: (draft: string | null) => invoke<void>('save_draft', { draft }).then(() => noteTyping(hasWords(draft))),
   saveCopy: (path: string) => invoke<void>('save_copy', { path }),
   openRoom: () => invoke<void>('open_room'),
+  pickReportFile: (suggested: string) =>
+    save({ filters: [{ name: 'PDF', extensions: ['pdf'] }], defaultPath: suggested }),
+  /** The bytes go as they are; the file name travels beside them. */
+  savePdf: (path: string, bytes: Uint8Array) =>
+    invoke<void>('save_pdf', bytes, { headers: { path: encodeURIComponent(path) } }),
   exportMatrix: (path: string) => invoke<void>('export_matrix', { path }),
   importMatrix: (path: string) => invoke<Patch>('import_matrix', { path }),
   pickNewMatrixFile: (suggested: string) => save({ filters: matrixFilters, defaultPath: suggested }),

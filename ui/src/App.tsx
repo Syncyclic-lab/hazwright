@@ -27,6 +27,7 @@ import {
 import { matrixOf } from './risk';
 import { discussing } from './projector';
 import { latestEvery, replaces, typedText } from './saving';
+import { ReportScreen } from './ReportScreen';
 import { Setup, TABS } from './Setup';
 import { Sheet, type Edits } from './Sheet';
 import { StudyTree } from './StudyTree';
@@ -55,7 +56,7 @@ type Study = { path: string; title: string; entries: Entries; undo: string | nul
 type Unsaved = { action: Action; words: string; reason: string };
 
 /** Which screen is showing. */
-type View = 'hazop' | 'lopa' | 'setup';
+type View = 'hazop' | 'lopa' | 'report' | 'setup';
 
 export function App() {
   const [study, setStudy] = useState<Study | null>(null);
@@ -387,10 +388,10 @@ export function App() {
   const saveCopy = () => {
     flush();
     run(async () => {
-      const path = await api.pickNewFile(`${study?.title} copy.hazw`);
+      const path = await api.pickNewFile(`${study?.title} export.hazw`);
       if (!path) return;
       await api.saveCopy(path);
-      setNote(`Copy saved to ${path}. It leaves out the edit history.`);
+      setNote(`Study exported to ${path}. It opens in Hazwright on any PC, and leaves out the edit history.`);
     });
   };
 
@@ -493,6 +494,12 @@ export function App() {
     ? [
         { group: 'Go to', name: 'Go to HAZOP', run: () => goView('hazop') },
         { group: 'Go to', name: 'Go to LOPA', keys: 'Ctrl+L', run: () => goView('lopa') },
+        {
+          group: 'Go to',
+          name: 'Go to Report',
+          keywords: 'pdf export print word template',
+          run: () => goView('report'),
+        },
         ...index.nodes.map((n): Command => ({
           group: 'Go to',
           name: `Go to node: ${n.text}`,
@@ -545,9 +552,9 @@ export function App() {
         })),
         {
           group: 'File',
-          name: 'Save a copy',
+          name: 'Export study file',
           keys: 'Ctrl+Shift+S',
-          keywords: 'clean send without undo history',
+          keywords: 'save a copy clean send backup without undo history',
           note: { text: 'Leaves out undo history', tone: 'plain' },
           run: saveCopy,
         },
@@ -578,7 +585,7 @@ export function App() {
         event.preventDefault();
         switchDensity(); // before Ctrl+D, and on every screen
       } else if (event.ctrlKey && event.shiftKey && key === 's') {
-        run_('Save a copy');
+        run_('Export study file');
       } else if (event.ctrlKey && key === 'l') {
         run_('Go to LOPA');
       } else if (event.ctrlKey && event.shiftKey && key === 'p') {
@@ -661,7 +668,8 @@ export function App() {
             { name: 'New study', run: newStudy },
             { name: 'Open a study', run: openStudy },
             { name: 'Import an existing PHA', run: importPha },
-            { name: 'Save a copy', run: saveCopy },
+            { name: 'Export study file', run: saveCopy },
+            { name: 'Export PDF report', run: () => goView('report') },
             { name: 'Start screen', run: closeStudy },
           ]}
         />
@@ -679,6 +687,9 @@ export function App() {
           </Button>
           <Button kind="subtle" aria-current={view === 'lopa' || undefined} onClick={() => goView('lopa')}>
             LOPA
+          </Button>
+          <Button kind="subtle" aria-current={view === 'report' || undefined} onClick={() => goView('report')}>
+            Report
           </Button>
           <Button
             kind="subtle"
@@ -733,6 +744,8 @@ export function App() {
           undo={study.undo}
           onUndo={() => history('undo')}
         />
+      ) : view === 'report' ? (
+        <ReportScreen entries={study.entries} title={study.title} send={send} onExportStudy={saveCopy} />
       ) : view === 'lopa' ? (
         <Lopa
           entries={study.entries}

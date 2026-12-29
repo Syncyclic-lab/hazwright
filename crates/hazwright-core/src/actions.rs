@@ -6,6 +6,7 @@ use crate::history::{Patch, Step};
 use crate::lopa::{self, LopaEdit};
 use crate::matrix::{self, MatrixEdit};
 use crate::model::{Kind, Record, Values, clean, match_key};
+use crate::report::{self, ReportEdit};
 use crate::study::Study;
 use crate::template;
 
@@ -77,6 +78,10 @@ pub enum Action {
     Lopa {
         edit: LopaEdit,
     },
+    /// One change to the layout or cover details of the PDF report.
+    Report {
+        edit: ReportEdit,
+    },
     /// One change to how the HAZOP is laid out.
     Hazop {
         edit: HazopEdit,
@@ -126,6 +131,7 @@ impl Action {
             Action::AddLopaRow { .. } => "add modifier",
             Action::Lopa { .. } => "change LOPA setup",
             Action::Hazop { .. } => "change HAZOP setup",
+            Action::Report { .. } => "change report",
             Action::UseSetup { .. } => "load setup file",
             Action::AddItem { kind: Kind::Safeguard, .. } => "add safeguard",
             Action::AddItem { .. } => "add recommendation",
@@ -205,6 +211,7 @@ impl Study {
             Action::AddLopaRow { lopa, kind, name, values } => lopa::add_row(step, &lopa, kind, &name, values),
             Action::Lopa { edit } => lopa::apply(step, edit),
             Action::Hazop { edit } => hazop::apply(step, edit),
+            Action::Report { edit } => report::apply(step, edit),
             Action::UseSetup { json } => template::apply(step, &json),
             Action::AddItem { scenario, kind, text } => {
                 expect(step, &scenario, Kind::Scenario)?;

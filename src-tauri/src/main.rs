@@ -128,6 +128,24 @@ fn save_copy(current: State<Current>, path: PathBuf) -> Answer<()> {
     current.with(|study| study.save_copy(&path))
 }
 
+/// Writes the finished report. The screen builds the PDF and hands its bytes over as
+/// they are, with the file name in a header, so that a long report is not turned into
+/// text on the way. Only `.pdf` names are written to.
+#[tauri::command]
+fn save_pdf(request: tauri::ipc::Request) -> Answer<()> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("The report could not be read.".into());
+    };
+    let path = request.headers().get("path").and_then(|value| value.to_str().ok()).unwrap_or_default();
+    let path = PathBuf::from(percent_encoding::percent_decode_str(path).decode_utf8_lossy().into_owned());
+    if !path.extension().is_some_and(|end| end.eq_ignore_ascii_case("pdf")) {
+        return Err("Give the report a name ending in .pdf.".into());
+    }
+    std::fs::write(path, bytes).map_err(|error| {
+        format!("The PDF could not be written. If it is open in another program, close it and try again. ({error})")
+    })
+}
+
 /// Writes this study's settings to a file that can be loaded into another study.
 #[tauri::command]
 fn save_setup(current: State<Current>, path: PathBuf) -> Answer<()> {
@@ -231,6 +249,7 @@ fn main() {
             redo,
             save_draft,
             save_copy,
+            save_pdf,
             save_setup,
             read_setup,
             export_matrix,

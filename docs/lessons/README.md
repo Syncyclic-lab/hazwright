@@ -1,6 +1,6 @@
 # Lessons
 
-Each lesson matches one commit, whose message starts with `Lesson 1:` to `Lesson 29:`.
+Each lesson matches one commit, whose message starts with `Lesson 1:` to `Lesson 30:`.
 To put your folder in the state at the end of lesson 3:
 
 ```
@@ -40,6 +40,7 @@ Lessons 1 to 3 need Rust only. Run `git switch main` to come back.
 27. [Probabilities or reduction factors](27-probabilities-or-factors.md)
 28. [Standard templates, and a choice before every study](28-standard-templates.md)
 29. [Bring in an old PHA, to update it](29-import.md)
+30. [A report builder](30-report-builder.md)
 
 ## Tools to install first (Windows 10 or 11)
 

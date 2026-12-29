@@ -66,6 +66,15 @@ export const api: (typeof windows)['api'] = {
   saveDraft: async (draft) => changed(engine.save_draft(draft)),
   saveCopy: async () => {},
   openRoom: async () => setState({ roomOpen: true }),
+  pickReportFile: async (suggested) => suggested,
+  // A browser downloads it.
+  savePdf: async (name, bytes) => {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([bytes.slice()], { type: 'application/pdf' }));
+    link.download = name;
+    link.click();
+    URL.revokeObjectURL(link.href);
+  },
   exportMatrix: async () => {},
   importMatrix: async () => {
     throw 'Matrix files work only in the Windows program.';

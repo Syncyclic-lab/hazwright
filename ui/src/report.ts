@@ -1,0 +1,124 @@
+// The team's PDF report layout, as the screen reads it. Pure logic, so it is easy to test.
+// The shapes match crates/hazwright-core/src/report.rs, which alone saves them.
+import type { Entries, Entry } from './model';
+
+export type Paper = 'letter' | 'a4';
+export type SectionKind =
+  | 'cover'
+  | 'contents'
+  | 'text'
+  | 'matrix'
+  | 'summary'
+  | 'hazop'
+  | 'lopa'
+  | 'recommendations'
+  | 'safeguards'
+  | 'signoff';
+
+export type Section = { id: string; kind: SectionKind; title: string; text: string; on: boolean; newPage: boolean };
+/** Millimetres. */
+export type Margins = { top: number; bottom: number; left: number; right: number };
+
+export type ReportSetup = {
+  paper: Paper;
+  landscape: boolean;
+  margins: Margins;
+  accent: string;
+  header: string;
+  footer: string;
+  pageNumbers: boolean;
+  emptyDeviations: boolean;
+  sections: Section[];
+  leftOutColumns: string[];
+  logo: string;
+  letterhead: string;
+};
+
+export type Picture = { name: string; mime: string; data: string };
+export type Slot = 'logo' | 'letterhead';
+export type ReportOption =
+  | 'paper'
+  | 'landscape'
+  | 'marginTop'
+  | 'marginBottom'
+  | 'marginLeft'
+  | 'marginRight'
+  | 'accent'
+  | 'header'
+  | 'footer'
+  | 'pageNumbers'
+  | 'emptyDeviations';
+export type SectionField = 'title' | 'text' | 'on' | 'newPage';
+
+export type ReportEdit =
+  | { change: 'set'; option: ReportOption; value: string }
+  | { change: 'setSection'; id: string; field: SectionField; value: string }
+  | { change: 'addSection' }
+  | { change: 'removeSection'; id: string }
+  | { change: 'moveSection'; id: string; to: number }
+  | { change: 'column'; id: string; on: boolean }
+  | { change: 'picture'; slot: Slot; picture: Picture | null }
+  | { change: 'detail'; key: string; value: string }
+  | { change: 'replace'; setup: ReportSetup; pictures: Record<string, Picture> };
+
+export const REPORT_ID = 'setup:report';
+export const DETAILS_ID = 'setup:report-details';
+
+/** Only covers the moment before a study has loaded: every study holds a layout. */
+export const EMPTY: ReportSetup = {
+  paper: 'letter',
+  landscape: true,
+  margins: { top: 18, bottom: 18, left: 14, right: 14 },
+  accent: '#0f6cbd',
+  header: '',
+  footer: '',
+  pageNumbers: true,
+  emptyDeviations: true,
+  sections: [],
+  leftOutColumns: [],
+  logo: '',
+  letterhead: '',
+};
+
+const parsed = <T>(entry: Entry | undefined, fallback: T): T =>
+  entry ? ({ ...fallback, ...JSON.parse(entry.detail) } as T) : fallback;
+
+export const reportOf = (entries: Entries): ReportSetup => parsed(entries.get(REPORT_ID), EMPTY);
+export const detailsOf = (entries: Entries): Record<string, string> => parsed(entries.get(DETAILS_ID), {});
+
+export function pictureOf(entries: Entries, id: string): Picture | undefined {
+  const entry = entries.get(id);
+  return entry ? (JSON.parse(entry.detail) as Picture) : undefined;
+}
+
+/** What is asked about the cover of this study. Any of them can be left blank. */
+export const DETAIL_FIELDS: { key: string; label: string; long?: boolean }[] = [
+  { key: 'title', label: 'Study title' },
+  { key: 'subtitle', label: 'Subtitle' },
+  { key: 'client', label: 'Client' },
+  { key: 'site', label: 'Site or unit' },
+  { key: 'project', label: 'Project number' },
+  { key: 'revision', label: 'Revision' },
+  { key: 'date', label: 'Date' },
+  { key: 'facilitator', label: 'Facilitator' },
+  { key: 'scribe', label: 'Scribe' },
+  { key: 'team', label: 'Team members, one on each line', long: true },
+];
+
+export const nodeKey = (node: string) => `node:${node}`;
+
+/**
+ * The words that can stand in a header, footer or section, as in `{{client}}`.
+ * A blank title is the study's own name, and a blank date is today.
+ */
+export function wordsFor(details: Record<string, string>, studyTitle: string, today: string): Record<string, string> {
+  const words: Record<string, string> = {};
+  for (const { key } of DETAIL_FIELDS) words[key] = details[key] ?? '';
+  words.title ||= studyTitle;
+  words.date ||= today;
+  return words;
+}
+
+/** Puts the words in. A name we do not know is left as it was typed. */
+export const fill = (text: string, words: Record<string, string>): string =>
+  text.replace(/\{\{\s*([a-z]+)\s*\}\}/gi, (whole, name: string) => words[name.toLowerCase()] ?? whole);

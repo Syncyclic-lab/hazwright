@@ -1,0 +1,226 @@
+import bold from '@ibm/plex-sans/fonts/complete/woff/IBMPlexSans-SemiBold.woff?inline';
+import italic from '@ibm/plex-sans/fonts/complete/woff/IBMPlexSans-Italic.woff?inline';
+import regular from '@ibm/plex-sans/fonts/complete/woff/IBMPlexSans-Regular.woff?inline';
+import { PDFDocument } from 'pdf-lib';
+import { describe, expect, test } from 'vitest';
+import { toEntries, type Entry } from './model';
+import { blocksOf } from './report-content';
+import { paginate, wrap, type Item, type Sheet } from './report-pages';
+import { makeReport } from './report-pdf';
+import { EMPTY, fill, wordsFor, type ReportSetup, type Section, type SectionKind } from './report';
+
+let next = 0;
+const entry = (kind: Entry['kind'], more: Partial<Entry> = {}): Entry => ({
+  id: `${kind}${next++}`,
+  kind,
+  parent: null,
+  item: null,
+  position: next,
+  text: '',
+  detail: '',
+  values: {},
+  ...more,
+});
+const section = (kind: SectionKind, more: Partial<Section> = {}): Section => ({
+  id: kind,
+  kind,
+  title: kind,
+  text: '',
+  on: true,
+  newPage: false,
+  ...more,
+});
+const columns = ['cause', 'consequence', 'safeguards', 'recommendations'].map((id) => ({
+  id,
+  name: id,
+  type: 'text',
+  choices: [],
+  width: 'normal',
+  hidden: false,
+  builtin: true,
+}));
+const matrix = {
+  severities: [{ id: 's1', code: '1', name: 'Minor', description: '', byCategory: {}, perYear: null }],
+  likelihoods: [{ id: 'l1', code: 'A', name: 'Rare', description: '', byCategory: {}, perYear: 0.001 }],
+  risks: [{ id: 'high', name: 'High', color: '#fed7aa', action: 'Act' }],
+  categories: [{ id: 'people', name: 'People' }],
+  stages: [{ id: 'before', name: 'Before safeguards' }],
+  cells: [['high']],
+  severityOnRows: false,
+  locked: false,
+};
+
+function study(report: Partial<ReportSetup>, details: Record<string, string> = {}, causes = 1, leftOut = false) {
+  const setting = (id: string, detail: unknown) => entry('setup', { id, detail: JSON.stringify(detail) });
+  const node = entry('node', { text: 'Drum V-101', detail: 'Hold liquid' });
+  const deviation = entry('deviation', { parent: node.id, text: 'High level' });
+  const empty = entry('deviation', { parent: node.id, text: 'Low level' });
+  const guard = entry('safeguard', { text: 'LSHH-103 trip' });
+  const rows = Array.from({ length: causes }, (_, i) => {
+    const cause = entry('scenario', {
+      parent: deviation.id,
+      text: `Valve ${i} shuts`,
+      detail: 'Drum overfills',
+      values: { 'risk.before.l': 'l1', 'risk.before.s.people': 's1' },
+    });
+    return [cause, entry('link', { parent: cause.id, item: guard.id })];
+  }).flat();
+  return toEntries([
+    setting('setup:report', { ...EMPTY, sections: [section('hazop')], ...report }),
+    setting('setup:report-details', leftOut ? { ...details, [`node:${node.id}`]: 'out' } : details),
+    setting('setup:matrix', matrix),
+    setting('setup:hazop', { columns, nodeFields: [], nodeTypes: [], guidewords: [], parameters: [] }),
+    node,
+    deviation,
+    empty,
+    guard,
+    ...rows,
+  ]);
+}
+
+const texts = (value: unknown) => JSON.stringify(value);
+const sheet: Sheet = {
+  width: 792,
+  height: 612,
+  margins: { top: 50, bottom: 50, left: 40, right: 40 },
+  accent: '#0f6cbd',
+  header: 'Header',
+  footer: 'Footer',
+  pageNumbers: true,
+};
+const measure = (text: string, size: number) => text.length * size * 0.5;
+const words = (items: Item[]) => items.flatMap((i) => (i.kind === 'text' ? [i.text] : []));
+
+describe('what goes into the report', () => {
+  test('causes are numbered, rated and share their safeguards', () => {
+    const made = texts(blocksOf(study({}, {}, 2), 'Study', 'today'));
+    expect(made).toContain('1.1.2');
+    expect(made).toContain('1A High');
+    expect(made).toContain('S1  LSHH-103 trip');
+    expect(made).toContain('Low level (no causes recorded)');
+  });
+
+  test('a section that is off, a column left out and a node left out are not there', () => {
+    const off = study({ sections: [section('hazop', { on: false })] });
+    expect(blocksOf(off, 'Study', 'today')).toEqual([]);
+    const made = texts(blocksOf(study({ leftOutColumns: ['consequence'] }), 'Study', 'today'));
+    expect(made).not.toContain('Drum overfills');
+    expect(texts(blocksOf(study({}, {}, 1, true), 'Study', 'today'))).not.toContain('Drum V-101');
+  });
+
+  test('the registers list each safeguard once, with every cause that uses it', () => {
+    const made = texts(blocksOf(study({ sections: [section('safeguards')] }, {}, 3), 'Study', 'today'));
+    expect(made).toContain('1.1.1, 1.1.2, 1.1.3');
+    expect(made.match(/LSHH-103/g)).toHaveLength(1);
+  });
+
+  test('a LOPA sheet shows its layers, its sum and whether it meets the target', () => {
+    const entries = study({ sections: [section('lopa')] });
+    expect(blocksOf(entries, 'Study', 'today')).toEqual([]); // no sheets, no section
+    const sheet = entry('lopa', {
+      text: 'Overfill',
+      values: { 'lopa.event': 'Valve sticks', 'lopa.frequency': '0.1', 'lopa.severity': 's1' },
+    });
+    const layer = entry('layer', { parent: sheet.id, text: 'High level trip', values: { 'lopa.pfd': '0.01' } });
+    entries.set(sheet.id, sheet).set(layer.id, layer);
+    const lopaSetup = {
+      events: [],
+      layers: [],
+      modifiers: [],
+      checks: [],
+      requireChecks: false,
+      showModifiers: false,
+      names: { modifiers: 'Modifiers', layers: 'Protection layers' },
+      targets: { s1: 0.0001 },
+      columns: [],
+    };
+    entries.set('setup:lopa', entry('setup', { id: 'setup:lopa', detail: JSON.stringify(lopaSetup) }));
+    const made = texts(blocksOf(entries, 'Study', 'today'));
+    expect(made).toContain('LOPA 1: Overfill');
+    expect(made).toContain('High level trip');
+    expect(made).toContain('1.00E-02');
+    expect(made).toContain('10× more risk reduction needed');
+
+    // A team that works in risk reduction factors reads 100 and "1 in 1,000 years".
+    entries.set(
+      'setup:lopa',
+      entry('setup', { id: 'setup:lopa', detail: JSON.stringify({ ...lopaSetup, numbers: 'factor' }) }),
+    );
+    const factors = texts(blocksOf(entries, 'Study', 'today'));
+    expect(factors).toContain('Risk reduction factor');
+    expect(factors).toContain('1 in 1,000 years');
+  });
+
+  test('empty text sections are left out, and words are filled in', () => {
+    const report = { sections: [section('text'), section('text', { id: 'b', title: 'For {{client}}', text: 'x' })] };
+    const made = blocksOf(study(report, { client: 'Acme' }), 'Study', 'today');
+    expect(made.filter((b) => b.type === 'heading')).toEqual([{ type: 'heading', level: 1, text: 'For Acme' }]);
+  });
+
+  test('a blank title is the study’s name, and unknown words are left alone', () => {
+    const known = wordsFor({}, 'Plant 3', '2026-12-29');
+    expect(fill('{{title}} {{ Date }} {{client}}| {{nothing}}', known)).toBe('Plant 3 2026-12-29 | {{nothing}}');
+  });
+});
+
+describe('pages', () => {
+  test('long words are cut, and line breaks kept', () => {
+    expect(wrap('one two\nthree', 100, 10, 'regular', measure)).toEqual(['one two', 'three']);
+    expect(wrap('abcdefgh', 20, 10, 'regular', measure)).toEqual(['abcd', 'efgh']);
+  });
+
+  test('a long table turns over, repeats its column titles and stays inside the page', () => {
+    const rows = Array.from({ length: 90 }, (_, i) => ({ cells: [{ runs: [{ text: `row ${i}` }] }] }));
+    const pages = paginate([{ type: 'table', widths: [1], head: ['Titles'], rows }], sheet, measure);
+    expect(pages.length).toBeGreaterThan(1);
+    for (const page of pages) {
+      expect(words(page.items)).toContain('Titles');
+      for (const item of page.items) if (item.kind === 'rect') expect(item.y + item.h).toBeLessThanOrEqual(562.01);
+    }
+    const all = pages.flatMap((p) => words(p.items));
+    for (let i = 0; i < 90; i++) expect(all).toContain(`row ${i}`);
+    expect(all).toContain(`Page 1 of ${pages.length}`);
+  });
+
+  test('a row taller than a page is cut between lines and nothing is lost', () => {
+    const text = Array.from({ length: 200 }, (_, i) => `line${i}`).join('\n');
+    const pages = paginate([{ type: 'table', widths: [1], rows: [{ cells: [{ runs: [{ text }] }] }] }], sheet, measure);
+    expect(pages.length).toBeGreaterThan(3);
+    const all = pages.flatMap((p) => words(p.items));
+    expect(all.filter((w) => w.startsWith('line'))).toHaveLength(200);
+  });
+
+  test('the contents page gives the page each heading is on', () => {
+    const pages = paginate(
+      [
+        { type: 'contents', title: 'Contents' },
+        { type: 'heading', level: 1, text: 'First' },
+        { type: 'page' },
+        { type: 'heading', level: 1, text: 'Second' },
+      ],
+      sheet,
+      measure,
+    );
+    expect(pages).toHaveLength(3);
+    expect(words(pages[0]!.items).slice(0, 5)).toEqual(['Contents', 'First', '2', 'Second', '3']);
+  });
+});
+
+describe('the PDF', () => {
+  const font = (url: string) => Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), (c) => c.charCodeAt(0));
+  const fonts = { regular: font(regular), bold: font(bold), italic: font(italic) };
+
+  test('is a real PDF on the chosen paper, whatever letters were typed', async () => {
+    const entries = study(
+      { paper: 'a4', sections: [section('cover'), section('contents'), section('matrix'), section('hazop')] },
+      { client: 'Ω ≥ 漢 ☂ Ltd' },
+      40,
+    );
+    const { bytes, pages } = await makeReport(entries, 'Study', '2026-12-29', fonts);
+    const read = await PDFDocument.load(bytes);
+    expect(read.getPageCount()).toBe(pages);
+    expect(pages).toBeGreaterThan(3);
+    expect(Math.round(read.getPage(0).getWidth())).toBe(842); // landscape A4
+    expect(read.getTitle()).toBe('Study');
+  });
+});

@@ -2,7 +2,7 @@
 //! study's words. Save it once, then load it into each new study.
 //!
 //! It is plain JSON, one entry for each part of the program:
-//! `{"hazwright":"setup","sections":{"matrix":{...},"hazop":{...}}}`.
+//! `{"hazwright":"setup","sections":{"matrix":{...},"hazop":{...},"report":{...}}}`.
 
 use std::path::Path;
 
@@ -16,6 +16,7 @@ use crate::history::Step;
 use crate::leftover;
 use crate::lopa::{self, LopaEdit};
 use crate::matrix::{self, MatrixEdit};
+use crate::report::{self, ReportEdit};
 use crate::study::Study;
 
 #[derive(Serialize, Deserialize)]
@@ -39,6 +40,10 @@ impl Study {
         let rows = query.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
         for row in rows {
             let (name, json) = row?;
+            // The client's name and the like belong to this study, not to the next one.
+            if name == report::DETAILS {
+                continue;
+            }
             sections.insert(name, serde_json::from_str(&json)?);
         }
         file_text(sections)
@@ -73,6 +78,14 @@ pub(crate) fn apply(step: &mut Step, json: &str) -> Result<()> {
     if file.hazwright != "setup" {
         return Err(NOT_A_SETUP);
     }
+    // A report layout names its logo and letterhead, so they are gathered first.
+    let mut pictures = std::collections::BTreeMap::new();
+    for (name, value) in &file.sections {
+        if name.starts_with(report::PICTURE) {
+            let picture = serde_json::from_value(value.clone()).map_err(|_| NOT_A_SETUP)?;
+            pictures.insert(format!("setup:{name}"), picture);
+        }
+    }
     for (name, value) in file.sections {
         match name.as_str() {
             matrix::NAME => {
@@ -86,6 +99,10 @@ pub(crate) fn apply(step: &mut Step, json: &str) -> Result<()> {
             lopa::NAME => {
                 let setup = serde_json::from_value(value).map_err(|_| NOT_A_SETUP)?;
                 lopa::apply(step, LopaEdit::Replace { setup })?;
+            }
+            report::NAME => {
+                let setup = serde_json::from_value(value).map_err(|_| NOT_A_SETUP)?;
+                report::apply(step, ReportEdit::Replace { setup, pictures: pictures.clone() })?;
             }
             _ => {}
         }

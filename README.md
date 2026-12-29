@@ -2,7 +2,7 @@
 
 An offline HAZOP and LOPA tool for facilitators, scribes and their customers.
 It has the worksheet, the projector window, risk ratings on the team's own risk
-matrix and LOPA sheets. It does not yet do quality checks or reports.
+matrix, LOPA sheets and a PDF report builder. It does not yet do quality checks.
 
 ## Get the Windows program
 
@@ -35,7 +35,7 @@ PHA-Pro and PHAWorks and PDFs are not read: export from those programs first.
 | Ctrl+D                   | Copy the cause                               |
 | Ctrl+L                   | Go to the LOPA sheets                        |
 | Ctrl+E                   | Shared wording: change everywhere or one row |
-| Ctrl+Shift+S             | Save a copy without the edit history         |
+| Ctrl+Shift+S             | Export the study file, without edit history  |
 | Ctrl+Shift+D             | Compact or comfortable rows                  |
 | Ctrl+Shift+P             | Freeze or unfreeze the Room view             |
 | Ctrl+Shift+Delete        | Delete the cause                             |
@@ -60,6 +60,12 @@ node types, guidewords and parameters. **Save or load** puts the whole setup, wi
 the study's words, in a `.hazsetup` file for the next study. On the sheet, every action has
 a button: **Add cause**, **⋯** and the action bar on each row, **Add node** and **Add deviation**.
 
+**Reports.** **Report** shows the pages as you choose them: which sections, in what order,
+which columns and nodes, the cover details, paper, margins, colour, header, footer and
+logo. Import a Word file to take its headings, words, header and logo, or a PDF to use as
+letterhead. **Export PDF** saves what you see. **Export study file** saves the whole study
+to open in Hazwright on another PC.
+
 **Room view.** A second window for the projector, light by default with a **Dark** button.
 It shows the cause being discussed in your own columns, with everything recorded so far
 below. **Freeze** (status bar or Ctrl+Shift+P) holds the picture while you tidy up.
@@ -69,7 +75,7 @@ has got and whether the Room view is open. The **rows** button there switches be
 compact and comfortable.
 
 A study is one `.hazw` file (a SQLite database). To send it to someone else, use
-**Save a copy** (Ctrl+K, then type "copy"). The copy leaves out the edit history, so
+**Export study file** (File menu, or Ctrl+Shift+S). The copy leaves out the edit history, so
 deleted and earlier wording does not travel with it. The study file itself keeps the
 history, which is what lets you undo after reopening.
 

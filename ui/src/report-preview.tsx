@@ -1,0 +1,80 @@
+// The pages of the report, exactly as the PDF has them: the PDF is built, then
+// drawn here by pdf.js (the PDF reader inside Firefox).
+import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
+import { useEffect, useRef, useState } from 'react';
+
+GlobalWorkerOptions.workerSrc = workerUrl;
+
+/** One page, drawn when it is scrolled near, so that a long report stays quick. */
+function Sheet({ pdf, number, ratio }: { pdf: PDFDocumentProxy; number: number; ratio: number }) {
+  const holder = useRef<HTMLDivElement>(null);
+  const [near, setNear] = useState(false);
+
+  useEffect(() => {
+    const watch = new IntersectionObserver(([entry]) => setNear(!!entry?.isIntersecting), { rootMargin: '600px' });
+    watch.observe(holder.current!);
+    return () => watch.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!near) return;
+    let stopped = false;
+    void (async () => {
+      const page = await pdf.getPage(number);
+      const width = holder.current!.clientWidth * window.devicePixelRatio;
+      const viewport = page.getViewport({ scale: width / page.getViewport({ scale: 1 }).width });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(viewport.width);
+      canvas.height = Math.round(viewport.height);
+      await page.render({ canvas, viewport }).promise;
+      // The old drawing stays until the new one is ready, so nothing flickers.
+      if (!stopped) holder.current?.replaceChildren(canvas);
+    })().catch(() => {}); // the report changed while this page was being drawn
+    return () => void (stopped = true);
+  }, [pdf, number, near]);
+
+  return (
+    <div
+      ref={holder}
+      className="report-sheet"
+      style={{ aspectRatio: ratio }}
+      role="img"
+      aria-label={`Page ${number}`}
+    />
+  );
+}
+
+export function Preview({ bytes, ratio }: { bytes: Uint8Array | undefined; ratio: number }) {
+  const [pdf, setPdf] = useState<PDFDocumentProxy>();
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!bytes) return;
+    let stopped = false;
+    // pdf.js takes the bytes it is given for itself, so it gets a copy.
+    const task = getDocument({ data: bytes.slice() });
+    task.promise.then(
+      (opened) => {
+        if (stopped) return void task.destroy();
+        setError('');
+        setPdf(opened);
+      },
+      (reason) => !stopped && setError(String(reason)),
+    );
+    return () => void (stopped = true);
+  }, [bytes]);
+
+  // The document on screen is closed once another has taken its place.
+  useEffect(() => () => void pdf?.loadingTask.destroy(), [pdf]);
+
+  if (error) return <p className="hint">The preview could not be drawn: {error}</p>;
+  if (!pdf) return <p className="hint">Drawing the pages…</p>;
+  return (
+    <>
+      {Array.from({ length: pdf.numPages }, (_, i) => (
+        <Sheet key={i} pdf={pdf} number={i + 1} ratio={ratio} />
+      ))}
+    </>
+  );
+}
