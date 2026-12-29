@@ -148,7 +148,6 @@ try {
   await pause();
   assert.equal((await ratings())[1], '4B Medium');
 
-
   // The Room view shows the ratings of the cause being discussed.
   await driver.switchTo().window(room);
   assert.match(await driver.findElement(By.css('.room .ratings')).getText(), /4D High[\s\S]*4B Medium/);

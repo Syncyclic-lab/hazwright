@@ -451,7 +451,11 @@ export function App() {
     ? [
         { group: 'Go to', name: 'Go to HAZOP', run: () => goView('hazop') },
         { group: 'Go to', name: 'Go to LOPA', keys: 'Ctrl+L', run: () => goView('lopa') },
-        ...index.nodes.map((n): Command => ({ group: 'Go to', name: `Go to node: ${n.text}`, run: () => goNode(n.id) })),
+        ...index.nodes.map((n): Command => ({
+          group: 'Go to',
+          name: `Go to node: ${n.text}`,
+          run: () => goNode(n.id),
+        })),
         ...sheets.map(({ sheet, verdict }, i): Command => {
           const note: Command['note'] =
             verdict.state === 'met'

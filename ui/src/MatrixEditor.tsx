@@ -372,7 +372,11 @@ function Grid({ matrix, change, remove }: PartProps) {
         className="remove"
         disabled={off || levels(axis).length <= 2}
         onClick={() =>
-          remove({ change: 'removeLevel', axis, id: level.id }, `${AXIS_NAME[axis]} level ${level.name}`, (_, v) => v === level.id)
+          remove(
+            { change: 'removeLevel', axis, id: level.id },
+            `${AXIS_NAME[axis]} level ${level.name}`,
+            (_, v) => v === level.id,
+          )
         }
         aria-label={`Remove ${AXIS_NAME[axis]} level ${level.name}`}
       >

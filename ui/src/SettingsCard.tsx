@@ -31,7 +31,13 @@ export function SettingsCard({ title, about, children }: CardProps) {
  * A card that opens. Closed, `state` still says what is inside. It is the
  * browser's own <details>, so Enter and Space work without any code of ours.
  */
-export function SettingsExpander({ title, about, state, open, children }: CardProps & { state: string; open?: boolean }) {
+export function SettingsExpander({
+  title,
+  about,
+  state,
+  open,
+  children,
+}: CardProps & { state: string; open?: boolean }) {
   return (
     <details className="card" open={open}>
       <summary className="card-row">

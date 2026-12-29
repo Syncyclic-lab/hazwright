@@ -16,9 +16,9 @@ describe('what a closed settings card says', () => {
 
   it('says how many columns show, are hidden and are the team’s own', () => {
     expect(columnsSummary([builtin('Cause')])).toBe('1 shown');
-    expect(columnsSummary([builtin('Cause'), builtin('Consequence', { hidden: true }), newColumn('Owner', 'text')])).toBe(
-      '2 shown, 1 hidden, 1 of your own',
-    );
+    expect(
+      columnsSummary([builtin('Cause'), builtin('Consequence', { hidden: true }), newColumn('Owner', 'text')]),
+    ).toBe('2 shown, 1 hidden, 1 of your own');
   });
 
   it('does not count a rating column as the team’s own', () => {
