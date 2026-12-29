@@ -12,6 +12,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
+import { api } from './api';
 import { newId } from './columns';
 import { DEFAULT_DEVIATIONS, type Entries, type Entry, type Index } from './model';
 import {
@@ -227,6 +228,8 @@ export function PidStudioScreen({
   const [selection, setSelection] = useState<PidCanvasSelection>(null);
   const [popover, setPopover] = useState<PendingPopover>(null);
   const [statusError, setStatusError] = useState<string>('');
+  const [missingFileDocs, setMissingFileDocs] = useState<Record<string, string>>({});
+  const [loadingFileDocId, setLoadingFileDocId] = useState<string | null>(null);
 
   // PDF document proxy & natural page dimensions at scale=1
   const [pdfProxy, setPdfProxy] = useState<PDFDocumentProxy | null>(null);
@@ -249,7 +252,11 @@ export function PidStudioScreen({
 
   // Refs
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const relinkInputRef = useRef<HTMLInputElement>(null);
   const workspaceRef = useRef<HTMLDivElement>(null);
+  const decodedBase64Ref = useRef<Map<string, { b64: string; bytes: Uint8Array }>>(new Map());
+
+  const isTauriEnv = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
   // Sync external activeNodeId prop when provided by App/HAZOP
   useEffect(() => {
@@ -304,7 +311,7 @@ export function PidStudioScreen({
 
   const activeDoc = useMemo(() => data.documents.find((d) => d.id === docId) ?? null, [data.documents, docId]);
 
-  // Resolve bytes for activeDoc from external map, local cache, or inline base64
+  // Resolve bytes for activeDoc from external map, local cache, or cached inline base64 decode
   const activeBytes = useMemo(() => {
     if (!activeDoc) return undefined;
     const fromProp = pdfBytes?.get(activeDoc.id);
@@ -312,14 +319,69 @@ export function PidStudioScreen({
     const fromLocal = localBytes.get(activeDoc.id);
     if (fromLocal) return fromLocal;
     if (activeDoc.dataBase64) {
+      const cached = decodedBase64Ref.current.get(activeDoc.id);
+      if (cached && cached.b64 === activeDoc.dataBase64) return cached.bytes;
       try {
-        return base64ToBytes(activeDoc.dataBase64);
+        const bytes = base64ToBytes(activeDoc.dataBase64);
+        decodedBase64Ref.current.set(activeDoc.id, { b64: activeDoc.dataBase64, bytes });
+        return bytes;
       } catch {
         return undefined;
       }
     }
     return undefined;
   }, [activeDoc, pdfBytes, localBytes]);
+
+  // Reload linked PDFs (> 4 MB or external filePath) from disk via Tauri on study reopen
+  useEffect(() => {
+    if (!activeDoc) return;
+    if (activeBytes) {
+      setMissingFileDocs((prev) => {
+        if (!(activeDoc.id in prev)) return prev;
+        const next = { ...prev };
+        delete next[activeDoc.id];
+        return next;
+      });
+      return;
+    }
+    const filePath = activeDoc.filePath;
+    if (!filePath || !isTauriEnv) return;
+
+    let cancelled = false;
+    setLoadingFileDocId(activeDoc.id);
+    void api
+      .readBinaryFile(filePath)
+      .then((bytes) => {
+        if (cancelled) return;
+        setLocalBytes((prev) => {
+          const next = new Map(prev);
+          next.set(activeDoc.id, bytes);
+          return next;
+        });
+        setMissingFileDocs((prev) => {
+          if (!(activeDoc.id in prev)) return prev;
+          const next = { ...prev };
+          delete next[activeDoc.id];
+          return next;
+        });
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setMissingFileDocs((prev) => ({
+          ...prev,
+          [activeDoc.id]: err instanceof Error ? err.message : String(err),
+        }));
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoadingFileDocId((cur) => (cur === activeDoc.id ? null : cur));
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeDoc?.id, activeDoc?.filePath, activeBytes, isTauriEnv]);
 
   // Load pdfjs-dist document whenever activeBytes changes
   useEffect(() => {
@@ -481,7 +543,117 @@ export function PidStudioScreen({
     }
   }, [activeNodeId, docId, page, data, zoom, jumpToViewport]);
 
-  // Handle PDF file upload(s)
+  const addLoadedPdf = async (name: string, bytes: Uint8Array, filePath?: string, file?: File) => {
+    const task = getDocument({ data: bytes.slice() });
+    const opened = await task.promise;
+    const pageCount = opened.numPages;
+    await task.destroy();
+
+    const inline = shouldInlinePdf(bytes.byteLength, filePath);
+    const doc = newPidDocument(name, pageCount, {
+      filePath,
+      sizeBytes: bytes.byteLength,
+      dataBase64: inline ? bytesToBase64(bytes) : undefined,
+    });
+
+    setLocalBytes((prev) => {
+      const next = new Map(prev);
+      next.set(doc.id, bytes);
+      return next;
+    });
+    if (onPdfLoaded) {
+      const fileObj = file ?? new File([bytes.slice()], name, { type: 'application/pdf' });
+      onPdfLoaded(doc.id, bytes, fileObj);
+    }
+    onEdit({ change: 'addDocument', document: doc });
+
+    const target: PidViewport = { docId: doc.id, page: 1, x: 0.5, y: 0.5, zoom: 1 };
+    setDocId(doc.id);
+    setPage(1);
+    setZoom(1);
+    setPendingFocus({ x: 0.5, y: 0.5, zoom: 1 });
+    setHistory((h) => pushJump(h, target));
+  };
+
+  const relinkActiveDocWithBytes = async (name: string, bytes: Uint8Array, filePath?: string, file?: File) => {
+    if (!activeDoc) return;
+    const task = getDocument({ data: bytes.slice() });
+    const opened = await task.promise;
+    const pageCount = opened.numPages;
+    await task.destroy();
+
+    const inline = shouldInlinePdf(bytes.byteLength, filePath);
+    setLocalBytes((prev) => {
+      const next = new Map(prev);
+      next.set(activeDoc.id, bytes);
+      return next;
+    });
+    setMissingFileDocs((prev) => {
+      if (!(activeDoc.id in prev)) return prev;
+      const next = { ...prev };
+      delete next[activeDoc.id];
+      return next;
+    });
+    if (onPdfLoaded) {
+      const fileObj = file ?? new File([bytes.slice()], name, { type: 'application/pdf' });
+      onPdfLoaded(activeDoc.id, bytes, fileObj);
+    }
+    onEdit({
+      change: 'updateDocument',
+      id: activeDoc.id,
+      patch: {
+        filePath,
+        pageCount,
+        sizeBytes: bytes.byteLength,
+        dataBase64: inline ? bytesToBase64(bytes) : undefined,
+      },
+    });
+  };
+
+  // Pick PDF(s) via native Tauri dialog (preserves real filePath for >4 MB reload) or browser file input
+  const handlePickPdfs = async () => {
+    if (!isTauriEnv) {
+      fileInputRef.current?.click();
+      return;
+    }
+    setStatusError('');
+    try {
+      const paths = await api.pickPdfFiles();
+      if (!paths || paths.length === 0) return;
+      for (const filePath of paths) {
+        const name = filePath.split(/[\\/]/).pop() || 'drawing.pdf';
+        try {
+          const bytes = await api.readBinaryFile(filePath);
+          await addLoadedPdf(name, bytes, filePath);
+        } catch (err) {
+          setStatusError(`Failed to load ${name}: ${String(err)}`);
+        }
+      }
+    } catch (err) {
+      setStatusError(`Could not open PDF picker: ${String(err)}`);
+    }
+  };
+
+  const handleRelinkActiveDoc = async () => {
+    if (!activeDoc) return;
+    if (!isTauriEnv) {
+      relinkInputRef.current?.click();
+      return;
+    }
+    setStatusError('');
+    try {
+      const paths = await api.pickPdfFiles();
+      const filePath = paths?.[0];
+      if (!filePath) return;
+      const name = filePath.split(/[\\/]/).pop() || activeDoc.name;
+      const bytes = await api.readBinaryFile(filePath);
+      await relinkActiveDocWithBytes(name, bytes, filePath);
+    } catch (err) {
+      setStatusError(`Failed to relink PDF: ${String(err)}`);
+    }
+  };
+
+  // Handle PDF file upload(s) from browser <input type="file">
   const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
     const files = event.target.files;
     if (!files || files.length === 0) return;
@@ -491,38 +663,28 @@ export function PidStudioScreen({
       try {
         const buffer = await file.arrayBuffer();
         const bytes = new Uint8Array(buffer);
-        const task = getDocument({ data: bytes.slice() });
-        const opened = await task.promise;
-        const pageCount = opened.numPages;
-        await task.destroy();
-
         const filePath = (file as File & { path?: string }).path;
-        const inline = shouldInlinePdf(bytes.byteLength, filePath);
-        const doc = newPidDocument(file.name, pageCount, {
-          filePath,
-          sizeBytes: bytes.byteLength,
-          dataBase64: inline ? bytesToBase64(bytes) : undefined,
-        });
-
-        setLocalBytes((prev) => {
-          const next = new Map(prev);
-          next.set(doc.id, bytes);
-          return next;
-        });
-        onPdfLoaded?.(doc.id, bytes, file);
-        onEdit({ change: 'addDocument', document: doc });
-
-        const target: PidViewport = { docId: doc.id, page: 1, x: 0.5, y: 0.5, zoom: 1 };
-        setDocId(doc.id);
-        setPage(1);
-        setZoom(1);
-        setPendingFocus({ x: 0.5, y: 0.5, zoom: 1 });
-        setHistory((h) => pushJump(h, target));
+        await addLoadedPdf(file.name, bytes, filePath, file);
       } catch (err) {
         setStatusError(`Failed to load ${file.name}: ${String(err)}`);
       }
     }
     event.target.value = '';
+  };
+
+  const handleRelinkFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !activeDoc) return;
+    setStatusError('');
+    try {
+      const buffer = await file.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      const filePath = (file as File & { path?: string }).path;
+      await relinkActiveDocWithBytes(file.name, bytes, filePath, file);
+    } catch (err) {
+      setStatusError(`Failed to relink ${file.name}: ${String(err)}`);
+    }
   };
 
   // Callbacks from PidTiledCanvas
@@ -535,11 +697,14 @@ export function PidStudioScreen({
     (clickedTool: 'tag' | 'quick-link' | 'pin-pha', pt: NormalizedPoint) => {
       if (!docId) return;
       if (clickedTool === 'pin-pha') {
+        const targetNodeId = activeNodeId || index.nodes[0]?.id || '';
         setPopPinMode(data.defaultPinMode);
         setPopText('');
-        setPopNodeId(activeNodeId || index.nodes[0]?.id || '');
+        setPopNodeId(targetNodeId);
         setPopNewNode('');
-        const firstDev = activeNodeId ? index.childrenOf(activeNodeId)[0]?.id ?? '' : '';
+        const firstDev = targetNodeId
+          ? index.childrenOf(targetNodeId).find((c) => c.kind === 'deviation')?.id ?? ''
+          : '';
         setPopDeviationId(firstDev);
         setPopNewDeviation('');
         setPopover({ kind: 'pin', point: pt });
@@ -825,11 +990,18 @@ export function PidStudioScreen({
         hidden
         onChange={handleFileChange}
       />
+      <input
+        ref={relinkInputRef}
+        type="file"
+        accept="application/pdf"
+        hidden
+        onChange={handleRelinkFileChange}
+      />
 
       {/* ---- Top Toolbar ---- */}
       <div className="pid-toolbar" role="toolbar" aria-label="P&ID Studio controls">
         <div className="pid-toolbar-group">
-          <Button kind="primary" onClick={() => fileInputRef.current?.click()}>
+          <Button kind="primary" onClick={() => void handlePickPdfs()}>
             + Upload PDF
           </Button>
           <Button
@@ -1096,7 +1268,7 @@ export function PidStudioScreen({
               <div className="pid-drawer-content">
                 {drawerTab === 'drawings' && (
                   <>
-                    <Button onClick={() => fileInputRef.current?.click()}>+ Upload PDF(s)</Button>
+                    <Button onClick={() => void handlePickPdfs()}>+ Upload PDF(s)</Button>
                     {data.documents.length === 0 && (
                       <p className="pid-drawer-meta">No P&amp;ID PDFs loaded yet. Upload one or more PDF drawings.</p>
                     )}
@@ -1301,39 +1473,67 @@ export function PidStudioScreen({
                     Upload P&amp;ID PDFs to highlight PHA nodes, draw flow arrows and clouds, bookmark off-page tie-ins,
                     and drop Causes or Consequences directly onto the drawing.
                   </p>
-                  <Button kind="primary" onClick={() => fileInputRef.current?.click()}>
+                  <Button kind="primary" onClick={() => void handlePickPdfs()}>
                     + Upload P&amp;ID PDF
                   </Button>
                 </div>
               </div>
             ) : (
-              <PidTiledCanvas
-                pdfProxy={pdfProxy}
-                docId={docId}
-                page={page}
-                pageSize={pageSize}
-                onPageSizeChange={setPageSize}
-                zoom={zoom}
-                pan={pan}
-                onPanChange={setPan}
-                onZoomAndPanChange={handleZoomAndPanChange}
-                onViewportSizeChange={setViewportSize}
-                tool={tool}
-                activeNodeId={activeNodeId || undefined}
-                activeColor={activeColor}
-                activeLinetype={activeLinetype}
-                dimOtherNodes={dimOtherNodes}
-                markups={pageMarkups}
-                quickLinks={pageQuickLinks}
-                pins={pagePins}
-                selection={selection}
-                onSelectItem={setSelection}
-                onSelectNode={selectNode}
-                onClickQuickLink={handleClickQuickLink}
-                onClickPin={handleClickPin}
-                onPointToolClick={handlePointToolClick}
-                onCompleteDraft={handleCompleteDraft}
-              />
+              <>
+                {!activeBytes && loadingFileDocId !== activeDoc.id && (
+                  <div
+                    className="message error"
+                    role="alert"
+                    style={{
+                      position: 'absolute',
+                      top: 12,
+                      left: 12,
+                      right: 12,
+                      zIndex: 20,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 12,
+                    }}
+                  >
+                    <p style={{ margin: 0 }}>
+                      <strong>PDF file not found</strong>
+                      {activeDoc.filePath ? ` (${activeDoc.filePath})` : ''}
+                      {missingFileDocs[activeDoc.id] ? ` — ${missingFileDocs[activeDoc.id]}` : ''}
+                    </p>
+                    <Button kind="primary" onClick={() => void handleRelinkActiveDoc()}>
+                      Relink PDF
+                    </Button>
+                  </div>
+                )}
+                <PidTiledCanvas
+                  pdfProxy={pdfProxy}
+                  docId={docId}
+                  page={page}
+                  pageSize={pageSize}
+                  onPageSizeChange={setPageSize}
+                  zoom={zoom}
+                  pan={pan}
+                  onPanChange={setPan}
+                  onZoomAndPanChange={handleZoomAndPanChange}
+                  onViewportSizeChange={setViewportSize}
+                  tool={tool}
+                  activeNodeId={activeNodeId || undefined}
+                  activeColor={activeColor}
+                  activeLinetype={activeLinetype}
+                  dimOtherNodes={dimOtherNodes}
+                  markups={pageMarkups}
+                  quickLinks={pageQuickLinks}
+                  pins={pagePins}
+                  selection={selection}
+                  onSelectItem={setSelection}
+                  onSelectNode={selectNode}
+                  onClickQuickLink={handleClickQuickLink}
+                  onClickPin={handleClickPin}
+                  onPointToolClick={handlePointToolClick}
+                  onCompleteDraft={handleCompleteDraft}
+                />
+              </>
             )}
 
             {/* Inline Popover for Pin PHA / Quick Link / Tag / Callout */}
@@ -1379,7 +1579,20 @@ export function PidStudioScreen({
 
                     <label>
                       Node
-                      <select value={popNodeId} onChange={(e) => setPopNodeId(e.target.value)}>
+                      <select
+                        value={popNodeId}
+                        onChange={(e) => {
+                          const nextNodeId = e.target.value;
+                          setPopNodeId(nextNodeId);
+                          if (nextNodeId && nextNodeId !== '__new__') {
+                            const firstDev =
+                              index.childrenOf(nextNodeId).find((c) => c.kind === 'deviation')?.id ?? '';
+                            setPopDeviationId(firstDev);
+                          } else {
+                            setPopDeviationId('');
+                          }
+                        }}
+                      >
                         {index.nodes.map((n, i) => (
                           <option key={n.id} value={n.id}>
                             N-{i + 1}: {n.text || 'Untitled'}

@@ -2,6 +2,7 @@
 // from scratch, clone & modify a standard methodology (TRA/JSA, What-If, FMEA, SWIFT),
 // customize columns and labels, and import/export `.hazmethod` JSON templates.
 import { useRef, useState, type ChangeEvent } from 'react';
+import { api } from './api';
 import { choicesFromLines, WIDTH_NAMES, type Width } from './columns';
 import {
   METHOD_CODE_LABELS,
@@ -80,18 +81,31 @@ export function MethodologyBuilder({
     setExpandedColId(next.columns.at(-1)?.id ?? null);
   }
 
-  function handleExportTemplate() {
+  async function handleExportTemplate() {
     const json = exportMethodTemplate(schema);
+    const filename = `${slugify(schema.name)}.hazmethod`;
+    const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+    if (isTauri) {
+      try {
+        const path = await api.pickExportFile(filename, 'Hazwright methodology', 'hazmethod');
+        if (!path) return;
+        await api.saveBytes(path, new TextEncoder().encode(json));
+        setNotice({ kind: 'info', text: `Exported ${filename}` });
+      } catch (err) {
+        setNotice({ kind: 'error', text: `Export failed: ${err instanceof Error ? err.message : String(err)}` });
+      }
+      return;
+    }
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `${slugify(schema.name)}.hazmethod`;
+    link.download = filename;
     document.body.appendChild(link);
     link.click();
     link.remove();
     URL.revokeObjectURL(url);
-    setNotice({ kind: 'info', text: `Exported ${slugify(schema.name)}.hazmethod` });
+    setNotice({ kind: 'info', text: `Exported ${filename}` });
   }
 
   async function handleImportFile(event: ChangeEvent<HTMLInputElement>) {

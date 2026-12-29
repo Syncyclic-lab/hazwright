@@ -24,6 +24,17 @@ import { shares, type Column } from './columns';
 import { buildIndex, linkedItems, type Entries, type Entry, type Index, type ItemKind } from './model';
 import { chipText, matrixOf, rankAt, ratingOf, textOn, type Level, type Matrix } from './risk';
 import { detailsOf, fill, nodeKey, reportOf, wordsFor, type ReportSetup, type Section } from './report';
+import {
+  attachmentsOf,
+  formatAttachmentsForReport,
+  revalidationOf,
+} from './revalidation';
+import {
+  buildAttendanceMatrix,
+  PARKING_LOT_CATEGORY_LABELS,
+  sessionsOf,
+} from './session-log';
+import { buildSceRegister } from './tags';
 
 /** One paragraph inside a table cell. */
 export type Run = { text: string; bold?: boolean; muted?: boolean; color?: string };
@@ -466,6 +477,282 @@ const BODY: Partial<Record<Section['kind'], (study: Study) => Block[]>> = {
   signoff,
 };
 
+// ---- v2.2 Report Appendices (shared by PDF/print and DOCX reports) ----
+
+function attendanceMatrixBlocks(entries: Entries): Block[] {
+  const sessionLog = sessionsOf(entries);
+  if (!sessionLog.sessions.length) return [];
+  const matrix = buildAttendanceMatrix(sessionLog, entries);
+
+  const blocks: Block[] = [
+    { type: 'page' },
+    { type: 'heading', level: 1, text: `Team Attendance & Qualification Matrix (${matrix.standard})` },
+    {
+      type: 'text',
+      muted: true,
+      text:
+        `Nodes Compliant: ${matrix.compliantNodes} of ${matrix.totalNodes}  |  ` +
+        `Discipline Gaps: ${matrix.nonCompliantNodes}  |  ` +
+        `Unreviewed: ${matrix.unreviewedNodes}  |  ` +
+        `Required Disciplines: ${matrix.requiredDisciplines.join(', ')}`,
+    },
+  ];
+
+  if (matrix.rows.length > 0) {
+    blocks.push({
+      type: 'table',
+      widths: [0.2, 0.2, 0.16, 0.28, 0.16],
+      head: ['Node', 'Sessions Reviewed', 'Disciplines Covered', 'Qualified Attendees', 'Status'],
+      rows: matrix.rows.map((row) => {
+        const sessionsText = row.sessions.length
+          ? row.sessions.map((s) => `${s.label} (${s.date})`).join('; ')
+          : 'Not stamped';
+        const discText = row.disciplinesCovered.length ? row.disciplinesCovered.join(', ') : 'None';
+        const attendeesText = row.attendees.length
+          ? row.attendees
+              .map((a) => {
+                const creds = [a.discipline, a.qualifications].filter(Boolean).join(', ');
+                return creds ? `${a.name} (${creds})` : a.name;
+              })
+              .join('; ')
+          : '—';
+        const statusCell: Cell = row.compliant
+          ? { fill: '#dcfce7', runs: [{ text: 'Compliant', color: '#166534', bold: true }] }
+          : row.unreviewed
+            ? cell('Unreviewed', { muted: true })
+            : {
+                fill: '#fee2e2',
+                runs: [{ text: `Missing ${row.missingRequiredDisciplines.join(', ')}`, color: '#991b1b', bold: true }],
+              };
+        return {
+          cells: [
+            cell(`Node ${row.nodeNumber}: ${row.nodeName}`, { bold: true }),
+            cell(sessionsText),
+            cell(discText),
+            cell(attendeesText),
+            statusCell,
+          ],
+        };
+      }),
+    });
+  }
+
+  if (matrix.allAttendees.length > 0) {
+    blocks.push(
+      { type: 'heading', level: 2, text: 'Team Qualifications Roster' },
+      {
+        type: 'table',
+        widths: [0.22, 0.2, 0.15, 0.27, 0.16],
+        head: ['Name', 'Role', 'Discipline', 'Qualifications / Credentials', 'Company'],
+        rows: matrix.allAttendees.map((a) => ({
+          cells: [
+            cell(a.name, { bold: true }),
+            cell(a.role || '—'),
+            cell(a.discipline),
+            cell(a.qualifications || '—'),
+            cell(a.company || '—'),
+          ],
+        })),
+      },
+    );
+  }
+
+  return blocks;
+}
+
+function parkingLotBlocks(study: Study): Block[] {
+  const sessionLog = sessionsOf(study.entries);
+  if (!sessionLog.parkingLot.length) return [];
+
+  const nodeMap = new Map<string, string>();
+  study.index.nodes.forEach((n, i) => nodeMap.set(n.id, `Node ${i + 1}: ${n.text || `Node ${i + 1}`}`));
+
+  const openItems = sessionLog.parkingLot.filter((i) => !i.resolved);
+  const openPsi = openItems.filter((i) => i.category === 'psi-gap');
+
+  return [
+    { type: 'page' },
+    { type: 'heading', level: 1, text: 'Parking Lot & Process Safety Information (PSI) Gaps' },
+    {
+      type: 'text',
+      muted: true,
+      text:
+        `Total Items: ${sessionLog.parkingLot.length} (${openItems.length} open, ` +
+        `${sessionLog.parkingLot.length - openItems.length} resolved)  |  Open PSI Gaps: ${openPsi.length}`,
+    },
+    {
+      type: 'table',
+      widths: [0.13, 0.22, 0.29, 0.14, 0.12, 0.1],
+      head: ['Category', 'Item', 'Detail', 'Linked Node', 'Owner', 'Status'],
+      rows: sessionLog.parkingLot.map((item) => {
+        const nodeLabel = item.nodeId ? (nodeMap.get(item.nodeId) ?? item.nodeId) : 'Study-wide';
+        const categoryLabel = PARKING_LOT_CATEGORY_LABELS[item.category];
+        const categoryCell: Cell =
+          item.category === 'psi-gap' && !item.resolved
+            ? { fill: '#fef3c7', runs: [{ text: categoryLabel, color: '#92400e', bold: true }] }
+            : cell(categoryLabel, { bold: true });
+        const statusCell: Cell = item.resolved
+          ? { fill: '#dcfce7', runs: [{ text: 'Resolved', color: '#166534', bold: true }] }
+          : { fill: '#fee2e2', runs: [{ text: 'Open', color: '#991b1b', bold: true }] };
+        return {
+          cells: [
+            categoryCell,
+            cell(item.title, { bold: true }),
+            cell(item.detail || '—'),
+            cell(nodeLabel),
+            cell(item.owner || 'Unassigned'),
+            statusCell,
+          ],
+        };
+      }),
+    },
+  ];
+}
+
+function mocRegisterBlocks(study: Study): Block[] {
+  const reval = revalidationOf(study.entries);
+  if (!reval.mocs.length) return [];
+
+  const nodeMap = new Map<string, string>();
+  study.index.nodes.forEach((n, i) => nodeMap.set(n.id, `Node ${i + 1}: ${n.text || `Node ${i + 1}`}`));
+
+  const metaParts = [
+    reval.meta.methodology ? `Methodology: ${reval.meta.methodology}` : '',
+    reval.meta.regulatoryBasis ? `Basis: ${reval.meta.regulatoryBasis}` : '',
+    reval.meta.baselineLabel ? `Baseline: ${reval.meta.baselineLabel}` : '',
+    reval.meta.revalidationDate ? `Revalidation Date: ${reval.meta.revalidationDate}` : '',
+  ].filter(Boolean);
+
+  const blocks: Block[] = [
+    { type: 'page' },
+    { type: 'heading', level: 1, text: 'Management of Change (MOC) Register' },
+  ];
+
+  if (metaParts.length) {
+    blocks.push({ type: 'text', muted: true, text: metaParts.join('  |  ') });
+  }
+
+  blocks.push({
+    type: 'table',
+    widths: [0.12, 0.2, 0.1, 0.16, 0.1, 0.1, 0.22],
+    head: ['MOC #', 'Title', 'Date', 'Affected Nodes', 'Status', 'Reviewer', 'Summary'],
+    rows: reval.mocs.map((moc) => {
+      const linkedNames = moc.linkedNodeIds.map((id) => nodeMap.get(id) ?? id);
+      const affectedParts = [...new Set([...linkedNames, ...(moc.affectedNodes ? [moc.affectedNodes] : [])])];
+      const lowerStatus = moc.status.toLowerCase();
+      const statusCell: Cell =
+        lowerStatus === 'closed' || lowerStatus === 'implemented' || lowerStatus === 'approved'
+          ? { fill: '#dcfce7', runs: [{ text: moc.status, color: '#166534', bold: true }] }
+          : lowerStatus === 'open' || lowerStatus === 'in review'
+            ? { fill: '#fef3c7', runs: [{ text: moc.status, color: '#92400e', bold: true }] }
+            : cell(moc.status, { muted: true });
+      return {
+        cells: [
+          cell(moc.mocNumber || '—', { bold: true }),
+          cell(moc.title, { bold: true }),
+          cell(moc.date || '—'),
+          cell(affectedParts.join('; ') || '—'),
+          statusCell,
+          cell(moc.reviewer || '—'),
+          cell(moc.summary || '—'),
+        ],
+      };
+    }),
+  });
+
+  return blocks;
+}
+
+function sceRegisterBlocks(study: Study, hasStudyBody: boolean): Block[] {
+  if (!hasStudyBody || !study.nodes.length) return [];
+  const includedNodeIds = new Set(study.nodes.map((n) => n.node.id));
+  const raw = buildSceRegister(study.entries, study.index);
+  const rows = raw
+    .map((entry) => ({
+      ...entry,
+      nodes: entry.nodes.filter((n) => includedNodeIds.has(n.nodeId)),
+    }))
+    .filter((entry) => entry.nodes.length > 0 || entry.lopaLayers.length > 0);
+  if (!rows.length) return [];
+
+  const lopaCredited = rows.filter((r) => r.lopaIplCount > 0).length;
+  const totalWarnings = rows.reduce((sum, r) => sum + r.warningCount, 0);
+
+  return [
+    { type: 'page' },
+    { type: 'heading', level: 1, text: 'Safety-Critical Equipment (SCE) Register' },
+    {
+      type: 'text',
+      muted: true,
+      text:
+        `Total SCE Tags: ${rows.length}  |  Credited in LOPA: ${lopaCredited}  |  ` +
+        `Independence Warnings: ${totalWarnings}`,
+    },
+    {
+      type: 'table',
+      widths: [0.12, 0.14, 0.16, 0.08, 0.1, 0.1, 0.3],
+      head: ['Tag', 'Category', 'Nodes', 'SG / IPL', 'Lowest PFD', 'Max RRF / SIL', 'Suggested Performance Standard'],
+      rows: rows.map((sce) => {
+        const tagRuns: Run[] = [{ text: sce.tag, bold: true }];
+        if (sce.inPid) tagRuns.push({ text: 'P&ID tagged', muted: true });
+        if (sce.warningCount > 0) {
+          tagRuns.push({
+            text: `${sce.warningCount} independence warning${sce.warningCount === 1 ? '' : 's'}`,
+            color: '#991b1b',
+            bold: true,
+          });
+        }
+        const nodesText = sce.nodes.map((n) => `N-${n.nodeNumber}: ${n.nodeName}`).join('; ') || '—';
+        const rrfSil = [sce.maxRrf !== null ? times(sce.maxRrf) : '', sce.silBand ?? ''].filter(Boolean).join(' · ');
+        return {
+          cells: [
+            { runs: tagRuns },
+            cell(sce.category),
+            cell(nodesText),
+            cell(`${sce.safeguardCount} / ${sce.lopaIplCount}`),
+            cell(sce.lowestPfd !== null ? scientific(sce.lowestPfd) : '—'),
+            cell(rrfSil || '—'),
+            cell(sce.performanceStandard),
+          ],
+        };
+      }),
+    },
+  ];
+}
+
+function attachmentAppendixBlocks(entries: Entries): Block[] {
+  const formatted = formatAttachmentsForReport(attachmentsOf(entries));
+  if (!formatted.sections.length) return [];
+
+  const blocks: Block[] = [];
+  for (const sec of formatted.sections) {
+    blocks.push(
+      { type: 'page' },
+      { type: 'heading', level: 1, text: `${sec.appendixLabel}: ${sec.title}` },
+    );
+    const meta = [sec.categoryLabel, sec.filename].filter(Boolean).join(' · ');
+    if (meta) blocks.push({ type: 'text', muted: true, text: meta });
+    if (sec.description) blocks.push({ type: 'text', text: sec.description });
+
+    if (sec.table && sec.table.headers.length > 0) {
+      const share = 1 / sec.table.headers.length;
+      blocks.push({
+        type: 'table',
+        widths: sec.table.headers.map(() => share),
+        head: sec.table.headers,
+        rows: sec.table.rows.map((r) => ({ cells: r.map((val) => cell(val)) })),
+      });
+    } else if (sec.rawMarkdown) {
+      blocks.push({ type: 'text', text: sec.rawMarkdown });
+    } else if (sec.paragraphs && sec.paragraphs.length > 0) {
+      for (const p of sec.paragraphs) {
+        blocks.push({ type: 'text', text: p });
+      }
+    }
+  }
+  return blocks;
+}
+
 /** The whole report, as the sections are switched on and ordered. */
 export function blocksOf(entries: Entries, studyTitle: string, today: string): Block[] {
   const study = read(entries, studyTitle, today);
@@ -491,5 +778,20 @@ export function blocksOf(entries: Entries, studyTitle: string, today: string): B
     if (text) blocks.push({ type: 'text', text });
     blocks.push(...(BODY[section.kind]?.(study) ?? []));
   }
+
+  const hasStudyBody =
+    blocks.length > 0 &&
+    study.report.sections.some(
+      (s) => s.on && (s.kind === 'hazop' || s.kind === 'lopa' || s.kind === 'summary' || s.kind === 'cover'),
+    );
+
+  blocks.push(
+    ...attendanceMatrixBlocks(entries),
+    ...parkingLotBlocks(study),
+    ...mocRegisterBlocks(study),
+    ...sceRegisterBlocks(study, hasStudyBody),
+    ...attachmentAppendixBlocks(entries),
+  );
+
   return blocks;
 }

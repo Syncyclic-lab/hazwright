@@ -10,7 +10,7 @@ import { api, room, type Action } from './api';
 import { Commands, type Command } from './Commands';
 import { CmmsScreen } from './CmmsScreen';
 import { Lopa } from './LopaScreen';
-import { formatNumber, summarize } from './lopa';
+import { formatNumber, KEY as LOPA_KEY, summarize } from './lopa';
 import { lopaPills } from './row';
 import { setupOf } from './hazop';
 import {
@@ -56,7 +56,15 @@ import { newId } from './columns';
 import { AiAssistant } from './AiAssistant';
 import type { AiSuggestion, AiTaskId } from './ai';
 import { BowtieScreen } from './BowtieScreen';
-import { applyBowtieEdit, bowtiesOf, createBlankDiagram, type BowtieDiagram } from './bowtie';
+import {
+  applyBowtieEdit,
+  bowtieFromLopa,
+  bowtieFromScenario,
+  bowtiesOf,
+  createBlankDiagram,
+  inferBarrierType,
+  type BowtieDiagram,
+} from './bowtie';
 import { ChecklistsScreen } from './ChecklistsScreen';
 import {
   applyChecklistEdit,
@@ -68,7 +76,7 @@ import {
   type ChecklistQuestion,
 } from './checklists';
 import { MethodologyScreen } from './MethodologyScreen';
-import { applyMethodologyEdit, methodologiesOf, type MethodologyEdit } from './methodologies';
+import { applyMethodologyEdit, methodologiesOf, type MethodologyEdit, type StudyMode } from './methodologies';
 import {
   PidStudioScreen,
   ReturnToPidBanner,
@@ -77,6 +85,7 @@ import {
 } from './PidStudioScreen';
 import {
   applyPidEdit,
+  nextPinLabel,
   pidStudioOf,
   sanitizePidStudioForSave,
   type PidEdit,
@@ -91,8 +100,25 @@ import {
   type LinkedFileKind,
   type ModuleKey,
   type ProjectConfig,
-  type StudyMode,
 } from './projects';
+import { RevalidationScreen } from './RevalidationScreen';
+import { serializeAttachmentsData, serializeRevalidationData, type StudyRecord } from './revalidation';
+import { SceScreen } from './SceScreen';
+import { buildTagCatalog } from './tags';
+import { SessionStampBar } from './SessionStampBar';
+import { DailyWrapUp } from './DailyWrapUp';
+import { PsiDrawer } from './PsiDrawer';
+import {
+  getActiveSession,
+  serializeSessionLog,
+  sessionsOf,
+  stampNodeInActiveSession,
+  type SessionLogData,
+} from './session-log';
+import './revalidation.scss';
+import './session-log.scss';
+import './tags.scss';
+import './action-sync.scss';
 
 /** The keys a scribe needs most. Ctrl+K lists everything else. */
 const KEY_HELP = [
@@ -104,6 +130,7 @@ const KEY_HELP = [
   ['Ctrl+E', 'Shared words: all rows or one'],
   ['Ctrl+F, Ctrl+H', 'Find, replace'],
   ['Ctrl+Shift+N', 'Quick parking lot'],
+  ['Ctrl+Shift+Q', 'PSI / Parking Lot drawer'],
   ['Ctrl+Shift+A', 'AI Assistant'],
   ['Ctrl+Shift+D', 'Row spacing'],
   ['Ctrl+Shift+P', 'Freeze Room view'],
@@ -131,6 +158,8 @@ type View =
   | 'bowtie'
   | 'methodologies'
   | 'registers'
+  | 'sce'
+  | 'revalidation'
   | 'cmms'
   | 'quality'
   | 'governance'
@@ -139,7 +168,52 @@ type View =
 
 function isPassphraseError(reason: unknown): boolean {
   const msg = String(reason);
-  return msg.includes('This study is encrypted') || msg.includes('That passphrase did not unlock');
+  return (
+    msg.includes('This study is encrypted') ||
+    msg.includes('That passphrase did not unlock') ||
+    msg.includes('PassphraseRequired')
+  );
+}
+
+function enclosingNodeId(entries: Entries, id: string | null | undefined): string | null {
+  let cursor = id ? entries.get(id) : undefined;
+  let guard = 0;
+  while (cursor && guard < 12) {
+    if (cursor.kind === 'node') return cursor.id;
+    cursor = cursor.parent ? entries.get(cursor.parent) : undefined;
+    guard += 1;
+  }
+  return null;
+}
+
+function resolveNodeIdForAction(entries: Entries, action: Action, patch: Patch): string | null {
+  switch (action.do) {
+    case 'addNode':
+      return patch.changes.find((c) => !c.before && c.after?.kind === 'node')?.after?.id ?? null;
+    case 'addDeviation':
+      return action.node;
+    case 'addScenario':
+      return enclosingNodeId(entries, action.deviation);
+    case 'addItem':
+      return enclosingNodeId(entries, action.scenario);
+    case 'editItem':
+      return enclosingNodeId(entries, action.link);
+    case 'setText':
+    case 'setValues':
+    case 'copyScenario':
+    case 'move':
+    case 'delete':
+      return enclosingNodeId(entries, action.id);
+    case 'batch': {
+      for (const sub of action.actions) {
+        const found = resolveNodeIdForAction(entries, sub, patch);
+        if (found) return found;
+      }
+      return null;
+    }
+    default:
+      return null;
+  }
 }
 
 function primaryViewForMode(mode: StudyMode): View {
@@ -152,6 +226,8 @@ function primaryViewForMode(mode: StudyMode): View {
       return 'checklists';
     case 'bowtie-only':
       return 'bowtie';
+    case 'whatif-checklist':
+    case 'dha':
     case 'risk-assessment':
       return 'methodologies';
     case 'hazop-only':
@@ -175,6 +251,9 @@ export function App() {
   const [commandsOpen, setCommandsOpen] = useState(false);
   const [findOpen, setFindOpen] = useState<'find' | 'replace' | null>(null);
   const [quickParkingOpen, setQuickParkingOpen] = useState(false);
+  const [wrapUpOpen, setWrapUpOpen] = useState(false);
+  const [psiDrawerOpen, setPsiDrawerOpen] = useState(false);
+  const [activeBowtieId, setActiveBowtieId] = useState('');
   const [aiOpen, setAiOpen] = useState(false);
   const [pidPdfBytes, setPidPdfBytes] = useState<Map<string, Uint8Array>>(() => new Map());
   const [returnToPid, setReturnToPid] = useState<PidViewport | null>(null);
@@ -185,6 +264,13 @@ export function App() {
   const [unlockPrompt, setUnlockPrompt] = useState<{ path: string; error: string } | null>(null);
   const [unlockPassphrase, setUnlockPassphrase] = useState('');
   const [unlockBusy, setUnlockBusy] = useState(false);
+  const [baselineUnlock, setBaselineUnlock] = useState<{
+    path: string;
+    error: string;
+    resolve: (val: { label: string; records: StudyRecord[] } | null) => void;
+  } | null>(null);
+  const [baselinePassphrase, setBaselinePassphrase] = useState('');
+  const [baselineUnlockBusy, setBaselineUnlockBusy] = useState(false);
   const [encryptCopyOpen, setEncryptCopyOpen] = useState(false);
   const [encryptCopyPass, setEncryptCopyPass] = useState('');
   const [encryptCopyConfirm, setEncryptCopyConfirm] = useState('');
@@ -203,6 +289,8 @@ export function App() {
   const projectConfig = useMemo(() => (study ? projectOf(study.entries) : null), [study?.entries]);
   const modules = projectConfig?.enabledModules ?? defaultModulesForMode('hazop-lopa');
   const pidData = useMemo(() => pidStudioOf(study?.entries ?? new Map()), [study?.entries]);
+  const sessionsData = useMemo(() => sessionsOf(study?.entries ?? new Map()), [study?.entries]);
+  const tagCatalog = useMemo(() => (study ? buildTagCatalog(study.entries, pidData) : []), [study?.entries, pidData]);
   const checklistsData = useMemo(() => {
     if (!study) return { checklists: [] };
     const stored = checklistsOf(study.entries);
@@ -224,6 +312,8 @@ export function App() {
   const stayOpen = useRef(false);
   const roomData = useRef<RoomData | null>(null);
   const soFarRef = useRef(NOTHING);
+  const entriesRef = useRef<Entries>(new Map());
+  entriesRef.current = study?.entries ?? new Map();
 
   const run = useCallback((work: () => Promise<void>) => {
     queue.current = queue.current.then(work).catch((reason) => setError(String(reason)));
@@ -237,7 +327,12 @@ export function App() {
 
   const receive = useCallback((patch: Patch) => {
     setError('');
-    setStudy((s) => s && { ...s, entries: applyPatch(s.entries, patch), undo: patch.undo, redo: patch.redo });
+    setStudy((s) => {
+      if (!s) return s;
+      const nextEntries = applyPatch(s.entries, patch);
+      entriesRef.current = nextEntries;
+      return { ...s, entries: nextEntries, undo: patch.undo, redo: patch.redo };
+    });
   }, []);
 
   const send = useCallback(
@@ -246,6 +341,7 @@ export function App() {
       draftCopy.cancel(); // the action itself stores these words
       run(async () => {
         const stillUnsaved = (list: Unsaved[]) => list.filter((u) => !replaces(action, u.action));
+        const beforeEntries = entriesRef.current;
         let patch: Patch;
         try {
           patch = await api.apply(action);
@@ -257,8 +353,28 @@ export function App() {
           return;
         }
         setUnsaved(stillUnsaved);
+        const afterEntries = applyPatch(beforeEntries, patch);
+        entriesRef.current = afterEntries;
         receive(patch);
         after?.(patch);
+
+        // Automatically stamp the active node when a node or child record is edited during an active workshop session.
+        const currentSessions = sessionsOf(afterEntries);
+        const activeSession = getActiveSession(currentSessions);
+        if (activeSession) {
+          const stampedNodeId =
+            resolveNodeIdForAction(afterEntries, action, patch) ??
+            resolveNodeIdForAction(beforeEntries, action, patch);
+          if (stampedNodeId && !activeSession.touchedNodeIds.includes(stampedNodeId)) {
+            const stamped = stampNodeInActiveSession(currentSessions, stampedNodeId);
+            const stampPatch = await api.apply({
+              do: 'setSection',
+              section: 'sessions',
+              json: serializeSessionLog(stamped),
+            });
+            receive(stampPatch);
+          }
+        }
       });
     },
     [draftCopy, receive, run],
@@ -266,6 +382,7 @@ export function App() {
 
   const show = useCallback((opened: Opened) => {
     const entries = toEntries(opened.records);
+    entriesRef.current = entries;
     let draft: Draft | null = null;
     try {
       draft = opened.draft ? (JSON.parse(opened.draft) as Draft) : null;
@@ -290,6 +407,9 @@ export function App() {
     setSheetId(where?.kind === 'lopa' ? where.id : '');
     setFindOpen(null);
     setQuickParkingOpen(false);
+    setWrapUpOpen(false);
+    setPsiDrawerOpen(false);
+    setActiveBowtieId('');
     setAiOpen(false);
     setPidPdfBytes(new Map());
     setReturnToPid(null);
@@ -307,8 +427,19 @@ export function App() {
 
   useEffect(() => {
     run(async () => {
-      const opened = await api.start();
-      if (opened) show(opened);
+      try {
+        const opened = await api.start();
+        if (opened) show(opened);
+      } catch (reason) {
+        const msg = String(reason);
+        const match = msg.match(/PassphraseRequired:(.+)$/);
+        if (match && match[1]) {
+          setUnlockPassphrase('');
+          setUnlockPrompt({ path: match[1].trim(), error: '' });
+          return;
+        }
+        throw reason;
+      }
     });
   }, [run, show]);
 
@@ -689,70 +820,95 @@ export function App() {
     });
   }, []);
 
-  const handleCreatePhaFromPin = async (req: CreatePhaFromPinRequest): Promise<CreatePhaFromPinResult | null> => {
-    if (!study) return null;
-    try {
-      let targetNodeId = req.nodeId && index.nodes.some((n) => n.id === req.nodeId) ? req.nodeId : '';
-      let firstCreatedDevId = '';
-      if (!targetNodeId) {
-        if (req.newNodeName?.trim() || index.nodes.length === 0) {
-          const name = req.newNodeName?.trim() || `Node ${index.nodes.length + 1}`;
-          const deviationsList = setup.nodeTypes[0]?.deviations ?? DEFAULT_DEVIATIONS;
-          const nPatch = await api.apply({ do: 'addNode', name, intent: '', deviations: deviationsList });
-          receive(nPatch);
-          const addedNode = created(nPatch, 'node');
-          const addedDev = created(nPatch, 'deviation');
-          if (!addedNode) return null;
-          targetNodeId = addedNode.id;
-          if (addedDev) firstCreatedDevId = addedDev.id;
-        } else {
-          targetNodeId = node?.id ?? index.nodes[0]!.id;
-        }
-      }
+  const handleCreatePhaFromPin = (req: CreatePhaFromPinRequest): Promise<CreatePhaFromPinResult | null> => {
+    if (!study) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      run(async () => {
+        try {
+          const currentEntries = entriesRef.current;
+          const currentIndex = buildIndex(currentEntries);
+          const currentSetup = setupOf(currentEntries);
+          const currentPid = pidStudioOf(currentEntries);
 
-      let targetDevId =
-        req.deviationId && study.entries.get(req.deviationId)?.parent === targetNodeId ? req.deviationId : '';
-      if (!targetDevId) {
-        if (req.newDeviationName?.trim()) {
-          const dPatch = await api.apply({ do: 'addDeviation', node: targetNodeId, name: req.newDeviationName.trim() });
-          receive(dPatch);
-          const addedDev = created(dPatch, 'deviation');
-          if (!addedDev) return null;
-          targetDevId = addedDev.id;
-        } else {
-          const existingDevs = index.childrenOf(targetNodeId);
-          targetDevId = existingDevs[0]?.id ?? firstCreatedDevId;
-          if (!targetDevId) {
-            const dPatch = await api.apply({ do: 'addDeviation', node: targetNodeId, name: 'General' });
-            receive(dPatch);
-            const addedDev = created(dPatch, 'deviation');
-            if (!addedDev) return null;
-            targetDevId = addedDev.id;
+          let targetNodeId = req.nodeId && currentIndex.nodes.some((n) => n.id === req.nodeId) ? req.nodeId : '';
+          let firstCreatedDevId = '';
+          if (!targetNodeId) {
+            if (req.newNodeName?.trim() || currentIndex.nodes.length === 0) {
+              const name = req.newNodeName?.trim() || `Node ${currentIndex.nodes.length + 1}`;
+              const deviationsList = currentSetup.nodeTypes[0]?.deviations ?? DEFAULT_DEVIATIONS;
+              const nPatch = await api.apply({ do: 'addNode', name, intent: '', deviations: deviationsList });
+              receive(nPatch);
+              const addedNode = created(nPatch, 'node');
+              const addedDev = created(nPatch, 'deviation');
+              if (!addedNode) {
+                resolve(null);
+                return;
+              }
+              targetNodeId = addedNode.id;
+              if (addedDev) firstCreatedDevId = addedDev.id;
+            } else {
+              targetNodeId = node?.id ?? currentIndex.nodes[0]!.id;
+            }
           }
-        }
-      }
 
-      const causeText = req.pinMode === 'cause' ? req.text : '';
-      const sPatch = await api.apply({ do: 'addScenario', deviation: targetDevId, after: null, cause: causeText });
-      receive(sPatch);
-      const addedScenario = created(sPatch, 'scenario');
-      if (!addedScenario) return null;
-      if (req.pinMode === 'consequence') {
-        const cPatch = await api.apply({ do: 'setText', id: addedScenario.id, field: 'detail', value: req.text });
-        receive(cPatch);
-      }
-      setNodeId(targetNodeId);
-      setDeviationId(targetDevId);
-      return {
-        nodeId: targetNodeId,
-        deviationId: targetDevId,
-        scenarioId: addedScenario.id,
-        label: req.text,
-      };
-    } catch (reason) {
-      setError(String(reason));
-      return null;
-    }
+          let targetDevId =
+            req.deviationId && currentEntries.get(req.deviationId)?.parent === targetNodeId ? req.deviationId : '';
+          if (!targetDevId) {
+            if (req.newDeviationName?.trim()) {
+              const dPatch = await api.apply({
+                do: 'addDeviation',
+                node: targetNodeId,
+                name: req.newDeviationName.trim(),
+              });
+              receive(dPatch);
+              const addedDev = created(dPatch, 'deviation');
+              if (!addedDev) {
+                resolve(null);
+                return;
+              }
+              targetDevId = addedDev.id;
+            } else {
+              const existingDevs = currentIndex.childrenOf(targetNodeId);
+              targetDevId = existingDevs[0]?.id ?? firstCreatedDevId;
+              if (!targetDevId) {
+                const dPatch = await api.apply({ do: 'addDeviation', node: targetNodeId, name: 'General' });
+                receive(dPatch);
+                const addedDev = created(dPatch, 'deviation');
+                if (!addedDev) {
+                  resolve(null);
+                  return;
+                }
+                targetDevId = addedDev.id;
+              }
+            }
+          }
+
+          const causeText = req.pinMode === 'cause' ? req.text : '';
+          const sPatch = await api.apply({ do: 'addScenario', deviation: targetDevId, after: null, cause: causeText });
+          receive(sPatch);
+          const addedScenario = created(sPatch, 'scenario');
+          if (!addedScenario) {
+            resolve(null);
+            return;
+          }
+          if (req.pinMode === 'consequence') {
+            const cPatch = await api.apply({ do: 'setText', id: addedScenario.id, field: 'detail', value: req.text });
+            receive(cPatch);
+          }
+          setNodeId(targetNodeId);
+          setDeviationId(targetDevId);
+          resolve({
+            nodeId: targetNodeId,
+            deviationId: targetDevId,
+            scenarioId: addedScenario.id,
+            label: nextPinLabel(currentPid.pins, req.pinMode),
+          });
+        } catch (reason) {
+          setError(String(reason));
+          resolve(null);
+        }
+      });
+    });
   };
 
   const handleOpenFullWorksheetFromPid = (pin: PidPhaPin | null, returnViewport: PidViewport) => {
@@ -853,147 +1009,307 @@ export function App() {
     }
   };
 
-  const handleApplyAiSuggestion = async (suggestion: AiSuggestion, _taskId: AiTaskId) => {
-    if (!study) return;
-    if (suggestion.kind === 'hazop-scenario') {
-      const targetDev = deviation ?? (node ? index.childrenOf(node.id)[0] : undefined);
-      if (!targetDev) {
-        setNote('Open or add a node with a deviation to apply HAZOP suggestions.');
-        return;
-      }
-      const cause = suggestion.fields.cause || suggestion.title || suggestion.body;
-      const sPatch = await api.apply({ do: 'addScenario', deviation: targetDev.id, after: null, cause });
-      receive(sPatch);
-      const added = created(sPatch, 'scenario');
-      if (!added) return;
-      const followUps: Action[] = [];
-      if (suggestion.fields.consequence) {
-        followUps.push({ do: 'setText', id: added.id, field: 'detail', value: suggestion.fields.consequence });
-      }
-      if (suggestion.fields.safeguards) {
-        for (const sg of suggestion.fields.safeguards.split(/\r?\n|;/).map((s) => s.trim()).filter(Boolean)) {
-          followUps.push({ do: 'addItem', scenario: added.id, kind: 'safeguard', text: sg });
-        }
-      }
-      if (suggestion.fields.recommendations) {
-        for (const rec of suggestion.fields.recommendations.split(/\r?\n|;/).map((s) => s.trim()).filter(Boolean)) {
-          followUps.push({ do: 'addItem', scenario: added.id, kind: 'recommendation', text: rec });
-        }
-      }
-      if (followUps.length) {
-        receive(await api.apply({ do: 'batch', label: 'apply AI HAZOP suggestion', actions: followUps }));
-      }
-      setNote(`Added AI-suggested scenario to “${targetDev.text || 'Deviation'}”.`);
-      return;
-    }
+  const handleApplyAiSuggestion = (suggestion: AiSuggestion, _taskId: AiTaskId): Promise<void> => {
+    if (!study) return Promise.resolve();
+    return new Promise((resolve) => {
+      run(async () => {
+        try {
+          const currentEntries = entriesRef.current;
+          const currentIndex = buildIndex(currentEntries);
+          const currentSheets = summarize(currentEntries, currentIndex);
 
-    if (suggestion.kind === 'lopa-layer') {
-      const activeSheet = sheets.find((s) => s.sheet.id === sheetId)?.sheet ?? sheets[0]?.sheet;
-      if (!activeSheet) {
-        setNote('Create or open a LOPA sheet before applying a LOPA layer suggestion.');
-        return;
-      }
-      const role = (suggestion.fields.role || '').toLowerCase();
-      const kind = role.includes('modifier') ? 'modifier' : 'layer';
-      const name = suggestion.fields.name || suggestion.title;
-      const val = suggestion.fields.value || '';
-      receive(
-        await api.apply({
-          do: 'addLopaRow',
-          lopa: activeSheet.id,
-          kind,
-          name,
-          values: val ? { [kind === 'layer' ? 'pfd' : 'value']: val } : {},
-        }),
-      );
-      setNote(`Added AI-suggested ${kind} “${name}” to LOPA sheet.`);
-      return;
-    }
+          if (suggestion.kind === 'hazop-scenario') {
+            const targetDev = deviation ?? (node ? currentIndex.childrenOf(node.id)[0] : undefined);
+            if (!targetDev) {
+              setNote('Open or add a node with a deviation to apply HAZOP suggestions.');
+              return;
+            }
+            const cause = suggestion.fields.cause || suggestion.title || suggestion.body;
+            const sPatch = await api.apply({ do: 'addScenario', deviation: targetDev.id, after: null, cause });
+            receive(sPatch);
+            const added = created(sPatch, 'scenario');
+            if (!added) return;
+            const followUps: Action[] = [];
+            if (suggestion.fields.consequence) {
+              followUps.push({ do: 'setText', id: added.id, field: 'detail', value: suggestion.fields.consequence });
+            }
+            if (suggestion.fields.safeguards) {
+              for (const sg of suggestion.fields.safeguards.split(/\r?\n|;/).map((s) => s.trim()).filter(Boolean)) {
+                followUps.push({ do: 'addItem', scenario: added.id, kind: 'safeguard', text: sg });
+              }
+            }
+            if (suggestion.fields.recommendations) {
+              for (const rec of suggestion.fields.recommendations.split(/\r?\n|;/).map((s) => s.trim()).filter(Boolean)) {
+                followUps.push({ do: 'addItem', scenario: added.id, kind: 'recommendation', text: rec });
+              }
+            }
+            if (followUps.length) {
+              receive(await api.apply({ do: 'batch', label: 'apply AI HAZOP suggestion', actions: followUps }));
+            }
+            setNote(`Added AI-suggested scenario to “${targetDev.text || 'Deviation'}”.`);
+            return;
+          }
 
-    if (suggestion.kind === 'checklist-item') {
-      const targetChecklist =
-        checklistsData.checklists[0] ?? createChecklistFromTemplate('blank', { title: 'AI Suggested Checklist' });
-      const baseData =
-        checklistsData.checklists.length > 0
-          ? checklistsData
-          : applyChecklistEdit(checklistsData, { change: 'addChecklist', checklist: targetChecklist });
-      const section = suggestion.fields.section || targetChecklist.sections[0] || 'General';
-      const q = newChecklistQuestion({
-        section,
-        prompt: suggestion.fields.prompt || suggestion.title || suggestion.body,
-        notes: suggestion.fields.rationale || '',
+          if (suggestion.kind === 'lopa-layer') {
+            const activeSheet = currentSheets.find((s) => s.sheet.id === sheetId)?.sheet ?? currentSheets[0]?.sheet;
+            if (!activeSheet) {
+              setNote('Create or open a LOPA sheet before applying a LOPA layer suggestion.');
+              return;
+            }
+            const role = (suggestion.fields.role || '').toLowerCase();
+            const name = suggestion.fields.name || suggestion.title;
+            const val = suggestion.fields.value || '';
+            if (role === 'initiating_event' || role === 'initiating-event') {
+              const values: Record<string, string> = { [LOPA_KEY.event]: name };
+              if (val) values[LOPA_KEY.frequency] = val;
+              receive(await api.apply({ do: 'setValues', id: activeSheet.id, values }));
+              setNote(`Updated LOPA initiating event “${name}”.`);
+              return;
+            }
+            const kind = role.includes('modifier') ? 'modifier' : 'layer';
+            const valueKeyName = kind === 'layer' ? LOPA_KEY.pfd : LOPA_KEY.chance;
+            receive(
+              await api.apply({
+                do: 'addLopaRow',
+                lopa: activeSheet.id,
+                kind,
+                name,
+                values: val ? { [valueKeyName]: val } : {},
+              }),
+            );
+            setNote(`Added AI-suggested ${kind} “${name}” to LOPA sheet.`);
+            return;
+          }
+
+          if (suggestion.kind === 'checklist-item') {
+            const stored = checklistsOf(currentEntries);
+            const currentChecklists =
+              stored.checklists.length > 0 ? stored : migrateFromGovernance(governanceOf(currentEntries).checklists);
+            const targetChecklist =
+              currentChecklists.checklists[0] ?? createChecklistFromTemplate('blank', { title: 'AI Suggested Checklist' });
+            const baseData =
+              currentChecklists.checklists.length > 0
+                ? currentChecklists
+                : applyChecklistEdit(currentChecklists, { change: 'addChecklist', checklist: targetChecklist });
+            const section =
+              suggestion.fields.category || suggestion.fields.section || targetChecklist.sections[0] || 'General';
+            const prompt =
+              suggestion.fields.question || suggestion.fields.prompt || suggestion.title || suggestion.body;
+            const notes = suggestion.fields.reference || suggestion.fields.rationale || '';
+            const q = newChecklistQuestion({ section, prompt, notes });
+            const next = applyChecklistEdit(baseData, {
+              change: 'addQuestion',
+              checklistId: targetChecklist.id,
+              question: q,
+            });
+            receive(await api.apply({ do: 'setSection', section: 'checklists', json: JSON.stringify(next) }));
+            setNote(`Added AI-suggested question to checklist “${targetChecklist.title}”.`);
+            return;
+          }
+
+          if (suggestion.kind === 'bowtie-element') {
+            let data = bowtiesOf(currentEntries);
+            let targetDiagram = data.diagrams[0];
+            if (!targetDiagram) {
+              targetDiagram = createBlankDiagram(study.title || 'Bowtie');
+              data = { diagrams: [targetDiagram] };
+            }
+            const side = (
+              suggestion.fields.side ||
+              suggestion.fields.kind ||
+              suggestion.fields.type ||
+              ''
+            ).toLowerCase();
+            const label = suggestion.fields.title || suggestion.title || suggestion.body;
+            let next = data;
+            if (side.includes('consequence')) {
+              next = applyBowtieEdit(data, {
+                change: 'addConsequence',
+                diagramId: targetDiagram.id,
+                consequence: { title: label },
+              });
+            } else if (side.includes('mitigat')) {
+              let targetConseqId: string | undefined = targetDiagram.consequences[0]?.id;
+              if (!targetConseqId) {
+                next = applyBowtieEdit(next, {
+                  change: 'addConsequence',
+                  diagramId: targetDiagram.id,
+                  consequence: { title: 'Primary Consequence' },
+                });
+                targetConseqId = next.diagrams.find((d) => d.id === targetDiagram.id)?.consequences[0]?.id;
+              }
+              if (targetConseqId) {
+                next = applyBowtieEdit(next, {
+                  change: 'addBarrier',
+                  diagramId: targetDiagram.id,
+                  side: 'mitigative',
+                  branchId: targetConseqId,
+                  barrier: { title: label, barrierType: inferBarrierType(label) },
+                });
+              }
+            } else if (side.includes('prevent') || side.includes('barrier')) {
+              let targetThreatId: string | undefined = targetDiagram.threats[0]?.id;
+              if (!targetThreatId) {
+                next = applyBowtieEdit(next, {
+                  change: 'addThreat',
+                  diagramId: targetDiagram.id,
+                  threat: { title: 'Primary Threat' },
+                });
+                targetThreatId = next.diagrams.find((d) => d.id === targetDiagram.id)?.threats[0]?.id;
+              }
+              if (targetThreatId) {
+                next = applyBowtieEdit(next, {
+                  change: 'addBarrier',
+                  diagramId: targetDiagram.id,
+                  side: 'preventive',
+                  branchId: targetThreatId,
+                  barrier: { title: label, barrierType: inferBarrierType(label) },
+                });
+              }
+            } else {
+              next = applyBowtieEdit(data, {
+                change: 'addThreat',
+                diagramId: targetDiagram.id,
+                threat: { title: label },
+              });
+            }
+            receive(await api.apply({ do: 'setSection', section: 'bowties', json: JSON.stringify(next) }));
+            setNote(`Added AI-suggested element to bowtie “${targetDiagram.name}”.`);
+            return;
+          }
+
+          if (suggestion.kind === 'pha-prep-item') {
+            const category = (suggestion.fields.category || '').toLowerCase();
+            if (category === 'deviation' && node) {
+              const devName = (
+                suggestion.fields.title ||
+                suggestion.title.replace(/^\[[^\]]+\]\s*/, '') ||
+                'New deviation'
+              ).trim();
+              const dPatch = await api.apply({ do: 'addDeviation', node: node.id, name: devName });
+              receive(dPatch);
+              const added = created(dPatch, 'deviation');
+              if (added) setDeviationId(added.id);
+              setNote(`Added AI-suggested deviation “${devName}” to “${node.text || 'Unnamed node'}”.`);
+              return;
+            }
+            const item: ParkingItem = {
+              id: newId(),
+              text: [suggestion.fields.title || suggestion.title, suggestion.body].filter(Boolean).join(': ').trim(),
+              category: category === 'parking_lot_question' ? 'question' : 'follow-up',
+              nodeId: node?.id,
+              deviationId: deviation?.id,
+              owner: '',
+              status: 'open',
+              resolution: '',
+              createdAt: new Date().toISOString().slice(0, 10),
+            };
+            receive(await api.apply({ do: 'governance', edit: { change: 'addParkingItem', item } }));
+            setNote('Saved PHA Prep item to Governance Parking Lot.');
+            return;
+          }
+
+          // audit-finding, summary-draft, custom-note -> Governance parking lot
+          const item: ParkingItem = {
+            id: newId(),
+            text: `${suggestion.title}: ${suggestion.body}`.trim(),
+            category: suggestion.kind === 'audit-finding' ? 'action' : 'follow-up',
+            nodeId: node?.id,
+            deviationId: deviation?.id,
+            owner: '',
+            status: 'open',
+            resolution: '',
+            createdAt: new Date().toISOString().slice(0, 10),
+          };
+          receive(await api.apply({ do: 'governance', edit: { change: 'addParkingItem', item } }));
+          setNote('Saved AI suggestion to Governance Parking Lot.');
+        } finally {
+          resolve();
+        }
       });
-      const next = applyChecklistEdit(baseData, { change: 'addQuestion', checklistId: targetChecklist.id, question: q });
-      send({ do: 'setSection', section: 'checklists', json: JSON.stringify(next) });
-      setNote(`Added AI-suggested question to checklist “${targetChecklist.title}”.`);
+    });
+  };
+
+  const handleOpenBowtieFromScenario = (causeId: string) => {
+    if (!study) return;
+    const existing = bowtiesData.diagrams.find((d) => d.linkedScenarioId === causeId);
+    if (existing) {
+      setActiveBowtieId(existing.id);
+      goView('bowtie');
       return;
     }
+    const diagram = bowtieFromScenario(study.entries, index, causeId);
+    if (!diagram) return;
+    const next = { diagrams: [diagram, ...bowtiesData.diagrams] };
+    send({ do: 'setSection', section: 'bowties', json: JSON.stringify(next) });
+    setActiveBowtieId(diagram.id);
+    goView('bowtie');
+  };
 
-    if (suggestion.kind === 'bowtie-element') {
-      let data = bowtiesData;
-      let targetDiagram = data.diagrams[0];
-      if (!targetDiagram) {
-        targetDiagram = createBlankDiagram(study.title || 'Bowtie');
-        data = { diagrams: [targetDiagram] };
-      }
-      const kind = (suggestion.fields.kind || suggestion.fields.type || '').toLowerCase();
-      const label = suggestion.fields.title || suggestion.title || suggestion.body;
-      let next = data;
-      if (kind.includes('consequence')) {
-        next = applyBowtieEdit(data, { change: 'addConsequence', diagramId: targetDiagram.id, consequence: { title: label } });
-      } else {
-        next = applyBowtieEdit(data, { change: 'addThreat', diagramId: targetDiagram.id, threat: { title: label } });
-      }
-      send({ do: 'setSection', section: 'bowties', json: JSON.stringify(next) });
-      setNote(`Added AI-suggested element to bowtie “${targetDiagram.name}”.`);
+  const handleOpenBowtieFromLopa = (lopaSheetId: string) => {
+    if (!study) return;
+    const existing = bowtiesData.diagrams.find((d) => d.linkedLopaId === lopaSheetId);
+    if (existing) {
+      setActiveBowtieId(existing.id);
+      goView('bowtie');
       return;
     }
+    const diagram = bowtieFromLopa(study.entries, index, lopaSheetId);
+    if (!diagram) return;
+    const next = { diagrams: [diagram, ...bowtiesData.diagrams] };
+    send({ do: 'setSection', section: 'bowties', json: JSON.stringify(next) });
+    setActiveBowtieId(diagram.id);
+    goView('bowtie');
+  };
 
-    if (suggestion.kind === 'pha-prep-item') {
-      const category = (suggestion.fields.category || '').toLowerCase();
-      if (category === 'deviation' && node) {
-        const devName = (
-          suggestion.fields.title ||
-          suggestion.title.replace(/^\[[^\]]+\]\s*/, '') ||
-          'New deviation'
-        ).trim();
-        send({ do: 'addDeviation', node: node.id, name: devName }, (patch) => {
-          const added = created(patch, 'deviation');
-          if (added) setDeviationId(added.id);
+  const handleSessionsChange = useCallback(
+    (next: SessionLogData) => {
+      send({ do: 'setSection', section: 'sessions', json: serializeSessionLog(next) });
+    },
+    [send],
+  );
+
+  const handleLoadBaseline = async (): Promise<{ label: string; records: StudyRecord[] } | null> => {
+    const path = await api.pickHazwFile();
+    if (!path) return null;
+    const label = path.split(/[\\/]/).pop()?.replace(/\.hazw$/i, '') || path;
+    try {
+      const records = await api.readStudyRecords(path);
+      return { label, records };
+    } catch (reason) {
+      if (isPassphraseError(reason)) {
+        return new Promise((resolve) => {
+          setBaselinePassphrase('');
+          setBaselineUnlock({ path, error: '', resolve });
         });
-        setNote(`Added AI-suggested deviation “${devName}” to “${node.text || 'Unnamed node'}”.`);
-        return;
       }
-      const item: ParkingItem = {
-        id: newId(),
-        text: [suggestion.fields.title || suggestion.title, suggestion.body].filter(Boolean).join(': ').trim(),
-        category: category === 'parking_lot_question' ? 'question' : 'follow-up',
-        nodeId: node?.id,
-        deviationId: deviation?.id,
-        owner: '',
-        status: 'open',
-        resolution: '',
-        createdAt: new Date().toISOString().slice(0, 10),
-      };
-      send({ do: 'governance', edit: { change: 'addParkingItem', item } });
-      setNote('Saved PHA Prep item to Governance Parking Lot.');
-      return;
+      throw reason;
     }
+  };
 
-    // audit-finding, summary-draft, custom-note -> Governance parking lot
-    const item: ParkingItem = {
-      id: newId(),
-      text: `${suggestion.title}: ${suggestion.body}`.trim(),
-      category: suggestion.kind === 'audit-finding' ? 'action' : 'follow-up',
-      nodeId: node?.id,
-      deviationId: deviation?.id,
-      owner: '',
-      status: 'open',
-      resolution: '',
-      createdAt: new Date().toISOString().slice(0, 10),
-    };
-    send({ do: 'governance', edit: { change: 'addParkingItem', item } });
-    setNote('Saved AI suggestion to Governance Parking Lot.');
+  const submitBaselineUnlock = async () => {
+    if (!baselineUnlock || !baselinePassphrase || baselineUnlockBusy) return;
+    setBaselineUnlockBusy(true);
+    try {
+      const records = await api.readStudyRecords(baselineUnlock.path, baselinePassphrase);
+      const label = baselineUnlock.path.split(/[\\/]/).pop()?.replace(/\.hazw$/i, '') || baselineUnlock.path;
+      const done = baselineUnlock.resolve;
+      setBaselineUnlock(null);
+      setBaselinePassphrase('');
+      done({ label, records });
+    } catch (reason) {
+      if (isPassphraseError(reason)) {
+        setBaselineUnlock((prev) => (prev ? { ...prev, error: String(reason) } : null));
+      } else {
+        const done = baselineUnlock.resolve;
+        setBaselineUnlock(null);
+        setBaselinePassphrase('');
+        setError(String(reason));
+        done(null);
+      }
+    } finally {
+      setBaselineUnlockBusy(false);
+    }
   };
 
   const saveCopy = () => {
@@ -1002,7 +1318,11 @@ export function App() {
       const path = await api.pickNewFile(`${study?.title} export.hazw`);
       if (!path) return;
       await api.saveCopy(path);
-      setNote(`Study exported to ${path}. It opens in Hazwright on any PC, and leaves out the edit history.`);
+      setNote(
+        study?.encrypted
+          ? `Unencrypted study copy exported to ${path} (leaves out edit history). Use “Export encrypted copy…” to keep SQLCipher encryption.`
+          : `Study exported to ${path}. It opens in Hazwright on any PC, and leaves out the edit history.`,
+      );
     });
   };
 
@@ -1184,6 +1504,18 @@ export function App() {
         },
         {
           group: 'Go to',
+          name: 'Go to SCE Register',
+          keywords: 'safety critical equipment tags ipl independence pfd rrf',
+          run: () => goView('sce'),
+        },
+        {
+          group: 'Go to',
+          name: 'Go to Revalidation & MOC',
+          keywords: '5-year diff baseline change log moc attachments appendices',
+          run: () => goView('revalidation'),
+        },
+        {
+          group: 'Go to',
           name: 'Go to CMMS / Action Sync',
           keywords: 'sap pm maximo jira webhook work order notification actions sync',
           run: () => goView('cmms'),
@@ -1277,6 +1609,25 @@ export function App() {
             setQuickParkingOpen(true);
           },
         },
+        {
+          group: 'Workshop and projector',
+          name: 'Toggle PSI / Parking Lot drawer',
+          keys: 'Ctrl+Shift+Q',
+          keywords: 'psi gap parking lot assumption redline drawer',
+          run: () => {
+            flush();
+            setPsiDrawerOpen((open) => !open);
+          },
+        },
+        {
+          group: 'Workshop and projector',
+          name: '4:30 PM Daily Wrap-Up',
+          keywords: 'daily summary brief plant manager email attendance',
+          run: () => {
+            flush();
+            setWrapUpOpen(true);
+          },
+        },
         { group: 'Workshop and projector', name: 'Open Room view', keywords: 'projector', run: openRoom },
         {
           group: 'Workshop and projector',
@@ -1345,6 +1696,8 @@ export function App() {
         run_('Find and replace');
       } else if (event.ctrlKey && event.shiftKey && key === 'n') {
         run_('Quick parking lot');
+      } else if (event.ctrlKey && event.shiftKey && key === 'q') {
+        run_('Toggle PSI / Parking Lot drawer');
       } else if (event.ctrlKey && event.shiftKey && key === 'd') {
         event.preventDefault();
         switchDensity(); // before Ctrl+D, and on every screen
@@ -1420,6 +1773,53 @@ export function App() {
           />
         </label>
         {unlockPrompt.error && <p className="passphrase-error">{unlockPrompt.error}</p>}
+      </div>
+    </Dialog>
+  );
+
+  const baselineUnlockDialog = baselineUnlock && (
+    <Dialog
+      title="Unlock baseline study"
+      primaryText={baselineUnlockBusy ? 'Unlocking…' : 'Unlock'}
+      secondaryText="Cancel"
+      primaryDisabled={!baselinePassphrase || baselineUnlockBusy}
+      onPrimary={() => void submitBaselineUnlock()}
+      onSecondary={() => {
+        const done = baselineUnlock.resolve;
+        setBaselineUnlock(null);
+        setBaselinePassphrase('');
+        done(null);
+      }}
+      onClose={() => {
+        const done = baselineUnlock.resolve;
+        setBaselineUnlock(null);
+        setBaselinePassphrase('');
+        done(null);
+      }}
+    >
+      <div className="passphrase-dialog">
+        <p>
+          Enter the passphrase to read baseline study{' '}
+          {baselineUnlock.path.split(/[\\/]/).pop() ?? baselineUnlock.path}.
+        </p>
+        <label>
+          <span>Passphrase</span>
+          <input
+            type="password"
+            className="field"
+            data-autofocus
+            autoComplete="current-password"
+            value={baselinePassphrase}
+            onChange={(e) => setBaselinePassphrase(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && baselinePassphrase && !baselineUnlockBusy) {
+                e.preventDefault();
+                void submitBaselineUnlock();
+              }
+            }}
+          />
+        </label>
+        {baselineUnlock.error && <p className="passphrase-error">{baselineUnlock.error}</p>}
       </div>
     </Dialog>
   );
@@ -1613,6 +2013,8 @@ export function App() {
           label="More"
           items={[
             { name: 'Registers', run: () => goView('registers') },
+            { name: 'SCE Register', run: () => goView('sce') },
+            { name: 'Revalidation & MOC', run: () => goView('revalidation') },
             { name: 'CMMS / Action Sync', run: () => goView('cmms') },
             { name: 'Quality', run: () => goView('quality') },
             { name: 'Governance', run: () => goView('governance') },
@@ -1649,6 +2051,14 @@ export function App() {
           Room view
         </Button>
       </header>
+      <SessionStampBar
+        data={sessionsData}
+        entries={study.entries}
+        activeNodeId={node?.id ?? null}
+        onChange={handleSessionsChange}
+        onOpenWrapUp={() => setWrapUpOpen(true)}
+        onOpenPsiDrawer={() => setPsiDrawerOpen((open) => !open)}
+      />
       {error && <Message kind="error" text={error} onClose={() => setError('')} />}
       {note && <Message kind="info" text={note} onClose={() => setNote('')} />}
       {unsaved.map((entry, i) => (
@@ -1756,6 +2166,8 @@ export function App() {
                   matrix={matrixOf(study.entries)}
                   restored={restored}
                   edits={edits}
+                  tagCatalog={tagCatalog}
+                  onOpenBowtieFromScenario={handleOpenBowtieFromScenario}
                 />
               </div>
             );
@@ -1773,9 +2185,19 @@ export function App() {
         />
       ) : view === 'bowtie' ? (
         <BowtieScreen
+          key={activeBowtieId || 'bowtie'}
           entries={study.entries}
           index={index}
-          data={bowtiesData}
+          data={
+            activeBowtieId && bowtiesData.diagrams.some((d) => d.id === activeBowtieId)
+              ? {
+                  diagrams: [
+                    bowtiesData.diagrams.find((d) => d.id === activeBowtieId)!,
+                    ...bowtiesData.diagrams.filter((d) => d.id !== activeBowtieId),
+                  ],
+                }
+              : bowtiesData
+          }
           onSave={(next) => send({ do: 'setSection', section: 'bowties', json: JSON.stringify(next) })}
           onExportSvg={handleExportBowtieSvg}
         />
@@ -1804,8 +2226,30 @@ export function App() {
           onJump={handleJump}
           onEditItem={(link, text, everywhere) => send({ do: 'editItem', link, text, everywhere })}
           onSend={(action) => send(action)}
+          onOpenBowtieFromScenario={handleOpenBowtieFromScenario}
           undo={study.undo}
           onUndo={() => history('undo')}
+        />
+      ) : view === 'sce' ? (
+        <SceScreen
+          entries={study.entries}
+          index={index}
+          pidState={pidData}
+          studyTitle={study.title}
+          onJump={handleJump}
+        />
+      ) : view === 'revalidation' ? (
+        <RevalidationScreen
+          entries={study.entries}
+          studyTitle={study.title}
+          onSaveRevalidation={(next) =>
+            send({ do: 'setSection', section: 'revalidation', json: serializeRevalidationData(next) })
+          }
+          onSaveAttachments={(next) =>
+            send({ do: 'setSection', section: 'attachments', json: serializeAttachmentsData(next) })
+          }
+          onLoadBaseline={handleLoadBaseline}
+          onJumpToNode={goNode}
         />
       ) : view === 'cmms' ? (
         <CmmsScreen
@@ -1853,6 +2297,8 @@ export function App() {
           focus={(cell) => (focusNext.current = cell)}
           onCause={(node, deviation) => goDeviation(deviation, node)}
           onSetup={() => openSetup('lopa')}
+          tagCatalog={tagCatalog}
+          onOpenBowtieFromLopa={handleOpenBowtieFromLopa}
         />
       ) : (
         <>
@@ -1892,6 +2338,8 @@ export function App() {
                   matrix={matrixOf(study.entries)}
                   restored={restored}
                   edits={edits}
+                  tagCatalog={tagCatalog}
+                  onOpenBowtieFromScenario={handleOpenBowtieFromScenario}
                 />
               ) : (
                 <main className="welcome">
@@ -1937,6 +2385,26 @@ export function App() {
           onClose={() => setQuickParkingOpen(false)}
         />
       )}
+      <DailyWrapUp
+        open={wrapUpOpen}
+        data={sessionsData}
+        entries={study.entries}
+        studyTitle={study.title}
+        onClose={() => setWrapUpOpen(false)}
+        onSelectNode={goNode}
+      />
+      <PsiDrawer
+        open={psiDrawerOpen}
+        data={sessionsData}
+        entries={study.entries}
+        activeNodeId={node?.id ?? null}
+        onChange={handleSessionsChange}
+        onClose={() => setPsiDrawerOpen(false)}
+        onSelectNode={(id) => {
+          goNode(id);
+          setPsiDrawerOpen(false);
+        }}
+      />
       <AiAssistant
         open={aiOpen}
         onClose={() => setAiOpen(false)}
@@ -1965,6 +2433,7 @@ export function App() {
       />
       {newStudyDialog}
       {unlockDialog}
+      {baselineUnlockDialog}
       {encryptCopyDialog}
       {dragging && <DropHint />}
     </div>

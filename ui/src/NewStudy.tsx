@@ -4,7 +4,7 @@
 import { useEffect, useState } from 'react';
 import { api } from './api';
 import type { Numbers } from './lopa';
-import type { StudyMode } from './projects';
+import type { StudyMode } from './methodologies';
 import { fileName, templates } from './recent';
 import {
   HAZOP_METHODS,
@@ -27,6 +27,16 @@ const MODE_OPTIONS: { id: StudyMode; name: string; about: string }[] = [
   { id: 'pid-pha', name: 'P&ID-based PHA', about: 'Start in P&ID Studio with drawing markups linked to HAZOP and LOPA.' },
   { id: 'checklists-only', name: 'Checklists only', about: 'OSHA / CCPS compliance and custom checklists with action tracking.' },
   { id: 'bowtie-only', name: 'Bowtie', about: 'Barrier-based bowtie diagrams mapping threats, top events, and consequences.' },
+  {
+    id: 'whatif-checklist',
+    name: 'What-If / Checklist',
+    about: 'Combined What-If brainstorming and structured safety checklist analysis with risk ranking.',
+  },
+  {
+    id: 'dha',
+    name: 'Dust Hazard Analysis (DHA — NFPA 652/660)',
+    about: 'NFPA 652 / 660 combustible dust hazard analysis: explosion pentagon, venting, isolation, and housekeeping.',
+  },
   {
     id: 'risk-assessment',
     name: 'Risk assessment (TRA / What-If / FMEA / SWIFT / Custom)',

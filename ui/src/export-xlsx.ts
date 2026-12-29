@@ -571,10 +571,12 @@ function buildActionRegisterSheet(
   const extraKeys = [
     ...new Set(
       recs.flatMap(({ item }) =>
-        Object.keys(item.values).filter((k) => !k.startsWith('risk.') && !k.startsWith('lopa.') && !k.startsWith('col.')),
+        Object.keys(item.values).filter((k) => !k.startsWith('risk.') && !k.startsWith('lopa.')),
       ),
     ),
   ].sort();
+  const columnNames = new Map(hazopOf(entries).columns.map((c) => [`col.${c.id}`, c.name]));
+  const extraHeader = (key: string) => columnNames.get(key) ?? (key.startsWith('col.') ? key.slice(4) : key);
   const hasNotes = recs.some(({ item }) => item.detail.trim().length > 0);
 
   const stageHeaders = matrix.stages.length
@@ -591,7 +593,7 @@ function buildActionRegisterSheet(
     ...stageHeaders,
     'LOPA Gap Status',
     ...(hasNotes ? ['Notes'] : []),
-    ...extraKeys,
+    ...extraKeys.map(extraHeader),
   ];
 
   const rows: SheetCell[][] = [headers.map((h) => ({ v: h, s: styles.header }))];

@@ -746,9 +746,9 @@ export function CmmsScreen(props: CmmsScreenProps) {
                             <span className="cmms-badge-pushing">Pushing…</span>
                           ) : isSynced ? (
                             <>
-                              {effectiveUrl ? (
+                              {effectiveUrl && /^https?:\/\//i.test(effectiveUrl.trim()) ? (
                                 <a
-                                  href={effectiveUrl}
+                                  href={effectiveUrl.trim()}
                                   target="_blank"
                                   rel="noreferrer"
                                   className="cmms-ticket-badge"

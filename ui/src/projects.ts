@@ -4,21 +4,15 @@
 // matching `crates/hazwright-core` setup entries (`setup:hazop`, `setup:lopa`).
 
 import { summarize } from './lopa';
+import type { StudyMode } from './methodologies';
 import type { Entries, Entry, Index } from './model';
 import { fileName } from './recent';
+
+export type { StudyMode };
 
 export const PROJECT_ID = 'setup:project';
 export const PROJECTS_STORAGE_KEY = 'hazwright.projects.v1';
 export const PROJECTS_CHANGED = 'hazwright-projects-changed';
-
-export type StudyMode =
-  | 'hazop-lopa'
-  | 'hazop-only'
-  | 'lopa-only'
-  | 'pid-pha'
-  | 'checklists-only'
-  | 'bowtie-only'
-  | 'risk-assessment';
 
 export type ModuleKey =
   | 'hazop'
@@ -160,6 +154,16 @@ export const STUDY_MODES: StudyModeMeta[] = [
     description: 'Barrier-based bowtie diagrams mapping threats, top events, consequences, and degradation factors.',
   },
   {
+    id: 'whatif-checklist',
+    label: 'What-If / Checklist',
+    description: 'Combined What-If brainstorming and structured safety checklist analysis with risk ranking.',
+  },
+  {
+    id: 'dha',
+    label: 'Dust Hazard Analysis (DHA — NFPA 652/660)',
+    description: 'NFPA 652 / 660 combustible dust hazard analysis: explosion pentagon, venting, isolation, and housekeeping.',
+  },
+  {
     id: 'risk-assessment',
     label: 'Risk Assessment (What-If / FMEA)',
     description: 'Flexible methodology templates (What-If, FMEA, SWIFT, HAZID) with registers and reporting.',
@@ -269,6 +273,32 @@ export function defaultModulesForMode(mode: StudyMode): EnabledModules {
         checklists: false,
         bowties: true,
         methodologies: false,
+        registers: true,
+        quality: true,
+        governance: true,
+        report: true,
+      };
+    case 'whatif-checklist':
+      return {
+        hazop: false,
+        lopa: false,
+        pid: false,
+        checklists: true,
+        bowties: false,
+        methodologies: true,
+        registers: true,
+        quality: true,
+        governance: true,
+        report: true,
+      };
+    case 'dha':
+      return {
+        hazop: false,
+        lopa: false,
+        pid: true,
+        checklists: true,
+        bowties: false,
+        methodologies: true,
         registers: true,
         quality: true,
         governance: true,

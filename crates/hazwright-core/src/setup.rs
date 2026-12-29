@@ -25,8 +25,17 @@ use crate::model::{Kind, Record};
 use crate::report::{self, ReportSetup};
 use crate::study::Study;
 
-/// V2 study sections stored as validated JSON objects in `setup:<section>`.
-pub(crate) const V2_SECTIONS: [&str; 5] = ["project", "pid", "checklists", "bowties", "methodologies"];
+/// V2/v2.2 study sections stored as validated JSON objects in `setup:<section>`.
+pub(crate) const V2_SECTIONS: [&str; 8] = [
+    "project",
+    "pid",
+    "checklists",
+    "bowties",
+    "methodologies",
+    "revalidation",
+    "sessions",
+    "attachments",
+];
 
 const MAX_SECTION_BYTES: usize = 4_000_000;
 const MAX_PID_SECTION_BYTES: usize = 16_000_000;
@@ -36,6 +45,9 @@ const DEFAULT_PID: &str = r#"{"version":1,"documents":[],"markups":[],"bookmarks
 const DEFAULT_CHECKLISTS: &str = r#"{"checklists":[]}"#;
 const DEFAULT_BOWTIES: &str = r#"{"diagrams":[]}"#;
 const DEFAULT_METHODOLOGIES: &str = r#"{"assessments":[]}"#;
+const DEFAULT_REVALIDATION: &str = r#"{"meta":{"baselineLabel":"","baselineDate":"","revalidationDate":"","nextDueDate":"","facilitator":"","methodology":"HAZOP Revalidation","regulatoryBasis":"OSHA 29 CFR 1910.119(e)(6)","notes":""},"mocs":[]}"#;
+const DEFAULT_SESSIONS: &str = r#"{"activeSessionId":null,"sessions":[],"parkingLot":[]}"#;
+const DEFAULT_ATTACHMENTS: &str = r#"{"attachments":[]}"#;
 
 pub(crate) fn is_v2_section(name: &str) -> bool {
     V2_SECTIONS.contains(&name)
@@ -58,7 +70,10 @@ pub(crate) fn seed(db: &Connection) -> Result<()> {
     add_raw_if_missing(db, "pid", DEFAULT_PID)?;
     add_raw_if_missing(db, "checklists", DEFAULT_CHECKLISTS)?;
     add_raw_if_missing(db, "bowties", DEFAULT_BOWTIES)?;
-    add_raw_if_missing(db, "methodologies", DEFAULT_METHODOLOGIES)
+    add_raw_if_missing(db, "methodologies", DEFAULT_METHODOLOGIES)?;
+    add_raw_if_missing(db, "revalidation", DEFAULT_REVALIDATION)?;
+    add_raw_if_missing(db, "sessions", DEFAULT_SESSIONS)?;
+    add_raw_if_missing(db, "attachments", DEFAULT_ATTACHMENTS)
 }
 
 fn add_if_missing<T: Serialize>(db: &Connection, name: &str, settings: &T) -> Result<()> {

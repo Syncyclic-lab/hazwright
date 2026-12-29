@@ -1,6 +1,7 @@
 // Dedicated Checklists Section & Customizable Checklist Builder UI.
 // Two-pane layout: checklist sidebar with progress/gaps + Answer/Review vs Builder mode.
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { api } from './api';
 import {
   CHECKLIST_TEMPLATES,
   QUESTION_PRIORITIES,
@@ -140,14 +141,27 @@ export function ChecklistsScreen({
     setNotice({ kind: 'info', text: `Added "${created.title}".` });
   }
 
-  function handleExportHazcheck() {
+  async function handleExportHazcheck() {
     if (!activeChecklist) return;
     const json = exportChecklistTemplate(activeChecklist);
+    const filename = checklistFilename(activeChecklist.title);
+    const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+    if (isTauri) {
+      try {
+        const path = await api.pickExportFile(filename, 'Hazwright checklist', 'hazcheck');
+        if (!path) return;
+        await api.saveBytes(path, new TextEncoder().encode(json));
+        setNotice({ kind: 'info', text: `Exported "${activeChecklist.title}" as .hazcheck template.` });
+      } catch (err) {
+        setNotice({ kind: 'error', text: `Export failed: ${err instanceof Error ? err.message : String(err)}` });
+      }
+      return;
+    }
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = checklistFilename(activeChecklist.title);
+    a.download = filename;
     document.body.appendChild(a);
     a.click();
     a.remove();

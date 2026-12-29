@@ -334,6 +334,8 @@ export function PidTiledCanvas({
     page,
     onPanChange,
     onZoomAndPanChange,
+    onPageSizeChange,
+    onViewportSizeChange,
     onSelectItem,
     onSelectNode,
     onPointToolClick,
@@ -350,6 +352,8 @@ export function PidTiledCanvas({
     page,
     onPanChange,
     onZoomAndPanChange,
+    onPageSizeChange,
+    onViewportSizeChange,
     onSelectItem,
     onSelectNode,
     onPointToolClick,
@@ -367,19 +371,37 @@ export function PidTiledCanvas({
 
   // Track Spacebar for temporary pan in any tool
   useEffect(() => {
+    const isEditableTarget = (target: EventTarget | null): boolean => {
+      if (!(target instanceof HTMLElement)) return false;
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        target.isContentEditable
+      ) {
+        return true;
+      }
+      return Boolean(target.closest('[contenteditable="true"], [contenteditable=""]'));
+    };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code === 'Space' && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) {
+      if (e.code === 'Space' && !isEditableTarget(e.target)) {
+        e.preventDefault();
         spaceHeldRef.current = true;
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === 'Space') spaceHeldRef.current = false;
     };
+    const onBlur = () => {
+      spaceHeldRef.current = false;
+    };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
     };
   }, []);
 
@@ -391,7 +413,7 @@ export function PidTiledCanvas({
     const initialW = Math.max(100, host.clientWidth || 900);
     const initialH = Math.max(100, host.clientHeight || 640);
     setViewportSize({ width: initialW, height: initialH });
-    onViewportSizeChange?.({ width: initialW, height: initialH });
+    latestRef.current.onViewportSizeChange?.({ width: initialW, height: initialH });
 
     const stage = new Konva.Stage({
       container: host,
@@ -611,7 +633,7 @@ export function PidTiledCanvas({
       stage.width(w);
       stage.height(h);
       setViewportSize({ width: w, height: h });
-      onViewportSizeChange?.({ width: w, height: h });
+      latestRef.current.onViewportSizeChange?.({ width: w, height: h });
     });
     ro.observe(host);
 
@@ -629,7 +651,7 @@ export function PidTiledCanvas({
       committedGroupRef.current = null;
       draftGroupRef.current = null;
     };
-  }, [onViewportSizeChange]);
+  }, []);
 
   // Load active PDF page proxy & reset tile cache on doc/page change
   useEffect(() => {
@@ -657,7 +679,7 @@ export function PidTiledCanvas({
         loadedPage = pdfPage;
         pdfPageRef.current = pdfPage;
         const baseViewport = pdfPage.getViewport({ scale: 1 });
-        onPageSizeChange?.({ width: baseViewport.width, height: baseViewport.height });
+        latestRef.current.onPageSizeChange?.({ width: baseViewport.width, height: baseViewport.height });
         setPageReadySeq((s) => s + 1);
       })
       .catch(() => {});
@@ -667,7 +689,7 @@ export function PidTiledCanvas({
       pdfPageRef.current = null;
       loadedPage?.cleanup();
     };
-  }, [pdfProxy, page, onPageSizeChange]);
+  }, [pdfProxy, page]);
 
   // Keep Konva layer positions & paper backdrop synchronized with pan & stage dimensions
   useEffect(() => {

@@ -2,11 +2,14 @@
 // and save them as a PDF. Every choice is saved in the study as it is made.
 // (Named ReportScreen because Windows would mix up Report.tsx and report.ts.)
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
+import { ActionSyncDialog } from './ActionSyncDialog';
 import { api, type Action } from './api';
 import { DragHandle } from './DragHandle';
 import { makeDocx } from './export-docx';
+import { makeInteractiveHtmlReport, type InteractiveHtmlExtras } from './export-html';
 import { makeWorkbook } from './export-xlsx';
 import { Field } from './Field';
+import { scientific } from './lopa';
 import { buildIndex, type Entries } from './model';
 import { auditStudy, qualitySummaryText } from './quality';
 import { reportColumns } from './report-content';
@@ -27,6 +30,14 @@ import {
   type Section,
   type Slot,
 } from './report';
+import { attachmentsOf, formatAttachmentsForReport, revalidationOf } from './revalidation';
+import {
+  buildAttendanceMatrix,
+  formatAttendanceMatrixMarkdown,
+  formatParkingLotAppendix,
+  sessionsOf,
+} from './session-log';
+import { buildSceRegister } from './tags';
 import { Button } from './ui';
 import './report.scss';
 
@@ -161,6 +172,7 @@ export function ReportScreen({ entries, title, send, onExportStudy, onOpenQualit
   const [said, setSaid] = useState('');
   const [problem, setProblem] = useState('');
   const [imported, setImported] = useState<string[]>([]);
+  const [actionSyncOpen, setActionSyncOpen] = useState(false);
 
   // Builds the pages again a moment after the last change.
   useEffect(() => {
@@ -241,6 +253,91 @@ export function ReportScreen({ entries, title, send, onExportStudy, onOpenQualit
       setSaid(`Saved Word document to ${path}.`);
     }).finally(() => setSaid((s) => (s.startsWith('Building') ? '' : s)));
 
+  const exportHtml = () =>
+    attempt(async () => {
+      setSaid('');
+      const current = latest.current;
+      const name = detailsOf(current).title || title;
+      const suggested = `${safeBaseName(name)} report.html`;
+      setSaid('Building interactive HTML report…');
+
+      const sessionData = sessionsOf(current);
+      const attendanceMarkdown =
+        sessionData.sessions.length > 0
+          ? formatAttendanceMatrixMarkdown(buildAttendanceMatrix(sessionData, current))
+          : undefined;
+      const parkingLotMarkdown =
+        sessionData.parkingLot.length > 0 ? formatParkingLotAppendix(sessionData, current) : undefined;
+      const sceRows = buildSceRegister(current, buildIndex(current)).map((row) => ({
+        Tag: row.tag,
+        Category: row.category,
+        'ISA Loop': row.loopFamily,
+        Nodes: row.nodes.map((n) => `Node ${n.nodeNumber}: ${n.nodeName}`).join(', '),
+        Safeguards: String(row.safeguardCount),
+        'LOPA IPLs': String(row.lopaIplCount),
+        'Lowest PFD': row.lowestPfd !== null ? scientific(row.lowestPfd) : '—',
+        'Max RRF': row.maxRrf !== null ? `${row.maxRrf}×` : '—',
+        Warnings: row.warningCount > 0 ? `${row.warningCount}` : 'OK',
+        'Performance Standard': row.performanceStandard,
+      }));
+      const mocRows = revalidationOf(current).mocs.map((m) => ({
+        'MOC #': m.mocNumber || '—',
+        Title: m.title,
+        Date: m.date || '—',
+        Status: m.status,
+        'Affected Nodes': m.affectedNodes || '—',
+        Reviewer: m.reviewer || '—',
+        Summary: m.summary || '—',
+      }));
+      const extraAppendices = formatAttachmentsForReport(attachmentsOf(current)).sections.map((sec) => {
+        const parts: string[] = [];
+        if (sec.description) parts.push(sec.description);
+        if (sec.rawMarkdown) {
+          parts.push(sec.rawMarkdown);
+        } else if (sec.table) {
+          const header = `| ${sec.table.headers.join(' | ')} |`;
+          const sep = `| ${sec.table.headers.map(() => '---').join(' | ')} |`;
+          const rows = sec.table.rows.map((r) => `| ${r.join(' | ')} |`);
+          parts.push([header, sep, ...rows].join('\n'));
+        } else if (sec.paragraphs?.length) {
+          parts.push(sec.paragraphs.join('\n\n'));
+        }
+        return {
+          title: `${sec.appendixLabel}: ${sec.title}`,
+          content: parts.join('\n\n'),
+        };
+      });
+      const extras: InteractiveHtmlExtras = {
+        ...(attendanceMarkdown ? { attendanceMarkdown } : {}),
+        ...(parkingLotMarkdown ? { parkingLotMarkdown } : {}),
+        ...(sceRows.length > 0 ? { sceRows } : {}),
+        ...(mocRows.length > 0 ? { mocRows } : {}),
+        ...(extraAppendices.length > 0 ? { extraAppendices } : {}),
+      };
+
+      const html = makeInteractiveHtmlReport(current, title, today(), extras);
+      const bytes = new TextEncoder().encode(html);
+
+      const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+      if (isTauri) {
+        const path = await api.pickExportFile(suggested, 'Interactive HTML report', 'html');
+        if (!path) return;
+        await api.saveBytes(path, bytes);
+        setSaid(`Saved interactive HTML report to ${path}.`);
+      } else {
+        const blob = new Blob([bytes], { type: 'text/html;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = suggested;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        setSaid(`Downloaded ${suggested}.`);
+      }
+    }).finally(() => setSaid((s) => (s.startsWith('Building') ? '' : s)));
+
   const takeTemplate = (file: File) =>
     attempt(async () => {
       setImported([]);
@@ -276,6 +373,8 @@ export function ReportScreen({ entries, title, send, onExportStudy, onOpenQualit
           </Button>
           <Button onClick={exportXlsx}>Export Excel (.xlsx)</Button>
           <Button onClick={exportDocx}>Export Word (.docx)</Button>
+          <Button onClick={exportHtml}>Export Interactive HTML</Button>
+          <Button onClick={() => setActionSyncOpen(true)}>Sync Action Tracker (.xlsx)</Button>
           <Button onClick={onExportStudy} title="One file holding the whole study, to open in Hazwright on any PC">
             Export study file
           </Button>
@@ -439,6 +538,14 @@ export function ReportScreen({ entries, title, send, onExportStudy, onOpenQualit
         </p>
         <Preview bytes={made?.bytes} ratio={size.width / size.height} />
       </main>
+      {actionSyncOpen && (
+        <ActionSyncDialog
+          entries={entries}
+          studyTitle={details.title || title}
+          onApply={(action) => send(action)}
+          onClose={() => setActionSyncOpen(false)}
+        />
+      )}
     </div>
   );
 }

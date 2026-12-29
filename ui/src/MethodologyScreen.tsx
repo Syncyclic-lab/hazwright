@@ -4,6 +4,7 @@
 // study Risk Matrix rating via RiskCell, multi-line controls/actions), search/filter,
 // CSV export, and schema customization via MethodologyBuilder.
 import { useMemo, useState } from 'react';
+import { api } from './api';
 import {
   METHOD_CODE_LABELS,
   STANDARD_METHODOLOGIES,
@@ -112,13 +113,25 @@ export function MethodologyScreen({ entries, data: dataProp, onEdit }: Methodolo
     setBuilderMode(null);
   }
 
-  function handleExportCsv(target: RiskAssessment) {
+  async function handleExportCsv(target: RiskAssessment) {
     const csv = assessmentToCsv(target, matrix);
+    const filename = `${slugify(target.title)}.csv`;
+    const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+    if (isTauri) {
+      try {
+        const path = await api.pickExportFile(filename, 'CSV spreadsheet', 'csv');
+        if (!path) return;
+        await api.saveBytes(path, new TextEncoder().encode(csv));
+      } catch {
+        // Ignore save cancellation / error
+      }
+      return;
+    }
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `${slugify(target.title)}.csv`;
+    link.download = filename;
     document.body.appendChild(link);
     link.click();
     link.remove();

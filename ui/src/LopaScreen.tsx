@@ -35,6 +35,7 @@ import {
 import { Menu } from './Menu';
 import type { Draft, Entries, Entry, Index, Patch } from './model';
 import { matrixOf } from './risk';
+import { auditLopaSheetTagIndependence, type TagCatalogEntry } from './tags';
 import { Button } from './ui';
 import './lopa.scss';
 
@@ -51,6 +52,8 @@ type Props = {
   focus: (cell: string) => void;
   onCause: (node: string, deviation: string) => void;
   onSetup: () => void;
+  tagCatalog?: TagCatalogEntry[];
+  onOpenBowtieFromLopa?: (sheetId: string) => void;
 };
 
 /** "LOPA-01": the sheet's place in the list, short enough to say aloud. */
@@ -185,6 +188,10 @@ function SheetView(props: SheetProps) {
   const layers = rowsOf(index, sheet.id, 'layer');
   const from = causeOf(entries, sheet);
   const missing = unlisted(entries, index, sheet);
+  const tagWarnings = useMemo(
+    () => auditLopaSheetTagIndependence(sheet, from?.cause.text ?? '', index, setup),
+    [sheet, from?.cause.text, index, setup],
+  );
   const severity = matrix.severities.find((s) => s.id === sheet.values[KEY.severity]);
   const setValues = (id: string, values: Record<string, string>) => send({ do: 'setValues', id, values });
   // A team that works by reduction factor types and reads the inverse of each number.
@@ -203,7 +210,14 @@ function SheetView(props: SheetProps) {
   const spread = checks.length <= 5;
 
   /** One typed box. It is saved on Enter or on leaving, with the same safety copy as the worksheet. */
-  const field = (cell: string, label: string, value: string, commit: (text: string) => void, problem?: string) => {
+  const field = (
+    cell: string,
+    label: string,
+    value: string,
+    commit: (text: string) => void,
+    problem?: string,
+    allowTags = true,
+  ) => {
     return (
       <>
         <Cell
@@ -212,6 +226,8 @@ function SheetView(props: SheetProps) {
           label={label}
           value={value}
           restored={props.restored?.cell === cell ? props.restored.text : undefined}
+          tagCatalog={allowTags ? props.tagCatalog : undefined}
+          preferredNodeId={from?.node.id}
           onCommit={commit}
           onDraft={(c, text) => props.onDraft(sheet.id, c, text)}
           onFocusText={() => {}}
@@ -228,7 +244,7 @@ function SheetView(props: SheetProps) {
     const value = entry.values[key] ?? '';
     const problem = value && valid(value) === null ? problemWith(valid, setup.numbers) : undefined;
     const commit = (next: string) => setValues(entry.id, { [key]: kept(next, setup.numbers) });
-    return field(`${entry.id}:${key}`, label, shown(value, setup.numbers), commit, problem);
+    return field(`${entry.id}:${key}`, label, shown(value, setup.numbers), commit, problem, false);
   };
 
   const addRow = (kind: 'layer' | 'modifier', name: string, values: Record<string, string>) =>
@@ -308,6 +324,14 @@ function SheetView(props: SheetProps) {
             <p>{from ? `From HAZOP: ${from.node.text} › ${from.deviation.text}` : 'Not linked to a HAZOP cause'}</p>
           </div>
           {from && <Button onClick={() => props.onCause(from.node.id, from.deviation.id)}>Go to HAZOP cause</Button>}
+          {props.onOpenBowtieFromLopa && (
+            <Button
+              onClick={() => props.onOpenBowtieFromLopa!(sheet.id)}
+              title="Open or generate a BowTie diagram from this LOPA sheet"
+            >
+              BowTie
+            </Button>
+          )}
           <span className="at-end">
             <Menu
               label="Sheet"
@@ -433,6 +457,25 @@ function SheetView(props: SheetProps) {
 
       <section>
         <h2>{setup.names.layers}</h2>
+        {tagWarnings.length > 0 && (
+          <div className="tag-independence-banner" role="alert" aria-label="IPL tag independence warnings">
+            {tagWarnings.map((w) => (
+              <div key={w.id} className={`tag-independence-item${w.severity === 'error' ? ' error' : ''}`}>
+                <span aria-hidden="true">{w.severity === 'error' ? '⛔' : '⚠'}</span>
+                <div>
+                  <strong>
+                    {w.kind === 'duplicate-tag'
+                      ? `Double-counted tag (${w.tagOrFamily}): `
+                      : w.kind === 'shared-loop'
+                        ? `Shared ISA loop (${w.family ?? w.tagOrFamily}): `
+                        : `Common-cause with initiating event (${w.tagOrFamily}): `}
+                  </strong>
+                  {w.message}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
         {missing.length > 0 && (
           <div className="notice">
             <span>

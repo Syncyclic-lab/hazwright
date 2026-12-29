@@ -42,7 +42,8 @@ impl Study {
         let rows = query.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
         for row in rows {
             let (name, json) = row?;
-            // Cover details, workshop governance, and v2 study sections belong to this study, not to the next one.
+            // Cover details, workshop governance, and v2/v2.2 study sections (including
+            // revalidation, sessions, attachments) belong to this study, not to the next one.
             if name == report::DETAILS || name == governance::NAME || setup::is_v2_section(&name) {
                 continue;
             }

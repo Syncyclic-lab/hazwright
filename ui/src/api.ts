@@ -11,6 +11,7 @@ import type { HazopEdit } from './hazop';
 import { IMPORT_FILES, type ImportPlan, type Preview } from './import';
 import type { ItemKind, Opened, Patch, RoomData } from './model';
 import type { ReportEdit } from './report';
+import type { StudyRecord } from './revalidation';
 import type { MatrixEdit } from './risk';
 import { addTemplate, hasWords, noteOpened, noteTyping } from './recent';
 
@@ -29,7 +30,19 @@ export type Action =
   | { do: 'hazop'; edit: HazopEdit }
   | { do: 'report'; edit: ReportEdit }
   | { do: 'governance'; edit: GovernanceEdit }
-  | { do: 'setSection'; section: 'project' | 'pid' | 'checklists' | 'bowties' | 'methodologies'; json: string }
+  | {
+      do: 'setSection';
+      section:
+        | 'project'
+        | 'pid'
+        | 'checklists'
+        | 'bowties'
+        | 'methodologies'
+        | 'sessions'
+        | 'revalidation'
+        | 'attachments';
+      json: string;
+    }
   | { do: 'batch'; label: string; actions: Action[] }
   | { do: 'useSetup'; json: string }
   | { do: 'addItem'; scenario: string; kind: ItemKind; text: string }
@@ -92,6 +105,24 @@ export const api = {
   pickMatrixFile: () => open({ filters: matrixFilters, multiple: false }),
   pickNewFile: (suggested: string) => save({ filters, defaultPath: suggested }),
   pickFile: () => open({ filters, multiple: false }),
+  /** Picks a prior `.hazw` study file for 5-year revalidation diffing (returns null in browser). */
+  pickHazwFile: (): Promise<string | null> => {
+    if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) {
+      return Promise.resolve(null);
+    }
+    return invoke<string | null>('pick_hazw_file');
+  },
+  /** Reads all study records from a `.hazw` file without replacing the open study. */
+  readStudyRecords: (path: string, passphrase?: string): Promise<StudyRecord[]> => {
+    if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) {
+      return Promise.reject(
+        new Error(
+          'Reading .hazw files directly is only available in the Hazwright desktop app. Use "Upload JSON Snapshot" in the browser.',
+        ),
+      );
+    }
+    return invoke<StudyRecord[]>('read_study_records', { path, passphrase: passphrase ?? null });
+  },
   /** Writes the study's settings, and none of its words, to a setup file. */
   /** A saved setup also joins the templates on the start screen. */
   saveSetup: (path: string) => invoke<void>('save_setup', { path }).then(() => addTemplate(path)),

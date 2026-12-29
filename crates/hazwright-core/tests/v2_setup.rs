@@ -1,4 +1,5 @@
-//! V2 setup sections (`project`, `pid`, `checklists`, `bowties`, `methodologies`):
+//! V2/v2.2 setup sections (`project`, `pid`, `checklists`, `bowties`, `methodologies`,
+//! `revalidation`, `sessions`, `attachments`):
 //! seeding, `Action::SetSection`, undo/redo, validation, and `.hazsetup` exclusion.
 
 use hazwright_core::{Action, Error, Kind, Study};
@@ -18,7 +19,7 @@ fn section_json(study: &Study, section: &str) -> Value {
 }
 
 #[test]
-fn new_study_seeds_all_five_v2_sections_with_expected_defaults() {
+fn new_study_seeds_all_v2_and_v22_sections_with_expected_defaults() {
     let (_folder, study) = new_study();
     assert_eq!(study.load().unwrap().undo, None);
 
@@ -44,6 +45,27 @@ fn new_study_seeds_all_five_v2_sections_with_expected_defaults() {
     assert_eq!(section_json(&study, "checklists"), serde_json::json!({ "checklists": [] }));
     assert_eq!(section_json(&study, "bowties"), serde_json::json!({ "diagrams": [] }));
     assert_eq!(section_json(&study, "methodologies"), serde_json::json!({ "assessments": [] }));
+    assert_eq!(
+        section_json(&study, "revalidation"),
+        serde_json::json!({
+            "meta": {
+                "baselineLabel": "",
+                "baselineDate": "",
+                "revalidationDate": "",
+                "nextDueDate": "",
+                "facilitator": "",
+                "methodology": "HAZOP Revalidation",
+                "regulatoryBasis": "OSHA 29 CFR 1910.119(e)(6)",
+                "notes": ""
+            },
+            "mocs": []
+        })
+    );
+    assert_eq!(
+        section_json(&study, "sessions"),
+        serde_json::json!({ "activeSessionId": null, "sessions": [], "parkingLot": [] })
+    );
+    assert_eq!(section_json(&study, "attachments"), serde_json::json!({ "attachments": [] }));
 }
 
 #[test]
@@ -52,7 +74,16 @@ fn upgraded_study_missing_v2_sections_receives_defaults_on_open() {
     let path = folder.path().join("legacy.hazw");
     drop(Study::create(&path, "Legacy").unwrap());
     let db = rusqlite::Connection::open(&path).unwrap();
-    for section in ["project", "pid", "checklists", "bowties", "methodologies"] {
+    for section in [
+        "project",
+        "pid",
+        "checklists",
+        "bowties",
+        "methodologies",
+        "revalidation",
+        "sessions",
+        "attachments",
+    ] {
         db.execute("DELETE FROM record WHERE id = ?1", [format!("setup:{section}")]).unwrap();
     }
     drop(db);
@@ -63,10 +94,13 @@ fn upgraded_study_missing_v2_sections_receives_defaults_on_open() {
     assert_eq!(section_json(&study, "checklists"), serde_json::json!({ "checklists": [] }));
     assert_eq!(section_json(&study, "bowties"), serde_json::json!({ "diagrams": [] }));
     assert_eq!(section_json(&study, "methodologies"), serde_json::json!({ "assessments": [] }));
+    assert_eq!(section_json(&study, "revalidation")["mocs"], serde_json::json!([]));
+    assert_eq!(section_json(&study, "sessions")["sessions"], serde_json::json!([]));
+    assert_eq!(section_json(&study, "attachments"), serde_json::json!({ "attachments": [] }));
 }
 
 #[test]
-fn set_section_persists_all_five_sections_with_labels_and_undo_redo() {
+fn set_section_persists_all_v2_and_v22_sections_with_labels_and_undo_redo() {
     let (_folder, mut study) = new_study();
 
     let cases = [
@@ -79,6 +113,21 @@ fn set_section_persists_all_five_sections_with_labels_and_undo_redo() {
         ("checklists", "edit checklists", r#"{"checklists":[{"id":"c1","title":"Human Factors"}]}"#),
         ("bowties", "edit bowties", r#"{"diagrams":[{"id":"b1","name":"Overpressure"}]}"#),
         ("methodologies", "edit risk assessment", r#"{"assessments":[{"id":"a1","title":"Pump FMEA"}]}"#),
+        (
+            "revalidation",
+            "edit revalidation",
+            r#"{"meta":{"baselineLabel":"2021 PHA"},"mocs":[{"id":"moc1","mocNumber":"MOC-2024-01"}]}"#,
+        ),
+        (
+            "sessions",
+            "edit sessions",
+            r#"{"activeSessionId":"s1","sessions":[{"id":"s1","label":"Day 1"}],"parkingLot":[]}"#,
+        ),
+        (
+            "attachments",
+            "edit attachments",
+            r#"{"attachments":[{"id":"att1","title":"Relief Basis","includeInReport":true}]}"#,
+        ),
     ];
 
     for (section, expected_label, payload) in cases {
@@ -149,7 +198,7 @@ fn set_section_rejects_unknown_section_invalid_json_non_object_and_oversize() {
 }
 
 #[test]
-fn setup_file_excludes_all_five_v2_sections() {
+fn setup_file_excludes_all_v2_and_v22_sections() {
     let (_folder, mut study) = new_study();
 
     study
@@ -182,12 +231,39 @@ fn setup_file_excludes_all_five_v2_sections() {
             json: r#"{"assessments":[{"id":"m1","title":"Secret FMEA"}]}"#.into(),
         })
         .unwrap();
+    study
+        .apply(Action::SetSection {
+            section: "revalidation".into(),
+            json: r#"{"meta":{"baselineLabel":"Secret Revalidation"},"mocs":[]}"#.into(),
+        })
+        .unwrap();
+    study
+        .apply(Action::SetSection {
+            section: "sessions".into(),
+            json: r#"{"activeSessionId":null,"sessions":[{"id":"s1","label":"Secret Session"}],"parkingLot":[]}"#.into(),
+        })
+        .unwrap();
+    study
+        .apply(Action::SetSection {
+            section: "attachments".into(),
+            json: r#"{"attachments":[{"id":"a1","title":"Secret Attachment"}]}"#.into(),
+        })
+        .unwrap();
 
     let setup_text = study.setup_file().unwrap();
     let parsed: Value = serde_json::from_str(&setup_text).unwrap();
     let sections = parsed["sections"].as_object().unwrap();
 
-    for excluded in ["project", "pid", "checklists", "bowties", "methodologies"] {
+    for excluded in [
+        "project",
+        "pid",
+        "checklists",
+        "bowties",
+        "methodologies",
+        "revalidation",
+        "sessions",
+        "attachments",
+    ] {
         assert!(!sections.contains_key(excluded), "setup_file leaked section {excluded}");
     }
     assert!(!setup_text.contains("Secret Plant"));
@@ -195,6 +271,9 @@ fn setup_file_excludes_all_five_v2_sections() {
     assert!(!setup_text.contains("Secret Checklist"));
     assert!(!setup_text.contains("Secret Bowtie"));
     assert!(!setup_text.contains("Secret FMEA"));
+    assert!(!setup_text.contains("Secret Revalidation"));
+    assert!(!setup_text.contains("Secret Session"));
+    assert!(!setup_text.contains("Secret Attachment"));
 
     // Standard setup sections are still present.
     assert!(sections.contains_key("matrix"));

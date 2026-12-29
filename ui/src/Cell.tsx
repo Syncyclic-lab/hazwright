@@ -4,9 +4,10 @@
 //   Down, Enter pick an earlier wording from the list
 //   Escape      put the text back as it was
 //   Ctrl+E      for a shared wording: change it everywhere, or only on this row
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { fit } from './fit';
 import type { Entry } from './model';
+import { suggestTags, type TagCatalogEntry } from './tags';
 
 type Props = {
   cell: string; // unique name, used to move the cursor and to restore half-typed text
@@ -17,6 +18,10 @@ type Props = {
   placeholder?: string;
   suggestions?: (typed: string) => Entry[];
   usage?: Map<string, number>;
+  /** Study-wide normalized tag catalog for non-intrusive inline tag autocomplete. */
+  tagCatalog?: TagCatalogEntry[];
+  /** Current node ID to rank local tags first in autocomplete. */
+  preferredNodeId?: string;
   /** Set when other causes use these words too: how many, and which. */
   shared?: { count: number; causes: () => string[] };
   /** `everywhere` is only ever true for a shared wording. */
@@ -24,6 +29,17 @@ type Props = {
   onDraft: (cell: string, text: string | null) => void;
   onFocusText: (text: string) => void;
 };
+
+/** Extracts a tag-like token immediately before the cursor (e.g. `PSV`, `LT-`, `LSHH`, `PT`). */
+function extractActiveTagToken(value: string, cursor: number): { token: string; start: number; end: number } | null {
+  if (cursor < 2 || cursor > value.length) return null;
+  const before = value.slice(0, cursor);
+  const match = /(?:^|[\s([,;:/])([A-Za-z]{1,5}(?:[-_][0-9A-Za-z]*)?)$/.exec(before);
+  if (!match) return null;
+  const token = match[1];
+  if (token.length < 2) return null;
+  return { token, start: cursor - token.length, end: cursor };
+}
 
 /** Moves the cursor to the next or previous cell on screen. */
 export function step(from: HTMLElement, by: number) {
@@ -34,6 +50,9 @@ export function step(from: HTMLElement, by: number) {
 export function Cell(props: Props) {
   const [text, setText] = useState(props.restored ?? props.value);
   const [choice, setChoice] = useState(-1);
+  const [tagChoice, setTagChoice] = useState(-1);
+  const [tagDismissed, setTagDismissed] = useState(false);
+  const [cursorPos, setCursorPos] = useState(0);
   const [focused, setFocused] = useState(false);
   // Changing only this row is the careful choice, so it is where every edit starts.
   const [everywhere, setEverywhere] = useState(false);
@@ -42,6 +61,18 @@ export function Cell(props: Props) {
   const saved = useRef(props.value);
   const dirty = text !== props.value;
   const list = focused && dirty && props.suggestions ? props.suggestions(text) : [];
+
+  const activeTagToken = useMemo(() => {
+    if (!focused || list.length > 0 || tagDismissed || !props.tagCatalog?.length) return null;
+    return extractActiveTagToken(text, cursorPos);
+  }, [focused, list.length, tagDismissed, props.tagCatalog, text, cursorPos]);
+
+  const tagList = useMemo(() => {
+    if (!activeTagToken || !props.tagCatalog?.length) return [];
+    const matches = suggestTags(activeTagToken.token, props.tagCatalog, props.preferredNodeId, 6);
+    if (matches.length === 1 && matches[0].tag === activeTagToken.token.toUpperCase()) return [];
+    return matches;
+  }, [activeTagToken, props.tagCatalog, props.preferredNodeId]);
 
   useEffect(() => {
     setSharedTitle(undefined);
@@ -66,10 +97,29 @@ export function Cell(props: Props) {
     if (box.current) fit(box.current);
   }, [text]);
 
+  const insertTag = (tag: string) => {
+    if (!activeTagToken) return;
+    const nextText = `${text.slice(0, activeTagToken.start)}${tag}${text.slice(activeTagToken.end)}`;
+    const nextCursor = activeTagToken.start + tag.length;
+    setText(nextText);
+    setTagChoice(-1);
+    setTagDismissed(true);
+    setCursorPos(nextCursor);
+    props.onDraft(props.cell, nextText);
+    props.onFocusText(nextText);
+    requestAnimationFrame(() => {
+      if (box.current) {
+        box.current.focus();
+        box.current.setSelectionRange(nextCursor, nextCursor);
+      }
+    });
+  };
+
   const commit = (typed: string) => {
     // The same tidying the study file does, so the cell and the file always agree.
     const chosen = typed.split(/\s+/).filter(Boolean).join(' ');
     setChoice(-1);
+    setTagChoice(-1);
     if (chosen === props.value) setText(props.value);
     if (chosen === props.value) return;
     setText(props.isAdd ? '' : chosen);
@@ -88,9 +138,21 @@ export function Cell(props: Props) {
     } else if (event.key === 'ArrowDown' && list.length) {
       event.preventDefault();
       setChoice((c) => Math.min(c + 1, list.length - 1));
-    } else if (event.key === 'ArrowUp' && choice >= 0) {
+    } else if (event.key === 'ArrowUp' && list.length && choice >= 0) {
       event.preventDefault();
       setChoice((c) => c - 1);
+    } else if (event.key === 'ArrowDown' && tagList.length) {
+      event.preventDefault();
+      setTagChoice((c) => Math.min(c + 1, tagList.length - 1));
+    } else if (event.key === 'ArrowUp' && tagList.length && tagChoice >= 0) {
+      event.preventDefault();
+      setTagChoice((c) => c - 1);
+    } else if (event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.altKey && tagList.length) {
+      event.preventDefault();
+      insertTag(tagList[Math.max(0, tagChoice)].tag);
+    } else if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && tagList.length && tagChoice >= 0) {
+      event.preventDefault();
+      insertTag(tagList[tagChoice].tag);
     } else if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey) {
       // Enter keeps exactly what was typed, unless a suggestion was chosen with the arrows.
       event.preventDefault();
@@ -100,9 +162,17 @@ export function Cell(props: Props) {
       if (props.isAdd && chosen.trim()) commit(chosen);
       else step(event.currentTarget, 1);
     } else if (event.key === 'Escape') {
+      if (tagList.length && tagChoice >= 0) {
+        event.preventDefault();
+        setTagChoice(-1);
+        setTagDismissed(true);
+        return;
+      }
       event.preventDefault();
       setText(props.value);
       setChoice(-1);
+      setTagChoice(-1);
+      setTagDismissed(true);
       setEverywhere(false);
       props.onDraft(props.cell, null);
     }
@@ -142,15 +212,27 @@ export function Cell(props: Props) {
         onChange={(event) => {
           setText(event.target.value);
           setChoice(-1);
+          setTagChoice(-1);
+          setTagDismissed(false);
+          setCursorPos(event.target.selectionStart ?? event.target.value.length);
           props.onDraft(props.cell, event.target.value);
           props.onFocusText(event.target.value);
         }}
-        onFocus={() => {
+        onClick={(event) => {
+          setCursorPos(event.currentTarget.selectionStart ?? text.length);
+        }}
+        onKeyUp={(event) => {
+          setCursorPos(event.currentTarget.selectionStart ?? text.length);
+        }}
+        onFocus={(event) => {
           setFocused(true);
+          setTagDismissed(false);
+          setCursorPos(event.currentTarget.selectionStart ?? text.length);
           props.onFocusText(text);
         }}
         onBlur={(event) => {
           setFocused(false);
+          setTagChoice(-1);
           // Switching to another window also "blurs" the box. That must not save half a sentence.
           if (document.activeElement !== event.currentTarget) commit(text);
         }}
@@ -171,6 +253,27 @@ export function Cell(props: Props) {
             >
               {item.text}
               <small>Used by {props.usage?.get(item.id) ?? 0} cause(s)</small>
+            </li>
+          ))}
+        </ul>
+      )}
+      {list.length === 0 && tagList.length > 0 && (
+        <ul className="suggestions tag-suggestions" role="listbox" aria-label="Tag suggestions">
+          {tagList.map((item, i) => (
+            <li
+              key={item.tag}
+              role="option"
+              aria-selected={i === tagChoice}
+              onMouseDown={(event) => {
+                event.preventDefault();
+                insertTag(item.tag);
+              }}
+            >
+              <strong>{item.tag}</strong>
+              <small>
+                {item.parsed.category}
+                {item.inPid ? ' · P&ID' : ''}
+              </small>
             </li>
           ))}
         </ul>

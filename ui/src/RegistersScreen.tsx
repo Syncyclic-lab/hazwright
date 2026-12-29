@@ -34,6 +34,8 @@ export type RegistersScreenProps = {
   onEditItem?: (linkId: string, text: string, everywhere: boolean) => void;
   /** Optional fallback action dispatcher if `onEditItem` is not supplied. */
   onSend?: (action: Action) => void;
+  /** Open or generate a BowTie diagram directly from a High-Risk Scenario cause. */
+  onOpenBowtieFromScenario?: (causeId: string) => void;
   undo?: string | null;
   onUndo?: () => void;
 };
@@ -150,6 +152,7 @@ export function RegistersScreen({
   onJump,
   onEditItem,
   onSend,
+  onOpenBowtieFromScenario,
   undo,
   onUndo,
 }: RegistersScreenProps) {
@@ -798,15 +801,23 @@ export function RegistersScreen({
                     )}
                   </td>
                   <td>
-                    {row.lopaSheets.length ? (
-                      <div className="reg-link-list">
-                        {row.lopaSheets.map((g) => (
-                          <LopaPill key={g.sheetId} gap={g} onJump={onJump} />
-                        ))}
-                      </div>
-                    ) : (
-                      <span className="reg-muted">None</span>
-                    )}
+                    <div className="reg-link-list">
+                      {row.lopaSheets.length ? (
+                        row.lopaSheets.map((g) => <LopaPill key={g.sheetId} gap={g} onJump={onJump} />)
+                      ) : (
+                        <span className="reg-muted">None</span>
+                      )}
+                      {onOpenBowtieFromScenario && (
+                        <button
+                          type="button"
+                          className="reg-pill muted"
+                          title="Open or generate BowTie diagram for this scenario"
+                          onClick={() => onOpenBowtieFromScenario(row.causeId)}
+                        >
+                          BowTie
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}

@@ -951,6 +951,15 @@ function methodologyBlocks(entries: Entries): Block[] {
   return blocks;
 }
 
+function buildSettingsXml(): string {
+  return (
+    `${XML_DECLARATION}` +
+    `<w:settings xmlns:w="${W_NS}">` +
+    `<w:updateFields w:val="true"/>` +
+    `</w:settings>`
+  );
+}
+
 function buildContentTypesXml(hasHeader: boolean, hasFooter: boolean, logo: EmbeddedLogo | null): string {
   return (
     `${XML_DECLARATION}` +
@@ -960,6 +969,7 @@ function buildContentTypesXml(hasHeader: boolean, hasFooter: boolean, logo: Embe
     (logo ? `<Default Extension="${logo.ext}" ContentType="${logo.mime}"/>` : '') +
     `<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>` +
     `<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>` +
+    `<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>` +
     (hasHeader
       ? `<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>`
       : '') +
@@ -984,20 +994,20 @@ function buildRootRelsXml(): string {
 }
 
 function buildDocumentRelsXml(
-  hasHeader: boolean,
-  hasFooter: boolean,
+  headerRelId: string,
   footerRelId: string,
   logo: EmbeddedLogo | null,
 ): string {
   const rels = [
     `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>`,
+    `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>`,
   ];
-  if (hasHeader) {
+  if (headerRelId) {
     rels.push(
-      `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>`,
+      `<Relationship Id="${headerRelId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>`,
     );
   }
-  if (hasFooter) {
+  if (footerRelId) {
     rels.push(
       `<Relationship Id="${footerRelId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>`,
     );
@@ -1057,7 +1067,7 @@ export function makeDocx(entries: Entries, studyTitle: string, today: string): U
   const footerText = fill(report.footer, words).trim();
   const hasHeader = headerText.length > 0;
   const hasFooter = footerText.length > 0 || report.pageNumbers;
-  let nextRel = 2;
+  let nextRel = 3;
   const headerRelId = hasHeader ? `rId${nextRel++}` : '';
   const footerRelId = hasFooter ? `rId${nextRel++}` : '';
   const hasCover = blocks.some((b) => b.type === 'cover');
@@ -1148,8 +1158,9 @@ export function makeDocx(entries: Entries, studyTitle: string, today: string): U
     '_rels/.rels': strToU8(buildRootRelsXml()),
     'docProps/core.xml': strToU8(buildCorePropsXml(words.title || studyTitle)),
     'docProps/app.xml': strToU8(buildAppPropsXml()),
-    'word/_rels/document.xml.rels': strToU8(buildDocumentRelsXml(hasHeader, hasFooter, footerRelId, logo)),
+    'word/_rels/document.xml.rels': strToU8(buildDocumentRelsXml(headerRelId, footerRelId, logo)),
     'word/styles.xml': strToU8(buildStylesXml(accent)),
+    'word/settings.xml': strToU8(buildSettingsXml()),
     'word/document.xml': strToU8(documentXml),
   };
 

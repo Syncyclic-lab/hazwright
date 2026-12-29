@@ -9,10 +9,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
-use hazwright_core::{Action, Opened, Patch, Study};
+use hazwright_core::{Action, Error, Opened, Patch, Record, Study};
 use hazwright_import::{Plan, Preview};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_dialog::DialogExt;
 
 /// The study that is open now, if any.
 struct Current(Mutex<Option<Study>>);
@@ -53,7 +54,16 @@ fn start(current: State<Current>) -> Answer<Option<Opened>> {
         // A full path, so the start screen can find this study again later.
         Some(path) => {
             let path = std::path::absolute(&path).unwrap_or_else(|_| path.into());
-            current.switch(|| Study::open(&path)).map(Some)
+            let mut lock = current.lock();
+            match Study::open(&path) {
+                Ok(study) => {
+                    let opened = study.load().map_err(|error| error.to_string())?;
+                    *lock = Some(study);
+                    Ok(Some(opened))
+                }
+                Err(Error::PassphraseRequired) => Err(format!("PassphraseRequired:{}", path.display())),
+                Err(error) => Err(error.to_string()),
+            }
         }
         None => Ok(None),
     }
@@ -134,6 +144,51 @@ fn open_study(current: State<Current>, path: PathBuf, passphrase: Option<String>
     current.switch(|| Study::open_with_key(&path, passphrase.as_deref()))
 }
 
+/// Reads all records from a `.hazw` study file without replacing the currently open study.
+/// Used by the 5-Year Revalidation Diff engine to compare against any prior `.hazw`.
+#[tauri::command]
+fn read_study_records(
+    current: State<Current>,
+    path: String,
+    passphrase: Option<String>,
+) -> Answer<Vec<Record>> {
+    let path = PathBuf::from(path);
+    if current.lock().as_ref().is_some_and(|study| same_path(study.path(), &path)) {
+        return current.with(|study| study.load()).map(|opened| opened.records);
+    }
+    let key = passphrase.as_deref().filter(|secret| !secret.is_empty());
+    let study = match key {
+        Some(secret) => Study::open_with_key(&path, Some(secret)),
+        None => Study::open(&path),
+    }
+    .map_err(|error| error.to_string())?;
+    let opened = study.load().map_err(|error| error.to_string())?;
+    Ok(opened.records)
+}
+
+/// Opens a native file dialog filtered to `.hazw` files so Revalidation Diff can pick a baseline study.
+#[tauri::command]
+async fn pick_hazw_file(app: AppHandle) -> Answer<Option<String>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let picked = app
+            .dialog()
+            .file()
+            .add_filter("Hazwright study", &["hazw"])
+            .blocking_pick_file();
+        match picked {
+            Some(file_path) => {
+                let path = file_path
+                    .into_path()
+                    .map_err(|error| format!("The selected file could not be opened: {error}"))?;
+                Ok(Some(path.display().to_string()))
+            }
+            None => Ok(None),
+        }
+    })
+    .await
+    .map_err(|error| format!("The file picker could not finish: {error}"))?
+}
+
 /// Tidies the side file (see `Study::tidy`) after the screen has its answer,
 /// so saving feels no slower.
 fn tidy_later(app: AppHandle) {
@@ -191,12 +246,15 @@ fn save_bytes(request: tauri::ipc::Request) -> Answer<()> {
     };
     let path = request_path(&request).ok_or("Choose a file name first.")?;
     let allowed = path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
-        ["pdf", "xlsx", "docx", "svg", "csv", "hazcheck", "hazmethod"]
+        ["pdf", "xlsx", "docx", "svg", "csv", "html", "md", "hazcheck", "hazmethod"]
             .iter()
             .any(|ok| ext.eq_ignore_ascii_case(ok))
     });
     if !allowed {
-        return Err("Give the file a name ending in .pdf, .xlsx, .docx, .svg, .csv, .hazcheck, or .hazmethod.".into());
+        return Err(
+            "Give the file a name ending in .pdf, .xlsx, .docx, .svg, .csv, .html, .md, .hazcheck, or .hazmethod."
+                .into(),
+        );
     }
     write_atomic(&path, bytes).map_err(|error| {
         format!("The file could not be written. If it is open in another program, close it and try again. ({error})")
@@ -452,6 +510,8 @@ fn main() {
             start,
             create_study,
             open_study,
+            read_study_records,
+            pick_hazw_file,
             apply,
             undo,
             redo,

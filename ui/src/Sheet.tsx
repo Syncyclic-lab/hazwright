@@ -24,6 +24,7 @@ import {
 import type { Matrix } from './risk';
 import { lopaPills, NO_LOPA } from './row';
 import { RowHead } from './RowHead';
+import type { TagCatalogEntry } from './tags';
 import { Button, Dialog } from './ui';
 import './hazop-rows.scss';
 
@@ -55,6 +56,8 @@ type Props = {
   matrix: Matrix;
   restored: Draft | null;
   edits: Edits;
+  tagCatalog?: TagCatalogEntry[];
+  onOpenBowtieFromScenario?: (causeId: string) => void;
 };
 
 /** The narrowest each column may be, in pixels, before the sheet scrolls sideways. */
@@ -165,6 +168,8 @@ export function Sheet(props: Props) {
       label={label}
       value={value}
       restored={saved(cellName)}
+      tagCatalog={props.tagCatalog}
+      preferredNodeId={node.id}
       shared={shared}
       onCommit={onCommit}
       onDraft={edits.draft}
@@ -233,6 +238,8 @@ export function Sheet(props: Props) {
           value=""
           restored={saved(addCell)}
           usage={index.usage}
+          tagCatalog={props.tagCatalog}
+          preferredNodeId={node.id}
           suggestions={(typed) => suggest(index.items[kind], typed, index.usage, taken)}
           onCommit={(text) => edits.addItem(scenario.id, kind, text)}
           onDraft={edits.draft}
@@ -291,6 +298,9 @@ export function Sheet(props: Props) {
     const [up, down, remove] = placeItems(cause, causes, 'cause');
     return [
       { name: 'Add cause below', run: () => addBelow(cause.id) },
+      ...(props.onOpenBowtieFromScenario
+        ? [{ name: 'Open BowTie view', run: () => props.onOpenBowtieFromScenario!(cause.id) }]
+        : []),
       { name: 'Copy cause', keys: 'Ctrl+D', run: () => edits.copy(cause.id) },
       { ...up!, keys: 'Alt+Up' },
       { ...down!, keys: 'Alt+Down' },
@@ -444,7 +454,7 @@ export function Sheet(props: Props) {
           </thead>
           <tbody>
             {causes.map((s, row) => {
-              const [, , up, down, remove] = rowItems(s);
+              const [up, down, remove] = placeItems(s, causes, 'cause');
               const isSelected = selected.has(s.id);
               return (
                 <tr
@@ -468,6 +478,15 @@ export function Sheet(props: Props) {
                     menu={rowItems(s)}
                     onAddBelow={() => addBelow(s.id)}
                     quick={[
+                      ...(props.onOpenBowtieFromScenario
+                        ? [
+                            {
+                              label: 'BowTie',
+                              name: 'Open BowTie diagram for this cause',
+                              run: () => props.onOpenBowtieFromScenario!(s.id),
+                            },
+                          ]
+                        : []),
                       { label: 'Copy', name: 'Copy cause', keys: 'Ctrl+D', run: () => edits.copy(s.id) },
                       { ...up!, label: '↑' },
                       { ...down!, label: '↓' },
@@ -507,6 +526,8 @@ export function Sheet(props: Props) {
                       placeholder="Type a new cause"
                       value=""
                       restored={saved(addBox)}
+                      tagCatalog={props.tagCatalog}
+                      preferredNodeId={node.id}
                       onCommit={(t) =>
                         t.trim() && edits.addCause(deviation.id, null, t, (id) => boxAfterCause(all, id))
                       }
