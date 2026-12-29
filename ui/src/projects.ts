@@ -1,755 +1,226 @@
-// Projects Hub & per-study project configuration (`setup:project`).
-// Pure logic (no React, no Tauri) so every helper is straightforward to test.
-// The `ProjectConfig` shape is stored as JSON in `entries.get('setup:project').detail`,
-// matching `crates/hazwright-core` setup entries (`setup:hazop`, `setup:lopa`).
-
 import { summarize } from './lopa';
 import type { StudyMode } from './methodologies';
-import type { Entries, Entry, Index } from './model';
+import type { Entries, Index } from './model';
 import { fileName } from './recent';
 
 export type { StudyMode };
-
 export const PROJECT_ID = 'setup:project';
 export const PROJECTS_STORAGE_KEY = 'hazwright.projects.v1';
 export const PROJECTS_CHANGED = 'hazwright-projects-changed';
 
-export type ModuleKey =
-  | 'hazop'
-  | 'lopa'
-  | 'pid'
-  | 'checklists'
-  | 'bowties'
-  | 'methodologies'
-  | 'registers'
-  | 'quality'
-  | 'governance'
-  | 'report';
-
+export type ModuleKey = 'hazop' | 'lopa' | 'pid' | 'checklists' | 'bowties' | 'methodologies' | 'registers' | 'quality' | 'governance' | 'report';
 export type EnabledModules = Record<ModuleKey, boolean>;
-
 export type LinkedFileKind = 'study' | 'pid-pdf' | 'reference' | 'checklist';
-
-export type LinkedFile = {
-  id: string;
-  name: string;
-  path: string;
-  kind: LinkedFileKind;
-  addedAt?: string;
-  notes?: string;
-};
-
-export type ProjectConfig = {
-  projectId: string;
-  projectName: string;
-  projectCode: string;
-  client: string;
-  site: string;
-  facility: string;
-  studyMode: StudyMode;
-  enabledModules: EnabledModules;
-  linkedFiles: LinkedFile[];
-  notes: string;
-};
-
+export type LinkedFile = { id: string; name: string; path: string; kind: LinkedFileKind; addedAt?: string; notes?: string };
+export type ProjectConfig = { projectId: string; projectName: string; projectCode: string; client: string; site: string; facility: string; studyMode: StudyMode; enabledModules: EnabledModules; linkedFiles: LinkedFile[]; notes: string };
 export type ProjectEdit =
-  | {
-      change: 'metadata';
-      projectId?: string;
-      projectName?: string;
-      projectCode?: string;
-      client?: string;
-      site?: string;
-      facility?: string;
-      notes?: string;
-    }
-  | { change: 'studyMode'; mode: StudyMode; resetModules?: boolean }
-  | { change: 'toggleModule'; module: ModuleKey; enabled: boolean }
-  | { change: 'setModules'; enabledModules: Partial<EnabledModules> }
-  | { change: 'addLinkedFile'; file: LinkedFile }
-  | { change: 'updateLinkedFile'; id: string; patch: Partial<Omit<LinkedFile, 'id'>> }
-  | { change: 'removeLinkedFile'; id: string }
+  | { change: 'metadata'; projectId?: string; projectName?: string; projectCode?: string; client?: string; site?: string; facility?: string; notes?: string }
+  | { change: 'studyMode'; mode: StudyMode; resetModules?: boolean } | { change: 'toggleModule'; module: ModuleKey; enabled: boolean }
+  | { change: 'setModules'; enabledModules: Partial<EnabledModules> } | { change: 'addLinkedFile'; file: LinkedFile }
+  | { change: 'updateLinkedFile'; id: string; patch: Partial<Omit<LinkedFile, 'id'>> } | { change: 'removeLinkedFile'; id: string }
   | { change: 'replace'; config: ProjectConfig };
 
-export type ProjectStudyRef = {
-  path: string;
-  title: string;
-  studyMode: StudyMode;
-  updatedAt: string;
-  nodes: number;
-  sheets: number;
-  met: number;
-  short: number;
-  openActions?: number;
+export type ProjectStudyRef = { path: string; title: string; studyMode: StudyMode; updatedAt: string; nodes: number; sheets: number; met: number; short: number; openActions?: number };
+export type ProjectSummary = Omit<ProjectConfig, 'projectId'> & { id: string; studies: ProjectStudyRef[]; updatedAt: string };
+export type ProjectRollup = { studyCount: number; totalNodes: number; totalSheets: number; totalMet: number; totalShort: number; totalIncomplete: number; totalOpenActions: number; linkedFileCount: number; completionPct: number; status: 'empty' | 'gaps' | 'complete' | 'in-progress' };
+export type StorageLike = { getItem: (key: string) => string | null; setItem: (key: string, value: string) => void };
+export type StudyModeMeta = { id: StudyMode; label: string; description: string };
+export type ModuleMeta = { key: ModuleKey; label: string; shortLabel: string; description: string };
+
+export const STUDY_MODES: StudyModeMeta[] = ([
+  ['hazop-lopa', 'Full PHA Suite (HAZOP + LOPA)', 'Complete HAZOP worksheets, LOPA calculations, P&ID markup, checklists, bowties, and reporting.'],
+  ['hazop-only', 'HAZOP Only', 'Focused guideword HAZOP facilitation with action registers, quality checks, and reports.'],
+  ['lopa-only', 'LOPA Only', 'Standalone Layer of Protection Analysis sheets, SIL gap checks, and IPL registers.'],
+  ['pid-pha', 'P&ID-Based PHA', 'P&ID drawing markup tightly linked to HAZOP nodes, deviations, and LOPA scenarios.'],
+  ['checklists-only', 'Checklists Only', 'Standards-based and custom safety checklists with action tracking and sign-off reports.'],
+  ['bowtie-only', 'Bowtie Only', 'Barrier-based bowtie diagrams mapping threats, top events, consequences, and degradation factors.'],
+  ['whatif-checklist', 'What-If / Checklist', 'Combined What-If brainstorming and structured safety checklist analysis with risk ranking.'],
+  ['dha', 'Dust Hazard Analysis (DHA — NFPA 652/660)', 'NFPA 652 / 660 combustible dust hazard analysis: explosion pentagon, venting, isolation, and housekeeping.'],
+  ['risk-assessment', 'Risk Assessment (What-If / FMEA)', 'Flexible methodology templates (What-If, FMEA, SWIFT, HAZID) with registers and reporting.'],
+] as const).map(([id, label, description]) => ({ id, label, description }));
+
+export const MODULE_CATALOG: ModuleMeta[] = ([
+  ['hazop', 'HAZOP Worksheet', 'HAZOP', 'Nodes, deviations, causes, consequences, safeguards, and recommendations.'],
+  ['lopa', 'LOPA Analysis', 'LOPA', 'Initiating events, IPL credit checks, PFD/RRF arithmetic, and SIL gap verdicts.'],
+  ['pid', 'P&ID Drawings', 'P&ID', 'PDF/image P&ID viewer with node highlighting and equipment callouts.'],
+  ['checklists', 'Safety Checklists', 'Checklists', 'Built-in and custom engineering checklists with compliance status.'],
+  ['bowties', 'Bowtie Diagrams', 'Bowties', 'Visual threat-to-consequence barrier analysis and degradation controls.'],
+  ['methodologies', 'PHA Methodologies', 'Methods', 'What-If, FMEA, HAZID, and SWIFT study templates.'],
+  ['registers', 'Action & IPL Registers', 'Registers', 'Centralized recommendation tracking, safeguard inventory, and owners.'],
+  ['quality', 'Quality & Audit', 'Quality', 'Automated completeness checks, weak safeguard flags, and consistency audits.'],
+  ['governance', 'Governance & Sign-Off', 'Governance', 'Team attendance, revision history, MOC links, and approval sign-offs.'],
+  ['report', 'Reports & Export', 'Report', 'Executive summaries, Word/PDF/Excel study deliverables.'],
+] as const).map(([key, label, shortLabel, description]) => ({ key, label, shortLabel, description }));
+
+export const LINKED_FILE_KINDS: { id: LinkedFileKind; label: string }[] = ([
+  ['study', 'Study (.hazw)'], ['pid-pdf', 'P&ID Drawing'], ['reference', 'Reference Doc'], ['checklist', 'Checklist'],
+] as const).map(([id, label]) => ({ id, label }));
+
+const BASE = new Set<ModuleKey>(['registers', 'quality', 'governance', 'report']);
+const EXTRAS: Record<StudyMode, ModuleKey[]> = {
+  'hazop-lopa': ['hazop', 'lopa', 'pid', 'checklists', 'bowties', 'methodologies'],
+  'hazop-only': ['hazop', 'pid'], 'lopa-only': ['lopa'], 'pid-pha': ['hazop', 'lopa', 'pid', 'checklists'],
+  'checklists-only': ['checklists'], 'bowtie-only': ['bowties'],
+  'whatif-checklist': ['checklists', 'methodologies'], dha: ['pid', 'checklists', 'methodologies'], 'risk-assessment': ['checklists', 'methodologies'],
 };
 
-export type ProjectSummary = {
-  id: string;
-  projectName: string;
-  projectCode: string;
-  client: string;
-  site: string;
-  facility: string;
-  studyMode: StudyMode;
-  enabledModules: EnabledModules;
-  studies: ProjectStudyRef[];
-  linkedFiles: LinkedFile[];
-  notes: string;
-  updatedAt: string;
-};
-
-export type ProjectRollup = {
-  studyCount: number;
-  totalNodes: number;
-  totalSheets: number;
-  totalMet: number;
-  totalShort: number;
-  totalIncomplete: number;
-  totalOpenActions: number;
-  linkedFileCount: number;
-  completionPct: number;
-  status: 'empty' | 'gaps' | 'complete' | 'in-progress';
-};
-
-export type StorageLike = {
-  getItem: (key: string) => string | null;
-  setItem: (key: string, value: string) => void;
-};
-
-export type StudyModeMeta = {
-  id: StudyMode;
-  label: string;
-  description: string;
-};
-
-export const STUDY_MODES: StudyModeMeta[] = [
-  {
-    id: 'hazop-lopa',
-    label: 'Full PHA Suite (HAZOP + LOPA)',
-    description: 'Complete HAZOP worksheets, LOPA calculations, P&ID markup, checklists, bowties, and reporting.',
-  },
-  {
-    id: 'hazop-only',
-    label: 'HAZOP Only',
-    description: 'Focused guideword HAZOP facilitation with action registers, quality checks, and reports.',
-  },
-  {
-    id: 'lopa-only',
-    label: 'LOPA Only',
-    description: 'Standalone Layer of Protection Analysis sheets, SIL gap checks, and IPL registers.',
-  },
-  {
-    id: 'pid-pha',
-    label: 'P&ID-Based PHA',
-    description: 'P&ID drawing markup tightly linked to HAZOP nodes, deviations, and LOPA scenarios.',
-  },
-  {
-    id: 'checklists-only',
-    label: 'Checklists Only',
-    description: 'Standards-based and custom safety checklists with action tracking and sign-off reports.',
-  },
-  {
-    id: 'bowtie-only',
-    label: 'Bowtie Only',
-    description: 'Barrier-based bowtie diagrams mapping threats, top events, consequences, and degradation factors.',
-  },
-  {
-    id: 'whatif-checklist',
-    label: 'What-If / Checklist',
-    description: 'Combined What-If brainstorming and structured safety checklist analysis with risk ranking.',
-  },
-  {
-    id: 'dha',
-    label: 'Dust Hazard Analysis (DHA — NFPA 652/660)',
-    description: 'NFPA 652 / 660 combustible dust hazard analysis: explosion pentagon, venting, isolation, and housekeeping.',
-  },
-  {
-    id: 'risk-assessment',
-    label: 'Risk Assessment (What-If / FMEA)',
-    description: 'Flexible methodology templates (What-If, FMEA, SWIFT, HAZID) with registers and reporting.',
-  },
-];
-
-export type ModuleMeta = {
-  key: ModuleKey;
-  label: string;
-  shortLabel: string;
-  description: string;
-};
-
-export const MODULE_CATALOG: ModuleMeta[] = [
-  { key: 'hazop', label: 'HAZOP Worksheet', shortLabel: 'HAZOP', description: 'Nodes, deviations, causes, consequences, safeguards, and recommendations.' },
-  { key: 'lopa', label: 'LOPA Analysis', shortLabel: 'LOPA', description: 'Initiating events, IPL credit checks, PFD/RRF arithmetic, and SIL gap verdicts.' },
-  { key: 'pid', label: 'P&ID Drawings', shortLabel: 'P&ID', description: 'PDF/image P&ID viewer with node highlighting and equipment callouts.' },
-  { key: 'checklists', label: 'Safety Checklists', shortLabel: 'Checklists', description: 'Built-in and custom engineering checklists with compliance status.' },
-  { key: 'bowties', label: 'Bowtie Diagrams', shortLabel: 'Bowties', description: 'Visual threat-to-consequence barrier analysis and degradation controls.' },
-  { key: 'methodologies', label: 'PHA Methodologies', shortLabel: 'Methods', description: 'What-If, FMEA, HAZID, and SWIFT study templates.' },
-  { key: 'registers', label: 'Action & IPL Registers', shortLabel: 'Registers', description: 'Centralized recommendation tracking, safeguard inventory, and owners.' },
-  { key: 'quality', label: 'Quality & Audit', shortLabel: 'Quality', description: 'Automated completeness checks, weak safeguard flags, and consistency audits.' },
-  { key: 'governance', label: 'Governance & Sign-Off', shortLabel: 'Governance', description: 'Team attendance, revision history, MOC links, and approval sign-offs.' },
-  { key: 'report', label: 'Reports & Export', shortLabel: 'Report', description: 'Executive summaries, Word/PDF/Excel study deliverables.' },
-];
-
-export const LINKED_FILE_KINDS: { id: LinkedFileKind; label: string }[] = [
-  { id: 'study', label: 'Study (.hazw)' },
-  { id: 'pid-pdf', label: 'P&ID Drawing' },
-  { id: 'reference', label: 'Reference Doc' },
-  { id: 'checklist', label: 'Checklist' },
-];
-
-/** Returns the default module toggles for a given study mode. */
 export function defaultModulesForMode(mode: StudyMode): EnabledModules {
-  switch (mode) {
-    case 'hazop-lopa':
-      return {
-        hazop: true,
-        lopa: true,
-        pid: true,
-        checklists: true,
-        bowties: true,
-        methodologies: true,
-        registers: true,
-        quality: true,
-        governance: true,
-        report: true,
-      };
-    case 'hazop-only':
-      return {
-        hazop: true,
-        lopa: false,
-        pid: true,
-        checklists: false,
-        bowties: false,
-        methodologies: false,
-        registers: true,
-        quality: true,
-        governance: true,
-        report: true,
-      };
-    case 'lopa-only':
-      return {
-        hazop: false,
-        lopa: true,
-        pid: false,
-        checklists: false,
-        bowties: false,
-        methodologies: false,
-        registers: true,
-        quality: true,
-        governance: true,
-        report: true,
-      };
-    case 'pid-pha':
-      return {
-        hazop: true,
-        lopa: true,
-        pid: true,
-        checklists: true,
-        bowties: false,
-        methodologies: false,
-        registers: true,
-        quality: true,
-        governance: true,
-        report: true,
-      };
-    case 'checklists-only':
-      return {
-        hazop: false,
-        lopa: false,
-        pid: false,
-        checklists: true,
-        bowties: false,
-        methodologies: false,
-        registers: true,
-        quality: true,
-        governance: true,
-        report: true,
-      };
-    case 'bowtie-only':
-      return {
-        hazop: false,
-        lopa: false,
-        pid: false,
-        checklists: false,
-        bowties: true,
-        methodologies: false,
-        registers: true,
-        quality: true,
-        governance: true,
-        report: true,
-      };
-    case 'whatif-checklist':
-      return {
-        hazop: false,
-        lopa: false,
-        pid: false,
-        checklists: true,
-        bowties: false,
-        methodologies: true,
-        registers: true,
-        quality: true,
-        governance: true,
-        report: true,
-      };
-    case 'dha':
-      return {
-        hazop: false,
-        lopa: false,
-        pid: true,
-        checklists: true,
-        bowties: false,
-        methodologies: true,
-        registers: true,
-        quality: true,
-        governance: true,
-        report: true,
-      };
-    case 'risk-assessment':
-      return {
-        hazop: false,
-        lopa: false,
-        pid: false,
-        checklists: true,
-        bowties: false,
-        methodologies: true,
-        registers: true,
-        quality: true,
-        governance: true,
-        report: true,
-      };
-  }
+  const on = new Set<ModuleKey>(EXTRAS[mode] ?? EXTRAS['hazop-lopa']);
+  return Object.fromEntries(MODULE_CATALOG.map(({ key }) => [key, BASE.has(key) || on.has(key)])) as EnabledModules;
 }
 
 export const DEFAULT_PROJECT_CONFIG: ProjectConfig = {
-  projectId: '',
-  projectName: '',
-  projectCode: '',
-  client: '',
-  site: '',
-  facility: '',
-  studyMode: 'hazop-lopa',
-  enabledModules: defaultModulesForMode('hazop-lopa'),
-  linkedFiles: [],
-  notes: '',
+  projectId: '', projectName: '', projectCode: '', client: '', site: '', facility: '',
+  studyMode: 'hazop-lopa', enabledModules: defaultModulesForMode('hazop-lopa'), linkedFiles: [], notes: '',
 };
 
-const VALID_MODES = new Set<StudyMode>(STUDY_MODES.map((m) => m.id));
-const VALID_FILE_KINDS = new Set<LinkedFileKind>(['study', 'pid-pdf', 'reference', 'checklist']);
+const MODES = new Set<StudyMode>(STUDY_MODES.map((m) => m.id));
+const KINDS = new Set<LinkedFileKind>(LINKED_FILE_KINDS.map((k) => k.id));
+const isObj = (v: unknown): v is Record<string, unknown> => Boolean(v && typeof v === 'object');
+const str = (v: unknown, d = ''): string => (typeof v === 'string' ? v : d);
+const num = (v: unknown, d = 0): number => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+const bool = (v: unknown, d: boolean): boolean => (typeof v === 'boolean' ? v : d);
+const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+const tryJson = (s: string): unknown => { try { return JSON.parse(s); } catch { return null; } };
+const normMode = (v: unknown): StudyMode => (MODES.has(v as StudyMode) ? (v as StudyMode) : 'hazop-lopa');
 
-function normalizeStudyMode(value: unknown): StudyMode {
-  return typeof value === 'string' && VALID_MODES.has(value as StudyMode) ? (value as StudyMode) : 'hazop-lopa';
+function normMods(raw: unknown, mode: StudyMode): EnabledModules {
+  const out = defaultModulesForMode(mode);
+  if (isObj(raw)) for (const { key } of MODULE_CATALOG) out[key] = bool(raw[key], out[key]);
+  return out;
 }
 
-function normalizeModules(raw: unknown, mode: StudyMode): EnabledModules {
-  const base = defaultModulesForMode(mode);
-  if (!raw || typeof raw !== 'object') return base;
-  const obj = raw as Record<string, unknown>;
-  const out = { ...base };
-  for (const { key } of MODULE_CATALOG) {
-    if (typeof obj[key] === 'boolean') out[key] = obj[key] as boolean;
+function normFiles(raw: unknown): LinkedFile[] {
+  const out: LinkedFile[] = [];
+  for (const x of arr(raw)) {
+    if (!isObj(x) || !str(x.path).trim()) continue;
+    const path = str(x.path), nm = str(x.name);
+    out.push({
+      id: str(x.id) || newProjectId('file'), name: nm.trim() ? nm : fileName(path), path,
+      kind: KINDS.has(x.kind as LinkedFileKind) ? (x.kind as LinkedFileKind) : 'reference',
+      ...(typeof x.addedAt === 'string' ? { addedAt: x.addedAt } : {}), ...(typeof x.notes === 'string' ? { notes: x.notes } : {}),
+    });
   }
   return out;
 }
 
-function normalizeLinkedFiles(raw: unknown): LinkedFile[] {
-  if (!Array.isArray(raw)) return [];
-  const files: LinkedFile[] = [];
-  for (const item of raw) {
-    if (!item || typeof item !== 'object') continue;
-    const obj = item as Record<string, unknown>;
-    if (typeof obj.path !== 'string' || !obj.path.trim()) continue;
-    const id = typeof obj.id === 'string' && obj.id ? obj.id : newProjectId('file');
-    const name = typeof obj.name === 'string' && obj.name.trim() ? obj.name : fileName(obj.path);
-    const kind: LinkedFileKind =
-      typeof obj.kind === 'string' && VALID_FILE_KINDS.has(obj.kind as LinkedFileKind)
-        ? (obj.kind as LinkedFileKind)
-        : 'reference';
-    files.push({
-      id,
-      name,
-      path: obj.path,
-      kind,
-      ...(typeof obj.addedAt === 'string' ? { addedAt: obj.addedAt } : {}),
-      ...(typeof obj.notes === 'string' ? { notes: obj.notes } : {}),
-    });
-  }
-  return files;
-}
-
-export function normalizeProjectConfig(raw: Partial<ProjectConfig> | null | undefined): ProjectConfig {
-  if (!raw || typeof raw !== 'object') {
-    return {
-      ...DEFAULT_PROJECT_CONFIG,
-      enabledModules: defaultModulesForMode(DEFAULT_PROJECT_CONFIG.studyMode),
-      linkedFiles: [],
-    };
-  }
-  const studyMode = normalizeStudyMode(raw.studyMode);
+function normBase(raw: Record<string, unknown>, defName = '') {
+  const studyMode = normMode(raw.studyMode);
   return {
-    projectId: typeof raw.projectId === 'string' ? raw.projectId : '',
-    projectName: typeof raw.projectName === 'string' ? raw.projectName : '',
-    projectCode: typeof raw.projectCode === 'string' ? raw.projectCode : '',
-    client: typeof raw.client === 'string' ? raw.client : '',
-    site: typeof raw.site === 'string' ? raw.site : '',
-    facility: typeof raw.facility === 'string' ? raw.facility : '',
-    studyMode,
-    enabledModules: normalizeModules(raw.enabledModules, studyMode),
-    linkedFiles: normalizeLinkedFiles(raw.linkedFiles),
-    notes: typeof raw.notes === 'string' ? raw.notes : '',
+    projectName: str(raw.projectName, defName), projectCode: str(raw.projectCode), client: str(raw.client),
+    site: str(raw.site), facility: str(raw.facility), studyMode,
+    enabledModules: normMods(raw.enabledModules, studyMode), linkedFiles: normFiles(raw.linkedFiles), notes: str(raw.notes),
   };
 }
 
-export function newProjectId(prefix = 'proj'): string {
-  const rand =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID().slice(0, 8)
-      : Math.random().toString(36).slice(2, 10);
-  return `${prefix}_${rand}`;
-}
+export const normalizeProjectConfig = (raw: Partial<ProjectConfig> | null | undefined): ProjectConfig =>
+  isObj(raw) ? { projectId: str(raw.projectId), ...normBase(raw) } : { ...DEFAULT_PROJECT_CONFIG, enabledModules: defaultModulesForMode('hazop-lopa'), linkedFiles: [] };
 
-const projectCache = new WeakMap<Entry, ProjectConfig>();
+export const newProjectId = (p = 'proj'): string =>
+  `${p}_${typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID().slice(0, 8) : Math.random().toString(36).slice(2, 10)}`;
 
-/** Reads the `setup:project` entry from a study, falling back cleanly to defaults. */
+const cache = new WeakMap<object, { d: string; v: ProjectConfig }>();
 export function projectOf(entries: Entries): ProjectConfig {
-  const entry = entries.get(PROJECT_ID);
-  if (!entry) return normalizeProjectConfig(null);
-  let cached = projectCache.get(entry);
-  if (!cached) {
-    try {
-      const parsed = JSON.parse(entry.detail) as Partial<ProjectConfig>;
-      cached = normalizeProjectConfig(parsed);
-    } catch {
-      cached = normalizeProjectConfig(null);
-    }
-    projectCache.set(entry, cached);
-  }
-  return cached;
+  const e = entries.get(PROJECT_ID);
+  if (!e) return DEFAULT_PROJECT_CONFIG;
+  const c = cache.get(e);
+  if (c && c.d === e.detail) return c.v;
+  const v = normalizeProjectConfig(tryJson(e.detail) as Partial<ProjectConfig>);
+  cache.set(e, { d: e.detail, v });
+  return v;
 }
 
-/** Pure reducer applying a `ProjectEdit` to produce a new `ProjectConfig`. */
-export function applyProjectEdit(config: ProjectConfig, edit: ProjectEdit): ProjectConfig {
-  switch (edit.change) {
-    case 'metadata':
-      return {
-        ...config,
-        ...(edit.projectId !== undefined ? { projectId: edit.projectId } : {}),
-        ...(edit.projectName !== undefined ? { projectName: edit.projectName } : {}),
-        ...(edit.projectCode !== undefined ? { projectCode: edit.projectCode } : {}),
-        ...(edit.client !== undefined ? { client: edit.client } : {}),
-        ...(edit.site !== undefined ? { site: edit.site } : {}),
-        ...(edit.facility !== undefined ? { facility: edit.facility } : {}),
-        ...(edit.notes !== undefined ? { notes: edit.notes } : {}),
-      };
-    case 'studyMode': {
-      const reset = edit.resetModules ?? true;
-      return {
-        ...config,
-        studyMode: edit.mode,
-        enabledModules: reset ? defaultModulesForMode(edit.mode) : { ...config.enabledModules },
-      };
-    }
-    case 'toggleModule':
-      return {
-        ...config,
-        enabledModules: {
-          ...config.enabledModules,
-          [edit.module]: edit.enabled,
-        },
-      };
-    case 'setModules':
-      return {
-        ...config,
-        enabledModules: {
-          ...config.enabledModules,
-          ...edit.enabledModules,
-        },
-      };
+const META_KEYS = ['projectId', 'projectName', 'projectCode', 'client', 'site', 'facility', 'notes'] as const;
+
+export function applyProjectEdit(c: ProjectConfig, e: ProjectEdit): ProjectConfig {
+  const setF = (linkedFiles: LinkedFile[]) => ({ ...c, linkedFiles });
+  switch (e.change) {
+    case 'metadata': { const n = { ...c }; for (const k of META_KEYS) if (e[k] !== undefined) n[k] = e[k]; return n; }
+    case 'studyMode': return { ...c, studyMode: e.mode, enabledModules: bool(e.resetModules, true) ? defaultModulesForMode(e.mode) : { ...c.enabledModules } };
+    case 'toggleModule': return { ...c, enabledModules: { ...c.enabledModules, [e.module]: e.enabled } };
+    case 'setModules': return { ...c, enabledModules: { ...c.enabledModules, ...e.enabledModules } };
     case 'addLinkedFile': {
-      const existingIdx = config.linkedFiles.findIndex(
-        (f) => f.id === edit.file.id || samePath(f.path, edit.file.path),
-      );
-      if (existingIdx >= 0) {
-        const next = [...config.linkedFiles];
-        next[existingIdx] = { ...next[existingIdx], ...edit.file };
-        return { ...config, linkedFiles: next };
-      }
-      return {
-        ...config,
-        linkedFiles: [...config.linkedFiles, edit.file],
-      };
+      const i = c.linkedFiles.findIndex((f) => f.id === e.file.id || samePath(f.path, e.file.path));
+      if (i < 0) return setF([...c.linkedFiles, e.file]);
+      const xs = [...c.linkedFiles]; xs[i] = { ...xs[i], ...e.file }; return setF(xs);
     }
-    case 'updateLinkedFile':
-      return {
-        ...config,
-        linkedFiles: config.linkedFiles.map((f) => (f.id === edit.id ? { ...f, ...edit.patch } : f)),
-      };
-    case 'removeLinkedFile':
-      return {
-        ...config,
-        linkedFiles: config.linkedFiles.filter((f) => f.id !== edit.id),
-      };
-    case 'replace':
-      return normalizeProjectConfig(edit.config);
+    case 'updateLinkedFile': return setF(c.linkedFiles.map((f) => (f.id === e.id ? { ...f, ...e.patch } : f)));
+    case 'removeLinkedFile': return setF(c.linkedFiles.filter((f) => f.id !== e.id));
+    case 'replace': return normalizeProjectConfig(e.config);
   }
 }
 
-export function serializeProjectConfig(config: ProjectConfig): string {
-  return JSON.stringify(normalizeProjectConfig(config));
-}
+export const serializeProjectConfig = (c: ProjectConfig): string => JSON.stringify(normalizeProjectConfig(c));
 
-// ---- Local Projects Hub Registry (localStorage: hazwright.projects.v1) ----
+const normPath = (p: string) => (/^[a-z]:|^\\\\/i.test(p) ? p.replace(/\\/g, '/').toLowerCase() : p);
+const samePath = (a: string, b: string) => normPath(a) === normPath(b);
+const EPOCH = new Date(0).toISOString(), nowIso = () => new Date().toISOString();
+const getStore = (s?: StorageLike): StorageLike | null => { if (s) return s; try { return typeof localStorage !== 'undefined' ? localStorage : null; } catch { return null; } };
 
-const samePath = (a: string, b: string) => {
-  const plain = (path: string) => (/^[a-z]:|^\\\\/i.test(path) ? path.replace(/\\/g, '/').toLowerCase() : path);
-  return plain(a) === plain(b);
-};
-
-function defaultStorage(): StorageLike | null {
-  try {
-    return typeof localStorage !== 'undefined' ? localStorage : null;
-  } catch {
-    return null;
-  }
-}
-
-function notifyProjectsChanged() {
-  try {
-    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
-      window.dispatchEvent(new Event(PROJECTS_CHANGED));
-    }
-  } catch {
-    // Non-browser environment (e.g. vitest node)
-  }
-}
-
-function normalizeStudyRef(raw: unknown): ProjectStudyRef | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const obj = raw as Record<string, unknown>;
-  if (typeof obj.path !== 'string' || !obj.path.trim()) return null;
+function normRef(raw: unknown): ProjectStudyRef | null {
+  if (!isObj(raw) || !str(raw.path).trim()) return null;
+  const path = str(raw.path), t = str(raw.title), oa = raw.openActions;
   return {
-    path: obj.path,
-    title: typeof obj.title === 'string' && obj.title.trim() ? obj.title : fileName(obj.path),
-    studyMode: normalizeStudyMode(obj.studyMode),
-    updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : new Date(0).toISOString(),
-    nodes: typeof obj.nodes === 'number' && Number.isFinite(obj.nodes) ? obj.nodes : 0,
-    sheets: typeof obj.sheets === 'number' && Number.isFinite(obj.sheets) ? obj.sheets : 0,
-    met: typeof obj.met === 'number' && Number.isFinite(obj.met) ? obj.met : 0,
-    short: typeof obj.short === 'number' && Number.isFinite(obj.short) ? obj.short : 0,
-    ...(typeof obj.openActions === 'number' && Number.isFinite(obj.openActions)
-      ? { openActions: obj.openActions }
-      : {}),
+    path, title: t.trim() ? t : fileName(path), studyMode: normMode(raw.studyMode), updatedAt: str(raw.updatedAt, EPOCH),
+    nodes: num(raw.nodes), sheets: num(raw.sheets), met: num(raw.met), short: num(raw.short),
+    ...(typeof oa === 'number' && Number.isFinite(oa) ? { openActions: oa } : {}),
   };
 }
 
-function normalizeProjectSummary(raw: unknown): ProjectSummary | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const obj = raw as Record<string, unknown>;
-  if (typeof obj.id !== 'string' || !obj.id.trim()) return null;
-  const studyMode = normalizeStudyMode(obj.studyMode);
-  const studies = Array.isArray(obj.studies)
-    ? obj.studies.map(normalizeStudyRef).filter((s): s is ProjectStudyRef => s !== null)
-    : [];
-  return {
-    id: obj.id,
-    projectName: typeof obj.projectName === 'string' ? obj.projectName : 'Untitled Project',
-    projectCode: typeof obj.projectCode === 'string' ? obj.projectCode : '',
-    client: typeof obj.client === 'string' ? obj.client : '',
-    site: typeof obj.site === 'string' ? obj.site : '',
-    facility: typeof obj.facility === 'string' ? obj.facility : '',
-    studyMode,
-    enabledModules: normalizeModules(obj.enabledModules, studyMode),
-    studies,
-    linkedFiles: normalizeLinkedFiles(obj.linkedFiles),
-    notes: typeof obj.notes === 'string' ? obj.notes : '',
-    updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : new Date(0).toISOString(),
-  };
+const normSum = (raw: unknown): ProjectSummary | null =>
+  isObj(raw) && str(raw.id).trim() ? { id: str(raw.id), ...normBase(raw, 'Untitled Project'), studies: arr(raw.studies).map(normRef).filter((s): s is ProjectStudyRef => s !== null), updatedAt: str(raw.updatedAt, EPOCH) } : null;
+
+function saveAll(xs: ProjectSummary[], s?: StorageLike): ProjectSummary[] {
+  const out = [...xs].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  try { getStore(s)?.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(out)); } catch { /* ignore */ }
+  try { if (typeof window !== 'undefined') window.dispatchEvent?.(new Event(PROJECTS_CHANGED)); } catch { /* ignore */ }
+  return out;
 }
 
-function writeProjects(list: ProjectSummary[], storage?: StorageLike): ProjectSummary[] {
-  const sorted = [...list].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  const store = storage ?? defaultStorage();
-  if (store) {
-    try {
-      store.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(sorted));
-    } catch {
-      // Storage full or disabled
-    }
-  }
-  notifyProjectsChanged();
-  return sorted;
+export function loadProjects(s?: StorageLike): ProjectSummary[] {
+  let raw: string | null = null;
+  try { raw = getStore(s)?.getItem(PROJECTS_STORAGE_KEY) ?? null; } catch { return []; }
+  return raw ? arr(tryJson(raw)).map(normSum).filter((p): p is ProjectSummary => p !== null).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) : [];
 }
 
-/** Loads all saved projects from the local Projects Hub registry. */
-export function loadProjects(storage?: StorageLike): ProjectSummary[] {
-  const store = storage ?? defaultStorage();
-  if (!store) return [];
-  try {
-    const raw = store.getItem(PROJECTS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .map(normalizeProjectSummary)
-      .filter((p): p is ProjectSummary => p !== null)
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  } catch {
-    return [];
-  }
+export function saveProjectSummary(p: ProjectSummary, s?: StorageLike): ProjectSummary[] {
+  const n = normSum({ ...p, updatedAt: p.updatedAt || nowIso() }), xs = loadProjects(s);
+  return n ? saveAll([n, ...xs.filter((x) => x.id !== n.id)], s) : xs;
 }
 
-/** Creates or updates a project summary in the local Projects Hub registry. */
-export function saveProjectSummary(summary: ProjectSummary, storage?: StorageLike): ProjectSummary[] {
-  const normalized = normalizeProjectSummary({
-    ...summary,
-    updatedAt: summary.updatedAt || new Date().toISOString(),
-  });
-  if (!normalized) return loadProjects(storage);
-  const existing = loadProjects(storage);
-  const next = [normalized, ...existing.filter((p) => p.id !== normalized.id)];
-  return writeProjects(next, storage);
+export const deleteProjectSummary = (id: string, s?: StorageLike): ProjectSummary[] => saveAll(loadProjects(s).filter((p) => p.id !== id), s);
+
+function modStudies(id: string, s: StorageLike | undefined, fn: (xs: ProjectStudyRef[]) => ProjectStudyRef[] | null): ProjectSummary | null {
+  const xs = loadProjects(s), t = xs.find((p) => p.id === id);
+  if (!t) return null;
+  const studies = fn(t.studies);
+  if (!studies) return t;
+  const u: ProjectSummary = { ...t, studies, updatedAt: nowIso() };
+  saveAll(xs.map((p) => (p.id === id ? u : p)), s);
+  return u;
 }
 
-/** Deletes a project summary from the local Projects Hub registry. */
-export function deleteProjectSummary(projectId: string, storage?: StorageLike): ProjectSummary[] {
-  const existing = loadProjects(storage);
-  const next = existing.filter((p) => p.id !== projectId);
-  return writeProjects(next, storage);
+export const addStudyToProject = (id: string, study: ProjectStudyRef, s?: StorageLike): ProjectSummary | null =>
+  modStudies(id, s, (xs) => { const n = normRef({ ...study, updatedAt: study.updatedAt || nowIso() }); return n ? [n, ...xs.filter((x) => !samePath(x.path, n.path))] : null; });
+
+export const removeStudyFromProject = (id: string, path: string, s?: StorageLike): ProjectSummary | null =>
+  modStudies(id, s, (xs) => xs.filter((x) => !samePath(x.path, path)));
+
+export const summaryFromConfig = ({ projectId, ...c }: ProjectConfig, studies: ProjectStudyRef[] = [], updatedAt = nowIso()): ProjectSummary => ({
+  ...c, id: projectId || newProjectId('proj'), projectName: c.projectName || 'Untitled Project',
+  enabledModules: { ...c.enabledModules }, studies, linkedFiles: [...c.linkedFiles], updatedAt,
+});
+
+export function projectProgressRollup(p: Pick<ProjectSummary, 'studies' | 'linkedFiles'>): ProjectRollup {
+  const xs = p.studies ?? [], fc = (p.linkedFiles ?? []).length;
+  let n = 0, sh = 0, met = 0, short = 0, acts = 0;
+  for (const s of xs) { n += s.nodes; sh += s.sheets; met += s.met; short += s.short; acts += s.openActions ?? 0; }
+  const status: ProjectRollup['status'] = !xs.length && !fc ? 'empty' : short > 0 ? 'gaps' : sh > 0 && met === sh ? 'complete' : 'in-progress';
+  return { studyCount: xs.length, totalNodes: n, totalSheets: sh, totalMet: met, totalShort: short, totalIncomplete: Math.max(0, sh - met - short), totalOpenActions: acts, linkedFileCount: fc, completionPct: sh > 0 ? Math.round((met / sh) * 100) : n > 0 ? 50 : 0, status };
 }
 
-/** Attaches or updates a study reference inside a named project. */
-export function addStudyToProject(
-  projectId: string,
-  study: ProjectStudyRef,
-  storage?: StorageLike,
-): ProjectSummary | null {
-  const existing = loadProjects(storage);
-  const target = existing.find((p) => p.id === projectId);
-  if (!target) return null;
-  const normalizedStudy = normalizeStudyRef({
-    ...study,
-    updatedAt: study.updatedAt || new Date().toISOString(),
-  });
-  if (!normalizedStudy) return target;
-  const studies = [normalizedStudy, ...target.studies.filter((s) => !samePath(s.path, normalizedStudy.path))];
-  const updated: ProjectSummary = {
-    ...target,
-    studies,
-    updatedAt: new Date().toISOString(),
-  };
-  writeProjects(
-    existing.map((p) => (p.id === projectId ? updated : p)),
-    storage,
-  );
-  return updated;
-}
-
-/** Removes a study reference from a named project. */
-export function removeStudyFromProject(
-  projectId: string,
-  studyPath: string,
-  storage?: StorageLike,
-): ProjectSummary | null {
-  const existing = loadProjects(storage);
-  const target = existing.find((p) => p.id === projectId);
-  if (!target) return null;
-  const updated: ProjectSummary = {
-    ...target,
-    studies: target.studies.filter((s) => !samePath(s.path, studyPath)),
-    updatedAt: new Date().toISOString(),
-  };
-  writeProjects(
-    existing.map((p) => (p.id === projectId ? updated : p)),
-    storage,
-  );
-  return updated;
-}
-
-/** Creates a `ProjectSummary` from a study's `ProjectConfig`. */
-export function summaryFromConfig(
-  config: ProjectConfig,
-  studies: ProjectStudyRef[] = [],
-  updatedAt = new Date().toISOString(),
-): ProjectSummary {
-  return {
-    id: config.projectId || newProjectId('proj'),
-    projectName: config.projectName || 'Untitled Project',
-    projectCode: config.projectCode,
-    client: config.client,
-    site: config.site,
-    facility: config.facility,
-    studyMode: config.studyMode,
-    enabledModules: { ...config.enabledModules },
-    studies,
-    linkedFiles: [...config.linkedFiles],
-    notes: config.notes,
-    updatedAt,
-  };
-}
-
-/** Aggregates progress and health metrics across all studies and linked files in a project. */
-export function projectProgressRollup(
-  project: Pick<ProjectSummary, 'studies' | 'linkedFiles'>,
-): ProjectRollup {
-  const studies = project.studies ?? [];
-  let totalNodes = 0;
-  let totalSheets = 0;
-  let totalMet = 0;
-  let totalShort = 0;
-  let totalOpenActions = 0;
-
-  for (const s of studies) {
-    totalNodes += s.nodes;
-    totalSheets += s.sheets;
-    totalMet += s.met;
-    totalShort += s.short;
-    totalOpenActions += s.openActions ?? 0;
-  }
-
-  const totalIncomplete = Math.max(0, totalSheets - totalMet - totalShort);
-  const linkedFileCount = (project.linkedFiles ?? []).length;
-
-  let completionPct = 0;
-  if (totalSheets > 0) {
-    completionPct = Math.round((totalMet / totalSheets) * 100);
-  } else if (totalNodes > 0) {
-    completionPct = 50;
-  }
-
-  let status: ProjectRollup['status'] = 'in-progress';
-  if (studies.length === 0 && linkedFileCount === 0) {
-    status = 'empty';
-  } else if (totalShort > 0) {
-    status = 'gaps';
-  } else if (totalSheets > 0 && totalMet === totalSheets) {
-    status = 'complete';
-  }
-
-  return {
-    studyCount: studies.length,
-    totalNodes,
-    totalSheets,
-    totalMet,
-    totalShort,
-    totalIncomplete,
-    totalOpenActions,
-    linkedFileCount,
-    completionPct,
-    status,
-  };
-}
-
-/** Computes live counts for each module from a loaded study's entries and index. */
 export function studyCountsFromEntries(entries: Entries, index: Index): Partial<Record<ModuleKey, number>> {
-  const lopaSheets = summarize(entries, index);
-  const project = projectOf(entries);
-  const pidCount = project.linkedFiles.filter((f) => f.kind === 'pid-pdf').length;
-  const checklistFiles = project.linkedFiles.filter((f) => f.kind === 'checklist').length;
-
-  return {
-    hazop: index.nodes.length,
-    lopa: lopaSheets.length,
-    pid: pidCount,
-    checklists: checklistFiles,
-    registers: index.items.recommendation.length + index.items.safeguard.length,
-  };
+  let pid = 0, checklists = 0;
+  for (const f of projectOf(entries).linkedFiles) if (f.kind === 'pid-pdf') pid++; else if (f.kind === 'checklist') checklists++;
+  return { hazop: index.nodes.length, lopa: summarize(entries, index).length, pid, checklists, registers: index.items.recommendation.length + index.items.safeguard.length };
 }

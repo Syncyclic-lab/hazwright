@@ -5,8 +5,10 @@
 //! Each `#[tauri::command]` below is something the screen can call by name.
 
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use hazwright_core::{Action, Error, Opened, Patch, Record, Study};
@@ -15,15 +17,16 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::DialogExt;
 
-/// The study that is open now, if any.
-struct Current(Mutex<Option<Study>>);
+const LARGEST_SETUP: u64 = 15_000_000;
+const LARGEST_BINARY_FILE: u64 = 100 * 1024 * 1024;
+const LARGEST_AI_RESPONSE: usize = 10 * 1024 * 1024;
+const AI_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// The screen receives errors as plain sentences.
+struct Current(Mutex<Option<Study>>);
 type Answer<T> = Result<T, String>;
 
 impl Current {
     fn lock(&self) -> MutexGuard<'_, Option<Study>> {
-        // If another command crashed while holding the lock, the file itself is still sound.
         self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
@@ -31,6 +34,14 @@ impl Current {
         let mut current = self.lock();
         let study = current.as_mut().ok_or("Open a study first.")?;
         work(study).map_err(|error| error.to_string())
+    }
+
+    fn mutate<T>(&self, app: AppHandle, work: impl FnOnce(&mut Study) -> hazwright_core::Result<T>) -> Answer<T> {
+        let answer = self.with(work);
+        tauri::async_runtime::spawn_blocking(move || {
+            let _ = app.state::<Current>().with(|study| study.tidy());
+        });
+        answer
     }
 
     /// Switches to another study. If it cannot be opened, the current one stays open.
@@ -43,29 +54,51 @@ impl Current {
     }
 }
 
-/// Opens the file the program was started with, such as by double-clicking a study.
-/// After a screen reload it returns the study that is already open.
+fn normalize_path(path: &Path) -> String {
+    let resolved =
+        std::fs::canonicalize(path).or_else(|_| std::path::absolute(path)).unwrap_or_else(|_| path.to_path_buf());
+    let text = resolved.to_string_lossy().replace('\\', "/");
+    let text = text.strip_prefix("//?/").unwrap_or(&text);
+    if cfg!(windows) { text.to_lowercase() } else { text.to_owned() }
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    normalize_path(a) == normalize_path(b)
+}
+
+/// Writes bytes atomically via a sibling `.part` temp file and rename.
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let temp = path.with_file_name(format!("{name}.{}.{}.part", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let result = std::fs::write(&temp, bytes).and_then(|()| std::fs::rename(&temp, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    result
+}
+
+fn request_path(request: &tauri::ipc::Request) -> Option<PathBuf> {
+    let raw = request.headers().get("path")?.to_str().ok().filter(|s| !s.is_empty())?;
+    Some(PathBuf::from(percent_encoding::percent_decode_str(raw).decode_utf8_lossy().into_owned()))
+}
+
 #[tauri::command]
 fn start(current: State<Current>) -> Answer<Option<Opened>> {
     if current.lock().is_some() {
         return current.with(|study| study.load()).map(Some);
     }
-    match std::env::args_os().nth(1) {
-        // A full path, so the start screen can find this study again later.
-        Some(path) => {
-            let path = std::path::absolute(&path).unwrap_or_else(|_| path.into());
-            let mut lock = current.lock();
-            match Study::open(&path) {
-                Ok(study) => {
-                    let opened = study.load().map_err(|error| error.to_string())?;
-                    *lock = Some(study);
-                    Ok(Some(opened))
-                }
-                Err(Error::PassphraseRequired) => Err(format!("PassphraseRequired:{}", path.display())),
-                Err(error) => Err(error.to_string()),
-            }
+    let Some(path) = std::env::args_os().nth(1) else { return Ok(None) };
+    let path = std::path::absolute(&path).unwrap_or_else(|_| path.into());
+    let mut lock = current.lock();
+    match Study::open(&path) {
+        Ok(study) => {
+            let opened = study.load().map_err(|error| error.to_string())?;
+            *lock = Some(study);
+            Ok(Some(opened))
         }
-        None => Ok(None),
+        Err(Error::PassphraseRequired) => Err(format!("PassphraseRequired:{}", path.display())),
+        Err(error) => Err(error.to_string()),
     }
 }
 
@@ -86,54 +119,14 @@ fn create_study(
     })
 }
 
-/// The text of a setup file for one standard HAZOP and one standard LOPA template.
 #[tauri::command]
 fn standard_setup(hazop: String, lopa: String) -> Answer<String> {
     hazwright_core::standard_setup(&hazop, &lopa).map_err(|error| error.to_string())
 }
 
-/// Which of these files cannot be found now, such as one on a memory stick that was
-/// taken out. It is `async` so that a slow network drive does not freeze the window.
 #[tauri::command]
 async fn missing_files(paths: Vec<String>) -> Vec<String> {
     paths.into_iter().filter(|path| !Path::new(path).is_file()).collect()
-}
-
-/// Largest setup file read from disk (15 MB accommodates base64 logo and letterhead).
-const LARGEST_SETUP: u64 = 15_000_000;
-
-fn normalize_path(path: &Path) -> String {
-    let resolved =
-        std::fs::canonicalize(path).or_else(|_| std::path::absolute(path)).unwrap_or_else(|_| path.to_path_buf());
-    let text = resolved.to_string_lossy().replace('\\', "/");
-    let text = text.strip_prefix("//?/").unwrap_or(&text).to_owned();
-    if cfg!(windows) { text.to_lowercase() } else { text }
-}
-
-fn same_path(a: &Path, b: &Path) -> bool {
-    normalize_path(a) == normalize_path(b)
-}
-
-/// Writes bytes atomically via a sibling `.part` temp file and rename.
-fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let seq = NEXT.fetch_add(1, Ordering::Relaxed);
-    let temp = path.with_file_name(format!("{name}.{}.{seq}.part", std::process::id()));
-    let result = std::fs::write(&temp, bytes).and_then(|()| std::fs::rename(&temp, path));
-    if result.is_err() {
-        let _ = std::fs::remove_file(&temp);
-    }
-    result
-}
-
-fn request_path(request: &tauri::ipc::Request) -> Option<PathBuf> {
-    let raw = request.headers().get("path").and_then(|value| value.to_str().ok())?;
-    if raw.is_empty() {
-        return None;
-    }
-    Some(PathBuf::from(percent_encoding::percent_decode_str(raw).decode_utf8_lossy().into_owned()))
 }
 
 #[tauri::command]
@@ -144,44 +137,26 @@ fn open_study(current: State<Current>, path: PathBuf, passphrase: Option<String>
     current.switch(|| Study::open_with_key(&path, passphrase.as_deref()))
 }
 
-/// Reads all records from a `.hazw` study file without replacing the currently open study.
-/// Used by the 5-Year Revalidation Diff engine to compare against any prior `.hazw`.
 #[tauri::command]
-fn read_study_records(
-    current: State<Current>,
-    path: String,
-    passphrase: Option<String>,
-) -> Answer<Vec<Record>> {
+fn read_study_records(current: State<Current>, path: String, passphrase: Option<String>) -> Answer<Vec<Record>> {
     let path = PathBuf::from(path);
     if current.lock().as_ref().is_some_and(|study| same_path(study.path(), &path)) {
         return current.with(|study| study.load()).map(|opened| opened.records);
     }
-    let key = passphrase.as_deref().filter(|secret| !secret.is_empty());
-    let study = match key {
-        Some(secret) => Study::open_with_key(&path, Some(secret)),
-        None => Study::open(&path),
-    }
-    .map_err(|error| error.to_string())?;
-    let opened = study.load().map_err(|error| error.to_string())?;
-    Ok(opened.records)
+    Study::open_with_key(&path, passphrase.as_deref())
+        .and_then(|study| study.load())
+        .map(|opened| opened.records)
+        .map_err(|error| error.to_string())
 }
 
-/// Opens a native file dialog filtered to `.hazw` files so Revalidation Diff can pick a baseline study.
 #[tauri::command]
 async fn pick_hazw_file(app: AppHandle) -> Answer<Option<String>> {
     tauri::async_runtime::spawn_blocking(move || {
-        let picked = app
-            .dialog()
-            .file()
-            .add_filter("Hazwright study", &["hazw"])
-            .blocking_pick_file();
-        match picked {
-            Some(file_path) => {
-                let path = file_path
-                    .into_path()
-                    .map_err(|error| format!("The selected file could not be opened: {error}"))?;
-                Ok(Some(path.display().to_string()))
-            }
+        match app.dialog().file().add_filter("Hazwright study", &["hazw"]).blocking_pick_file() {
+            Some(file_path) => file_path
+                .into_path()
+                .map(|path| Some(path.display().to_string()))
+                .map_err(|error| format!("The selected file could not be opened: {error}")),
             None => Ok(None),
         }
     })
@@ -189,42 +164,24 @@ async fn pick_hazw_file(app: AppHandle) -> Answer<Option<String>> {
     .map_err(|error| format!("The file picker could not finish: {error}"))?
 }
 
-/// Tidies the side file (see `Study::tidy`) after the screen has its answer,
-/// so saving feels no slower.
-fn tidy_later(app: AppHandle) {
-    tauri::async_runtime::spawn_blocking(move || {
-        let current = app.state::<Current>();
-        // The save is already on disk. If tidying fails, the next save tries again.
-        let _ = current.with(|study| study.tidy());
-    });
-}
-
 #[tauri::command]
 fn apply(app: AppHandle, current: State<Current>, action: Action) -> Answer<Patch> {
-    let answer = current.with(|study| study.apply(action));
-    tidy_later(app);
-    answer
+    current.mutate(app, |study| study.apply(action))
 }
 
 #[tauri::command]
 fn undo(app: AppHandle, current: State<Current>) -> Answer<Patch> {
-    let answer = current.with(|study| study.undo());
-    tidy_later(app);
-    answer
+    current.mutate(app, |study| study.undo())
 }
 
 #[tauri::command]
 fn redo(app: AppHandle, current: State<Current>) -> Answer<Patch> {
-    let answer = current.with(|study| study.redo());
-    tidy_later(app);
-    answer
+    current.mutate(app, |study| study.redo())
 }
 
 #[tauri::command]
 fn save_draft(app: AppHandle, current: State<Current>, draft: Option<String>) -> Answer<()> {
-    let answer = current.with(|study| study.save_draft(draft.as_deref()));
-    tidy_later(app);
-    answer
+    current.mutate(app, |study| study.save_draft(draft.as_deref()))
 }
 
 #[tauri::command]
@@ -237,61 +194,65 @@ fn encrypt_copy(current: State<Current>, path: PathBuf, passphrase: String) -> A
     current.with(|study| study.encrypt_copy(&path, &passphrase))
 }
 
-/// Writes binary or text export output atomically.
-/// The screen hands raw bytes over with the destination path percent-encoded in the `path` header.
+fn save_raw_checked(
+    request: &tauri::ipc::Request,
+    allowed_exts: &[&str],
+    bad_body: &str,
+    missing_path: &str,
+    bad_ext: &str,
+    what: &str,
+) -> Answer<()> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(bad_body.into());
+    };
+    let path = request_path(request).ok_or(missing_path)?;
+    if !path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| allowed_exts.iter().any(|ok| ext.eq_ignore_ascii_case(ok)))
+    {
+        return Err(bad_ext.into());
+    }
+    write_atomic(&path, bytes).map_err(|error| {
+        format!("The {what} could not be written. If it is open in another program, close it and try again. ({error})")
+    })
+}
+
 #[tauri::command]
 fn save_bytes(request: tauri::ipc::Request) -> Answer<()> {
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("The file could not be read.".into());
-    };
-    let path = request_path(&request).ok_or("Choose a file name first.")?;
-    let allowed = path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
-        ["pdf", "xlsx", "docx", "svg", "csv", "html", "md", "hazcheck", "hazmethod"]
-            .iter()
-            .any(|ok| ext.eq_ignore_ascii_case(ok))
-    });
-    if !allowed {
-        return Err(
-            "Give the file a name ending in .pdf, .xlsx, .docx, .svg, .csv, .html, .md, .hazcheck, or .hazmethod."
-                .into(),
-        );
-    }
-    write_atomic(&path, bytes).map_err(|error| {
-        format!("The file could not be written. If it is open in another program, close it and try again. ({error})")
-    })
+    save_raw_checked(
+        &request,
+        &["pdf", "xlsx", "docx", "svg", "csv", "html", "md", "hazcheck", "hazmethod"],
+        "The file could not be read.",
+        "Choose a file name first.",
+        "Give the file a name ending in .pdf, .xlsx, .docx, .svg, .csv, .html, .md, .hazcheck, or .hazmethod.",
+        "file",
+    )
 }
 
-/// Writes the finished report. The screen builds the PDF and hands its bytes over as
-/// they are, with the file name in a header, so that a long report is not turned into
-/// text on the way. Only `.pdf` names are written to.
 #[tauri::command]
 fn save_pdf(request: tauri::ipc::Request) -> Answer<()> {
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("The report could not be read.".into());
-    };
-    let path = request_path(&request).ok_or("Give the report a name ending in .pdf.")?;
-    if !path.extension().is_some_and(|end| end.eq_ignore_ascii_case("pdf")) {
-        return Err("Give the report a name ending in .pdf.".into());
-    }
-    write_atomic(&path, bytes).map_err(|error| {
-        format!("The PDF could not be written. If it is open in another program, close it and try again. ({error})")
-    })
+    save_raw_checked(
+        &request,
+        &["pdf"],
+        "The report could not be read.",
+        "Give the report a name ending in .pdf.",
+        "Give the report a name ending in .pdf.",
+        "PDF",
+    )
 }
 
-/// Writes this study's settings to a file that can be loaded into another study.
 #[tauri::command]
 fn save_setup(current: State<Current>, path: PathBuf) -> Answer<()> {
     let text = current.with(|study| study.setup_file())?;
     write_atomic(&path, text.as_bytes()).map_err(|error| format!("The setup file could not be written: {error}"))
 }
 
-/// Reads a setup file. The study checks it when the screen sends it back as an action,
-/// so loading one can be undone like any other change.
 #[tauri::command]
 fn read_setup(path: PathBuf) -> Answer<String> {
-    use std::io::Read;
     let file = std::fs::File::open(path).map_err(|error| format!("The setup file could not be read: {error}"))?;
-    let mut bytes = Vec::new();
+    let cap = file.metadata().map(|m| m.len().min(LARGEST_SETUP + 1) as usize).unwrap_or(0);
+    let mut bytes = Vec::with_capacity(cap);
     file.take(LARGEST_SETUP + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| format!("The setup file could not be read: {error}"))?;
@@ -308,13 +269,9 @@ fn export_matrix(current: State<Current>, path: PathBuf) -> Answer<()> {
 
 #[tauri::command]
 fn import_matrix(app: AppHandle, current: State<Current>, path: PathBuf) -> Answer<Patch> {
-    let answer = current.with(|study| study.import_matrix(&path));
-    tidy_later(app);
-    answer
+    current.mutate(app, |study| study.import_matrix(&path))
 }
 
-/// Reads another program's file and says what study it would make. Nothing is written.
-/// `async`, as are the commands below, so that a big file does not freeze the window.
 #[tauri::command]
 async fn import_preview(source: PathBuf, plan: Option<Plan>, setup: Option<String>) -> Answer<Preview> {
     tauri::async_runtime::spawn_blocking(move || hazwright_import::preview(&source, plan, setup.as_deref()))
@@ -322,7 +279,6 @@ async fn import_preview(source: PathBuf, plan: Option<Plan>, setup: Option<Strin
         .map_err(|error| format!("The import could not finish: {error}"))?
 }
 
-/// Makes a new study from another program's file and opens it.
 #[tauri::command]
 async fn import_create(
     app: AppHandle,
@@ -345,9 +301,6 @@ async fn import_create(
     .map_err(|error| format!("The import could not finish: {error}"))?
 }
 
-/// Gives the window Windows 11's "Mica" backdrop: a faint tint of the desktop behind
-/// the bars and side list. It answers `false` where that is not available, and the
-/// screen then keeps its solid colours.
 #[tauri::command]
 fn backdrop(window: tauri::WebviewWindow) -> bool {
     #[cfg(windows)]
@@ -361,8 +314,6 @@ fn backdrop(window: tauri::WebviewWindow) -> bool {
     }
 }
 
-/// Opens the projector window, on the second screen when there is one.
-/// It is `async` because creating a window inside an ordinary command freezes on Windows.
 #[tauri::command]
 async fn open_room(app: AppHandle) -> Answer<()> {
     if let Some(room) = app.get_webview_window("room") {
@@ -374,42 +325,30 @@ async fn open_room(app: AppHandle) -> Answer<()> {
         .build()
         .map_err(|error| error.to_string())?;
     let main = app.get_webview_window("main").and_then(|window| window.current_monitor().ok().flatten());
-    let other = room
+    if let Some(screen) = room
         .available_monitors()
         .unwrap_or_default()
         .into_iter()
-        .find(|screen| main.as_ref().is_some_and(|main| main.position() != screen.position()));
-    if let Some(screen) = other {
-        // Failing to move is harmless: the person can still drag the window.
+        .find(|screen| main.as_ref().is_some_and(|main| main.position() != screen.position()))
+    {
         let _ = room.set_position(*screen.position());
         let _ = room.maximize();
     }
     Ok(())
 }
 
-/// Largest PDF file read from disk for P&ID Studio (100 MB).
-const LARGEST_BINARY_FILE: u64 = 100 * 1024 * 1024;
-/// Largest response body accepted from an AI provider (10 MB).
-const LARGEST_AI_RESPONSE: usize = 10 * 1024 * 1024;
-/// Request timeout for AI provider calls (local Ollama models can take up to 2 minutes).
-const AI_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
-
-/// Reads a `.pdf` file from disk and streams its raw bytes to `pdfjs-dist`.
 #[tauri::command]
 async fn read_binary_file(path: PathBuf) -> Answer<tauri::ipc::Response> {
     tauri::async_runtime::spawn_blocking(move || {
-        use std::io::Read;
         if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pdf")) {
             return Err("Only .pdf files can be opened here.".into());
         }
-        let file =
-            std::fs::File::open(&path).map_err(|error| format!("The PDF file could not be read: {error}"))?;
-        let metadata =
-            file.metadata().map_err(|error| format!("The PDF file could not be read: {error}"))?;
-        if metadata.len() > LARGEST_BINARY_FILE {
+        let file = std::fs::File::open(&path).map_err(|error| format!("The PDF file could not be read: {error}"))?;
+        let len = file.metadata().map_err(|error| format!("The PDF file could not be read: {error}"))?.len();
+        if len > LARGEST_BINARY_FILE {
             return Err("The PDF file is too large (over 100 MB).".into());
         }
-        let mut bytes = Vec::with_capacity(metadata.len() as usize);
+        let mut bytes = Vec::with_capacity(len as usize);
         file.take(LARGEST_BINARY_FILE + 1)
             .read_to_end(&mut bytes)
             .map_err(|error| format!("The PDF file could not be read: {error}"))?;
@@ -437,29 +376,35 @@ struct AiHttpResponse {
     body: String,
 }
 
-/// Proxies an HTTP POST, PUT, or PATCH request to a user-configured AI provider (local Ollama,
-/// LM Studio, Anthropic, OpenAI, or Gemini) or BYOK CMMS connector (SAP OData, Maximo, Jira,
-/// Webhooks) to bypass WebView CORS. Never logs headers or API keys.
+fn ai_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(AI_REQUEST_TIMEOUT)
+                .build()
+                .map_err(|error| format!("The AI client could not be created: {error}"))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
 #[tauri::command]
 async fn ai_request(request: AiHttpRequest) -> Answer<AiHttpResponse> {
     let url = request.url.trim();
-    let lower_url = url.to_ascii_lowercase();
-    if !lower_url.starts_with("http://") && !lower_url.starts_with("https://") {
+    if !url.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("http://"))
+        && !url.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+    {
         return Err("AI requests must use an http:// or https:// URL.".into());
     }
-    let method = match request.method.trim().to_ascii_uppercase().as_str() {
-        "POST" => reqwest::Method::POST,
-        "PUT" => reqwest::Method::PUT,
-        "PATCH" => reqwest::Method::PATCH,
+    let method = match request.method.trim() {
+        m if m.eq_ignore_ascii_case("POST") => reqwest::Method::POST,
+        m if m.eq_ignore_ascii_case("PUT") => reqwest::Method::PUT,
+        m if m.eq_ignore_ascii_case("PATCH") => reqwest::Method::PATCH,
         _ => return Err("Requests must use POST, PUT, or PATCH.".into()),
     };
 
-    let client = reqwest::Client::builder()
-        .timeout(AI_REQUEST_TIMEOUT)
-        .build()
-        .map_err(|error| format!("The AI client could not be created: {error}"))?;
-
-    let mut header_map = reqwest::header::HeaderMap::new();
+    let mut header_map = reqwest::header::HeaderMap::with_capacity(request.headers.len());
     for (name, value) in &request.headers {
         let header_name = reqwest::header::HeaderName::from_bytes(name.as_bytes())
             .map_err(|_| "One of the AI request header names is invalid.".to_string())?;
@@ -468,7 +413,7 @@ async fn ai_request(request: AiHttpRequest) -> Answer<AiHttpResponse> {
         header_map.insert(header_name, header_value);
     }
 
-    let mut response = client
+    let mut response = ai_client()?
         .request(method, url)
         .headers(header_map)
         .body(request.body)
@@ -478,12 +423,12 @@ async fn ai_request(request: AiHttpRequest) -> Answer<AiHttpResponse> {
 
     let status = response.status().as_u16();
     let ok = response.status().is_success();
-
     if response.content_length().is_some_and(|len| len > LARGEST_AI_RESPONSE as u64) {
         return Err("The AI response is too large (over 10 MB).".into());
     }
 
-    let mut bytes = Vec::new();
+    let cap = response.content_length().map_or(0, |len| len as usize);
+    let mut bytes = Vec::with_capacity(cap);
     while let Some(chunk) = response
         .chunk()
         .await
@@ -495,11 +440,7 @@ async fn ai_request(request: AiHttpRequest) -> Answer<AiHttpResponse> {
         bytes.extend_from_slice(&chunk);
     }
 
-    Ok(AiHttpResponse {
-        status,
-        ok,
-        body: String::from_utf8_lossy(&bytes).into_owned(),
-    })
+    Ok(AiHttpResponse { status, ok, body: String::from_utf8_lossy(&bytes).into_owned() })
 }
 
 fn main() {
@@ -534,13 +475,12 @@ fn main() {
             import_create
         ])
         .on_window_event(|window, event| {
-            // Closing the main window ends the program, so the projector window goes too.
-            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
-                window.app_handle().exit(0);
-            }
-            // The status bar says whether the projector window is open.
-            if window.label() == "room" && matches!(event, tauri::WindowEvent::Destroyed) {
-                let _ = window.app_handle().emit("room-closed", ());
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                match window.label() {
+                    "main" => window.app_handle().exit(0),
+                    "room" => _ = window.app_handle().emit("room-closed", ()),
+                    _ => {}
+                }
             }
         })
         .run(tauri::generate_context!())

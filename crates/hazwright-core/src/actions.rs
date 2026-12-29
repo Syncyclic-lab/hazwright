@@ -216,60 +216,62 @@ fn apply_in_step(step: &mut Step, action: Action) -> Result<()> {
         Action::AddNode { name, intent, deviations } => {
             let mut node = Record::new(Kind::Node, None, &clean(&name));
             node.detail = clean(&intent);
-            node.position = next_position(&step.list("kind", "node")?);
+            node.position = step.next_position("kind", "node")?;
             let id = node.id.clone();
-            step.put(node)?;
+            step.insert_new(node)?;
             for (position, name) in deviations.iter().enumerate() {
                 let mut deviation = Record::new(Kind::Deviation, Some(&id), &clean(name));
                 deviation.position = position as i64;
-                step.put(deviation)?;
+                step.insert_new(deviation)?;
             }
             Ok(())
         }
         Action::AddDeviation { node, name } => {
-            expect(step, &node, Kind::Node)?;
+            expect_kind(step, &node, Kind::Node)?;
             let deviation = Record::new(Kind::Deviation, Some(&node), &clean(&name));
-            insert(step, deviation, None)
+            insert_new(step, deviation, None)
         }
         Action::AddScenario { deviation, after, cause } => {
-            expect(step, &deviation, Kind::Deviation)?;
+            expect_kind(step, &deviation, Kind::Deviation)?;
             let scenario = Record::new(Kind::Scenario, Some(&deviation), &clean(&cause));
-            insert(step, scenario, after.as_deref())
+            insert_new(step, scenario, after.as_deref())
         }
         Action::CopyScenario { id } => {
             let source = expect(step, &id, Kind::Scenario)?;
             let copy = Record { id: Record::new(Kind::Scenario, None, "").id, ..source };
             let copy_id = copy.id.clone();
-            insert(step, copy, Some(&id))?;
+            insert_new(step, copy, Some(&id))?;
             for link in step.list("parent", &id)? {
                 let new_id = Record::new(Kind::Link, None, "").id;
-                step.put(Record { id: new_id, parent: Some(copy_id.clone()), ..link })?;
+                step.insert_new(Record { id: new_id, parent: Some(copy_id.clone()), ..link })?;
             }
             Ok(())
         }
         Action::SetText { id, field, value } => {
-            let mut record = step.get(&id)?;
-            if record.kind.is_item() || matches!(record.kind, Kind::Link | Kind::Setup) {
+            let before = step.get(&id)?;
+            if before.kind.is_item() || matches!(before.kind, Kind::Link | Kind::Setup) {
                 return Err(Error::WrongKind); // use EditItem, which handles sharing
             }
+            let mut record = before.clone();
             match field {
                 Field::Text => record.text = clean(&value),
                 Field::Detail => record.detail = clean(&value),
             }
-            step.put(record)
+            step.replace(before, record)
         }
         Action::SetValues { id, values } => {
-            let mut record = step.get(&id)?;
-            if record.kind == Kind::Setup {
+            let before = step.get(&id)?;
+            if before.kind == Kind::Setup {
                 return Err(Error::WrongKind); // settings have their own actions
             }
+            let mut record = before.clone();
             for (key, value) in values {
                 match clean(&value) {
                     value if value.is_empty() => record.values.remove(&key),
                     value => record.values.insert(key, value),
                 };
             }
-            step.put(record)
+            step.replace(before, record)
         }
         Action::Matrix { edit } => matrix::apply(step, edit),
         Action::AddLopa { from } => lopa::add_sheet(step, from.as_deref()),
@@ -282,28 +284,26 @@ fn apply_in_step(step: &mut Step, action: Action) -> Result<()> {
         Action::SetSection { section, json } => setup::write_section(step, &section, &json),
         Action::UseSetup { json } => template::apply(step, &json),
         Action::AddItem { scenario, kind, text } => {
-            expect(step, &scenario, Kind::Scenario)?;
+            expect_kind(step, &scenario, Kind::Scenario)?;
             if !kind.is_item() {
                 return Err(Error::WrongKind);
             }
-            if clean(&text).is_empty() {
+            let cleaned = clean(&text);
+            if cleaned.is_empty() {
                 return Ok(());
             }
-            let item = find_or_add_item(step, kind, &text)?;
-            if is_linked(step, &scenario, &item)? {
+            let item = find_or_add_item(step, kind, &cleaned)?;
+            if step.is_linked(&scenario, &item)? {
                 return Ok(());
             }
             let mut link = Record::new(Kind::Link, Some(&scenario), "");
             link.item = Some(item);
-            insert(step, link, None)
+            insert_new(step, link, None)
         }
         Action::EditItem { link, text, everywhere } => edit_item(step, &link, &text, everywhere),
         Action::Delete { id } => {
-            let kind = step.get(&id)?.kind;
-            if kind == Kind::Setup {
-                return Err(Error::WrongKind);
-            }
-            if kind.is_item() {
+            let kind = step.kind_of(&id)?;
+            if kind == Kind::Setup || kind.is_item() {
                 return Err(Error::WrongKind); // items go when their last link goes
             }
             delete(step, &id)
@@ -315,19 +315,19 @@ fn apply_in_step(step: &mut Step, action: Action) -> Result<()> {
             let to = (from as i64 + by).clamp(0, group.len() as i64 - 1) as usize;
             let moved = group.remove(from);
             group.insert(to, moved);
-            renumber(step, group)
+            renumber_existing(step, group)
         }
         Action::Batch { .. } => Err(Error::Rule("A batch cannot contain another batch.")),
     }
 }
 
+fn expect_kind(step: &Step, id: &str, kind: Kind) -> Result<()> {
+    if step.kind_of(id)? == kind { Ok(()) } else { Err(Error::WrongKind) }
+}
+
 fn expect(step: &Step, id: &str, kind: Kind) -> Result<Record> {
     let record = step.get(id)?;
     if record.kind == kind { Ok(record) } else { Err(Error::WrongKind) }
-}
-
-fn next_position(group: &[Record]) -> i64 {
-    group.last().map_or(0, |last| last.position + 1)
 }
 
 fn siblings(step: &Step, record: &Record) -> Result<Vec<Record>> {
@@ -337,82 +337,88 @@ fn siblings(step: &Step, record: &Record) -> Result<Vec<Record>> {
     }
 }
 
-/// Adds a record below `after`, or last, and keeps the order numbers tidy.
-fn insert(step: &mut Step, mut record: Record, after: Option<&str>) -> Result<()> {
-    let mut group = siblings(step, &record)?;
-    match after.and_then(|id| group.iter().position(|r| r.id == id)) {
-        Some(index) => {
+/// Adds a new record below `after`, or last, and keeps the order numbers tidy.
+fn insert_new(step: &mut Step, mut record: Record, after: Option<&str>) -> Result<()> {
+    if let Some(after_id) = after {
+        let mut group = siblings(step, &record)?;
+        if let Some(index) = group.iter().position(|r| r.id == after_id) {
+            let new_id = record.id.clone();
             group.insert(index + 1, record);
-            renumber(step, group)
-        }
-        None => {
-            record.position = next_position(&group);
-            step.put(record)
+            for (position, mut entry) in group.into_iter().enumerate() {
+                let pos = position as i64;
+                if entry.id == new_id {
+                    entry.position = pos;
+                    step.insert_new(entry)?;
+                } else if entry.position != pos {
+                    let before = entry.clone();
+                    entry.position = pos;
+                    step.replace(before, entry)?;
+                }
+            }
+            return Ok(());
         }
     }
+    record.position = match &record.parent {
+        Some(parent) => step.next_position("parent", parent)?,
+        None => step.next_position("kind", record.kind.as_str())?,
+    };
+    step.insert_new(record)
 }
 
-fn renumber(step: &mut Step, group: Vec<Record>) -> Result<()> {
+fn renumber_existing(step: &mut Step, group: Vec<Record>) -> Result<()> {
     for (position, mut record) in group.into_iter().enumerate() {
-        record.position = position as i64;
-        step.put(record)?; // unchanged records are skipped by `put`
+        let pos = position as i64;
+        if record.position != pos {
+            let before = record.clone();
+            record.position = pos;
+            step.replace(before, record)?;
+        }
     }
     Ok(())
 }
 
 fn delete(step: &mut Step, id: &str) -> Result<()> {
-    for child in step.list("parent", id)? {
-        delete(step, &child.id)?;
-    }
-    let item = step.get(id)?.item;
-    step.remove(id)?;
-    if let Some(item) = item {
-        drop_if_unused(step, &item)?;
+    for item in step.delete_subtree(id)? {
+        if !step.has_item_links(&item)? {
+            step.remove(&item)?;
+        }
     }
     Ok(())
 }
 
-fn drop_if_unused(step: &mut Step, item: &str) -> Result<()> {
-    if step.list("item", item)?.is_empty() { step.remove(item) } else { Ok(()) }
+fn find_item(step: &Step, kind: Kind, cleaned: &str) -> Result<Option<String>> {
+    let key = if cleaned.is_ascii() { cleaned.to_ascii_lowercase() } else { cleaned.to_lowercase() };
+    step.find_item_id(kind.as_str(), cleaned, &key)
 }
 
-fn find_item(step: &Step, kind: Kind, text: &str) -> Result<Option<String>> {
-    let cleaned = clean(text);
-    let key = cleaned.to_lowercase();
-    step.find_item_id(kind.as_str(), &cleaned, &key)
-}
-
-fn find_or_add_item(step: &mut Step, kind: Kind, text: &str) -> Result<String> {
-    if let Some(id) = find_item(step, kind, text)? {
+fn find_or_add_item(step: &mut Step, kind: Kind, cleaned: &str) -> Result<String> {
+    if let Some(id) = find_item(step, kind, cleaned)? {
         return Ok(id);
     }
-    let item = Record::new(kind, None, &clean(text));
+    let item = Record::new(kind, None, cleaned);
     let id = item.id.clone();
-    step.put(item)?;
+    step.insert_new(item)?;
     Ok(id)
-}
-
-fn is_linked(step: &Step, scenario: &str, item: &str) -> Result<bool> {
-    Ok(step.list("parent", scenario)?.iter().any(|link| link.item.as_deref() == Some(item)))
 }
 
 fn edit_item(step: &mut Step, link_id: &str, text: &str, everywhere: bool) -> Result<()> {
     let link = expect(step, link_id, Kind::Link)?;
     let old_id = link.item.clone().ok_or(Error::MissingRecord)?;
     let old = step.get(&old_id)?;
-    if clean(text).is_empty() {
+    let cleaned = clean(text);
+    if cleaned.is_empty() {
         return delete(step, link_id); // clearing the text removes it from this scenario only
     }
-    if clean(text) == old.text {
+    if cleaned == old.text {
         return Ok(());
     }
     // Only capitals or spacing differ, so it is the same entry: correct it everywhere.
-    if match_key(text) == match_key(&old.text) {
-        return step.put(Record { text: clean(text), ..old });
+    if match_key(&cleaned) == match_key(&old.text) {
+        return step.replace(old.clone(), Record { text: cleaned, ..old });
     }
-    let match_id = find_item(step, old.kind, text)?.filter(|id| *id != old_id);
+    let match_id = find_item(step, old.kind, &cleaned)?.filter(|id| *id != old_id);
     if everywhere && match_id.is_none() {
-        return step.put(Record { text: clean(text), ..old });
+        return step.replace(old.clone(), Record { text: cleaned, ..old });
     }
     let merging = match_id.is_some();
     // Otherwise point the link, or all links, at a different item.
@@ -420,26 +426,26 @@ fn edit_item(step: &mut Step, link_id: &str, text: &str, everywhere: bool) -> Re
     let new_id = match match_id {
         Some(id) => id,
         None => {
-            // The new wording is the same thing for this scenario, so it keeps its values.
-            let mut item = Record::new(old.kind, None, &clean(text));
+            let mut item = Record::new(old.kind, None, &cleaned);
             item.values = old.values.clone();
             let id = item.id.clone();
-            step.put(item)?;
+            step.insert_new(item)?;
             id
         }
     };
     for link in links {
         let scenario = link.parent.clone().ok_or(Error::MissingRecord)?;
-        if is_linked(step, &scenario, &new_id)? {
-            step.remove(&link.id)?; // the scenario already has it
+        if step.is_linked(&scenario, &new_id)? {
+            step.remove(&link.id)?;
         } else {
-            step.put(Record { item: Some(new_id.clone()), ..link })?;
+            let before = link.clone();
+            step.replace(before, Record { item: Some(new_id.clone()), ..link })?;
         }
     }
-    if step.list("item", &old_id)?.is_empty() {
+    if !step.has_item_links(&old_id)? {
         if merging && !old.values.is_empty() {
-            // Preserve non-conflicting metadata when merging an item that is being removed.
-            let mut target = step.get(&new_id)?;
+            let before_target = step.get(&new_id)?;
+            let mut target = before_target.clone();
             let mut changed = false;
             for (key, value) in old.values {
                 if let std::collections::btree_map::Entry::Vacant(slot) = target.values.entry(key) {
@@ -448,7 +454,7 @@ fn edit_item(step: &mut Step, link_id: &str, text: &str, everywhere: bool) -> Re
                 }
             }
             if changed {
-                step.put(target)?;
+                step.replace(before_target, target)?;
             }
         }
         return step.remove(&old_id);

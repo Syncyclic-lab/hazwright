@@ -147,11 +147,15 @@ pub(crate) fn drop_values(step: &mut Step, kind: &str, old: &[Column], new: &[Co
     if !needs_drop(old, new) {
         return Ok(());
     }
+    let keep = |key: &String, value: &String| {
+        key.strip_prefix("col.").is_none_or(|column| keeps_value(old, new, column, value))
+    };
     for record in step.list("kind", kind)? {
-        let mut values = record.values.clone();
-        values.retain(|key, value| key.strip_prefix("col.").is_none_or(|column| keeps_value(old, new, column, value)));
-        if values != record.values {
-            step.put(Record { values, ..record })?;
+        if !record.values.iter().all(|(k, v)| keep(k, v)) {
+            let before = record.clone();
+            let mut values = record.values;
+            values.retain(|k, v| keep(k, v));
+            step.replace(before, Record { values, ..record })?;
         }
     }
     Ok(())

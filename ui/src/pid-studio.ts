@@ -1,700 +1,245 @@
-// Pure logic for the P&ID PDF Studio, PHA Prep markups, bookmarks/quick-links,
-// and P&ID-based PHA pins. No React and no Tauri, so every behavior is unit-testable.
-// Stored in the study under the `setup:pid` entry (JSON in `entry.detail`).
 import { newId } from './columns';
 import type { Entries, Entry } from './model';
 
 export const PID_ID = 'setup:pid';
-
-/** Inline base64 PDFs larger than this are skipped when a local filePath is available. */
 export const MAX_INLINE_PDF_BYTES = 4 * 1024 * 1024;
-
-/**
- * High-contrast 15-color node highlight palette aligned with Syncyclic-lab/pid-editor.
- * Neighbouring node numbers contrast strongly; red (#e0201b) is reserved for redlines.
- */
 export const NODE_COLORS = [
-  '#2563eb', // blue
-  '#f97316', // orange
-  '#16a34a', // green
-  '#d946ef', // magenta
-  '#06b6d4', // cyan
-  '#eab308', // yellow
-  '#7c3aed', // purple
-  '#84cc16', // lime
-  '#ec4899', // pink
-  '#0f766e', // dark teal
-  '#a16207', // brown
-  '#38bdf8', // sky
-  '#4338ca', // indigo
-  '#fdba74', // peach
-  '#4d7c0f', // olive
+  '#2563eb', '#f97316', '#16a34a', '#d946ef', '#06b6d4', '#eab308', '#7c3aed', '#84cc16',
+  '#ec4899', '#0f766e', '#a16207', '#38bdf8', '#4338ca', '#fdba74', '#4d7c0f',
 ] as const;
-
 export const NODE_LINETYPES = ['CONTINUOUS', 'DASHED', 'DOT', 'DASHDOT'] as const;
 export type NodeLinetype = (typeof NODE_LINETYPES)[number];
 export const NODE_MAX = 60;
-
 export const REDLINE_COLOR = '#e0201b';
 export const DEFAULT_FLOW_COLOR = '#0f6cbd';
 export const DEFAULT_TAG_COLOR = '#92400e';
 export const DEFAULT_NOTE_COLOR = '#7c3aed';
 
 export type NodeStyle = { color: string; linetype: NodeLinetype };
+export const nodeStyle = (n: number): NodeStyle => {
+  const i = (Math.max(1, Math.floor(Number.isFinite(n) ? n : 1)) - 1) % NODE_MAX;
+  return { color: NODE_COLORS[i % 15], linetype: NODE_LINETYPES[Math.floor(i / 15)] };
+};
+export const linetypeDash = (lt?: NodeLinetype): string | undefined =>
+  lt === 'DASHED' ? '10 6' : lt === 'DOT' ? '2 6' : lt === 'DASHDOT' ? '10 4 2 4' : undefined;
 
-/** Default style of 1-based node number n: 15 colors x 4 linetypes = 60 unique styles. */
-export function nodeStyle(n: number): NodeStyle {
-  const safe = Math.max(1, Math.floor(Number.isFinite(n) ? n : 1));
-  const i = (safe - 1) % NODE_MAX;
-  return {
-    color: NODE_COLORS[i % NODE_COLORS.length],
-    linetype: NODE_LINETYPES[Math.floor(i / NODE_COLORS.length)],
-  };
-}
-
-/** SVG stroke-dasharray pattern for a node linetype. */
-export function linetypeDash(linetype?: NodeLinetype): string | undefined {
-  switch (linetype) {
-    case 'DASHED':
-      return '10 6';
-    case 'DOT':
-      return '2 6';
-    case 'DASHDOT':
-      return '10 4 2 4';
-    default:
-      return undefined;
-  }
-}
-
-export type MarkupTool =
-  | 'select'
-  | 'pan'
-  | 'node-highlight'
-  | 'flow-arrow'
-  | 'cloud'
-  | 'callout'
-  | 'tag'
-  | 'pin-pha'
-  | 'quick-link';
-
+export type MarkupTool = 'select' | 'pan' | 'node-highlight' | 'flow-arrow' | 'cloud' | 'callout' | 'tag' | 'pin-pha' | 'quick-link';
 export type MarkupKind = 'node-highlight' | 'flow-arrow' | 'cloud' | 'callout' | 'tag';
 export type MarkupLayer = 'nodes' | 'flow' | 'tags' | 'notes';
 export type PinMode = 'cause' | 'consequence';
 export type PidLayoutMode = 'full-pid' | 'split' | 'full-worksheet';
 
 export const MARKUP_LAYERS: readonly MarkupLayer[] = ['nodes', 'flow', 'tags', 'notes'] as const;
+export const LAYER_LABELS: Record<MarkupLayer, string> = { nodes: 'Nodes', flow: 'Flow', tags: 'Tags', notes: 'Notes & Clouds' };
+export const defaultLayerForKind = (k: MarkupKind): MarkupLayer =>
+  k === 'node-highlight' ? 'nodes' : k === 'flow-arrow' ? 'flow' : k === 'tag' ? 'tags' : 'notes';
 
-export const LAYER_LABELS: Record<MarkupLayer, string> = {
-  nodes: 'Nodes',
-  flow: 'Flow',
-  tags: 'Tags',
-  notes: 'Notes & Clouds',
-};
-
-export function defaultLayerForKind(kind: MarkupKind): MarkupLayer {
-  switch (kind) {
-    case 'node-highlight':
-      return 'nodes';
-    case 'flow-arrow':
-      return 'flow';
-    case 'tag':
-      return 'tags';
-    case 'cloud':
-    case 'callout':
-      return 'notes';
-  }
-}
-
-/** Normalized 0..1 page coordinate so zoom/DPI changes never drift. */
 export type NormalizedPoint = { x: number; y: number };
-
-export type PidDocument = {
-  id: string;
-  name: string;
-  filePath?: string;
-  pageCount: number;
-  /** Optional base64-encoded PDF for small embedded drawings when no filePath is set. */
-  dataBase64?: string;
-  sizeBytes?: number;
-};
-
+export type PidDocument = { id: string; name: string; filePath?: string; pageCount: number; dataBase64?: string; sizeBytes?: number };
 export type PidMarkup = {
-  id: string;
-  docId: string;
-  page: number;
-  kind: MarkupKind;
-  nodeId?: string;
-  color: string;
-  linetype?: NodeLinetype;
-  points: NormalizedPoint[];
-  text?: string;
-  strokeWidth?: number;
-  layer: MarkupLayer;
-  visible?: boolean;
+  id: string; docId: string; page: number; kind: MarkupKind; nodeId?: string; color: string;
+  linetype?: NodeLinetype; points: NormalizedPoint[]; text?: string; strokeWidth?: number; layer: MarkupLayer; visible?: boolean;
 };
-
-export type PidBookmark = {
-  id: string;
-  label: string;
-  docId: string;
-  page: number;
-  x: number;
-  y: number;
-  zoom: number;
-  nodeId?: string;
-  notes?: string;
-};
-
-export type PidQuickLink = {
-  id: string;
-  docId: string;
-  page: number;
-  x: number;
-  y: number;
-  label: string;
-  targetBookmarkId: string;
-};
-
+export type PidBookmark = { id: string; label: string; docId: string; page: number; x: number; y: number; zoom: number; nodeId?: string; notes?: string };
+export type PidQuickLink = { id: string; docId: string; page: number; x: number; y: number; label: string; targetBookmarkId: string };
 export type PidPhaPin = {
-  id: string;
-  docId: string;
-  page: number;
-  x: number;
-  y: number;
-  pinMode: PinMode;
-  nodeId: string;
-  deviationId: string;
-  scenarioId: string;
-  label: string;
+  id: string; docId: string; page: number; x: number; y: number; pinMode: PinMode;
+  nodeId: string; deviationId: string; scenarioId: string; label: string;
 };
-
 export type PidStudioData = {
-  version: 1;
-  documents: PidDocument[];
-  markups: PidMarkup[];
-  bookmarks: PidBookmark[];
-  quickLinks: PidQuickLink[];
-  pins: PidPhaPin[];
-  defaultPinMode: PinMode;
-  layers: Record<MarkupLayer, boolean>;
+  version: 1; documents: PidDocument[]; markups: PidMarkup[]; bookmarks: PidBookmark[];
+  quickLinks: PidQuickLink[]; pins: PidPhaPin[]; defaultPinMode: PinMode; layers: Record<MarkupLayer, boolean>;
 };
+export type PidViewport = { docId: string; page: number; x: number; y: number; zoom: number };
+export type PidNavHistory = { entries: PidViewport[]; index: number };
 
-export type PidViewport = {
-  docId: string;
-  page: number;
-  x: number;
-  y: number;
-  zoom: number;
-};
-
-export type PidNavHistory = {
-  entries: PidViewport[];
-  index: number;
-};
-
+type Patch<T> = Partial<Omit<T, 'id'>>;
 export type PidEdit =
   | { change: 'addDocument'; document: PidDocument }
-  | { change: 'updateDocument'; id: string; patch: Partial<Omit<PidDocument, 'id'>> }
+  | { change: 'updateDocument'; id: string; patch: Patch<PidDocument> }
   | { change: 'removeDocument'; id: string }
   | { change: 'addMarkup'; markup: PidMarkup }
-  | { change: 'updateMarkup'; id: string; patch: Partial<Omit<PidMarkup, 'id'>> }
+  | { change: 'updateMarkup'; id: string; patch: Patch<PidMarkup> }
   | { change: 'removeMarkup'; id: string }
   | { change: 'clearPageMarkups'; docId: string; page: number; layer?: MarkupLayer }
   | { change: 'addBookmark'; bookmark: PidBookmark }
-  | { change: 'updateBookmark'; id: string; patch: Partial<Omit<PidBookmark, 'id'>> }
+  | { change: 'updateBookmark'; id: string; patch: Patch<PidBookmark> }
   | { change: 'removeBookmark'; id: string }
   | { change: 'addQuickLink'; quickLink: PidQuickLink }
-  | { change: 'updateQuickLink'; id: string; patch: Partial<Omit<PidQuickLink, 'id'>> }
+  | { change: 'updateQuickLink'; id: string; patch: Patch<PidQuickLink> }
   | { change: 'removeQuickLink'; id: string }
   | { change: 'addPin'; pin: PidPhaPin }
-  | { change: 'updatePin'; id: string; patch: Partial<Omit<PidPhaPin, 'id'>> }
+  | { change: 'updatePin'; id: string; patch: Patch<PidPhaPin> }
   | { change: 'removePin'; id: string }
   | { change: 'setDefaultPinMode'; mode: PinMode }
   | { change: 'setLayerVisible'; layer: MarkupLayer; visible: boolean }
   | { change: 'toggleLayer'; layer: MarkupLayer }
   | { change: 'replaceAll'; data: PidStudioData };
 
-export const DEFAULT_LAYERS: Record<MarkupLayer, boolean> = {
-  nodes: true,
-  flow: true,
-  tags: true,
-  notes: true,
-};
+export const DEFAULT_LAYERS: Record<MarkupLayer, boolean> = { nodes: true, flow: true, tags: true, notes: true };
+export const emptyPidStudio = (): PidStudioData => ({
+  version: 1, documents: [], markups: [], bookmarks: [], quickLinks: [], pins: [], defaultPinMode: 'cause', layers: { ...DEFAULT_LAYERS },
+});
 
-export function emptyPidStudio(): PidStudioData {
-  return {
-    version: 1,
-    documents: [],
-    markups: [],
-    bookmarks: [],
-    quickLinks: [],
-    pins: [],
-    defaultPinMode: 'cause',
-    layers: { ...DEFAULT_LAYERS },
-  };
-}
+const EMPTY = emptyPidStudio();
+const cache = new WeakMap<object, { detail: string; data: PidStudioData }>();
 
-const EMPTY: PidStudioData = emptyPidStudio();
-const parsedCache = new WeakMap<Entry, PidStudioData>();
-
-/** Read `setup:pid` from the study's entry map, cached per Entry object. */
 export function pidStudioOf(entries: Entries): PidStudioData {
-  const entry = entries.get(PID_ID);
+  const entry: Entry | undefined = entries.get(PID_ID);
   if (!entry) return EMPTY;
-  let cached = parsedCache.get(entry);
-  if (!cached) {
-    cached = parsePidStudioJson(entry.detail);
-    parsedCache.set(entry, cached);
-  }
-  return cached;
+  const hit = cache.get(entry);
+  if (hit && hit.detail === entry.detail) return hit.data;
+  const data = parsePidStudioJson(entry.detail);
+  cache.set(entry, { detail: entry.detail, data });
+  return data;
 }
 
-/** Parse serialized `setup:pid` JSON defensively with defaults for missing fields. */
 export function parsePidStudioJson(json: string): PidStudioData {
   if (!json) return emptyPidStudio();
   try {
-    const raw = JSON.parse(json) as Partial<PidStudioData>;
-    if (!raw || typeof raw !== 'object') return emptyPidStudio();
+    const r = JSON.parse(json) as Partial<PidStudioData>;
+    if (!r || typeof r !== 'object') return emptyPidStudio();
+    const a = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
     return {
-      version: 1,
-      documents: Array.isArray(raw.documents) ? raw.documents : [],
-      markups: Array.isArray(raw.markups) ? raw.markups : [],
-      bookmarks: Array.isArray(raw.bookmarks) ? raw.bookmarks : [],
-      quickLinks: Array.isArray(raw.quickLinks) ? raw.quickLinks : [],
-      pins: Array.isArray(raw.pins) ? raw.pins : [],
-      defaultPinMode: raw.defaultPinMode === 'consequence' ? 'consequence' : 'cause',
-      layers: {
-        ...DEFAULT_LAYERS,
-        ...(raw.layers && typeof raw.layers === 'object' ? raw.layers : {}),
-      },
+      version: 1, documents: a(r.documents), markups: a(r.markups), bookmarks: a(r.bookmarks),
+      quickLinks: a(r.quickLinks), pins: a(r.pins), defaultPinMode: r.defaultPinMode === 'consequence' ? 'consequence' : 'cause',
+      layers: { ...DEFAULT_LAYERS, ...(r.layers && typeof r.layers === 'object' ? r.layers : {}) },
     };
-  } catch {
-    return emptyPidStudio();
-  }
+  } catch { return emptyPidStudio(); }
 }
 
-/** Decide whether a PDF should be embedded as base64 in `setup:pid` (avoid bloating `.hazw`). */
-export function shouldInlinePdf(sizeBytes: number, filePath?: string, maxBytes = MAX_INLINE_PDF_BYTES): boolean {
-  if (filePath && filePath.trim().length > 0) return false;
-  return sizeBytes > 0 && sizeBytes <= maxBytes;
-}
+export const shouldInlinePdf = (sizeBytes: number, filePath?: string, maxBytes = MAX_INLINE_PDF_BYTES): boolean =>
+  !(filePath && filePath.trim()) && sizeBytes > 0 && sizeBytes <= maxBytes;
 
-/** Strip oversized inline base64 blobs before serializing to `setup:pid`. */
-export function sanitizePidStudioForSave(data: PidStudioData, maxBytes = MAX_INLINE_PDF_BYTES): PidStudioData {
-  return {
-    ...data,
-    documents: data.documents.map((doc) => {
-      if (!doc.dataBase64) return doc;
-      const estimatedBytes = doc.sizeBytes ?? Math.floor((doc.dataBase64.length * 3) / 4);
-      if (shouldInlinePdf(estimatedBytes, doc.filePath, maxBytes)) return doc;
-      const { dataBase64: _dropped, ...rest } = doc;
-      return rest;
-    }),
-  };
-}
+export const sanitizePidStudioForSave = (data: PidStudioData, maxBytes = MAX_INLINE_PDF_BYTES): PidStudioData => ({
+  ...data,
+  documents: data.documents.map((d) => {
+    if (!d.dataBase64 || shouldInlinePdf(d.sizeBytes ?? Math.floor((d.dataBase64.length * 3) / 4), d.filePath, maxBytes)) return d;
+    const { dataBase64: _, ...rest } = d;
+    return rest;
+  }),
+});
 
-// ---- Normalized coordinate helpers ----
+export const clamp01 = (v: number): number => (Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0);
+export const normalizePoint = (px: number, py: number, w: number, h: number): NormalizedPoint => ({ x: w > 0 ? clamp01(px / w) : 0, y: h > 0 ? clamp01(py / h) : 0 });
+export const denormalizePoint = (p: NormalizedPoint, w: number, h: number) => ({ x: clamp01(p.x) * w, y: clamp01(p.y) * h });
 
-export function clamp01(value: number): number {
-  if (!Number.isFinite(value)) return 0;
-  return Math.max(0, Math.min(1, value));
-}
+const normPts = (pts: NormalizedPoint[]) => pts.map((p) => ({ x: clamp01(p.x), y: clamp01(p.y) }));
+const clampZ = (z: number) => (!Number.isFinite(z) || z <= 0 ? 1 : Math.max(0.25, Math.min(6, Math.round(z * 100) / 100)));
+const clampP = (p: number) => Math.max(1, Math.floor(p));
+const clampLoc = <T extends { page: number; x: number; y: number }>(it: T): T => ({ ...it, page: clampP(it.page), x: clamp01(it.x), y: clamp01(it.y) });
+const rm = <T extends { id: string }>(arr: T[], id: string) => arr.filter((x) => x.id !== id);
+const patchXY = <T extends { id: string; x: number; y: number }>(arr: T[], id: string, p: Partial<NoInfer<T>>): T[] =>
+  arr.map((it) => (it.id !== id ? it : { ...it, ...p, x: p.x !== undefined ? clamp01(p.x) : it.x, y: p.y !== undefined ? clamp01(p.y) : it.y }));
 
-export function normalizePoint(px: number, py: number, width: number, height: number): NormalizedPoint {
-  return {
-    x: width > 0 ? clamp01(px / width) : 0,
-    y: height > 0 ? clamp01(py / height) : 0,
-  };
-}
-
-export function denormalizePoint(point: NormalizedPoint, width: number, height: number): { x: number; y: number } {
-  return {
-    x: clamp01(point.x) * width,
-    y: clamp01(point.y) * height,
-  };
-}
-
-function normalizePoints(points: NormalizedPoint[]): NormalizedPoint[] {
-  return points.map((p) => ({ x: clamp01(p.x), y: clamp01(p.y) }));
-}
-
-function clampZoom(zoom: number): number {
-  if (!Number.isFinite(zoom) || zoom <= 0) return 1;
-  return Math.max(0.25, Math.min(6, Math.round(zoom * 100) / 100));
-}
-
-// ---- Pure reducer ----
-
-export function applyPidEdit(data: PidStudioData, edit: PidEdit): PidStudioData {
-  switch (edit.change) {
-    case 'addDocument': {
-      const exists = data.documents.some((d) => d.id === edit.document.id);
-      if (exists) {
-        return {
-          ...data,
-          documents: data.documents.map((d) => (d.id === edit.document.id ? edit.document : d)),
-        };
-      }
-      return { ...data, documents: [...data.documents, edit.document] };
-    }
-
+export function applyPidEdit(d: PidStudioData, e: PidEdit): PidStudioData {
+  switch (e.change) {
+    case 'addDocument':
+      return { ...d, documents: d.documents.some((x) => x.id === e.document.id) ? d.documents.map((x) => (x.id === e.document.id ? e.document : x)) : [...d.documents, e.document] };
     case 'updateDocument':
-      return {
-        ...data,
-        documents: data.documents.map((d) => (d.id === edit.id ? { ...d, ...edit.patch } : d)),
-      };
-
+      return { ...d, documents: d.documents.map((x) => (x.id === e.id ? { ...x, ...e.patch } : x)) };
     case 'removeDocument': {
-      const removedBookmarkIds = new Set(data.bookmarks.filter((b) => b.docId === edit.id).map((b) => b.id));
+      const bms = new Set(d.bookmarks.filter((b) => b.docId === e.id).map((b) => b.id));
       return {
-        ...data,
-        documents: data.documents.filter((d) => d.id !== edit.id),
-        markups: data.markups.filter((m) => m.docId !== edit.id),
-        bookmarks: data.bookmarks.filter((b) => b.docId !== edit.id),
-        quickLinks: data.quickLinks.filter((q) => q.docId !== edit.id && !removedBookmarkIds.has(q.targetBookmarkId)),
-        pins: data.pins.filter((p) => p.docId !== edit.id),
+        ...d, documents: rm(d.documents, e.id), markups: d.markups.filter((m) => m.docId !== e.id),
+        bookmarks: d.bookmarks.filter((b) => b.docId !== e.id),
+        quickLinks: d.quickLinks.filter((q) => q.docId !== e.id && !bms.has(q.targetBookmarkId)),
+        pins: d.pins.filter((p) => p.docId !== e.id),
       };
     }
-
-    case 'addMarkup': {
-      const markup: PidMarkup = {
-        ...edit.markup,
-        page: Math.max(1, Math.floor(edit.markup.page)),
-        points: normalizePoints(edit.markup.points),
-        layer: edit.markup.layer ?? defaultLayerForKind(edit.markup.kind),
-        visible: edit.markup.visible ?? true,
-      };
-      return { ...data, markups: [...data.markups, markup] };
-    }
-
+    case 'addMarkup':
+      return { ...d, markups: [...d.markups, { ...e.markup, page: clampP(e.markup.page), points: normPts(e.markup.points), layer: e.markup.layer ?? defaultLayerForKind(e.markup.kind), visible: e.markup.visible ?? true }] };
     case 'updateMarkup':
-      return {
-        ...data,
-        markups: data.markups.map((m) => {
-          if (m.id !== edit.id) return m;
-          const nextPoints = edit.patch.points ? normalizePoints(edit.patch.points) : m.points;
-          return { ...m, ...edit.patch, points: nextPoints };
-        }),
-      };
-
+      return { ...d, markups: d.markups.map((m) => (m.id !== e.id ? m : { ...m, ...e.patch, points: e.patch.points ? normPts(e.patch.points) : m.points })) };
     case 'removeMarkup':
-      return { ...data, markups: data.markups.filter((m) => m.id !== edit.id) };
-
+      return { ...d, markups: rm(d.markups, e.id) };
     case 'clearPageMarkups':
-      return {
-        ...data,
-        markups: data.markups.filter(
-          (m) => !(m.docId === edit.docId && m.page === edit.page && (!edit.layer || m.layer === edit.layer)),
-        ),
-      };
-
-    case 'addBookmark': {
-      const bookmark: PidBookmark = {
-        ...edit.bookmark,
-        page: Math.max(1, Math.floor(edit.bookmark.page)),
-        x: clamp01(edit.bookmark.x),
-        y: clamp01(edit.bookmark.y),
-        zoom: clampZoom(edit.bookmark.zoom),
-      };
-      return { ...data, bookmarks: [...data.bookmarks, bookmark] };
-    }
-
+      return { ...d, markups: d.markups.filter((m) => !(m.docId === e.docId && m.page === e.page && (!e.layer || m.layer === e.layer))) };
+    case 'addBookmark':
+      return { ...d, bookmarks: [...d.bookmarks, { ...clampLoc(e.bookmark), zoom: clampZ(e.bookmark.zoom) }] };
     case 'updateBookmark':
-      return {
-        ...data,
-        bookmarks: data.bookmarks.map((b) => {
-          if (b.id !== edit.id) return b;
-          return {
-            ...b,
-            ...edit.patch,
-            x: edit.patch.x !== undefined ? clamp01(edit.patch.x) : b.x,
-            y: edit.patch.y !== undefined ? clamp01(edit.patch.y) : b.y,
-            zoom: edit.patch.zoom !== undefined ? clampZoom(edit.patch.zoom) : b.zoom,
-          };
-        }),
-      };
-
+      return { ...d, bookmarks: patchXY(d.bookmarks, e.id, e.patch).map((b) => (b.id === e.id && e.patch.zoom !== undefined ? { ...b, zoom: clampZ(e.patch.zoom) } : b)) };
     case 'removeBookmark':
-      return {
-        ...data,
-        bookmarks: data.bookmarks.filter((b) => b.id !== edit.id),
-        quickLinks: data.quickLinks.filter((q) => q.targetBookmarkId !== edit.id),
-      };
-
-    case 'addQuickLink': {
-      const quickLink: PidQuickLink = {
-        ...edit.quickLink,
-        page: Math.max(1, Math.floor(edit.quickLink.page)),
-        x: clamp01(edit.quickLink.x),
-        y: clamp01(edit.quickLink.y),
-      };
-      return { ...data, quickLinks: [...data.quickLinks, quickLink] };
-    }
-
+      return { ...d, bookmarks: rm(d.bookmarks, e.id), quickLinks: d.quickLinks.filter((q) => q.targetBookmarkId !== e.id) };
+    case 'addQuickLink':
+      return { ...d, quickLinks: [...d.quickLinks, clampLoc(e.quickLink)] };
     case 'updateQuickLink':
-      return {
-        ...data,
-        quickLinks: data.quickLinks.map((q) => {
-          if (q.id !== edit.id) return q;
-          return {
-            ...q,
-            ...edit.patch,
-            x: edit.patch.x !== undefined ? clamp01(edit.patch.x) : q.x,
-            y: edit.patch.y !== undefined ? clamp01(edit.patch.y) : q.y,
-          };
-        }),
-      };
-
+      return { ...d, quickLinks: patchXY(d.quickLinks, e.id, e.patch) };
     case 'removeQuickLink':
-      return { ...data, quickLinks: data.quickLinks.filter((q) => q.id !== edit.id) };
-
-    case 'addPin': {
-      const pin: PidPhaPin = {
-        ...edit.pin,
-        page: Math.max(1, Math.floor(edit.pin.page)),
-        x: clamp01(edit.pin.x),
-        y: clamp01(edit.pin.y),
-      };
-      return { ...data, pins: [...data.pins, pin] };
-    }
-
+      return { ...d, quickLinks: rm(d.quickLinks, e.id) };
+    case 'addPin':
+      return { ...d, pins: [...d.pins, clampLoc(e.pin)] };
     case 'updatePin':
-      return {
-        ...data,
-        pins: data.pins.map((p) => {
-          if (p.id !== edit.id) return p;
-          return {
-            ...p,
-            ...edit.patch,
-            x: edit.patch.x !== undefined ? clamp01(edit.patch.x) : p.x,
-            y: edit.patch.y !== undefined ? clamp01(edit.patch.y) : p.y,
-          };
-        }),
-      };
-
+      return { ...d, pins: patchXY(d.pins, e.id, e.patch) };
     case 'removePin':
-      return { ...data, pins: data.pins.filter((p) => p.id !== edit.id) };
-
+      return { ...d, pins: rm(d.pins, e.id) };
     case 'setDefaultPinMode':
-      return { ...data, defaultPinMode: edit.mode };
-
+      return { ...d, defaultPinMode: e.mode };
     case 'setLayerVisible':
-      return {
-        ...data,
-        layers: { ...data.layers, [edit.layer]: edit.visible },
-      };
-
+      return { ...d, layers: { ...d.layers, [e.layer]: e.visible } };
     case 'toggleLayer':
-      return {
-        ...data,
-        layers: { ...data.layers, [edit.layer]: !data.layers[edit.layer] },
-      };
-
+      return { ...d, layers: { ...d.layers, [e.layer]: !d.layers[e.layer] } };
     case 'replaceAll':
-      return edit.data;
+      return e.data;
   }
 }
-
-// ---- Navigation history helpers (back / forward jumps across P&IDs) ----
 
 export const MAX_NAV_HISTORY = 50;
+export const emptyNavHistory = (init?: PidViewport): PidNavHistory => (init ? { entries: [init], index: 0 } : { entries: [], index: -1 });
+export const canGoBack = (h: PidNavHistory): boolean => h.index > 0;
+export const canGoForward = (h: PidNavHistory): boolean => h.index >= 0 && h.index < h.entries.length - 1;
+export const currentViewport = (h: PidNavHistory): PidViewport | null => (h.index >= 0 && h.index < h.entries.length ? h.entries[h.index] : null);
 
-export function emptyNavHistory(initial?: PidViewport): PidNavHistory {
-  return initial ? { entries: [initial], index: 0 } : { entries: [], index: -1 };
+export function pushJump(h: PidNavHistory, next: PidViewport): PidNavHistory {
+  const n = { ...clampLoc(next), zoom: clampZ(next.zoom) }, c = currentViewport(h);
+  if (c && c.docId === n.docId && c.page === n.page && Math.abs(c.x - n.x) < 0.005 && Math.abs(c.y - n.y) < 0.005 && Math.abs(c.zoom - n.zoom) < 0.01) return h;
+  const entries = [...h.entries.slice(0, h.index + 1), n].slice(-MAX_NAV_HISTORY);
+  return { entries, index: entries.length - 1 };
 }
 
-function sameViewport(a: PidViewport, b: PidViewport): boolean {
-  return (
-    a.docId === b.docId &&
-    a.page === b.page &&
-    Math.abs(a.x - b.x) < 0.005 &&
-    Math.abs(a.y - b.y) < 0.005 &&
-    Math.abs(a.zoom - b.zoom) < 0.01
-  );
-}
+const stepNav = (h: PidNavHistory, ok: boolean, d: number) => (!ok ? { history: h, target: null } : { history: { ...h, index: h.index + d }, target: h.entries[h.index + d] });
+export const goBack = (h: PidNavHistory) => stepNav(h, canGoBack(h), -1);
+export const goForward = (h: PidNavHistory) => stepNav(h, canGoForward(h), 1);
 
-/** Push a jump target onto history, trimming any forward entries after the current index. */
-export function pushJump(history: PidNavHistory, next: PidViewport): PidNavHistory {
-  const normalized: PidViewport = {
-    docId: next.docId,
-    page: Math.max(1, Math.floor(next.page)),
-    x: clamp01(next.x),
-    y: clamp01(next.y),
-    zoom: clampZoom(next.zoom),
-  };
-  const current = currentViewport(history);
-  if (current && sameViewport(current, normalized)) return history;
-  const trimmed = history.entries.slice(0, history.index + 1);
-  trimmed.push(normalized);
-  const capped = trimmed.length > MAX_NAV_HISTORY ? trimmed.slice(trimmed.length - MAX_NAV_HISTORY) : trimmed;
-  return { entries: capped, index: capped.length - 1 };
-}
+export const markupsOnPage = (d: PidStudioData, docId: string, page: number, opts?: { includeHidden?: boolean }): PidMarkup[] =>
+  d.markups.filter((m) => m.docId === docId && m.page === page && (opts?.includeHidden || (m.visible !== false && d.layers[m.layer] !== false)));
+export const findBookmark = (d: PidStudioData, id: string) => d.bookmarks.find((b) => b.id === id);
+export const bookmarkToViewport = (b: PidBookmark): PidViewport => ({ docId: b.docId, page: b.page, x: b.x, y: b.y, zoom: b.zoom });
+export const quickLinksOnPage = (d: PidStudioData, docId: string, page: number) => d.quickLinks.filter((q) => q.docId === docId && q.page === page);
+export const resolveQuickLink = (d: PidStudioData, id: string): PidViewport | null => {
+  const q = d.quickLinks.find((x) => x.id === id), t = q ? findBookmark(d, q.targetBookmarkId) : undefined;
+  return t ? bookmarkToViewport(t) : null;
+};
+export const pinsOnPage = (d: PidStudioData, docId: string, page: number) => d.pins.filter((p) => p.docId === docId && p.page === page);
+export const pinsForNode = (d: PidStudioData, nodeId: string) => d.pins.filter((p) => p.nodeId === nodeId);
+export const pinsForScenario = (d: PidStudioData, scenarioId: string) => d.pins.filter((p) => p.scenarioId === scenarioId);
+export const pinToViewport = (p: PidPhaPin, zoom = 1.5): PidViewport => ({ docId: p.docId, page: p.page, x: p.x, y: p.y, zoom: clampZ(zoom) });
+export const nextPinLabel = (pins: PidPhaPin[], m: PinMode) => `${m === 'cause' ? 'C' : 'Q'}-${pins.filter((p) => p.pinMode === m).length + 1}`;
+export const newPidDocument = (name: string, pageCount: number, extras?: Partial<PidDocument>): PidDocument => ({ id: newId(), name, pageCount: clampP(pageCount), ...extras });
 
-export function canGoBack(history: PidNavHistory): boolean {
-  return history.index > 0;
-}
-
-export function canGoForward(history: PidNavHistory): boolean {
-  return history.index >= 0 && history.index < history.entries.length - 1;
-}
-
-export function currentViewport(history: PidNavHistory): PidViewport | null {
-  if (history.index < 0 || history.index >= history.entries.length) return null;
-  return history.entries[history.index];
-}
-
-export function goBack(history: PidNavHistory): { history: PidNavHistory; target: PidViewport | null } {
-  if (!canGoBack(history)) return { history, target: null };
-  const nextIndex = history.index - 1;
-  return {
-    history: { ...history, index: nextIndex },
-    target: history.entries[nextIndex],
-  };
-}
-
-export function goForward(history: PidNavHistory): { history: PidNavHistory; target: PidViewport | null } {
-  if (!canGoForward(history)) return { history, target: null };
-  const nextIndex = history.index + 1;
-  return {
-    history: { ...history, index: nextIndex },
-    target: history.entries[nextIndex],
-  };
-}
-
-// ---- Lookup & query helpers ----
-
-export function markupsOnPage(
-  data: PidStudioData,
-  docId: string,
-  page: number,
-  options?: { includeHidden?: boolean },
-): PidMarkup[] {
-  const includeHidden = options?.includeHidden ?? false;
-  return data.markups.filter((m) => {
-    if (m.docId !== docId || m.page !== page) return false;
-    if (includeHidden) return true;
-    return m.visible !== false && data.layers[m.layer] !== false;
-  });
-}
-
-export function findBookmark(data: PidStudioData, bookmarkId: string): PidBookmark | undefined {
-  return data.bookmarks.find((b) => b.id === bookmarkId);
-}
-
-export function bookmarkToViewport(bookmark: PidBookmark): PidViewport {
-  return {
-    docId: bookmark.docId,
-    page: bookmark.page,
-    x: bookmark.x,
-    y: bookmark.y,
-    zoom: bookmark.zoom,
-  };
-}
-
-export function quickLinksOnPage(data: PidStudioData, docId: string, page: number): PidQuickLink[] {
-  return data.quickLinks.filter((q) => q.docId === docId && q.page === page);
-}
-
-export function resolveQuickLink(data: PidStudioData, quickLinkId: string): PidViewport | null {
-  const link = data.quickLinks.find((q) => q.id === quickLinkId);
-  if (!link) return null;
-  const target = findBookmark(data, link.targetBookmarkId);
-  return target ? bookmarkToViewport(target) : null;
-}
-
-export function pinsOnPage(data: PidStudioData, docId: string, page: number): PidPhaPin[] {
-  return data.pins.filter((p) => p.docId === docId && p.page === page);
-}
-
-export function pinsForNode(data: PidStudioData, nodeId: string): PidPhaPin[] {
-  return data.pins.filter((p) => p.nodeId === nodeId);
-}
-
-export function pinsForScenario(data: PidStudioData, scenarioId: string): PidPhaPin[] {
-  return data.pins.filter((p) => p.scenarioId === scenarioId);
-}
-
-export function pinToViewport(pin: PidPhaPin, zoom = 1.5): PidViewport {
-  return {
-    docId: pin.docId,
-    page: pin.page,
-    x: pin.x,
-    y: pin.y,
-    zoom: clampZoom(zoom),
-  };
-}
-
-export function nextPinLabel(pins: PidPhaPin[], pinMode: PinMode): string {
-  const prefix = pinMode === 'cause' ? 'C' : 'Q';
-  const count = pins.filter((p) => p.pinMode === pinMode).length + 1;
-  return `${prefix}-${count}`;
-}
-
-export function newPidDocument(name: string, pageCount: number, extras?: Partial<PidDocument>): PidDocument {
-  return {
-    id: newId(),
-    name,
-    pageCount: Math.max(1, Math.floor(pageCount)),
-    ...extras,
-  };
-}
-
-/** Build an SVG path of scalloped revision-cloud arcs around a 2-point bounding box. */
 export function buildRevisionCloudPath(points: NormalizedPoint[], width: number, height: number): string {
   if (points.length < 2) return '';
-  const p0 = denormalizePoint(points[0], width, height);
-  const p1 = denormalizePoint(points[points.length - 1], width, height);
-  const minX = Math.min(p0.x, p1.x);
-  const maxX = Math.max(p0.x, p1.x);
-  const minY = Math.min(p0.y, p1.y);
-  const maxY = Math.max(p0.y, p1.y);
-  const w = maxX - minX;
-  const h = maxY - minY;
+  const p0 = denormalizePoint(points[0], width, height), p1 = denormalizePoint(points[points.length - 1], width, height);
+  const x0 = Math.min(p0.x, p1.x), x1 = Math.max(p0.x, p1.x), y0 = Math.min(p0.y, p1.y), y1 = Math.max(p0.y, p1.y), w = x1 - x0, h = y1 - y0;
   if (w < 4 || h < 4) return '';
-
-  const arcSize = Math.max(12, Math.min(26, Math.min(w, h) / 3));
-  const cols = Math.max(2, Math.round(w / arcSize));
-  const rows = Math.max(2, Math.round(h / arcSize));
-  const dx = w / cols;
-  const dy = h / rows;
-  const rx = dx * 0.55;
-  const ry = dy * 0.55;
-
-  const parts: string[] = [`M ${minX.toFixed(1)} ${minY.toFixed(1)}`];
-  // Top edge left -> right
-  for (let i = 1; i <= cols; i++) {
-    parts.push(`A ${rx.toFixed(1)} ${rx.toFixed(1)} 0 0 1 ${(minX + i * dx).toFixed(1)} ${minY.toFixed(1)}`);
-  }
-  // Right edge top -> bottom
-  for (let i = 1; i <= rows; i++) {
-    parts.push(`A ${ry.toFixed(1)} ${ry.toFixed(1)} 0 0 1 ${maxX.toFixed(1)} ${(minY + i * dy).toFixed(1)}`);
-  }
-  // Bottom edge right -> left
-  for (let i = 1; i <= cols; i++) {
-    parts.push(`A ${rx.toFixed(1)} ${rx.toFixed(1)} 0 0 1 ${(maxX - i * dx).toFixed(1)} ${maxY.toFixed(1)}`);
-  }
-  // Left edge bottom -> top
-  for (let i = 1; i <= rows; i++) {
-    parts.push(`A ${ry.toFixed(1)} ${ry.toFixed(1)} 0 0 1 ${minX.toFixed(1)} ${(maxY - i * dy).toFixed(1)}`);
-  }
-  parts.push('Z');
-  return parts.join(' ');
+  const arc = Math.max(12, Math.min(26, Math.min(w, h) / 3)), c = Math.max(2, Math.round(w / arc)), r = Math.max(2, Math.round(h / arc));
+  const dx = w / c, dy = h / r, rx = (dx * 0.55).toFixed(1), ry = (dy * 0.55).toFixed(1), out = [`M ${x0.toFixed(1)} ${y0.toFixed(1)}`];
+  const edges: [number, string, (i: number) => [number, number]][] = [
+    [c, rx, (i) => [x0 + i * dx, y0]], [r, ry, (i) => [x1, y0 + i * dy]],
+    [c, rx, (i) => [x1 - i * dx, y1]], [r, ry, (i) => [x0, y1 - i * dy]],
+  ];
+  for (const [n, rad, xy] of edges) for (let i = 1; i <= n; i++) { const [x, y] = xy(i); out.push(`A ${rad} ${rad} 0 0 1 ${x.toFixed(1)} ${y.toFixed(1)}`); }
+  return `${out.join(' ')} Z`;
 }
 
-/** Encode a Uint8Array to base64 safely in chunks without call-stack overflow. */
 export function bytesToBase64(bytes: Uint8Array): string {
-  const chunk = 0x8000;
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  }
-  return btoa(binary);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
 }
 
-/** Decode a base64 string into a Uint8Array. */
 export function base64ToBytes(base64: string): Uint8Array {
-  const binary = atob(base64);
-  const out = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+  const bin = atob(base64), out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
 }

@@ -268,14 +268,16 @@ fn drop_name_values(step: &mut Step, list: List, id: &str) -> Result<()> {
         List::Stages => String::new(),
         List::Categories => format!(".s.{id}"),
     };
+    let keep = |key: &str| match list {
+        List::Stages => !key.starts_with(&prefix),
+        List::Categories => !(key.starts_with("risk.") && key.ends_with(&suffix)),
+    };
     for scenario in step.list("kind", "scenario")? {
-        let mut values = scenario.values.clone();
-        values.retain(|key, _| match list {
-            List::Stages => !key.starts_with(&prefix),
-            List::Categories => !(key.starts_with("risk.") && key.ends_with(&suffix)),
-        });
-        if values != scenario.values {
-            step.put(crate::model::Record { values, ..scenario })?;
+        if !scenario.values.keys().all(|k| keep(k)) {
+            let before = scenario.clone();
+            let mut values = scenario.values;
+            values.retain(|key, _| keep(key));
+            step.replace(before, crate::model::Record { values, ..scenario })?;
         }
     }
     Ok(())

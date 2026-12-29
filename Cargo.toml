@@ -9,6 +9,7 @@ publish = false
 
 # Make the released exe small and fast.
 [profile.release]
+opt-level = 3
 lto = true
 codegen-units = 1
 strip = true

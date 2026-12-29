@@ -1,271 +1,120 @@
-// Non-blocking slide-over Global Parking Lot & PSI Gap Drawer (Ctrl+Shift+Q).
-// Lets the scribe capture PSI gaps, off-topic items, assumptions, and P&ID redlines
-// without blocking the active HAZOP worksheet.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { buildIndex, type Entries } from './model';
+import type { Entries, Entry } from './model';
 import {
-  PARKING_LOT_CATEGORIES,
-  PARKING_LOT_CATEGORY_LABELS,
-  addParkingLotItem,
-  deleteParkingLotItem,
-  toggleParkingLotResolved,
-  type ParkingLotCategory,
-  type SessionLogData,
+  PARKING_LOT_CATEGORIES, PARKING_LOT_CATEGORY_LABELS, addParkingLotItem,
+  deleteParkingLotItem, toggleParkingLotResolved, type ParkingLotCategory, type SessionLogData,
 } from './session-log';
 import { Button } from './ui';
+import './session-log.scss';
 
 export type PsiDrawerProps = {
-  open: boolean;
-  data: SessionLogData;
-  entries: Entries;
-  activeNodeId?: string | null;
-  onChange: (next: SessionLogData) => void;
-  onClose: () => void;
-  onSelectNode?: (nodeId: string) => void;
+  open: boolean; data: SessionLogData; entries: Entries; activeNodeId?: string | null;
+  onChange: (next: SessionLogData) => void; onClose: () => void; onSelectNode?: (nodeId: string) => void;
 };
 
-type CategoryFilter = 'all' | ParkingLotCategory;
-type StatusFilter = 'open' | 'resolved' | 'all';
+type CatFilter = 'all' | ParkingLotCategory;
 
-export function PsiDrawer({
-  open,
-  data,
-  entries,
-  activeNodeId,
-  onChange,
-  onClose,
-  onSelectNode,
-}: PsiDrawerProps) {
-  const [category, setCategory] = useState<ParkingLotCategory>('psi-gap');
+export function PsiDrawer({ open, data, entries, activeNodeId, onChange, onClose, onSelectNode }: PsiDrawerProps) {
+  const [cat, setCat] = useState<ParkingLotCategory>('psi-gap');
   const [title, setTitle] = useState('');
   const [detail, setDetail] = useState('');
-  const [nodeId, setNodeId] = useState<string>(activeNodeId ?? '');
+  const [nodeId, setNodeId] = useState(activeNodeId ?? '');
   const [owner, setOwner] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all');
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('open');
+  const [catFilter, setCatFilter] = useState<CatFilter>('all');
+  const [stFilter, setStFilter] = useState<'open' | 'resolved' | 'all'>('open');
+  const titleRef = useRef<HTMLInputElement>(null);
 
-  const titleInputRef = useRef<HTMLInputElement>(null);
-
-  const index = useMemo(() => buildIndex(entries), [entries]);
-  const nodeLabelMap = useMemo(() => {
+  const { nodes, labels } = useMemo(() => {
+    const list: Entry[] = [];
+    for (const e of entries.values()) if (e.kind === 'node') list.push(e);
+    list.sort((a, b) => a.position - b.position);
     const map = new Map<string, string>();
-    index.nodes.forEach((n, i) => map.set(n.id, `Node ${i + 1}: ${n.text || `Node ${i + 1}`}`));
-    return map;
-  }, [index.nodes]);
+    list.forEach((n, i) => map.set(n.id, `Node ${i + 1}: ${n.text || `Node ${i + 1}`}`));
+    return { nodes: list, labels: map };
+  }, [entries]);
 
   useEffect(() => {
-    if (open) {
-      setNodeId(activeNodeId ?? '');
-      window.setTimeout(() => titleInputRef.current?.focus(), 0);
-    }
+    if (open) { setNodeId(activeNodeId ?? ''); window.setTimeout(() => titleRef.current?.focus(), 0); }
   }, [open, activeNodeId]);
 
-  const counts = useMemo(() => {
-    const byCat: Record<CategoryFilter, number> = {
-      all: 0,
-      'psi-gap': 0,
-      'off-topic': 0,
-      assumption: 0,
-      redline: 0,
-    };
-    for (const item of data.parkingLot) {
-      if (statusFilter === 'open' && item.resolved) continue;
-      if (statusFilter === 'resolved' && !item.resolved) continue;
-      byCat.all++;
-      byCat[item.category]++;
-    }
-    return byCat;
-  }, [data.parkingLot, statusFilter]);
-
-  const filteredItems = useMemo(() => {
-    return data.parkingLot.filter((item) => {
-      if (statusFilter === 'open' && item.resolved) return false;
-      if (statusFilter === 'resolved' && !item.resolved) return false;
-      if (categoryFilter !== 'all' && item.category !== categoryFilter) return false;
-      return true;
+  const { counts, items } = useMemo(() => {
+    const c: Record<CatFilter, number> = { all: 0, 'psi-gap': 0, 'off-topic': 0, assumption: 0, redline: 0 };
+    const out = data.parkingLot.filter((i) => {
+      if ((stFilter === 'open' && i.resolved) || (stFilter === 'resolved' && !i.resolved)) return false;
+      c.all++; c[i.category]++;
+      return catFilter === 'all' || i.category === catFilter;
     });
-  }, [data.parkingLot, categoryFilter, statusFilter]);
+    return { counts: c, items: out };
+  }, [data.parkingLot, catFilter, stFilter]);
 
   if (!open) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!title.trim()) return;
-    onChange(
-      addParkingLotItem(data, {
-        category,
-        title: title.trim(),
-        detail: detail.trim(),
-        ...(nodeId ? { nodeId } : {}),
-        owner: owner.trim(),
-      }),
-    );
-    setTitle('');
-    setDetail('');
-    titleInputRef.current?.focus();
-  };
-
   return (
-    <aside
-      className="psi-drawer"
-      role="complementary"
-      aria-label="Global Parking Lot and PSI Gaps"
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') {
-          e.stopPropagation();
-          onClose();
-        }
-      }}
-    >
+    <aside className="psi-drawer" role="complementary" aria-label="Global Parking Lot and PSI Gaps" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } }}>
       <header className="psi-drawer-head">
-        <div>
-          <h2>Parking Lot &amp; PSI Gaps</h2>
-          <span className="psi-drawer-shortcut">Ctrl+Shift+Q · Non-blocking quick capture</span>
-        </div>
-        <Button kind="subtle" aria-label="Close Parking Lot Drawer" onClick={onClose}>
-          ✕
-        </Button>
+        <div><h2>Parking Lot &amp; PSI Gaps</h2><span className="psi-drawer-shortcut">Ctrl+Shift+Q · Non-blocking quick capture</span></div>
+        <Button kind="subtle" aria-label="Close Parking Lot Drawer" onClick={onClose}>✕</Button>
       </header>
 
-      <form className="psi-quick-add" onSubmit={handleSubmit}>
+      <form className="psi-quick-add" onSubmit={(e) => {
+        e.preventDefault();
+        if (!title.trim()) return;
+        onChange(addParkingLotItem(data, { category: cat, title: title.trim(), detail: detail.trim(), ...(nodeId ? { nodeId } : {}), owner: owner.trim() }));
+        setTitle(''); setDetail(''); titleRef.current?.focus();
+      }}>
         <div className="psi-cat-pills" role="radiogroup" aria-label="Item category">
-          {PARKING_LOT_CATEGORIES.map((cat) => (
-            <button
-              key={cat}
-              type="button"
-              role="radio"
-              aria-checked={category === cat}
-              className={`psi-cat-pill cat-${cat}${category === cat ? ' selected' : ''}`}
-              onClick={() => setCategory(cat)}
-            >
-              {PARKING_LOT_CATEGORY_LABELS[cat]}
+          {PARKING_LOT_CATEGORIES.map((k) => (
+            <button key={k} type="button" role="radio" aria-checked={cat === k} className={`psi-cat-pill cat-${k}${cat === k ? ' selected' : ''}`} onClick={() => setCat(k)}>
+              {PARKING_LOT_CATEGORY_LABELS[k]}
             </button>
           ))}
         </div>
-
-        <input
-          ref={titleInputRef}
-          type="text"
-          placeholder="Quick capture title (e.g. Missing PSV-401 relief calc)..."
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          required
-        />
-
-        <textarea
-          rows={2}
-          placeholder="Details, drawing ref, or action needed (optional)"
-          value={detail}
-          onChange={(e) => setDetail(e.target.value)}
-        />
-
+        <input ref={titleRef} type="text" placeholder="Quick capture title (e.g. Missing PSV-401 relief calc)..." value={title} onChange={(e) => setTitle(e.target.value)} required />
+        <textarea rows={2} placeholder="Details, drawing ref, or action needed (optional)" value={detail} onChange={(e) => setDetail(e.target.value)} />
         <div className="psi-add-row">
           <select aria-label="Linked node" value={nodeId} onChange={(e) => setNodeId(e.target.value)}>
             <option value="">Study-wide</option>
-            {index.nodes.map((n, i) => (
-              <option key={n.id} value={n.id}>
-                Node {i + 1}: {n.text || `Node ${i + 1}`}
-              </option>
-            ))}
+            {nodes.map((n, i) => <option key={n.id} value={n.id}>Node {i + 1}: {n.text || `Node ${i + 1}`}</option>)}
           </select>
-          <input
-            type="text"
-            placeholder="Owner"
-            value={owner}
-            onChange={(e) => setOwner(e.target.value)}
-          />
-          <Button kind="primary" type="submit" disabled={!title.trim()}>
-            Add
-          </Button>
+          <input type="text" placeholder="Owner" value={owner} onChange={(e) => setOwner(e.target.value)} />
+          <Button kind="primary" type="submit" disabled={!title.trim()}>Add</Button>
         </div>
       </form>
 
       <div className="psi-filters">
         <div className="psi-filter-tabs" role="tablist" aria-label="Filter by category">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={categoryFilter === 'all'}
-            className={categoryFilter === 'all' ? 'active' : ''}
-            onClick={() => setCategoryFilter('all')}
-          >
-            All ({counts.all})
-          </button>
-          {PARKING_LOT_CATEGORIES.map((cat) => (
-            <button
-              key={cat}
-              type="button"
-              role="tab"
-              aria-selected={categoryFilter === cat}
-              className={categoryFilter === cat ? 'active' : ''}
-              onClick={() => setCategoryFilter(cat)}
-            >
-              {PARKING_LOT_CATEGORY_LABELS[cat]} ({counts[cat]})
+          {(['all', ...PARKING_LOT_CATEGORIES] as const).map((k) => (
+            <button key={k} type="button" role="tab" aria-selected={catFilter === k} className={catFilter === k ? 'active' : ''} onClick={() => setCatFilter(k)}>
+              {k === 'all' ? 'All' : PARKING_LOT_CATEGORY_LABELS[k]} ({counts[k]})
             </button>
           ))}
         </div>
-
         <div className="psi-status-toggle" role="group" aria-label="Filter by status">
-          {(['open', 'resolved', 'all'] as const).map((st) => (
-            <button
-              key={st}
-              type="button"
-              className={statusFilter === st ? 'active' : ''}
-              onClick={() => setStatusFilter(st)}
-            >
-              {st === 'open' ? 'Open' : st === 'resolved' ? 'Resolved' : 'All'}
-            </button>
+          {([['open', 'Open'], ['resolved', 'Resolved'], ['all', 'All']] as const).map(([st, l]) => (
+            <button key={st} type="button" className={stFilter === st ? 'active' : ''} onClick={() => setStFilter(st)}>{l}</button>
           ))}
         </div>
       </div>
 
       <div className="psi-list">
-        {filteredItems.length === 0 ? (
-          <p className="psi-empty">No matching items.</p>
-        ) : (
-          filteredItems.map((item) => {
-            const linkedLabel = item.nodeId ? nodeLabelMap.get(item.nodeId) : undefined;
-            return (
-              <article key={item.id} className={`psi-item${item.resolved ? ' resolved' : ''}`}>
-                <div className="psi-item-top">
-                  <span className={`psi-badge cat-${item.category}`}>
-                    {PARKING_LOT_CATEGORY_LABELS[item.category]}
-                  </span>
-                  {item.owner && <span className="psi-owner">Owner: {item.owner}</span>}
-                  {linkedLabel &&
-                    (onSelectNode && item.nodeId ? (
-                      <button
-                        type="button"
-                        className="psi-node-chip"
-                        onClick={() => onSelectNode(item.nodeId!)}
-                        title={`Jump to ${linkedLabel}`}
-                      >
-                        {linkedLabel}
-                      </button>
-                    ) : (
-                      <span className="psi-node-chip">{linkedLabel}</span>
-                    ))}
-                </div>
-                <h3 className="psi-item-title">{item.title}</h3>
-                {item.detail && <p className="psi-item-detail">{item.detail}</p>}
-                <div className="psi-item-actions">
-                  <Button
-                    kind="subtle"
-                    onClick={() => onChange(toggleParkingLotResolved(data, item.id))}
-                  >
-                    {item.resolved ? 'Reopen' : 'Resolve'}
-                  </Button>
-                  <Button
-                    kind="danger"
-                    onClick={() => onChange(deleteParkingLotItem(data, item.id))}
-                  >
-                    Delete
-                  </Button>
-                </div>
-              </article>
-            );
-          })
-        )}
+        {!items.length ? <p className="psi-empty">No matching items.</p> : items.map((it) => {
+          const lbl = it.nodeId ? labels.get(it.nodeId) : undefined;
+          return (
+            <article key={it.id} className={`psi-item${it.resolved ? ' resolved' : ''}`}>
+              <div className="psi-item-top">
+                <span className={`psi-badge cat-${it.category}`}>{PARKING_LOT_CATEGORY_LABELS[it.category]}</span>
+                {it.owner && <span className="psi-owner">Owner: {it.owner}</span>}
+                {lbl && (onSelectNode && it.nodeId ? <button type="button" className="psi-node-chip" onClick={() => onSelectNode(it.nodeId!)} title={`Jump to ${lbl}`}>{lbl}</button> : <span className="psi-node-chip">{lbl}</span>)}
+              </div>
+              <h3 className="psi-item-title">{it.title}</h3>
+              {it.detail && <p className="psi-item-detail">{it.detail}</p>}
+              <div className="psi-item-actions">
+                <Button kind="subtle" onClick={() => onChange(toggleParkingLotResolved(data, it.id))}>{it.resolved ? 'Reopen' : 'Resolve'}</Button>
+                <Button kind="danger" onClick={() => onChange(deleteParkingLotItem(data, it.id))}>Delete</Button>
+              </div>
+            </article>
+          );
+        })}
       </div>
     </aside>
   );

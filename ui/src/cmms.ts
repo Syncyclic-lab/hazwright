@@ -1,816 +1,241 @@
-// Bring-Your-Own-Key (BYOK) CMMS & Action Tracking Connectors.
-// Supports SAP PM/EAM (OData), IBM Maximo (OSLC), Jira (REST v3 + ADF), and Generic Webhooks.
-// Pure logic (no React, no Tauri) with an injectable `CmmsTransport` so tests can mock HTTP
-// and desktop builds can route through Tauri's HTTP bridge for zero-CORS requests.
-// Credentials live ONLY in localStorage (`hazwright.cmms.v1`) — never persisted in `.hazw` study files.
-
 import type { Entry } from './model';
 import type { RecommendationRow } from './registers';
 
 export const CMMS_STORAGE_KEY = 'hazwright.cmms.v1';
-
-export const CMMS_VALUE_KEYS = {
-  ticket: 'cmms.ticket',
-  url: 'cmms.url',
-  provider: 'cmms.provider',
-  syncedAt: 'cmms.syncedAt',
-} as const;
-
+export const CMMS_VALUE_KEYS = { ticket: 'cmms.ticket', url: 'cmms.url', provider: 'cmms.provider', syncedAt: 'cmms.syncedAt' } as const;
 export type CmmsProviderId = 'sap' | 'maximo' | 'jira' | 'webhook';
-
 export type CmmsAuthMode = 'none' | 'basic' | 'bearer' | 'apikey' | 'maxauth' | 'custom';
-
 export type CmmsHttpMethod = 'POST' | 'PUT' | 'PATCH';
-
-export type CmmsProviderMeta = {
-  id: CmmsProviderId;
-  label: string;
-  shortLabel: string;
-  defaultEndpoint: string;
-  defaultAuthMode: CmmsAuthMode;
-  supportedAuthModes: CmmsAuthMode[];
-  description: string;
-};
-
-export const CMMS_PROVIDERS: CmmsProviderMeta[] = [
-  {
-    id: 'sap',
-    label: 'SAP PM / EAM (OData REST)',
-    shortLabel: 'SAP PM',
-    defaultEndpoint: 'https://sap.example.com/sap/opu/odata/sap/API_MAINTNOTIFICATION/MaintenanceNotification',
-    defaultAuthMode: 'basic',
-    supportedAuthModes: ['basic', 'bearer'],
-    description: 'Create SAP Plant Maintenance notifications via OData v2/v4 REST with Basic or Bearer auth and optional CSRF token.',
-  },
-  {
-    id: 'maximo',
-    label: 'IBM Maximo (OSLC REST)',
-    shortLabel: 'Maximo',
-    defaultEndpoint: 'https://maximo.example.com/maximo/oslc/os/mxwo?lean=1',
-    defaultAuthMode: 'apikey',
-    supportedAuthModes: ['apikey', 'maxauth', 'basic'],
-    description: 'Create IBM Maximo work orders or service requests via OSLC REST with API key, MAXAUTH, or Basic auth.',
-  },
-  {
-    id: 'jira',
-    label: 'Jira (Cloud / Data Center REST v3)',
-    shortLabel: 'Jira',
-    defaultEndpoint: 'https://your-domain.atlassian.net/rest/api/3/issue',
-    defaultAuthMode: 'basic',
-    supportedAuthModes: ['basic', 'bearer'],
-    description: 'Create Jira issues with Atlassian Document Format (ADF) descriptions using Email + API token or Personal Access Token.',
-  },
-  {
-    id: 'webhook',
-    label: 'Generic Webhook (REST)',
-    shortLabel: 'Webhook',
-    defaultEndpoint: 'https://hooks.example.com/hazwright/recommendations',
-    defaultAuthMode: 'bearer',
-    supportedAuthModes: ['none', 'bearer', 'basic', 'custom'],
-    description: 'Send clean structured JSON recommendation payloads via POST, PUT, or PATCH to any custom integration or middleware.',
-  },
-];
-
+export type CmmsProviderMeta = { id: CmmsProviderId; label: string; shortLabel: string; defaultEndpoint: string; defaultAuthMode: CmmsAuthMode; supportedAuthModes: CmmsAuthMode[]; description: string };
 export type CmmsConfig = {
-  provider: CmmsProviderId;
-  endpoint: string;
-  authMode: CmmsAuthMode;
-  /** Username (SAP/Maximo/Webhook Basic) or account email (Jira Basic). */
-  username: string;
-  /** Password, API token, Bearer token, or Maximo API key. Stored ONLY in localStorage. */
-  secret: string;
-  /** Optional SAP CSRF token header (`x-csrf-token`). */
-  csrfToken: string;
-  // SAP PM fields
-  sapNotificationType: string;
-  sapPlannerGroup: string;
-  sapEquipment: string;
-  // IBM Maximo fields
-  maximoSiteId: string;
-  maximoAssetNum: string;
-  maximoWorkType: string;
-  // Jira fields
-  jiraProjectKey: string;
-  jiraIssueType: string;
-  jiraLabels: string;
-  // Generic Webhook fields
-  webhookMethod: CmmsHttpMethod;
-  customHeaderName: string;
-  customHeaderValue: string;
+  provider: CmmsProviderId; endpoint: string; authMode: CmmsAuthMode; username: string; secret: string; csrfToken: string;
+  sapNotificationType: string; sapPlannerGroup: string; sapEquipment: string;
+  maximoSiteId: string; maximoAssetNum: string; maximoWorkType: string;
+  jiraProjectKey: string; jiraIssueType: string; jiraLabels: string;
+  webhookMethod: CmmsHttpMethod; customHeaderName: string; customHeaderValue: string;
+};
+export type CmmsStorageLike = { getItem: (k: string) => string | null; setItem: (k: string, v: string) => void; removeItem?: (k: string) => void };
+export type CmmsHttpRequest = { url: string; method: CmmsHttpMethod; headers: Record<string, string>; body: string };
+export type CmmsHttpResponse = { status: number; ok: boolean; body: string };
+export type CmmsTransport = (req: CmmsHttpRequest, sig?: AbortSignal) => Promise<CmmsHttpResponse>;
+export type CmmsStudyMeta = { studyTitle?: string; site?: string; unit?: string };
+export type CmmsParsedResponse = { ok: boolean; status: number; ticketId?: string; ticketUrl?: string; error?: string };
+export type CmmsSyncStatus = { synced: boolean; ticketId: string; ticketUrl: string; provider: string; syncedAt: string };
+
+export const CMMS_PROVIDERS: CmmsProviderMeta[] = ([
+  ['sap', 'SAP PM / EAM (OData REST)', 'SAP PM', 'https://sap.example.com/sap/opu/odata/sap/API_MAINTNOTIFICATION/MaintenanceNotification', 'basic', ['basic', 'bearer'], 'SAP PM OData.'],
+  ['maximo', 'IBM Maximo (OSLC REST)', 'Maximo', 'https://maximo.example.com/maximo/oslc/os/mxwo?lean=1', 'apikey', ['apikey', 'maxauth', 'basic'], 'IBM Maximo OSLC.'],
+  ['jira', 'Jira (Cloud / Data Center REST v3)', 'Jira', 'https://your-domain.atlassian.net/rest/api/3/issue', 'basic', ['basic', 'bearer'], 'Jira REST v3.'],
+  ['webhook', 'Generic Webhook (REST)', 'Webhook', 'https://hooks.example.com/hazwright/recommendations', 'bearer', ['none', 'bearer', 'basic', 'custom'], 'JSON webhook.'],
+] as const).map((a) => ({ id: a[0], label: a[1], shortLabel: a[2], defaultEndpoint: a[3], defaultAuthMode: a[4], supportedAuthModes: [...a[5]], description: a[6] }));
+
+type Obj = Record<string, unknown>;
+const s = (v: unknown, d = '') => (typeof v === 'string' ? v : d);
+const o = (v: unknown): Obj | null => (v && typeof v === 'object' ? (v as Obj) : null);
+const ne = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : typeof v === 'number' && Number.isFinite(v) ? String(v) : undefined);
+const pick = (obj: Obj | null | undefined, ...ks: string[]) => { if (obj) for (const k of ks) { const v = ne(obj[k]); if (v) return v; } return undefined; };
+
+export const fetchCmmsTransport: CmmsTransport = async (req, signal) => {
+  const r = await fetch(req.url, { method: req.method, headers: req.headers, body: req.body, signal });
+  return { status: r.status, ok: r.ok, body: await r.text() };
 };
 
-export type CmmsStorageLike = {
-  getItem: (key: string) => string | null;
-  setItem: (key: string, value: string) => void;
-  removeItem?: (key: string) => void;
+export const cmmsProviderMeta = (id: CmmsProviderId): CmmsProviderMeta => CMMS_PROVIDERS.find((p) => p.id === id) ?? CMMS_PROVIDERS[0];
+
+const DEFAULTS = {
+  username: '', secret: '', csrfToken: '', sapNotificationType: 'M2', sapPlannerGroup: 'P01', sapEquipment: '',
+  maximoSiteId: 'BEDFORD', maximoAssetNum: '', maximoWorkType: 'CM', jiraProjectKey: 'PHA', jiraIssueType: 'Task',
+  jiraLabels: 'hazwright,pha', customHeaderName: 'X-Api-Key', customHeaderValue: '',
+};
+const VALID_P = new Set<CmmsProviderId>(CMMS_PROVIDERS.map((p) => p.id));
+const VALID_M = new Set<CmmsHttpMethod>(['POST', 'PUT', 'PATCH']);
+
+export const defaultCmmsConfig = (p: CmmsProviderId = 'jira'): CmmsConfig => {
+  const m = cmmsProviderMeta(p);
+  return { provider: m.id, endpoint: m.defaultEndpoint, authMode: m.defaultAuthMode, webhookMethod: 'POST', ...DEFAULTS };
 };
 
-export type CmmsHttpRequest = {
-  url: string;
-  method: CmmsHttpMethod;
-  headers: Record<string, string>;
-  body: string;
+const storeOf = (st?: CmmsStorageLike): CmmsStorageLike | null => {
+  if (st) return st;
+  try { return typeof localStorage !== 'undefined' ? localStorage : null; } catch { return null; }
 };
 
-export type CmmsHttpResponse = {
-  status: number;
-  ok: boolean;
-  body: string;
-};
-
-/**
- * Injectable HTTP transport. Defaults to `fetchCmmsTransport` (`fetch`).
- * Wave 2 can pass Tauri's `api.aiRequest` (or equivalent bridge) to bypass WebView CORS.
- */
-export type CmmsTransport = (request: CmmsHttpRequest, signal?: AbortSignal) => Promise<CmmsHttpResponse>;
-
-export type CmmsStudyMeta = {
-  studyTitle?: string;
-  site?: string;
-  unit?: string;
-};
-
-export type CmmsParsedResponse = {
-  ok: boolean;
-  status: number;
-  ticketId?: string;
-  ticketUrl?: string;
-  error?: string;
-};
-
-export type CmmsSyncStatus = {
-  synced: boolean;
-  ticketId: string;
-  ticketUrl: string;
-  provider: string;
-  syncedAt: string;
-};
-
-export const fetchCmmsTransport: CmmsTransport = async (request, signal) => {
-  const response = await fetch(request.url, {
-    method: request.method,
-    headers: request.headers,
-    body: request.body,
-    signal,
-  });
-  const body = await response.text();
-  return {
-    status: response.status,
-    ok: response.ok,
-    body,
-  };
-};
-
-export function cmmsProviderMeta(id: CmmsProviderId): CmmsProviderMeta {
-  return CMMS_PROVIDERS.find((p) => p.id === id) ?? CMMS_PROVIDERS[0];
-}
-
-export function defaultCmmsConfig(provider: CmmsProviderId = 'jira'): CmmsConfig {
-  const meta = cmmsProviderMeta(provider);
-  return {
-    provider: meta.id,
-    endpoint: meta.defaultEndpoint,
-    authMode: meta.defaultAuthMode,
-    username: '',
-    secret: '',
-    csrfToken: '',
-    sapNotificationType: 'M2',
-    sapPlannerGroup: 'P01',
-    sapEquipment: '',
-    maximoSiteId: 'BEDFORD',
-    maximoAssetNum: '',
-    maximoWorkType: 'CM',
-    jiraProjectKey: 'PHA',
-    jiraIssueType: 'Task',
-    jiraLabels: 'hazwright,pha',
-    webhookMethod: 'POST',
-    customHeaderName: 'X-Api-Key',
-    customHeaderValue: '',
-  };
-}
-
-const VALID_PROVIDERS = new Set<CmmsProviderId>(CMMS_PROVIDERS.map((p) => p.id));
-const VALID_METHODS = new Set<CmmsHttpMethod>(['POST', 'PUT', 'PATCH']);
-
-function defaultStorage(): CmmsStorageLike | null {
+export function loadCmmsConfig(st?: CmmsStorageLike): CmmsConfig {
+  const raw = storeOf(st)?.getItem(CMMS_STORAGE_KEY);
+  if (!raw) return defaultCmmsConfig();
   try {
-    return typeof localStorage !== 'undefined' ? localStorage : null;
-  } catch {
-    return null;
-  }
-}
-
-export function loadCmmsConfig(storage?: CmmsStorageLike): CmmsConfig {
-  const store = storage ?? defaultStorage();
-  if (!store) return defaultCmmsConfig('jira');
-  try {
-    const raw = store.getItem(CMMS_STORAGE_KEY);
-    if (!raw) return defaultCmmsConfig('jira');
-    const parsed = JSON.parse(raw) as Partial<CmmsConfig>;
-    const provider: CmmsProviderId =
-      typeof parsed.provider === 'string' && VALID_PROVIDERS.has(parsed.provider as CmmsProviderId)
-        ? (parsed.provider as CmmsProviderId)
-        : 'jira';
-    const base = defaultCmmsConfig(provider);
-    const meta = cmmsProviderMeta(provider);
-    const authMode: CmmsAuthMode =
-      typeof parsed.authMode === 'string' && meta.supportedAuthModes.includes(parsed.authMode as CmmsAuthMode)
-        ? (parsed.authMode as CmmsAuthMode)
-        : base.authMode;
-    const webhookMethod: CmmsHttpMethod =
-      typeof parsed.webhookMethod === 'string' && VALID_METHODS.has(parsed.webhookMethod as CmmsHttpMethod)
-        ? (parsed.webhookMethod as CmmsHttpMethod)
-        : 'POST';
-
-    const str = (v: unknown, fallback: string) => (typeof v === 'string' ? v : fallback);
-
-    return {
-      provider,
-      endpoint: str(parsed.endpoint, base.endpoint).trim() || base.endpoint,
-      authMode,
-      username: str(parsed.username, ''),
-      secret: str(parsed.secret, ''),
-      csrfToken: str(parsed.csrfToken, ''),
-      sapNotificationType: str(parsed.sapNotificationType, base.sapNotificationType),
-      sapPlannerGroup: str(parsed.sapPlannerGroup, base.sapPlannerGroup),
-      sapEquipment: str(parsed.sapEquipment, ''),
-      maximoSiteId: str(parsed.maximoSiteId, base.maximoSiteId),
-      maximoAssetNum: str(parsed.maximoAssetNum, ''),
-      maximoWorkType: str(parsed.maximoWorkType, base.maximoWorkType),
-      jiraProjectKey: str(parsed.jiraProjectKey, base.jiraProjectKey),
-      jiraIssueType: str(parsed.jiraIssueType, base.jiraIssueType),
-      jiraLabels: str(parsed.jiraLabels, base.jiraLabels),
-      webhookMethod,
-      customHeaderName: str(parsed.customHeaderName, base.customHeaderName),
-      customHeaderValue: str(parsed.customHeaderValue, ''),
+    const p = JSON.parse(raw) as Partial<CmmsConfig>, id = VALID_P.has(p.provider as CmmsProviderId) ? (p.provider as CmmsProviderId) : 'jira';
+    const b = defaultCmmsConfig(id), m = cmmsProviderMeta(id);
+    const out: CmmsConfig = {
+      ...b, endpoint: s(p.endpoint, b.endpoint).trim() || b.endpoint,
+      authMode: m.supportedAuthModes.includes(p.authMode as CmmsAuthMode) ? (p.authMode as CmmsAuthMode) : b.authMode,
+      webhookMethod: VALID_M.has(p.webhookMethod as CmmsHttpMethod) ? (p.webhookMethod as CmmsHttpMethod) : 'POST',
     };
-  } catch {
-    return defaultCmmsConfig('jira');
-  }
+    for (const k of Object.keys(DEFAULTS) as (keyof typeof DEFAULTS)[]) out[k] = s(p[k], b[k]);
+    return out;
+  } catch { return defaultCmmsConfig(); }
 }
 
-export function saveCmmsConfig(config: CmmsConfig, storage?: CmmsStorageLike): CmmsConfig {
-  const store = storage ?? defaultStorage();
-  if (store) {
-    try {
-      store.setItem(CMMS_STORAGE_KEY, JSON.stringify(config));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }
-  return config;
+export const saveCmmsConfig = (c: CmmsConfig, st?: CmmsStorageLike): CmmsConfig => { try { storeOf(st)?.setItem(CMMS_STORAGE_KEY, JSON.stringify(c)); } catch { /* noop */ } return c; };
+export const resetCmmsConfig = (st?: CmmsStorageLike): CmmsConfig => { const x = storeOf(st); try { x?.removeItem ? x.removeItem(CMMS_STORAGE_KEY) : x?.setItem(CMMS_STORAGE_KEY, ''); } catch { /* noop */ } return defaultCmmsConfig(); };
+
+export function validateCmmsConfig(c: CmmsConfig): string | null {
+  const ep = c.endpoint.trim(), u = c.username.trim(), k = c.secret.trim();
+  if (!ep) return 'Enter an endpoint URL.';
+  if (!/^https?:\/\//i.test(ep)) return 'Endpoint must start with http:// or https://.';
+  if (c.provider === 'jira' && !c.jiraProjectKey.trim()) return 'Enter a Jira Project Key.';
+  if (c.provider === 'sap' && !c.sapNotificationType.trim()) return 'Enter an SAP Notification Type.';
+  if (c.provider === 'maximo' && !c.maximoSiteId.trim()) return 'Enter a Maximo Site ID.';
+  if ((c.authMode === 'basic' || c.authMode === 'maxauth') && (!u || !k)) return c.provider === 'jira' ? 'Enter Jira email and API token.' : 'Enter username and password.';
+  if (c.authMode === 'bearer' && !k) return 'Enter a Bearer token.';
+  if (c.authMode === 'apikey' && !k) return 'Enter a Maximo API key.';
+  return c.authMode === 'custom' && (!c.customHeaderName.trim() || !c.customHeaderValue.trim()) ? 'Enter custom header.' : null;
 }
 
-export function resetCmmsConfig(storage?: CmmsStorageLike): CmmsConfig {
-  const store = storage ?? defaultStorage();
-  if (store) {
-    try {
-      if (store.removeItem) store.removeItem(CMMS_STORAGE_KEY);
-      else store.setItem(CMMS_STORAGE_KEY, '');
-    } catch {
-      // Ignore
-    }
-  }
-  return defaultCmmsConfig('jira');
-}
+export const encodeBase64 = (input: string): string => {
+  let out = '';
+  for (const b of new TextEncoder().encode(input)) out += String.fromCharCode(b);
+  return btoa(out);
+};
 
-export function validateCmmsConfig(config: CmmsConfig): string | null {
-  if (!config.endpoint.trim()) return 'Enter a connector endpoint URL.';
-  if (!/^https?:\/\//i.test(config.endpoint.trim())) {
-    return 'Endpoint URL must start with http:// or https://.';
-  }
-  if (config.provider === 'jira' && !config.jiraProjectKey.trim()) {
-    return 'Enter a Jira Project Key (e.g. PHA).';
-  }
-  if (config.provider === 'sap' && !config.sapNotificationType.trim()) {
-    return 'Enter an SAP Notification Type (e.g. M2).';
-  }
-  if (config.provider === 'maximo' && !config.maximoSiteId.trim()) {
-    return 'Enter an IBM Maximo Site ID (e.g. BEDFORD).';
-  }
+const OWNERS = ['owner', 'responsible', 'assignee', 'action_owner'], PRIOS = ['priority', 'rec.priority', 'col.priority'], EQUIPS = ['equipment', 'tag', 'asset', 'assetnum'];
 
-  if (config.authMode === 'basic' || config.authMode === 'maxauth') {
-    if (!config.username.trim() || !config.secret.trim()) {
-      return config.provider === 'jira'
-        ? 'Enter your Jira email and API token for Basic auth.'
-        : 'Enter both username and password for Basic/MAXAUTH authentication.';
-    }
-  } else if (config.authMode === 'bearer') {
-    if (!config.secret.trim()) return 'Enter a Bearer token.';
-  } else if (config.authMode === 'apikey') {
-    if (!config.secret.trim()) return 'Enter an IBM Maximo API key.';
-  } else if (config.authMode === 'custom') {
-    if (!config.customHeaderName.trim()) return 'Enter a custom header name.';
-    if (!config.customHeaderValue.trim()) return 'Enter a custom header value.';
-  }
-
-  return null;
-}
-
-// ---- Encoding & Priority/Field Helpers ----
-
-/** UTF-8 safe base64 encoder working in both browser WebView and Node/Vitest. */
-export function encodeBase64(input: string): string {
-  const bytes = new TextEncoder().encode(input);
-  let binary = '';
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary);
-}
-
-function readCustomField(customFields: Record<string, string>, keys: string[]): string {
-  for (const key of keys) {
-    const direct = customFields[key];
-    if (direct && direct.trim()) return direct.trim();
-  }
-  const lowerEntries = Object.entries(customFields).map(([k, v]) => [k.toLowerCase(), v] as const);
-  for (const key of keys) {
-    const lk = key.toLowerCase();
-    const found = lowerEntries.find(([k]) => k === lk || k.endsWith(`.${lk}`));
-    if (found && found[1].trim()) return found[1].trim();
-  }
+function cf(map: Record<string, string>, keys: string[]): string {
+  for (const k of keys) if (map[k]?.trim()) return map[k].trim();
+  const lc = Object.entries(map).map(([k, v]) => [k.toLowerCase(), v] as const);
+  for (const k of keys) { const lk = k.toLowerCase(), h = lc.find(([ek]) => ek === lk || ek.endsWith(`.${lk}`)); if (h?.[1].trim()) return h[1].trim(); }
   return '';
 }
 
-function derivePriorityTier(rec: RecommendationRow): 'high' | 'medium' | 'low' {
-  const explicit = readCustomField(rec.customFields, ['priority', 'rec.priority', 'col.priority']).toLowerCase();
-  if (explicit) {
-    if (/^(1|crit|high|urgent|p1|imm)/.test(explicit)) return 'high';
-    if (/^(3|4|low|minor|p3|p4)/.test(explicit)) return 'low';
-    if (/^(2|med|norm|p2)/.test(explicit)) return 'medium';
-  }
-  if (rec.hasLopaGap) return 'high';
-  const riskName = (rec.worstBefore?.riskName ?? '').toLowerCase();
-  if (/crit|extreme|high|intolerable|unacceptable|catastrophic/.test(riskName)) return 'high';
-  if (/med|mod|alarp|tolerable/.test(riskName)) return 'medium';
-  if (riskName) return 'low';
-  return 'medium';
+function tierOf(r: RecommendationRow): 'high' | 'medium' | 'low' {
+  const e = cf(r.customFields, PRIOS).toLowerCase();
+  if (e) return /^(1|crit|high|urgent|p1|imm)/.test(e) ? 'high' : /^(3|4|low|minor|p3|p4)/.test(e) ? 'low' : 'medium';
+  if (r.hasLopaGap) return 'high';
+  const rn = (r.worstBefore?.riskName ?? '').toLowerCase();
+  return /crit|extreme|high|intolerable|unacceptable|catastrophic/.test(rn) ? 'high' : /med|mod|alarp|tolerable/.test(rn) ? 'medium' : rn ? 'low' : 'medium';
 }
 
-function formatLopaGap(rec: RecommendationRow): string {
-  const short = rec.lopaGaps.filter((g) => g.state === 'short');
-  if (!short.length) return '';
-  return short
-    .map((g) => `LOPA ${g.sheetNumber} (${g.title}): ${g.shortAnswer}${g.sil ? ` [${g.sil}]` : ''}`)
-    .join('; ');
-}
+const gapOf = (r: RecommendationRow) => r.lopaGaps.filter((g) => g.state === 'short').map((g) => `LOPA ${g.sheetNumber} (${g.title}): ${g.shortAnswer}${g.sil ? ` [${g.sil}]` : ''}`).join('; ');
+const trunc = (t: string, m: number) => (t.length <= m ? t : `${t.slice(0, Math.max(0, m - 1)).trimEnd()}…`);
 
-function buildLongDescriptionLines(rec: RecommendationRow, studyMeta?: CmmsStudyMeta): string[] {
-  const lines: string[] = [];
-  if (studyMeta?.studyTitle) lines.push(`Study: ${studyMeta.studyTitle}`);
-  lines.push(`Recommendation Ref: ${rec.ref}`);
-  lines.push(`Action: ${rec.text || '(no text)'}`);
-  const owner = readCustomField(rec.customFields, ['owner', 'responsible', 'assignee', 'action_owner']);
-  if (owner) lines.push(`Owner: ${owner}`);
-  if (rec.nodeNames.length) lines.push(`Nodes: ${rec.nodeNames.join(', ')}`);
-  if (rec.worstBefore) lines.push(`Worst Before Risk: ${rec.worstBefore.label} (${rec.worstBefore.riskName})`);
-  if (rec.worstAfter) lines.push(`Worst After Risk: ${rec.worstAfter.label} (${rec.worstAfter.riskName})`);
-  const lopaGap = formatLopaGap(rec);
-  if (lopaGap) lines.push(`LOPA Gap: ${lopaGap}`);
-  if (rec.causes.length) {
-    lines.push('');
-    lines.push('Linked Scenarios:');
-    for (const c of rec.causes) {
-      const consequence = c.consequence ? ` -> ${c.consequence}` : '';
-      lines.push(`- [${c.ref}] ${c.nodeName} / ${c.deviationName}: ${c.text}${consequence}`);
-    }
-  }
-  return lines;
-}
+export function buildCmmsRequest(c: CmmsConfig, rec: RecommendationRow, meta?: CmmsStudyMeta): CmmsHttpRequest {
+  const tier = tierOf(rec), rank = tier === 'high' ? 1 : tier === 'medium' ? 2 : 3, { provider: pr, authMode: am } = c;
+  const owner = cf(rec.customFields, OWNERS), expPrio = cf(rec.customFields, PRIOS), equip = cf(rec.customFields, EQUIPS), gap = gapOf(rec);
+  const head = [
+    meta?.studyTitle && `Study: ${meta.studyTitle}`, `Ref: ${rec.ref}`, `Action: ${rec.text || '(no text)'}`,
+    owner && `Owner: ${owner}`, rec.nodeNames.length ? `Nodes: ${rec.nodeNames.join(', ')}` : '',
+    rec.worstBefore && `Before Risk: ${rec.worstBefore.label} (${rec.worstBefore.riskName})`,
+    rec.worstAfter && `After Risk: ${rec.worstAfter.label} (${rec.worstAfter.riskName})`, gap && `LOPA Gap: ${gap}`,
+  ].filter((x): x is string => Boolean(x));
+  const lines = rec.causes.length ? [...head, '', 'Linked Scenarios:', ...rec.causes.map((x) => `- [${x.ref}] ${x.nodeName}/${x.deviationName}: ${x.text}${x.consequence ? ` -> ${x.consequence}` : ''}`)] : head;
 
-function buildJiraAdf(lines: string[]) {
-  const content = lines
-    .filter((line) => line.length > 0)
-    .map((line) => ({
-      type: 'paragraph',
-      content: [{ type: 'text', text: line }],
-    }));
-  return {
-    type: 'doc',
-    version: 1,
-    content: content.length ? content : [{ type: 'paragraph', content: [{ type: 'text', text: 'PHA Recommendation' }] }],
-  };
-}
+  const longText = lines.join('\n'), title = `[${rec.ref}] ${rec.text || 'PHA Recommendation'}`, ep = c.endpoint.trim();
+  const headers: Record<string, string> = { 'content-type': 'application/json', accept: 'application/json' };
+  const u = c.username.trim(), sec = c.secret.trim(), chn = c.customHeaderName.trim(), chv = c.customHeaderValue.trim();
+  if (am === 'basic' && (u || sec)) headers.authorization = `Basic ${encodeBase64(`${u}:${sec}`)}`;
+  else if (am === 'bearer' && sec) headers.authorization = `Bearer ${sec}`;
+  else if (am === 'apikey' && sec) headers.apikey = sec;
+  else if (am === 'maxauth' && (u || sec)) headers.maxauth = encodeBase64(`${u}:${sec}`);
+  else if (am === 'custom' && chn && chv) headers[chn] = chv;
+  if (pr === 'sap' && c.csrfToken.trim()) headers['x-csrf-token'] = c.csrfToken.trim();
+  const send = (url: string, method: CmmsHttpMethod, body: unknown): CmmsHttpRequest => ({ url, method, headers, body: JSON.stringify(body) });
 
-function resolveJiraEndpoint(rawEndpoint: string): string {
-  const trimmed = rawEndpoint.trim().replace(/\/+$/, '');
-  if (/\/rest\/api\/\d+\/issue$/i.test(trimmed)) return trimmed;
-  if (/\/rest\/api\/\d+$/i.test(trimmed)) return `${trimmed}/issue`;
-  return `${trimmed}/rest/api/3/issue`;
-}
-
-function buildAuthHeaders(config: CmmsConfig): Record<string, string> {
-  const headers: Record<string, string> = {};
-  const user = config.username.trim();
-  const secret = config.secret.trim();
-
-  if (config.authMode === 'basic' && (user || secret)) {
-    headers.authorization = `Basic ${encodeBase64(`${user}:${secret}`)}`;
-  } else if (config.authMode === 'bearer' && secret) {
-    headers.authorization = `Bearer ${secret}`;
-  } else if (config.authMode === 'apikey' && secret) {
-    headers.apikey = secret;
-  } else if (config.authMode === 'maxauth' && (user || secret)) {
-    headers.maxauth = encodeBase64(`${user}:${secret}`);
-  } else if (config.authMode === 'custom' && config.customHeaderName.trim() && config.customHeaderValue.trim()) {
-    headers[config.customHeaderName.trim()] = config.customHeaderValue.trim();
-  }
-
-  if (config.provider === 'sap' && config.csrfToken.trim()) {
-    headers['x-csrf-token'] = config.csrfToken.trim();
-  }
-
-  return headers;
-}
-
-function truncate(text: string, max: number): string {
-  if (text.length <= max) return text;
-  return `${text.slice(0, Math.max(0, max - 1)).trimEnd()}…`;
-}
-
-/** Pure request builder for SAP PM, IBM Maximo, Jira (ADF), and Generic Webhook connectors. */
-export function buildCmmsRequest(
-  config: CmmsConfig,
-  rec: RecommendationRow,
-  studyMeta?: CmmsStudyMeta,
-): CmmsHttpRequest {
-  const priorityTier = derivePriorityTier(rec);
-  const owner = readCustomField(rec.customFields, ['owner', 'responsible', 'assignee', 'action_owner']);
-  const explicitPriority = readCustomField(rec.customFields, ['priority', 'rec.priority', 'col.priority']);
-  const equipmentFromRec = readCustomField(rec.customFields, ['equipment', 'tag', 'asset', 'assetnum']);
-  const descLines = buildLongDescriptionLines(rec, studyMeta);
-  const longText = descLines.join('\n');
-  const summaryTitle = `[${rec.ref}] ${rec.text || 'PHA Recommendation'}`;
-  const authHeaders = buildAuthHeaders(config);
-
-  if (config.provider === 'sap') {
-    const sapPriority = priorityTier === 'high' ? '1' : priorityTier === 'medium' ? '2' : '3';
-    const payload = {
-      NotificationType: config.sapNotificationType.trim() || 'M2',
-      NotificationText: truncate(summaryTitle, 40),
-      MaintenancePlannerGroup: config.sapPlannerGroup.trim(),
-      Equipment: equipmentFromRec || config.sapEquipment.trim(),
-      Priority: sapPriority,
-      LongText: longText,
-    };
-    return {
-      url: config.endpoint.trim(),
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        accept: 'application/json',
-        ...authHeaders,
-      },
-      body: JSON.stringify(payload),
-    };
-  }
-
-  if (config.provider === 'maximo') {
-    const woPriority = priorityTier === 'high' ? 1 : priorityTier === 'medium' ? 2 : 3;
-    const payload = {
-      'spi:description': truncate(summaryTitle, 100),
-      'spi:description_longdescription': longText,
-      'spi:siteid': config.maximoSiteId.trim() || 'BEDFORD',
-      'spi:assetnum': equipmentFromRec || config.maximoAssetNum.trim(),
-      'spi:wopriority': woPriority,
-      'spi:worktype': config.maximoWorkType.trim() || 'CM',
-    };
-    return {
-      url: config.endpoint.trim(),
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        accept: 'application/json',
-        ...authHeaders,
-      },
-      body: JSON.stringify(payload),
-    };
-  }
-
-  if (config.provider === 'jira') {
-    const jiraPriority = priorityTier === 'high' ? 'High' : priorityTier === 'medium' ? 'Medium' : 'Low';
-    const labels = config.jiraLabels
-      .split(/[,;\s]+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (!labels.includes('hazwright')) labels.unshift('hazwright');
-
-    const payload = {
+  if (pr === 'sap') return send(ep, 'POST', {
+    NotificationType: c.sapNotificationType.trim() || 'M2', NotificationText: trunc(title, 40),
+    MaintenancePlannerGroup: c.sapPlannerGroup.trim(), Equipment: equip || c.sapEquipment.trim(), Priority: String(rank), LongText: longText,
+  });
+  if (pr === 'maximo') return send(ep, 'POST', {
+    'spi:description': trunc(title, 100), 'spi:description_longdescription': longText,
+    'spi:siteid': c.maximoSiteId.trim() || 'BEDFORD', 'spi:assetnum': equip || c.maximoAssetNum.trim(), 'spi:wopriority': rank, 'spi:worktype': c.maximoWorkType.trim() || 'CM',
+  });
+  if (pr === 'jira') {
+    const labels = Array.from(new Set(['hazwright', ...c.jiraLabels.split(/[,;\s]+/).map((x) => x.trim()).filter(Boolean)]));
+    const content = lines.filter(Boolean).map((text) => ({ type: 'paragraph', content: [{ type: 'text', text }] }));
+    const b = ep.replace(/\/+$/, ''), url = /\/rest\/api\/\d+\/issue$/i.test(b) ? b : /\/rest\/api\/\d+$/i.test(b) ? `${b}/issue` : `${b}/rest/api/3/issue`;
+    return send(url, 'POST', {
       fields: {
-        project: { key: config.jiraProjectKey.trim() || 'PHA' },
-        issuetype: { name: config.jiraIssueType.trim() || 'Task' },
-        summary: truncate(summaryTitle, 255),
-        description: buildJiraAdf(descLines),
-        priority: { name: jiraPriority },
-        labels,
+        project: { key: c.jiraProjectKey.trim() || 'PHA' }, issuetype: { name: c.jiraIssueType.trim() || 'Task' }, summary: trunc(title, 255),
+        description: { type: 'doc', version: 1, content: content.length ? content : [{ type: 'paragraph', content: [{ type: 'text', text: 'PHA Recommendation' }] }] },
+        priority: { name: ['', 'High', 'Medium', 'Low'][rank] }, labels,
       },
-    };
-    return {
-      url: resolveJiraEndpoint(config.endpoint),
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        accept: 'application/json',
-        ...authHeaders,
-      },
-      body: JSON.stringify(payload),
-    };
+    });
   }
-
-  // Generic Webhook
-  const payload = {
-    source: 'hazwright',
-    studyTitle: studyMeta?.studyTitle ?? '',
+  return send(ep, c.webhookMethod, {
+    source: 'hazwright', studyTitle: meta?.studyTitle ?? '',
     recommendation: {
-      ref: rec.ref,
-      text: rec.text,
-      causes: rec.causes.map((c) => ({
-        ref: c.ref,
-        node: c.nodeName,
-        deviation: c.deviationName,
-        cause: c.text,
-        consequence: c.consequence,
-      })),
-      nodes: rec.nodeNames,
-      worstBeforeRisk: rec.worstBefore?.label ?? null,
-      worstAfterRisk: rec.worstAfter?.label ?? null,
-      lopaGap: formatLopaGap(rec) || null,
-      owner: owner || null,
-      priority: explicitPriority || priorityTier,
+      ref: rec.ref, text: rec.text,
+      causes: rec.causes.map((x) => ({ ref: x.ref, node: x.nodeName, deviation: x.deviationName, cause: x.text, consequence: x.consequence })),
+      nodes: rec.nodeNames, worstBeforeRisk: rec.worstBefore?.label ?? null, worstAfterRisk: rec.worstAfter?.label ?? null,
+      lopaGap: gap || null, owner: owner || null, priority: expPrio || tier,
     },
-  };
-  return {
-    url: config.endpoint.trim(),
-    method: config.webhookMethod,
-    headers: {
-      'content-type': 'application/json',
-      accept: 'application/json',
-      ...authHeaders,
-    },
-    body: JSON.stringify(payload),
-  };
+  });
 }
 
-function asNonEmptyString(val: unknown): string | undefined {
-  if (typeof val === 'string' && val.trim()) return val.trim();
-  if (typeof val === 'number' && Number.isFinite(val)) return String(val);
-  return undefined;
-}
-
-function extractErrorMessage(provider: CmmsProviderId, parsed: unknown, rawBody: string): string {
-  if (parsed && typeof parsed === 'object') {
-    const obj = parsed as Record<string, unknown>;
-    if (provider === 'jira') {
-      const msgs = Array.isArray(obj.errorMessages)
-        ? obj.errorMessages.map(asNonEmptyString).filter((s): s is string => Boolean(s))
-        : [];
-      const fieldErrors =
-        obj.errors && typeof obj.errors === 'object'
-          ? Object.entries(obj.errors as Record<string, unknown>)
-              .map(([k, v]) => `${k}: ${String(v)}`)
-              .filter(Boolean)
-          : [];
-      const combined = [...msgs, ...fieldErrors].join('; ');
-      if (combined) return combined;
-    }
-    if (provider === 'sap') {
-      const err = obj.error as Record<string, unknown> | undefined;
-      const msgObj = err?.message as Record<string, unknown> | string | undefined;
-      if (typeof msgObj === 'string' && msgObj.trim()) return msgObj.trim();
-      if (msgObj && typeof msgObj === 'object' && typeof msgObj.value === 'string' && msgObj.value.trim()) {
-        return msgObj.value.trim();
-      }
-    }
-    if (provider === 'maximo') {
-      const err = (obj.Error ?? obj['oslc:Error'] ?? obj.error) as Record<string, unknown> | undefined;
-      const msg = asNonEmptyString(err?.message ?? err?.['oslc:message']);
-      if (msg) return msg;
-    }
-    const generic = asNonEmptyString(obj.message ?? obj.error ?? obj.detail);
-    if (generic) return generic;
-  }
-  const snippet = rawBody.trim().slice(0, 200);
-  return snippet || 'Request failed';
-}
-
-function jiraBrowseUrl(key: string, selfUrl?: string, endpointUrl?: string): string | undefined {
-  const source = selfUrl || endpointUrl;
-  if (!source) return undefined;
-  try {
-    const u = new URL(source);
-    return `${u.origin}/browse/${encodeURIComponent(key)}`;
-  } catch {
-    return undefined;
-  }
-}
-
-/** Pure response parser extracting external ticket ID & optional ticket URL across all connectors. */
-export function parseCmmsResponse(
-  provider: CmmsProviderId,
-  status: number,
-  body: string,
-  endpointUrl?: string,
-): CmmsParsedResponse {
-  const isOk = status >= 200 && status < 300;
+export function parseCmmsResponse(p: CmmsProviderId, status: number, body: string, endpointUrl?: string): CmmsParsedResponse {
   let parsed: unknown = null;
-  if (body.trim()) {
-    try {
-      parsed = JSON.parse(body);
-    } catch {
-      parsed = null;
+  if (body.trim()) { try { parsed = JSON.parse(body); } catch { /* raw */ } }
+  const obj = o(parsed);
+  const bad = (error: string): CmmsParsedResponse => ({ ok: false, status, error });
+  const ok = (ticketId: string, ticketUrl?: string): CmmsParsedResponse => ({ ok: true, status, ticketId, ticketUrl });
+  if (status < 200 || status >= 300) {
+    let m = '';
+    if (obj) {
+      if (p === 'jira') m = [...(Array.isArray(obj.errorMessages) ? obj.errorMessages.map(ne).filter(Boolean) : []), ...(o(obj.errors) ? Object.entries(obj.errors as Obj).map(([k, v]) => `${k}: ${String(v)}`) : [])].join('; ');
+      else if (p === 'sap') { const em = o(obj.error)?.message; m = ne(em) ?? ne(o(em)?.value) ?? ''; }
+      else if (p === 'maximo') m = pick(o(obj.Error ?? obj['oslc:Error'] ?? obj.error), 'message', 'oslc:message') ?? '';
+      m ||= pick(obj, 'message', 'error', 'detail') ?? '';
     }
+    return bad(`HTTP ${status}: ${m || body.trim().slice(0, 200) || 'Failed'}`);
   }
-
-  if (!isOk) {
-    const detail = extractErrorMessage(provider, parsed, body);
-    return {
-      ok: false,
-      status,
-      error: `HTTP ${status}: ${detail}`,
-    };
+  if (p === 'sap') {
+    const d = o(obj?.d) ?? obj, id = pick(d, 'MaintenanceNotification', 'Notification', 'NotifNo', 'id');
+    return id ? ok(id, ne(o(d?.__metadata)?.uri) ?? ne(d?.url)) : bad('Missing SAP notification ID.');
   }
-
-  const obj = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
-
-  if (provider === 'sap') {
-    const d = (obj?.d && typeof obj.d === 'object' ? obj.d : obj) as Record<string, unknown> | null;
-    const ticketId =
-      asNonEmptyString(d?.MaintenanceNotification) ??
-      asNonEmptyString(d?.Notification) ??
-      asNonEmptyString(d?.NotifNo) ??
-      asNonEmptyString(d?.id);
-    const meta = d?.__metadata as Record<string, unknown> | undefined;
-    const ticketUrl = asNonEmptyString(meta?.uri) ?? asNonEmptyString(d?.url);
-    if (!ticketId) {
-      return {
-        ok: false,
-        status,
-        error: 'SAP returned HTTP 2xx but no MaintenanceNotification ID was found in the response.',
-      };
-    }
-    return { ok: true, status, ticketId, ticketUrl };
+  if (p === 'maximo') {
+    const id = pick(obj, 'wonum', 'spi:wonum', 'ticketid', 'spi:ticketid', 'workorderid', 'spi:workorderid', 'id');
+    return id ? ok(id, pick(obj, 'href', 'rdf:about', 'url')) : bad('Missing Maximo wonum.');
   }
-
-  if (provider === 'maximo') {
-    const ticketId =
-      asNonEmptyString(obj?.wonum) ??
-      asNonEmptyString(obj?.['spi:wonum']) ??
-      asNonEmptyString(obj?.ticketid) ??
-      asNonEmptyString(obj?.['spi:ticketid']) ??
-      asNonEmptyString(obj?.workorderid) ??
-      asNonEmptyString(obj?.['spi:workorderid']) ??
-      asNonEmptyString(obj?.id);
-    const ticketUrl =
-      asNonEmptyString(obj?.href) ??
-      asNonEmptyString(obj?.['rdf:about']) ??
-      asNonEmptyString(obj?.url);
-    if (!ticketId) {
-      return {
-        ok: false,
-        status,
-        error: 'Maximo returned HTTP 2xx but no wonum/ticketid was found in the response.',
-      };
-    }
-    return { ok: true, status, ticketId, ticketUrl };
+  if (p === 'jira') {
+    const key = ne(obj?.key), id = key ?? ne(obj?.id), self = ne(obj?.self);
+    if (!id) return bad('Missing Jira key.');
+    let url = self;
+    if (key && (self || endpointUrl)) { try { url = `${new URL((self || endpointUrl)!).origin}/browse/${encodeURIComponent(key)}`; } catch { url = undefined; } }
+    return ok(id, url);
   }
-
-  if (provider === 'jira') {
-    const key = asNonEmptyString(obj?.key);
-    const id = asNonEmptyString(obj?.id);
-    const ticketId = key ?? id;
-    const selfUrl = asNonEmptyString(obj?.self);
-    const ticketUrl = key ? jiraBrowseUrl(key, selfUrl, endpointUrl) : selfUrl;
-    if (!ticketId) {
-      return {
-        ok: false,
-        status,
-        error: 'Jira returned HTTP 2xx but no issue key or id was found in the response.',
-      };
-    }
-    return { ok: true, status, ticketId, ticketUrl };
-  }
-
-  // Generic Webhook
-  const nested = obj?.data && typeof obj.data === 'object' ? (obj.data as Record<string, unknown>) : null;
-  const ticketId =
-    asNonEmptyString(obj?.ticketId) ??
-    asNonEmptyString(obj?.ticket_id) ??
-    asNonEmptyString(obj?.key) ??
-    asNonEmptyString(obj?.id) ??
-    asNonEmptyString(obj?.number) ??
-    asNonEmptyString(obj?.ref) ??
-    asNonEmptyString(nested?.ticketId) ??
-    asNonEmptyString(nested?.key) ??
-    asNonEmptyString(nested?.id) ??
-    `WH-${status}`;
-  const ticketUrl =
-    asNonEmptyString(obj?.ticketUrl) ??
-    asNonEmptyString(obj?.ticket_url) ??
-    asNonEmptyString(obj?.url) ??
-    asNonEmptyString(obj?.href) ??
-    asNonEmptyString(obj?.link) ??
-    asNonEmptyString(nested?.url);
-  return { ok: true, status, ticketId, ticketUrl };
+  const nd = o(obj?.data);
+  return ok(pick(obj, 'ticketId', 'ticket_id', 'key', 'id', 'number', 'ref') ?? pick(nd, 'ticketId', 'key', 'id') ?? `WH-${status}`, pick(obj, 'ticketUrl', 'ticket_url', 'url', 'href', 'link') ?? ne(nd?.url));
 }
 
-/** Reads CMMS sync metadata stored on a recommendation Entry's `values` map. */
-export function cmmsStatusOf(
-  item: Pick<Entry, 'values'> | { values?: Record<string, string> } | undefined,
-): CmmsSyncStatus {
-  const values = item?.values ?? {};
-  const ticketId = (values[CMMS_VALUE_KEYS.ticket] ?? '').trim();
-  const ticketUrl = (values[CMMS_VALUE_KEYS.url] ?? '').trim();
-  const provider = (values[CMMS_VALUE_KEYS.provider] ?? '').trim();
-  const syncedAt = (values[CMMS_VALUE_KEYS.syncedAt] ?? '').trim();
-  return {
-    synced: Boolean(ticketId),
-    ticketId,
-    ticketUrl,
-    provider,
-    syncedAt,
-  };
+const CACHE = new WeakMap<object, CmmsSyncStatus>();
+export function cmmsStatusOf(item: Pick<Entry, 'values'> | { values?: Record<string, string> } | undefined): CmmsSyncStatus {
+  const vals = item?.values, v = vals ?? {}, K = CMMS_VALUE_KEYS, ticketId = (v[K.ticket] ?? '').trim();
+  if (vals) { const hit = CACHE.get(vals); if (hit && hit.ticketId === ticketId) return hit; }
+  const res: CmmsSyncStatus = { synced: Boolean(ticketId), ticketId, ticketUrl: (v[K.url] ?? '').trim(), provider: (v[K.provider] ?? '').trim(), syncedAt: (v[K.syncedAt] ?? '').trim() };
+  if (vals) CACHE.set(vals, res);
+  return res;
 }
 
-/** Builds the `values` patch to persist via `Action::SetValues` on a synced recommendation entry. */
-export function cmmsSyncValues(input: {
-  ticketId: string;
-  ticketUrl?: string;
-  provider: CmmsProviderId;
-  syncedAt?: string;
-}): Record<string, string> {
-  return {
-    [CMMS_VALUE_KEYS.ticket]: input.ticketId,
-    [CMMS_VALUE_KEYS.url]: input.ticketUrl ?? '',
-    [CMMS_VALUE_KEYS.provider]: input.provider,
-    [CMMS_VALUE_KEYS.syncedAt]: input.syncedAt ?? new Date().toISOString(),
-  };
-}
+export const cmmsSyncValues = (i: { ticketId: string; ticketUrl?: string; provider: CmmsProviderId; syncedAt?: string }): Record<string, string> => ({
+  [CMMS_VALUE_KEYS.ticket]: i.ticketId, [CMMS_VALUE_KEYS.url]: i.ticketUrl ?? '', [CMMS_VALUE_KEYS.provider]: i.provider, [CMMS_VALUE_KEYS.syncedAt]: i.syncedAt ?? new Date().toISOString(),
+});
 
-/** Redacts sensitive auth headers for safe on-screen payload preview. */
-export function maskHeadersForPreview(headers: Record<string, string>): Record<string, string> {
-  const masked: Record<string, string> = {};
-  for (const [k, v] of Object.entries(headers)) {
+export const maskHeadersForPreview = (h: Record<string, string>): Record<string, string> =>
+  Object.fromEntries(Object.entries(h).map(([k, v]) => {
     const lk = k.toLowerCase();
-    if (
-      lk === 'authorization' ||
-      lk === 'apikey' ||
-      lk === 'maxauth' ||
-      lk === 'x-api-key' ||
-      lk === 'x-csrf-token' ||
-      lk.includes('token') ||
-      lk.includes('secret') ||
-      lk.includes('key')
-    ) {
-      const prefix = lk === 'authorization' && v.includes(' ') ? `${v.split(' ')[0]} ` : '';
-      masked[k] = `${prefix}••••••••`;
-    } else {
-      masked[k] = v;
-    }
-  }
-  return masked;
-}
+    return [k, /^(authorization|apikey|maxauth|x-api-key|x-csrf-token)$|token|secret|key/.test(lk) ? `${lk === 'authorization' && v.includes(' ') ? `${v.split(' ')[0]} ` : ''}••••••••` : v];
+  }));
 
-/** Pushes a single recommendation to the configured CMMS connector using the injectable transport. */
-export async function pushRecommendationToCmms(
-  config: CmmsConfig,
-  rec: RecommendationRow,
-  studyMeta?: CmmsStudyMeta,
-  transport: CmmsTransport = fetchCmmsTransport,
-  signal?: AbortSignal,
-): Promise<CmmsParsedResponse> {
-  const validationError = validateCmmsConfig(config);
-  if (validationError) {
-    return { ok: false, status: 0, error: validationError };
-  }
-  const req = buildCmmsRequest(config, rec, studyMeta);
-  const res = await transport(req, signal);
-  return parseCmmsResponse(config.provider, res.status, res.body, req.url);
-}
+export const pushRecommendationToCmms = async (c: CmmsConfig, rec: RecommendationRow, meta?: CmmsStudyMeta, tr: CmmsTransport = fetchCmmsTransport, sig?: AbortSignal): Promise<CmmsParsedResponse> => {
+  const err = validateCmmsConfig(c);
+  if (err) return { ok: false, status: 0, error: err };
+  const req = buildCmmsRequest(c, rec, meta), res = await tr(req, sig);
+  return parseCmmsResponse(c.provider, res.status, res.body, req.url);
+};
 
-/** Sends a lightweight synthetic test recommendation to verify connector endpoint & credentials. */
-export async function testCmmsConnection(
-  config: CmmsConfig,
-  studyMeta?: CmmsStudyMeta,
-  transport: CmmsTransport = fetchCmmsTransport,
-  signal?: AbortSignal,
-): Promise<CmmsParsedResponse> {
-  const sampleRec: RecommendationRow = {
-    itemId: 'cmms_test',
-    ref: 'R0',
-    text: 'Hazwright CMMS connectivity test (safe to close/delete)',
-    primaryLinkId: null,
-    causes: [],
-    nodeIds: [],
-    nodeNames: ['Test Node'],
-    worstByStage: {},
-    worstBefore: null,
-    worstAfter: null,
-    lopaGaps: [],
-    hasLopaGap: false,
-    customFields: { priority: 'Low' },
-    shared: false,
-    inReport: false,
-  };
-  return pushRecommendationToCmms(config, sampleRec, studyMeta, transport, signal);
-}
+const TEST_REC: RecommendationRow = {
+  itemId: 'cmms_test', ref: 'R0', text: 'Hazwright CMMS test', primaryLinkId: null, causes: [], nodeIds: [], nodeNames: ['Test Node'],
+  worstByStage: {}, worstBefore: null, worstAfter: null, lopaGaps: [], hasLopaGap: false, customFields: { priority: 'Low' }, shared: false, inReport: false,
+};
+
+export const testCmmsConnection = (c: CmmsConfig, meta?: CmmsStudyMeta, tr: CmmsTransport = fetchCmmsTransport, sig?: AbortSignal): Promise<CmmsParsedResponse> =>
+  pushRecommendationToCmms(c, TEST_REC, meta, tr, sig);

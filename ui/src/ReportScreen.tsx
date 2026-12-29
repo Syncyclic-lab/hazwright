@@ -1,45 +1,35 @@
-// The report builder: choose what goes in on the left, see the pages on the right,
-// and save them as a PDF. Every choice is saved in the study as it is made.
-// (Named ReportScreen because Windows would mix up Report.tsx and report.ts.)
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
-import { ActionSyncDialog } from './ActionSyncDialog';
+// The report builder: choose what goes in on the left, see the pages on the right, and save as PDF/Word/Excel/HTML.
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import { api, type Action } from './api';
 import { DragHandle } from './DragHandle';
-import { makeDocx } from './export-docx';
-import { makeInteractiveHtmlReport, type InteractiveHtmlExtras } from './export-html';
-import { makeWorkbook } from './export-xlsx';
+import type { InteractiveHtmlExtras } from './export-html';
 import { Field } from './Field';
+import { layout, setupOf as hazopOf } from './hazop';
 import { scientific } from './lopa';
 import { buildIndex, type Entries } from './model';
 import { auditStudy, qualitySummaryText } from './quality';
-import { reportColumns } from './report-content';
-import { fromPdf, fromWord, toBase64 } from './report-import';
-import { sizeOf } from './report-pdf';
-import { Preview } from './report-preview';
 import type { Answer, Ask } from './report-worker';
 import {
-  DETAIL_FIELDS,
-  detailsOf,
-  nodeKey,
-  pictureOf,
-  reportOf,
-  type Margins,
-  type ReportEdit,
-  type ReportOption,
-  type ReportSetup,
-  type Section,
-  type Slot,
+  DETAIL_FIELDS, detailsOf, nodeKey, pictureOf, reportOf,
+  type Margins, type Paper, type ReportEdit, type ReportOption, type ReportSetup, type Section, type Slot,
 } from './report';
-import { attachmentsOf, formatAttachmentsForReport, revalidationOf } from './revalidation';
-import {
-  buildAttendanceMatrix,
-  formatAttendanceMatrixMarkdown,
-  formatParkingLotAppendix,
-  sessionsOf,
-} from './session-log';
+import { matrixOf } from './risk';
+import { buildAttendanceMatrix, formatAttendanceMatrixMarkdown, formatParkingLotAppendix, sessionsOf } from './session-log';
 import { buildSceRegister } from './tags';
 import { Button } from './ui';
 import './report.scss';
+
+const LazyPreview = lazy(() => import('./report-preview').then((m) => ({ default: m.Preview })));
+const LazyActionSyncDialog = lazy(() => import('./ActionSyncDialog').then((m) => ({ default: m.ActionSyncDialog })));
+
+const PAPER_POINTS: Record<Paper, { width: number; height: number }> = {
+  letter: { width: 612, height: 792 },
+  a4: { width: 595.28, height: 841.89 },
+};
+const pageSizeOf = (r: Pick<ReportSetup, 'paper' | 'landscape'>) => {
+  const { width, height } = PAPER_POINTS[r.paper];
+  return r.landscape ? { width: height, height: width } : { width, height };
+};
 
 type Props = {
   entries: Entries;
@@ -48,12 +38,18 @@ type Props = {
   onExportStudy: () => void;
   onOpenQuality?: () => void;
 };
-
 type Made = { bytes: Uint8Array; pages: number };
 
 const today = () => new Date().toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+const safeBaseName = (name: string) => name.replace(/[<>:"/\\|?*]/g, ' ').trim() || 'study';
 
-/** Asks the worker beside the screen to build the PDF. */
+function inferImageMime(file: File): string {
+  if (file.type === 'image/png' || file.type === 'image/jpeg') return file.type;
+  if (/\.png$/i.test(file.name)) return 'image/png';
+  if (/\.jpe?g$/i.test(file.name)) return 'image/jpeg';
+  return file.type;
+}
+
 function useBuilder() {
   const worker = useRef<Worker>(null);
   const waiting = useRef(new Map<number, (answer: Answer) => void>());
@@ -73,20 +69,19 @@ function useBuilder() {
     () => (entries: Entries, title: string) =>
       new Promise<Made>((resolve, reject) => {
         const id = ++next.current;
-        waiting.current.set(id, (answer) => ('error' in answer ? reject(answer.error) : resolve(answer)));
+        waiting.current.set(id, (a) => ('error' in a ? reject(a.error) : resolve(a)));
         worker.current!.postMessage({ id, entries, title, today: today() } satisfies Ask);
       }),
     [],
   );
 }
 
-/** A box for several lines. Like `Field`, it saves when the cursor leaves it. */
 function Lines({ label, value, onCommit }: { label: string; value: string; onCommit: (text: string) => void }) {
   const [text, setText] = useState(value);
   const saved = useRef(value);
   useEffect(() => {
     if (saved.current !== value) {
-      setText((current) => (current === saved.current ? value : current));
+      setText((cur) => (cur === saved.current ? value : cur));
       saved.current = value;
     }
   }, [value]);
@@ -96,17 +91,15 @@ function Lines({ label, value, onCommit }: { label: string; value: string; onCom
       rows={4}
       value={text}
       data-dirty={text !== value || undefined}
-      onChange={(event) => setText(event.target.value)}
-      onBlur={(event) => {
-        if (document.activeElement === event.currentTarget) return; // only the window lost focus
-        if (text.trim() !== value) onCommit(text.trim());
+      onChange={(e) => setText(e.target.value)}
+      onBlur={(e) => {
+        if (document.activeElement !== e.currentTarget && text.trim() !== value) onCommit(text.trim());
       }}
-      onKeyDown={(event) => event.key === 'Escape' && setText(value)}
+      onKeyDown={(e) => e.key === 'Escape' && setText(value)}
     />
   );
 }
 
-/** The browser's colour box reports every shade passed over. Only the final one is saved. */
 function Colour({ value, onCommit }: { value: string; onCommit: (colour: string) => void }) {
   const box = useRef<HTMLInputElement>(null);
   const commit = useRef(onCommit);
@@ -120,18 +113,23 @@ function Colour({ value, onCommit }: { value: string; onCommit: (colour: string)
   return <input ref={box} key={value} type="color" aria-label="Accent colour" defaultValue={value} />;
 }
 
-/** A button that opens the computer's file chooser. */
 function Choose({ accept, onFile, children }: { accept: string; onFile: (file: File) => void; children: ReactNode }) {
   const input = useRef<HTMLInputElement>(null);
-  const chosen = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = ''; // so the same file can be chosen again
-    if (file) onFile(file);
-  };
   return (
     <>
       <Button onClick={() => input.current!.click()}>{children}</Button>
-      <input ref={input} className="sr-only" tabIndex={-1} type="file" accept={accept} onChange={chosen} />
+      <input
+        ref={input}
+        className="sr-only"
+        tabIndex={-1}
+        type="file"
+        accept={accept}
+        onChange={(e: ChangeEvent<HTMLInputElement>) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (file) onFile(file);
+        }}
+      />
     </>
   );
 }
@@ -143,15 +141,6 @@ const MARGINS: { option: ReportOption; side: keyof Margins; label: string }[] = 
   { option: 'marginRight', side: 'right', label: 'Right' },
 ];
 
-const safeBaseName = (name: string) => name.replace(/[<>:"/\\|?*]/g, ' ').trim() || 'study';
-
-function inferImageMime(file: File): string {
-  if (file.type === 'image/png' || file.type === 'image/jpeg') return file.type;
-  if (/\.png$/i.test(file.name)) return 'image/png';
-  if (/\.jpe?g$/i.test(file.name)) return 'image/jpeg';
-  return file.type;
-}
-
 export function ReportScreen({ entries, title, send, onExportStudy, onOpenQuality }: Props) {
   const report = reportOf(entries);
   const details = detailsOf(entries);
@@ -162,7 +151,6 @@ export function ReportScreen({ entries, title, send, onExportStudy, onOpenQualit
   const index = useMemo(() => buildIndex(entries), [entries]);
   const quality = useMemo(() => auditStudy(entries, index), [entries, index]);
 
-  // The newest study, for work that finishes after the person has made more changes.
   const latest = useRef(entries);
   latest.current = entries;
 
@@ -174,7 +162,6 @@ export function ReportScreen({ entries, title, send, onExportStudy, onOpenQualit
   const [imported, setImported] = useState<string[]>([]);
   const [actionSyncOpen, setActionSyncOpen] = useState(false);
 
-  // Builds the pages again a moment after the last change.
   useEffect(() => {
     let stale = false;
     setDrawing(true);
@@ -209,66 +196,63 @@ export function ReportScreen({ entries, title, send, onExportStudy, onOpenQualit
     }
   };
 
+  const runExport = (work: () => Promise<void>) =>
+    attempt(work).finally(() => setSaid((s) => (s.startsWith('Building') ? '' : s)));
+
+  const currentBase = () => safeBaseName(detailsOf(latest.current).title || title);
+
   const exportPdf = () =>
-    attempt(async () => {
+    runExport(async () => {
       setSaid('');
-      const name = detailsOf(latest.current).title || title;
-      const path = await api.pickReportFile(`${safeBaseName(name)} report.pdf`);
+      const path = await api.pickReportFile(`${currentBase()} report.pdf`);
       if (!path) return;
-      const current = latest.current;
+      const cur = latest.current;
       let built: Made;
-      if (!drawing && made && madeFor === current) {
-        built = made;
-      } else {
+      if (!drawing && made && madeFor === cur) built = made;
+      else {
         setSaid('Building the PDF…');
-        built = await build(current, title);
+        built = await build(cur, title);
       }
       await api.savePdf(path, built.bytes);
       setSaid(`Saved ${built.pages} ${built.pages === 1 ? 'page' : 'pages'} to ${path}.`);
-    }).finally(() => setSaid((s) => (s.startsWith('Building') ? '' : s)));
+    });
+
+  const exportOoxml = (suffix: string, label: string, ext: string, building: string, make: (cur: Entries) => Promise<Uint8Array>) =>
+    runExport(async () => {
+      setSaid('');
+      const cur = latest.current;
+      const path = await api.pickExportFile(`${safeBaseName(detailsOf(cur).title || title)}${suffix}`, label, ext);
+      if (!path) return;
+      setSaid(building);
+      await api.saveBytes(path, await make(cur));
+      setSaid(`Saved ${label} to ${path}.`);
+    });
 
   const exportXlsx = () =>
-    attempt(async () => {
-      setSaid('');
-      const current = latest.current;
-      const name = detailsOf(current).title || title;
-      const path = await api.pickExportFile(`${safeBaseName(name)}.xlsx`, 'Excel workbook', 'xlsx');
-      if (!path) return;
-      setSaid('Building the workbook…');
-      const bytes = makeWorkbook(current, title, today());
-      await api.saveBytes(path, bytes);
-      setSaid(`Saved Excel workbook to ${path}.`);
-    }).finally(() => setSaid((s) => (s.startsWith('Building') ? '' : s)));
+    exportOoxml('.xlsx', 'Excel workbook', 'xlsx', 'Building the workbook…', async (cur) => {
+      const { makeWorkbook } = await import('./export-xlsx');
+      return makeWorkbook(cur, title, today());
+    });
 
   const exportDocx = () =>
-    attempt(async () => {
-      setSaid('');
-      const current = latest.current;
-      const name = detailsOf(current).title || title;
-      const path = await api.pickExportFile(`${safeBaseName(name)} report.docx`, 'Word document', 'docx');
-      if (!path) return;
-      setSaid('Building the Word document…');
-      const bytes = makeDocx(current, title, today());
-      await api.saveBytes(path, bytes);
-      setSaid(`Saved Word document to ${path}.`);
-    }).finally(() => setSaid((s) => (s.startsWith('Building') ? '' : s)));
+    exportOoxml(' report.docx', 'Word document', 'docx', 'Building the Word document…', async (cur) => {
+      const { makeDocx } = await import('./export-docx');
+      return makeDocx(cur, title, today());
+    });
 
   const exportHtml = () =>
-    attempt(async () => {
+    runExport(async () => {
       setSaid('');
-      const current = latest.current;
-      const name = detailsOf(current).title || title;
-      const suggested = `${safeBaseName(name)} report.html`;
+      const cur = latest.current;
+      const suggested = `${safeBaseName(detailsOf(cur).title || title)} report.html`;
       setSaid('Building interactive HTML report…');
+      const [{ makeInteractiveHtmlReport }, { attachmentsOf, formatAttachmentsForReport, revalidationOf }] =
+        await Promise.all([import('./export-html'), import('./revalidation')]);
 
-      const sessionData = sessionsOf(current);
-      const attendanceMarkdown =
-        sessionData.sessions.length > 0
-          ? formatAttendanceMatrixMarkdown(buildAttendanceMatrix(sessionData, current))
-          : undefined;
-      const parkingLotMarkdown =
-        sessionData.parkingLot.length > 0 ? formatParkingLotAppendix(sessionData, current) : undefined;
-      const sceRows = buildSceRegister(current, buildIndex(current)).map((row) => ({
+      const sessionData = sessionsOf(cur);
+      const attendanceMarkdown = sessionData.sessions.length ? formatAttendanceMatrixMarkdown(buildAttendanceMatrix(sessionData, cur)) : undefined;
+      const parkingLotMarkdown = sessionData.parkingLot.length ? formatParkingLotAppendix(sessionData, cur) : undefined;
+      const sceRows = buildSceRegister(cur, buildIndex(cur)).map((row) => ({
         Tag: row.tag,
         Category: row.category,
         'ISA Loop': row.loopFamily,
@@ -280,7 +264,7 @@ export function ReportScreen({ entries, title, send, onExportStudy, onOpenQualit
         Warnings: row.warningCount > 0 ? `${row.warningCount}` : 'OK',
         'Performance Standard': row.performanceStandard,
       }));
-      const mocRows = revalidationOf(current).mocs.map((m) => ({
+      const mocRows = revalidationOf(cur).mocs.map((m) => ({
         'MOC #': m.mocNumber || '—',
         Title: m.title,
         Date: m.date || '—',
@@ -289,63 +273,54 @@ export function ReportScreen({ entries, title, send, onExportStudy, onOpenQualit
         Reviewer: m.reviewer || '—',
         Summary: m.summary || '—',
       }));
-      const extraAppendices = formatAttachmentsForReport(attachmentsOf(current)).sections.map((sec) => {
+      const extraAppendices = formatAttachmentsForReport(attachmentsOf(cur)).sections.map((sec) => {
         const parts: string[] = [];
         if (sec.description) parts.push(sec.description);
-        if (sec.rawMarkdown) {
-          parts.push(sec.rawMarkdown);
-        } else if (sec.table) {
-          const header = `| ${sec.table.headers.join(' | ')} |`;
-          const sep = `| ${sec.table.headers.map(() => '---').join(' | ')} |`;
-          const rows = sec.table.rows.map((r) => `| ${r.join(' | ')} |`);
-          parts.push([header, sep, ...rows].join('\n'));
-        } else if (sec.paragraphs?.length) {
-          parts.push(sec.paragraphs.join('\n\n'));
-        }
-        return {
-          title: `${sec.appendixLabel}: ${sec.title}`,
-          content: parts.join('\n\n'),
-        };
+        if (sec.rawMarkdown) parts.push(sec.rawMarkdown);
+        else if (sec.table) {
+          parts.push(
+            [
+              `| ${sec.table.headers.join(' | ')} |`,
+              `| ${sec.table.headers.map(() => '---').join(' | ')} |`,
+              ...sec.table.rows.map((r) => `| ${r.join(' | ')} |`),
+            ].join('\n'),
+          );
+        } else if (sec.paragraphs?.length) parts.push(sec.paragraphs.join('\n\n'));
+        return { title: `${sec.appendixLabel}: ${sec.title}`, content: parts.join('\n\n') };
       });
       const extras: InteractiveHtmlExtras = {
         ...(attendanceMarkdown ? { attendanceMarkdown } : {}),
         ...(parkingLotMarkdown ? { parkingLotMarkdown } : {}),
-        ...(sceRows.length > 0 ? { sceRows } : {}),
-        ...(mocRows.length > 0 ? { mocRows } : {}),
-        ...(extraAppendices.length > 0 ? { extraAppendices } : {}),
+        ...(sceRows.length ? { sceRows } : {}),
+        ...(mocRows.length ? { mocRows } : {}),
+        ...(extraAppendices.length ? { extraAppendices } : {}),
       };
 
-      const html = makeInteractiveHtmlReport(current, title, today(), extras);
-      const bytes = new TextEncoder().encode(html);
-
-      const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
-      if (isTauri) {
+      const bytes = new TextEncoder().encode(makeInteractiveHtmlReport(cur, title, today(), extras));
+      if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
         const path = await api.pickExportFile(suggested, 'Interactive HTML report', 'html');
         if (!path) return;
         await api.saveBytes(path, bytes);
         setSaid(`Saved interactive HTML report to ${path}.`);
       } else {
-        const blob = new Blob([bytes], { type: 'text/html;charset=utf-8' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = suggested;
+        const url = URL.createObjectURL(new Blob([bytes], { type: 'text/html;charset=utf-8' }));
+        const a = Object.assign(document.createElement('a'), { href: url, download: suggested });
         document.body.appendChild(a);
         a.click();
         a.remove();
         URL.revokeObjectURL(url);
         setSaid(`Downloaded ${suggested}.`);
       }
-    }).finally(() => setSaid((s) => (s.startsWith('Building') ? '' : s)));
+    });
 
   const takeTemplate = (file: File) =>
     attempt(async () => {
       setImported([]);
       if (file.size > 25_000_000) throw new Error('That template is over 25 MB. Use a smaller file.');
       const bytes = new Uint8Array(await file.arrayBuffer());
-      const pdf = /\.pdf$/i.test(file.name);
-      const current = reportOf(latest.current);
-      const found = pdf ? await fromPdf(bytes, file.name, current) : fromWord(bytes, current);
+      const { fromPdf, fromWord } = await import('./report-import');
+      const cur = reportOf(latest.current);
+      const found = /\.pdf$/i.test(file.name) ? await fromPdf(bytes, file.name, cur) : fromWord(bytes, cur);
       edit({ change: 'replace', setup: found.setup, pictures: found.pictures });
       setImported(found.notes);
     });
@@ -354,46 +329,30 @@ export function ReportScreen({ entries, title, send, onExportStudy, onOpenQualit
     attempt(async () => {
       if (file.size > 5_000_000) throw new Error('That picture is over 5 MB. Use a smaller one.');
       const mime = inferImageMime(file);
-      if (mime !== 'image/png' && mime !== 'image/jpeg') {
-        throw new Error('Only PNG and JPEG logos can be used.');
-      }
-      const data = toBase64(new Uint8Array(await file.arrayBuffer()));
-      edit({ change: 'picture', slot: 'logo', picture: { name: file.name, mime, data } });
+      if (mime !== 'image/png' && mime !== 'image/jpeg') throw new Error('Only PNG and JPEG logos can be used.');
+      const { toBase64 } = await import('./report-import');
+      edit({ change: 'picture', slot: 'logo', picture: { name: file.name, mime, data: toBase64(new Uint8Array(await file.arrayBuffer())) } });
     });
 
-  const size = sizeOf(report);
+  const size = pageSizeOf(report);
   const issueCount = quality.counts.error + quality.counts.warning;
 
   return (
     <div className="report">
       <aside className="report-choices" aria-label="Report choices">
         <div className="report-actions">
-          <Button kind="primary" onClick={exportPdf}>
-            Export PDF
-          </Button>
+          <Button kind="primary" onClick={exportPdf}>Export PDF</Button>
           <Button onClick={exportXlsx}>Export Excel (.xlsx)</Button>
           <Button onClick={exportDocx}>Export Word (.docx)</Button>
           <Button onClick={exportHtml}>Export Interactive HTML</Button>
           <Button onClick={() => setActionSyncOpen(true)}>Sync Action Tracker (.xlsx)</Button>
-          <Button onClick={onExportStudy} title="One file holding the whole study, to open in Hazwright on any PC">
-            Export study file
-          </Button>
+          <Button onClick={onExportStudy} title="One file holding the whole study, to open in Hazwright on any PC">Export study file</Button>
           <p role="status">{said}</p>
-          {problem && (
-            <p role="alert" className="report-problem">
-              {problem}
-            </p>
-          )}
+          {problem && <p role="alert" className="report-problem">{problem}</p>}
           {issueCount > 0 && (
             <div className="report-notes" role="status">
-              <p>
-                <strong>Quality check:</strong> {qualitySummaryText(quality.counts)}
-              </p>
-              {onOpenQuality && (
-                <Button kind="subtle" onClick={onOpenQuality}>
-                  Review quality checks
-                </Button>
-              )}
+              <p><strong>Quality check:</strong> {qualitySummaryText(quality.counts)}</p>
+              {onOpenQuality && <Button kind="subtle" onClick={onOpenQuality}>Review quality checks</Button>}
             </div>
           )}
         </div>
@@ -401,25 +360,18 @@ export function ReportScreen({ entries, title, send, onExportStudy, onOpenQualit
         <section>
           <h2>Start from your own file</h2>
           <p className="hint">
-            A Word file (.docx) brings its headings, words, logo, header and margins. A PDF is used as letterhead: your
-            report prints on top of it.
+            A Word file (.docx) brings its headings, words, logo, header and margins. A PDF is used as letterhead: your report prints on top of it.
           </p>
-          <Choose accept=".docx,.dotx,.pdf" onFile={takeTemplate}>
-            Import a Word or PDF template
-          </Choose>
+          <Choose accept=".docx,.dotx,.pdf" onFile={takeTemplate}>Import a Word or PDF template</Choose>
           {imported.length > 0 && (
             <ul className="report-notes">
-              {imported.map((note) => (
-                <li key={note}>{note}</li>
-              ))}
+              {imported.map((n) => <li key={n}>{n}</li>)}
               <li>Undo puts the old layout back.</li>
             </ul>
           )}
           <Attached entries={entries} report={report} slot="letterhead" label="Letterhead" edit={edit} />
           <Attached entries={entries} report={report} slot="logo" label="Logo" edit={edit}>
-            <Choose accept="image/png,image/jpeg" onFile={takeLogo}>
-              {report.logo ? 'Change logo' : 'Add a logo'}
-            </Choose>
+            <Choose accept="image/png,image/jpeg" onFile={takeLogo}>{report.logo ? 'Change logo' : 'Add a logo'}</Choose>
           </Attached>
         </section>
 
@@ -428,19 +380,12 @@ export function ReportScreen({ entries, title, send, onExportStudy, onOpenQualit
           <ul className="report-sections drag-list">
             {report.sections.map((section, i) => (
               <li key={section.id}>
-                <DragHandle
-                  name={section.title}
-                  index={i}
-                  count={report.sections.length}
-                  onMove={(from, to) => edit({ change: 'moveSection', id: report.sections[from]!.id, to })}
-                />
+                <DragHandle name={section.title} index={i} count={report.sections.length} onMove={(from, to) => edit({ change: 'moveSection', id: report.sections[from]!.id, to })} />
                 <input
                   type="checkbox"
                   aria-label={`Include ${section.title}`}
                   checked={section.on}
-                  onChange={(e) =>
-                    edit({ change: 'setSection', id: section.id, field: 'on', value: String(e.target.checked) })
-                  }
+                  onChange={(e) => edit({ change: 'setSection', id: section.id, field: 'on', value: String(e.target.checked) })}
                 />
                 <SectionChoices entries={entries} report={report} section={section} edit={edit} />
               </li>
@@ -461,12 +406,7 @@ export function ReportScreen({ entries, title, send, onExportStudy, onOpenQualit
                   {long ? (
                     <Lines label={label} value={value} onCommit={commit} />
                   ) : (
-                    <Field
-                      label={label}
-                      value={value}
-                      placeholder={key === 'title' ? title : key === 'date' ? today() : ''}
-                      onCommit={commit}
-                    />
+                    <Field label={label} value={value} placeholder={key === 'title' ? title : key === 'date' ? today() : ''} onCommit={commit} />
                   )}
                 </label>
               );
@@ -494,23 +434,15 @@ export function ReportScreen({ entries, title, send, onExportStudy, onOpenQualit
             {MARGINS.map(({ option, side, label }) => (
               <label key={side}>
                 {label} margin, mm
-                <Field
-                  label={`${label} margin`}
-                  value={String(report.margins[side])}
-                  onCommit={(v) => set(option, v)}
-                />
+                <Field label={`${label} margin`} value={String(report.margins[side])} onCommit={(v) => set(option, v)} />
               </label>
             ))}
             <label>
               Accent colour
-              <Colour value={report.accent} onCommit={(colour) => set('accent', colour)} />
+              <Colour value={report.accent} onCommit={(c) => set('accent', c)} />
             </label>
             <label className="tick">
-              <input
-                type="checkbox"
-                checked={report.pageNumbers}
-                onChange={(e) => set('pageNumbers', String(e.target.checked))}
-              />
+              <input type="checkbox" checked={report.pageNumbers} onChange={(e) => set('pageNumbers', String(e.target.checked))} />
               Page numbers
             </label>
             <label className="wide">
@@ -523,12 +455,9 @@ export function ReportScreen({ entries, title, send, onExportStudy, onOpenQualit
             </label>
           </div>
           <p className="hint">
-            In a header, footer or section, {'{{title}}'}, {'{{client}}'}, {'{{site}}'}, {'{{project}}'},{' '}
-            {'{{revision}}'}, {'{{date}}'} and {'{{facilitator}}'} are filled in from the cover details.
+            In a header, footer or section, {'{{title}}'}, {'{{client}}'}, {'{{site}}'}, {'{{project}}'}, {'{{revision}}'}, {'{{date}}'} and {'{{facilitator}}'} are filled in from the cover details.
           </p>
-          <p className="hint">
-            To use this layout in another study, save the setup in Study setup, under Save or load.
-          </p>
+          <p className="hint">To use this layout in another study, save the setup in Study setup, under Save or load.</p>
         </section>
       </aside>
 
@@ -536,57 +465,32 @@ export function ReportScreen({ entries, title, send, onExportStudy, onOpenQualit
         <p className="report-count" role="status">
           {drawing ? 'Building the pages…' : made ? `${made.pages} ${made.pages === 1 ? 'page' : 'pages'}` : ''}
         </p>
-        <Preview bytes={made?.bytes} ratio={size.width / size.height} />
+        <Suspense fallback={<p className="hint">Drawing the pages…</p>}>
+          <LazyPreview bytes={made?.bytes} ratio={size.width / size.height} />
+        </Suspense>
       </main>
       {actionSyncOpen && (
-        <ActionSyncDialog
-          entries={entries}
-          studyTitle={details.title || title}
-          onApply={(action) => send(action)}
-          onClose={() => setActionSyncOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <LazyActionSyncDialog entries={entries} studyTitle={details.title || title} onApply={(a) => send(a)} onClose={() => setActionSyncOpen(false)} />
+        </Suspense>
       )}
     </div>
   );
 }
 
-type AttachedProps = {
-  entries: Entries;
-  report: ReportSetup;
-  slot: Slot;
-  label: string;
-  edit: (change: ReportEdit) => void;
-  children?: ReactNode;
-};
-
-/** The logo or letterhead in use, by its file name. */
-function Attached({ entries, report, slot, label, edit, children }: AttachedProps) {
+function Attached({ entries, report, slot, label, edit, children }: { entries: Entries; report: ReportSetup; slot: Slot; label: string; edit: (c: ReportEdit) => void; children?: ReactNode }) {
   const picture = pictureOf(entries, report[slot]);
   return (
     <div className="report-attached">
-      <span>
-        {label}: <strong>{picture ? picture.name : 'none'}</strong>
-      </span>
+      <span>{label}: <strong>{picture ? picture.name : 'none'}</strong></span>
       {children}
-      {picture && (
-        <Button kind="subtle" onClick={() => edit({ change: 'picture', slot, picture: null })}>
-          Remove {label.toLowerCase()}
-        </Button>
-      )}
+      {picture && <Button kind="subtle" onClick={() => edit({ change: 'picture', slot, picture: null })}>Remove {label.toLowerCase()}</Button>}
     </div>
   );
 }
 
-/** What can be changed about one section, behind its name. */
-function SectionChoices(props: {
-  entries: Entries;
-  report: ReportSetup;
-  section: Section;
-  edit: (change: ReportEdit) => void;
-}) {
-  const { entries, report, section, edit } = props;
-  const set = (field: 'title' | 'text' | 'newPage', value: string) =>
-    edit({ change: 'setSection', id: section.id, field, value });
+function SectionChoices({ entries, report, section, edit }: { entries: Entries; report: ReportSetup; section: Section; edit: (c: ReportEdit) => void }) {
+  const set = (field: 'title' | 'text' | 'newPage', value: string) => edit({ change: 'setSection', id: section.id, field, value });
   return (
     <details>
       <summary>{section.title || 'No title'}</summary>
@@ -603,11 +507,7 @@ function SectionChoices(props: {
         )}
         {section.kind !== 'cover' && section.kind !== 'contents' && (
           <label className="tick">
-            <input
-              type="checkbox"
-              checked={section.newPage}
-              onChange={(e) => set('newPage', String(e.target.checked))}
-            />
+            <input type="checkbox" checked={section.newPage} onChange={(e) => set('newPage', String(e.target.checked))} />
             Start on a new page
           </label>
         )}
@@ -615,9 +515,7 @@ function SectionChoices(props: {
         {section.kind === 'text' && (
           <>
             <p className="hint">A section with no words is left out of the report.</p>
-            <Button kind="danger" onClick={() => edit({ change: 'removeSection', id: section.id })}>
-              Remove section
-            </Button>
+            <Button kind="danger" onClick={() => edit({ change: 'removeSection', id: section.id })}>Remove section</Button>
           </>
         )}
       </div>
@@ -625,8 +523,7 @@ function SectionChoices(props: {
   );
 }
 
-/** Which columns and nodes of the HAZOP the report prints. */
-function Worksheet({ entries, report, edit }: Omit<Parameters<typeof SectionChoices>[0], 'section'>) {
+function Worksheet({ entries, report, edit }: { entries: Entries; report: ReportSetup; edit: (c: ReportEdit) => void }) {
   const details = detailsOf(entries);
   const tick = (label: string, checked: boolean, onChange: (on: boolean) => void, key = label) => (
     <label key={key} className="tick">
@@ -638,29 +535,17 @@ function Worksheet({ entries, report, edit }: Omit<Parameters<typeof SectionChoi
     <>
       <fieldset>
         <legend>Columns</legend>
-        {reportColumns(entries).map((column) =>
-          tick(
-            column.name,
-            !report.leftOutColumns.includes(column.id),
-            (on) => edit({ change: 'column', id: column.id, on }),
-            column.id,
-          ),
-        )}
+        {layout(hazopOf(entries), matrixOf(entries).stages)
+          .filter((c) => !c.hidden)
+          .map((col) => tick(col.name, !report.leftOutColumns.includes(col.id), (on) => edit({ change: 'column', id: col.id, on }), col.id))}
       </fieldset>
       <fieldset>
         <legend>Nodes</legend>
         {buildIndex(entries).nodes.map((node) =>
-          tick(
-            node.text || 'Unnamed node',
-            details[nodeKey(node.id)] !== 'out',
-            (on) => edit({ change: 'detail', key: nodeKey(node.id), value: on ? '' : 'out' }),
-            node.id,
-          ),
+          tick(node.text || 'Unnamed node', details[nodeKey(node.id)] !== 'out', (on) => edit({ change: 'detail', key: nodeKey(node.id), value: on ? '' : 'out' }), node.id),
         )}
       </fieldset>
-      {tick('List deviations that have no causes', report.emptyDeviations, (on) =>
-        edit({ change: 'set', option: 'emptyDeviations', value: String(on) }),
-      )}
+      {tick('List deviations that have no causes', report.emptyDeviations, (on) => edit({ change: 'set', option: 'emptyDeviations', value: String(on) }))}
     </>
   );
 }

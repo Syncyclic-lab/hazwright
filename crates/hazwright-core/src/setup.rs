@@ -81,10 +81,8 @@ fn add_if_missing<T: Serialize>(db: &Connection, name: &str, settings: &T) -> Re
 }
 
 fn add_raw_if_missing(db: &Connection, name: &str, json: &str) -> Result<()> {
-    db.execute(
-        "INSERT OR IGNORE INTO record (id, kind, position, text, detail) VALUES (?1, ?2, 0, ?3, ?4)",
-        params![id(name), Kind::Setup.as_str(), name, json],
-    )?;
+    db.prepare_cached("INSERT OR IGNORE INTO record (id, kind, position, text, detail) VALUES (?1, ?2, 0, ?3, ?4)")?
+        .execute(params![id(name), Kind::Setup.as_str(), name, json])?;
     Ok(())
 }
 
@@ -95,8 +93,9 @@ pub(crate) fn read<T: DeserializeOwned>(step: &Step, name: &str) -> Result<T> {
 
 /// Saves the settings of one part as part of a step.
 pub(crate) fn write<T: Serialize>(step: &mut Step, name: &str, settings: &T) -> Result<()> {
-    let record = step.get(&id(name))?;
-    step.put(Record { detail: serde_json::to_string(settings)?, ..record })
+    let before = step.get(&id(name))?;
+    let detail = serde_json::to_string(settings)?;
+    step.replace(before.clone(), Record { detail, ..before })
 }
 
 /// Validates and writes a v2 setup section JSON object as part of a step.
@@ -123,10 +122,8 @@ pub(crate) fn write_section(step: &mut Step, section: &str, json: &str) -> Resul
 impl Study {
     /// The study's risk matrix, for code that only needs to look at it.
     pub fn matrix(&self) -> Result<Matrix> {
-        let found = self
-            .db
-            .query_row("SELECT detail FROM record WHERE id = ?1", [id(matrix::NAME)], |row| row.get::<_, String>(0));
-        match found {
+        let mut stmt = self.db.prepare_cached("SELECT detail FROM record WHERE id = ?1")?;
+        match stmt.query_row([id(matrix::NAME)], |row| row.get::<_, String>(0)) {
             Ok(json) => Ok(serde_json::from_str(&json)?),
             Err(rusqlite::Error::QueryReturnedNoRows) => Err(Error::MissingRecord),
             Err(error) => Err(error.into()),

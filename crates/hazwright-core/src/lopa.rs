@@ -394,16 +394,15 @@ pub(crate) fn apply(step: &mut Step, edit: LopaEdit) -> Result<()> {
     drop_values(step, Kind::Lopa.as_str(), &old_columns, &settings.columns)?;
     if let Some(key) = removed_check {
         for layer in step.list("kind", Kind::Layer.as_str())? {
-            let mut values = layer.values.clone();
-            values.remove(&key);
-            step.put(Record { values, ..layer })?;
+            if layer.values.contains_key(&key) {
+                let before = layer.clone();
+                let mut values = layer.values;
+                values.remove(&key);
+                step.replace(before, Record { values, ..layer })?;
+            }
         }
     }
     setup::write(step, NAME, &settings)
-}
-
-fn last_position(step: &Step, column: &'static str, value: &str) -> Result<i64> {
-    Ok(step.list(column, value)?.last().map_or(0, |last| last.position + 1))
 }
 
 fn set(values: &mut Values, key: &str, value: &str) {
@@ -426,13 +425,11 @@ fn severity_of(matrix: &Matrix, cause: &Record) -> Option<String> {
 }
 
 /// A new sheet. Started from a HAZOP cause it carries over what the team already
-/// wrote: the cause, the consequence, its severity and its safeguards. The
-/// safeguards come unticked, because a safeguard is not a protection layer until
-/// someone has checked that it is.
+/// wrote: the cause, the consequence, its severity and its safeguards.
 pub(crate) fn add_sheet(step: &mut Step, from: Option<&str>) -> Result<()> {
     let mut sheet = Record::new(Kind::Lopa, None, "New LOPA");
-    sheet.position = last_position(step, "kind", Kind::Lopa.as_str())?;
-    let Some(from) = from else { return step.put(sheet) };
+    sheet.position = step.next_position("kind", Kind::Lopa.as_str())?;
+    let Some(from) = from else { return step.insert_new(sheet) };
 
     let cause = step.get(from)?;
     if cause.kind != Kind::Scenario {
@@ -448,7 +445,7 @@ pub(crate) fn add_sheet(step: &mut Step, from: Option<&str>) -> Result<()> {
         set(&mut sheet.values, "lopa.severity", &severity);
     }
     let id = sheet.id.clone();
-    step.put(sheet)?;
+    step.insert_new(sheet)?;
 
     let settings: LopaSetup = setup::read(step, NAME)?;
     let mut position = 0;
@@ -462,11 +459,12 @@ pub(crate) fn add_sheet(step: &mut Step, from: Option<&str>) -> Result<()> {
         layer.position = position;
         position += 1;
         set(&mut layer.values, "lopa.from", &item.id);
-        let known = settings.layers.iter().find(|row| match_key(&row.name) == match_key(&item.text));
+        let item_key = match_key(&item.text);
+        let known = settings.layers.iter().find(|row| match_key(&row.name) == item_key);
         if let Some(pfd) = known.and_then(|row| row.value) {
             set(&mut layer.values, "lopa.pfd", &pfd.to_string());
         }
-        step.put(layer)?;
+        step.insert_new(layer)?;
     }
     Ok(())
 }
@@ -479,29 +477,28 @@ pub(crate) fn copy_sheet(step: &mut Step, id: &str) -> Result<()> {
     }
     let copy = Record {
         id: Record::new(Kind::Lopa, None, "").id,
-        position: last_position(step, "kind", Kind::Lopa.as_str())?,
+        position: step.next_position("kind", Kind::Lopa.as_str())?,
         text: clean(&format!("{} (copy)", source.text)),
         ..source
     };
     let copy_id = copy.id.clone();
-    step.put(copy)?;
+    step.insert_new(copy)?;
     for row in step.list("parent", id)? {
         let new_id = Record::new(Kind::Layer, None, "").id;
-        step.put(Record { id: new_id, parent: Some(copy_id.clone()), ..row })?;
+        step.insert_new(Record { id: new_id, parent: Some(copy_id.clone()), ..row })?;
     }
     Ok(())
 }
 
 /// Adds a protection layer or a conditional modifier at the end of a sheet.
 pub(crate) fn add_row(step: &mut Step, sheet: &str, kind: Kind, name: &str, values: Values) -> Result<()> {
-    if step.get(sheet)?.kind != Kind::Lopa || !matches!(kind, Kind::Layer | Kind::Modifier) {
+    if step.kind_of(sheet)? != Kind::Lopa || !matches!(kind, Kind::Layer | Kind::Modifier) {
         return Err(Error::WrongKind);
     }
     let mut row = Record::new(kind, Some(sheet), &clean(name));
-    // Layers and modifiers share one run of numbers under their sheet.
-    row.position = last_position(step, "parent", sheet)?;
+    row.position = step.next_position("parent", sheet)?;
     for (key, value) in values {
         set(&mut row.values, &key, &value);
     }
-    step.put(row)
+    step.insert_new(row)
 }

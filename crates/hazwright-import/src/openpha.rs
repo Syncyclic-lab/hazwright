@@ -12,25 +12,26 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use hazwright_core::{
-    Column, ColumnType, HazopSetup, Imported, Kind, Level, LopaSetup, Matrix, Named, Record, RiskLevel, Width, clean,
-    match_key,
+    HazopSetup, Imported, Kind, Level, LopaSetup, Matrix, Named, Record, RiskLevel, clean, match_key,
 };
 use serde_json::Value;
 
 use crate::Outcome;
-use crate::build::Builder;
+use crate::build::{Builder, ExtraColumns, imported_lopa_checks, merge_hazop_extras};
 use crate::report::Report;
-use crate::tabular::{distinct_names, review};
+use crate::tabular::distinct_names;
 
 /// A field's words. Open-PHA writes "null" for a list with nothing picked.
 fn text(value: &Value, key: &str) -> String {
-    let words = match value.get(key) {
-        Some(Value::String(words)) => words.trim().to_owned(),
+    match value.get(key) {
+        Some(Value::String(words)) => {
+            let trimmed = words.trim();
+            if trimmed == "null" { String::new() } else { trimmed.to_owned() }
+        }
         Some(Value::Number(number)) => number.to_string(),
         Some(Value::Bool(yes)) => yes.to_string(),
         _ => String::new(),
-    };
-    if words == "null" { String::new() } else { words }
+    }
 }
 
 fn list<'a>(value: &'a Value, key: &str) -> &'a [Value] {
@@ -44,92 +45,40 @@ fn ids(value: &Value, key: &str) -> Vec<String> {
 
 /// The entries of one of the study's lists, by id.
 fn by_id<'a>(study: &'a Value, key: &str) -> HashMap<String, &'a Value> {
-    list(study, key).iter().map(|entry| (text(entry, "ID"), entry)).collect()
+    let entries = list(study, key);
+    let mut map = HashMap::with_capacity(entries.len());
+    for entry in entries {
+        map.insert(text(entry, "ID"), entry);
+    }
+    map
 }
 
 const STUDY: &[&str] = &[
-    "Overview",
-    "Settings",
-    "Team_Members",
-    "Sessions",
-    "Team_Members_Sessions",
-    "Revalidation_History",
-    "Nodes",
-    "Safeguards",
-    "Pha_Recommendations",
-    "Pha_Comments",
-    "Lopa_Recommendations",
-    "Lopa_Comments",
-    "Parking_Lot",
-    "Drawings",
-    "Risk_Criteria",
-    "Check_Lists",
-    "Check_List_Recommendations",
+    "Overview", "Settings", "Team_Members", "Sessions", "Team_Members_Sessions", "Revalidation_History",
+    "Nodes", "Safeguards", "Pha_Recommendations", "Pha_Comments", "Lopa_Recommendations", "Lopa_Comments",
+    "Parking_Lot", "Drawings", "Risk_Criteria", "Check_Lists", "Check_List_Recommendations",
 ];
 const NODE: &[&str] = &[
-    "ID",
-    "Node_Description",
-    "Intention",
-    "Boundary",
-    "Design_Conditions",
-    "Operating_Conditions",
-    "Node_Color",
-    "Hazardous_Materials",
-    "Equipment_Tags",
-    "Location",
-    "Node_Comments",
-    "Session_IDs",
-    "Drawing_IDs",
-    "Deviations",
+    "ID", "Node_Description", "Intention", "Boundary", "Design_Conditions", "Operating_Conditions",
+    "Node_Color", "Hazardous_Materials", "Equipment_Tags", "Location", "Node_Comments",
+    "Session_IDs", "Drawing_IDs", "Deviations",
 ];
 const DEVIATION: &[&str] =
     &["ID", "Deviation", "Guide_Word", "Parameter", "Design_Intent", "Deviation_Comments", "Causes"];
 const CAUSE: &[&str] = &["ID", "Cause", "Cause_Type", "Enabling_Events", "Cause_Hackable", "Frequency", "Consequences"];
 const CONSEQUENCE: &[&str] = &[
-    "ID",
-    "Consequence",
-    "Likelihood_ID_Before_Safeguards",
-    "Risk_Rank_ID_Before_Safeguards",
-    "Likelihood_ID",
-    "Risk_Rank_ID",
-    "Lopa_Required",
-    "Recommended_Sil",
-    "Pha_Recommendation_IDs",
-    "Likelihood_ID_After_Recommendations",
-    "Risk_Rank_ID_After_Recommendations",
-    "Pha_Comment_IDs",
-    "Lopa_Recommendation_IDs",
-    "Lopa_Comment_IDs",
-    "Consequence_Type_ID",
-    "Consequence_Severity_ID_Before_Safeguards",
-    "Consequence_Severity_ID",
-    "Consequence_Severity_ID_After_Recommendations",
-    "Lopa_Risk_Rank_ID",
-    "Conditional_Modifiers",
-    "Safeguard_IDs",
-    "Tmel",
-    "Mel",
-    "Lopa_Ratio",
-    "Rrf",
-    "Scenario_Hackable",
+    "ID", "Consequence", "Likelihood_ID_Before_Safeguards", "Risk_Rank_ID_Before_Safeguards", "Likelihood_ID",
+    "Risk_Rank_ID", "Lopa_Required", "Recommended_Sil", "Pha_Recommendation_IDs",
+    "Likelihood_ID_After_Recommendations", "Risk_Rank_ID_After_Recommendations", "Pha_Comment_IDs",
+    "Lopa_Recommendation_IDs", "Lopa_Comment_IDs", "Consequence_Type_ID",
+    "Consequence_Severity_ID_Before_Safeguards", "Consequence_Severity_ID",
+    "Consequence_Severity_ID_After_Recommendations", "Lopa_Risk_Rank_ID", "Conditional_Modifiers",
+    "Safeguard_IDs", "Tmel", "Mel", "Lopa_Ratio", "Rrf", "Scenario_Hackable",
 ];
 const SAFEGUARD: &[&str] = &[
-    "ID",
-    "Safeguard",
-    "Safeguard_Type",
-    "Safeguard_Independent",
-    "Safeguard_Auditable",
-    "Safeguard_Effective",
-    "Safeguard_Hackable",
-    "Is_Safeguard",
-    "Is_Ipl",
-    "Ipl_Tag",
-    "Safety_Critical",
-    "Selected_Sil",
-    "Required_Response_Time",
-    "Test_Interval",
-    "Safeguard_Library_Id",
-    "Pfd",
+    "ID", "Safeguard", "Safeguard_Type", "Safeguard_Independent", "Safeguard_Auditable", "Safeguard_Effective",
+    "Safeguard_Hackable", "Is_Safeguard", "Is_Ipl", "Ipl_Tag", "Safety_Critical", "Selected_Sil",
+    "Required_Response_Time", "Test_Interval", "Safeguard_Library_Id", "Pfd",
 ];
 
 /// Lists any words held under a name this file does not know.
@@ -409,20 +358,6 @@ fn matrix(study: &Value, report: &mut Report) -> Option<Risk> {
     Some(Risk { matrix, likelihoods, severities, ranks, targets })
 }
 
-/// New columns, made only when the file has something to put in them.
-#[derive(Default)]
-struct Extra(Vec<Column>);
-
-impl Extra {
-    fn key(&mut self, id: &str, name: &str) -> String {
-        if !self.0.iter().any(|c| c.id == id) {
-            let width = Width::Normal;
-            self.0.push(Column { id: id.into(), name: name.into(), width, ..Column::default() });
-        }
-        format!("col.{id}")
-    }
-}
-
 /// The three rating points of Open-PHA: the endings of its field names, and ours.
 const BEFORE: &str = "_Before_Safeguards";
 const NOW: &str = "";
@@ -432,9 +367,9 @@ struct Converter<'a> {
     build: Builder,
     report: Report,
     risk: Option<Risk>,
-    columns: Extra,
-    node_fields: Extra,
-    lopa_columns: Extra,
+    columns: ExtraColumns,
+    node_fields: ExtraColumns,
+    lopa_columns: ExtraColumns,
     safeguards: HashMap<String, &'a Value>,
     recommendations: HashMap<String, &'a Value>,
     lopa_recommendations: HashMap<String, &'a Value>,
@@ -886,9 +821,9 @@ pub fn convert(
         build: Builder::default(),
         report,
         risk,
-        columns: Extra::default(),
-        node_fields: Extra::default(),
-        lopa_columns: Extra::default(),
+        columns: ExtraColumns::default(),
+        node_fields: ExtraColumns::default(),
+        lopa_columns: ExtraColumns::default(),
         safeguards: by_id(study, "Safeguards"),
         recommendations: by_id(study, "Pha_Recommendations"),
         lopa_recommendations: by_id(study, "Lopa_Recommendations"),
@@ -928,39 +863,20 @@ pub fn convert(
         matrix
     });
 
-    let mut hazop = base_hazop.clone();
-    hazop.columns.retain(|c| c.kind != ColumnType::Risk);
-    let taken: HashSet<String> = hazop.columns.iter().map(|c| c.id.clone()).collect();
-    hazop.columns.extend(columns.0.into_iter().filter(|c| !taken.contains(&c.id)));
-    if review_column {
-        hazop.columns.push(review(&hazop.columns));
-    }
-    distinct_names(&mut hazop.columns);
-    for field in node_fields.0 {
-        if !hazop.node_fields.iter().any(|f| f.id == field.id || match_key(&f.name) == match_key(&field.name)) {
-            hazop.node_fields.push(field);
-        }
-    }
-
+    let hazop = merge_hazop_extras(base_hazop, columns.0, node_fields.0, review_column, true);
     report.counts = crate::count(&records);
     let lopa = (report.counts.lopa > 0).then(|| {
-        let check = |id: &str, name: &str| Named { id: id.into(), name: name.into() };
         let mut columns = base_lopa.columns.clone();
         columns.extend(lopa_columns.0);
         distinct_names(&mut columns);
         report.warn("Check each LOPA sheet's sum against Open-PHA's: Hazwright counts a layer by its own rules.");
         LopaSetup {
-            checks: vec![
-                check("independent", "Independent"),
-                check("auditable", "Auditable"),
-                check("effective", "Effective"),
-            ],
+            checks: imported_lopa_checks(),
             require_checks: true,
             targets,
             columns,
             ..base_lopa.clone()
         }
     });
-    let imported = Imported { matrix, hazop: Some(hazop), lopa, records };
-    Outcome { imported, report }
+    Outcome { imported: Imported { matrix, hazop: Some(hazop), lopa, records }, report }
 }

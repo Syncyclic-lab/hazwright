@@ -1,1741 +1,379 @@
-// Workshop Governance Pack UI: Parking Lot, Team & Attendance Matrix,
-// P&ID Drawing Register, and OSHA 1910.119(e) Compliance Checklists.
-// Also exports `QuickParkingLot`, a compact Dialog for Ctrl+Shift+N capture.
-import { useId, useMemo, useState, type KeyboardEvent } from 'react';
-import {
-  CHECKLIST_STATUS_LABELS,
-  CHECKLIST_STATUSES,
-  PARKING_CATEGORIES,
-  PARKING_CATEGORY_LABELS,
-  PARKING_STATUS_LABELS,
-  PARKING_STATUSES,
-  attendanceMatrix,
-  checklistSummary,
-  drawingByNode,
-  governanceOf,
-  newChecklist,
-  newChecklistQuestion,
-  newDrawing,
-  newParkingItem,
-  newSession,
-  newTeamMember,
-  openParkingCount,
-  todayIsoDate,
-  type Checklist,
-  type ChecklistStatus,
-  type GovernanceData,
-  type GovernanceEdit,
-  type ParkingCategory,
-  type ParkingItem,
-  type ParkingStatus,
-} from './governance';
+import { useId, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
+import * as G from './governance';
 import { buildIndex, type Entries, type Entry } from './model';
 import { Button, Dialog } from './ui';
 import './governance.scss';
 
 export type GovernanceTab = 'parking' | 'team' | 'drawings' | 'checklists';
-
-const TAB_ORDER: { id: GovernanceTab; label: string; about: string }[] = [
-  {
-    id: 'parking',
-    label: 'Parking Lot',
-    about: 'Capture open questions, missing data, and off-topic follow-ups without slowing the workshop.',
-  },
-  {
-    id: 'team',
-    label: 'Team & Attendance',
-    about: 'Maintain the PHA team roster, session log, and attendance matrix for audit records.',
-  },
-  {
-    id: 'drawings',
-    label: 'Drawings / P&IDs',
-    about: 'Track controlled drawings, revisions, and which study nodes reference each sheet.',
-  },
-  {
-    id: 'checklists',
-    label: 'Checklists',
-    about: 'Document OSHA 1910.119(e) human factors, facility siting, and previous incident reviews.',
-  },
+const TABS: readonly [GovernanceTab, string, string][] = [
+  ['parking', 'Parking Lot', 'Capture open questions, missing data, and workshop follow-ups.'],
+  ['team', 'Team & Attendance', 'Maintain the PHA team roster, session log, and attendance matrix.'],
+  ['drawings', 'Drawings / P&IDs', 'Track controlled drawings, revisions, and study node coverage.'],
+  ['checklists', 'Checklists', 'Document OSHA 1910.119(e) human factors, siting, and prior incidents.'],
 ];
-
 export type GovernanceScreenProps = {
-  entries: Entries;
-  /** Optional override when state is held outside `entries` (defaults to `governanceOf(entries)`). */
-  data?: GovernanceData;
-  /** Applies a governance edit (in Wave 2: `(edit) => send({ do: 'governance', edit })`). */
-  onEdit: (edit: GovernanceEdit) => void;
-  /** Optional callback to promote a parking lot item into a HAZOP recommendation on a node. */
-  onPromoteToRecommendation?: (item: ParkingItem, nodeId?: string) => void;
-  /** Optional callback to jump back to a node or deviation in the HAZOP worksheet. */
+  entries: Entries; data?: G.GovernanceData; onEdit: (edit: G.GovernanceEdit) => void;
+  onPromoteToRecommendation?: (item: G.ParkingItem, nodeId?: string) => void;
   onJumpToNode?: (nodeId: string, deviationId?: string) => void;
-  initialTab?: GovernanceTab;
-  undo?: string | null;
-  onUndo?: () => void;
+  initialTab?: GovernanceTab; undo?: string | null; onUndo?: () => void;
 };
+type Opt = readonly [string, string];
+type Stat = readonly [ReactNode, ReactNode, string?];
+type Col<K extends string> = readonly [K, string, string, string?, string?, string?];
+type Ctx = { data: G.GovernanceData; entries: Entries; nodes: Entry[]; devsOf: (id: string) => Entry[]; oid: string; sum: G.ChecklistSummary; edit: (e: G.GovernanceEdit) => void; onPromote?: (i: G.ParkingItem, nid?: string) => void; onJump?: (nid: string, did?: string) => void };
 
-function labelOf(entry: Entry | undefined, fallback: string): string {
-  return entry?.text.trim() || fallback;
+const CAT_OPTS: Opt[] = G.PARKING_CATEGORIES.map((c) => [c, G.PARKING_CATEGORY_LABELS[c]]);
+const ST_OPTS: Opt[] = G.PARKING_STATUSES.map((s) => [s, G.PARKING_STATUS_LABELS[s]]);
+const CL_OPTS: Opt[] = G.CHECKLIST_STATUSES.map((s) => [s, G.CHECKLIST_STATUS_LABELS[s]]);
+const lbl = (e: Entry | undefined, fb = '(unnamed node)') => e?.text.trim() || fb;
+const Empty = ({ children }: { children: ReactNode }) => <div className="gov-empty">{children}</div>;
+const Owners = ({ id, xs }: { id: string; xs: G.TeamMember[] }) => <datalist id={id}>{xs.filter((m) => m.name.trim()).map((m) => <option key={m.id} value={m.name} />)}</datalist>;
+
+const Sel = ({ id, aria, v, opts, af, set }: { id?: string; aria?: string; v: string; opts: readonly Opt[]; af?: boolean; set: (v: string) => void }) => (
+  <select id={id} aria-label={aria} data-autofocus={af || undefined} value={v} onChange={(e) => set(e.target.value)}>{opts.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>
+);
+const F = ({ id, l, sz, ph, type = 'text', list, rows, af, opts, v, set }: { id: string; l: string; sz?: string; ph?: string; type?: string; list?: string; rows?: number; af?: boolean; opts?: readonly Opt[]; v: string; set: (v: string) => void }) => (
+  <div className={`gov-field${sz ? ` ${sz}` : ''}`}>
+    <label htmlFor={id}>{l}</label>
+    {opts ? <Sel id={id} v={v} opts={opts} af={af} set={set} />
+      : rows ? <textarea id={id} rows={rows} data-autofocus={af || undefined} placeholder={ph} value={v} onChange={(e) => set(e.target.value)} />
+      : <input id={id} type={type} list={list} data-autofocus={af || undefined} placeholder={ph} value={v} onChange={(e) => set(e.target.value)} />}
+  </div>
+);
+const Stats = ({ l, items }: { l: string; items: readonly Stat[] }) => (
+  <div className="gov-stats" aria-label={l}>{items.map(([v, t, tone], i) => <div key={i} className={`gov-stat${tone ? ` is-${tone}` : ''}`}><strong>{v}</strong><span>{t}</span></div>)}</div>
+);
+const Card = ({ l, t, sub, act, children }: { l: string; t?: string; sub?: ReactNode; act?: ReactNode; children: ReactNode }) => (
+  <section className="gov-card" aria-label={l}>
+    <div className="gov-card-head">{act ? <><div><h2>{t ?? l}</h2>{sub && <small>{sub}</small>}</div>{act}</> : <><h2>{t ?? l}</h2>{sub && <small>{sub}</small>}</>}</div>
+    {children}
+  </section>
+);
+const Modal = ({ t, btn, dis, ok, close, onKey, children }: { t: string; btn: string; dis?: boolean; ok: () => void; close: () => void; onKey?: (e: KeyboardEvent) => void; children: ReactNode }) => (
+  <Dialog title={t} primaryText={btn} secondaryText="Cancel" primaryDisabled={dis} onPrimary={ok} onSecondary={close} onClose={close}><div className="gov-quick-form" onKeyDown={onKey}>{children}</div></Dialog>
+);
+
+function NodeDev({ pfx, nodes, devs, nid, did, sz, setN, setD }: { pfx: string; nodes: Entry[]; devs: Entry[]; nid: string; did: string; sz?: string; setN: (v: string) => void; setD: (v: string) => void }) {
+  if (!nodes.length) return null;
+  return (
+    <>
+      <F id={`${pfx}-node`} l="Node" sz={sz} v={nid} opts={[['', 'General (no node)'], ...nodes.map((n): Opt => [n.id, lbl(n)])]} set={(v) => { setN(v); setD(''); }} />
+      {devs.length > 0 && <F id={`${pfx}-dev`} l="Deviation" sz={sz} v={did} opts={[['', 'Any deviation'], ...devs.map((d): Opt => [d.id, lbl(d, '(unnamed deviation)')])]} set={setD} />}
+    </>
+  );
 }
 
-export function GovernanceScreen({
-  entries,
-  data: dataProp,
-  onEdit,
-  onPromoteToRecommendation,
-  onJumpToNode,
-  initialTab = 'parking',
-  undo,
-  onUndo,
-}: GovernanceScreenProps) {
+function CrudSection<R extends { id: string } & Record<K, string>, K extends string>({ l, t, sub, pfx, cols, init, phOf, btn, req, rows, regL, empty, exH, exC, add, patch, rm }: {
+  l: string; t?: string; sub: string; pfx: string; cols: readonly Col<K>[]; init: () => Record<K, string>;
+  phOf?: (k: K) => string | undefined; btn: string; req?: K; rows: R[]; regL?: string; empty?: string;
+  exH?: ReactNode; exC?: (r: R) => ReactNode; add: (v: Record<K, string>, set: (v: Record<K, string>) => void) => void;
+  patch: (id: string, k: K, s: string) => void; rm: (id: string) => void;
+}) {
+  const [v, setV] = useState(init), k0 = cols[0]![0];
+  const tbl = (
+    <div className="gov-table-scroll"><table className="gov-table">
+      <thead><tr>{cols.map(([k, th]) => <th key={k} scope="col">{th}</th>)}{exH}<th scope="col" className="narrow">Actions</th></tr></thead>
+      <tbody>{rows.map((r) => (
+        <tr key={r.id}>
+          {cols.map(([k, th, , , lb, tp = 'text']) => <td key={k}><input type={tp} aria-label={`${lb ?? th} ${r[k0]}`} value={r[k]} onChange={(e) => patch(r.id, k, e.target.value)} /></td>)}
+          {exC?.(r)}
+          <td className="narrow"><Button kind="danger" aria-label={`Remove ${r[k0] || 'item'}`} onClick={() => rm(r.id)}>Remove</Button></td>
+        </tr>
+      ))}</tbody>
+    </table></div>
+  );
+  return (
+    <>
+      <Card l={l} t={t} sub={sub}>
+        <form className="gov-form-grid" onSubmit={(e) => { e.preventDefault(); if (!req || v[req].trim()) add(v, setV); }}>
+          {cols.map(([k, th, sz, ph, lb, tp]) => <F key={k} id={`${pfx}-${k}`} l={lb ?? th} sz={sz} type={tp} ph={phOf?.(k) || ph || undefined} v={v[k]} set={(s) => setV((d) => ({ ...d, [k]: s }))} />)}
+          <Button type="submit" kind="primary" disabled={Boolean(req && !v[req].trim())}>{btn}</Button>
+        </form>
+        {!regL && rows.length > 0 && tbl}
+      </Card>
+      {regL && (!rows.length ? <Empty>{empty}</Empty> : <Card l={regL}>{tbl}</Card>)}
+    </>
+  );
+}
+
+function useDraft(n0 = '', d0 = '', o0 = '') {
+  const [text, setText] = useState(''), [cat, setCat] = useState<G.ParkingCategory>('question');
+  const [nid, setN] = useState(n0), [did, setD] = useState(d0), [owner, setOwner] = useState(o0);
+  const build = () => (text.trim() ? G.newParkingItem({ text: text.trim(), category: cat, nodeId: nid || undefined, deviationId: did || undefined, owner }) : null);
+  return { text, setText, cat, setCat, nid, setN, did, setD, owner, setOwner, build };
+}
+
+export function GovernanceScreen({ entries, data: dp, onEdit, onPromoteToRecommendation, onJumpToNode, initialTab = 'parking', undo, onUndo }: GovernanceScreenProps) {
   const [tab, setTab] = useState<GovernanceTab>(initialTab);
-  const data = dataProp ?? governanceOf(entries);
-  const index = useMemo(() => buildIndex(entries), [entries]);
-  const openCount = useMemo(() => openParkingCount(data), [data]);
-  const summary = useMemo(() => checklistSummary(data), [data]);
-  const ownerListId = useId();
-  const baseId = useId();
+  const data = dp ?? G.governanceOf(entries), idx = useMemo(() => buildIndex(entries), [entries]);
+  const openN = useMemo(() => G.openParkingCount(data), [data]), sum = useMemo(() => G.checklistSummary(data), [data]);
+  const oid = useId(), bid = useId(), [, curLbl, curAbout] = TABS.find(([id]) => id === tab) ?? TABS[0]!;
+  const ctx: Ctx = { data, entries, nodes: idx.nodes, devsOf: (id) => idx.childrenOf(id).filter((e) => e.kind === 'deviation'), oid, sum, edit: onEdit, onPromote: onPromoteToRecommendation, onJump: onJumpToNode };
 
-  const currentTab = TAB_ORDER.find((t) => t.id === tab) ?? TAB_ORDER[0]!;
-
-  function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, idx: number) {
-    let nextIdx: number | null = null;
-    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
-      nextIdx = (idx + 1) % TAB_ORDER.length;
-    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
-      nextIdx = (idx - 1 + TAB_ORDER.length) % TAB_ORDER.length;
-    } else if (event.key === 'Home') {
-      nextIdx = 0;
-    } else if (event.key === 'End') {
-      nextIdx = TAB_ORDER.length - 1;
-    }
-    if (nextIdx === null) return;
-    event.preventDefault();
-    const target = TAB_ORDER[nextIdx]!;
-    setTab(target.id);
-    document.getElementById(`${baseId}-tab-${target.id}`)?.focus();
-  }
-
-  function badgeFor(id: GovernanceTab): { text: string; highlight?: boolean } {
-    switch (id) {
-      case 'parking':
-        return { text: String(openCount), highlight: openCount > 0 };
-      case 'team':
-        return { text: String(data.members.length) };
-      case 'drawings':
-        return { text: String(data.drawings.length) };
-      case 'checklists':
-        return { text: `${summary.answered}/${summary.total}` };
-    }
+  function onKey(e: KeyboardEvent<HTMLButtonElement>, i: number) {
+    const n = TABS.length, m: Record<string, number> = { ArrowRight: (i + 1) % n, ArrowDown: (i + 1) % n, ArrowLeft: (i - 1 + n) % n, ArrowUp: (i - 1 + n) % n, Home: 0, End: n - 1 };
+    const next = m[e.key];
+    if (next === undefined) return;
+    e.preventDefault();
+    const id = TABS[next]![0]; setTab(id); document.getElementById(`${bid}-tab-${id}`)?.focus();
   }
 
   return (
     <div className="gov-screen">
-      <datalist id={ownerListId}>
-        {data.members
-          .filter((m) => m.name.trim())
-          .map((m) => (
-            <option key={m.id} value={m.name} />
-          ))}
-      </datalist>
-
+      <Owners id={oid} xs={data.members} />
       <div className="gov-nav" role="tablist" aria-label="Workshop governance">
         <h2>Governance</h2>
-        {TAB_ORDER.map((item, idx) => {
-          const badge = badgeFor(item.id);
-          const selected = item.id === tab;
+        {TABS.map(([id, label], i) => {
+          const sel = id === tab, b = id === 'parking' ? openN : id === 'team' ? data.members.length : id === 'drawings' ? data.drawings.length : `${sum.answered}/${sum.total}`;
           return (
-            <button
-              key={item.id}
-              id={`${baseId}-tab-${item.id}`}
-              type="button"
-              role="tab"
-              className="gov-tab"
-              aria-selected={selected}
-              aria-controls={`${baseId}-panel-${item.id}`}
-              tabIndex={selected ? 0 : -1}
-              onClick={() => setTab(item.id)}
-              onKeyDown={(e) => handleTabKeyDown(e, idx)}
-            >
-              <span>{item.label}</span>
-              <span className={`gov-tab-badge${badge.highlight ? ' is-open' : ''}`}>{badge.text}</span>
+            <button key={id} id={`${bid}-tab-${id}`} type="button" role="tab" className="gov-tab" aria-selected={sel} aria-controls={`${bid}-panel-${id}`} tabIndex={sel ? 0 : -1} onClick={() => setTab(id)} onKeyDown={(e) => onKey(e, i)}>
+              <span>{label}</span><span className={`gov-tab-badge${id === 'parking' && openN > 0 ? ' is-open' : ''}`}>{b}</span>
             </button>
           );
         })}
       </div>
-
-      <main
-        className="gov-page"
-        role="tabpanel"
-        id={`${baseId}-panel-${tab}`}
-        aria-labelledby={`${baseId}-tab-${tab}`}
-      >
+      <main className="gov-page" role="tabpanel" id={`${bid}-panel-${tab}`} aria-labelledby={`${bid}-tab-${tab}`}>
         <div className="gov-inner">
           <header className="gov-head">
-            <div>
-              <h1>{currentTab.label}</h1>
-              <p>{currentTab.about}</p>
-            </div>
-            {onUndo && (
-              <Button disabled={!undo} onClick={onUndo}>
-                {undo ? `Undo: ${undo}` : 'Nothing to undo'}
-              </Button>
-            )}
+            <div><h1>{curLbl}</h1><p>{curAbout}</p></div>
+            {onUndo && <Button disabled={!undo} onClick={onUndo}>{undo ? `Undo: ${undo}` : 'Nothing to undo'}</Button>}
           </header>
-
-          {tab === 'parking' && (
-            <ParkingLotTab
-              data={data}
-              entries={entries}
-              nodes={index.nodes}
-              deviationsOf={(nodeId) => index.childrenOf(nodeId).filter((e) => e.kind === 'deviation')}
-              ownerListId={ownerListId}
-              onEdit={onEdit}
-              onPromoteToRecommendation={onPromoteToRecommendation}
-              onJumpToNode={onJumpToNode}
-            />
-          )}
-
-          {tab === 'team' && <TeamAttendanceTab data={data} onEdit={onEdit} />}
-
-          {tab === 'drawings' && (
-            <DrawingsTab data={data} nodes={index.nodes} onEdit={onEdit} onJumpToNode={onJumpToNode} />
-          )}
-
-          {tab === 'checklists' && <ChecklistsTab data={data} summary={summary} onEdit={onEdit} />}
+          {tab === 'parking' ? <ParkingTab {...ctx} /> : tab === 'team' ? <TeamTab {...ctx} /> : tab === 'drawings' ? <DrawingsTab {...ctx} /> : <ChecklistsTab {...ctx} />}
         </div>
       </main>
     </div>
   );
 }
 
-// =============================================================================
-// Tab 1: Parking Lot
-// =============================================================================
+function ParkingTab({ data, entries, nodes, devsOf, oid, edit, onPromote, onJump }: Ctx) {
+  const d = useDraft();
+  const [stF, setStF] = useState<'all' | G.ParkingStatus>('all'), [catF, setCatF] = useState<'all' | G.ParkingCategory>('all');
+  const [ndF, setNdF] = useState('all'), [q, setQ] = useState('');
+  const [prom, setProm] = useState<G.ParkingItem | null>(null), [promNd, setPromNd] = useState('');
 
-type ParkingLotTabProps = {
-  data: GovernanceData;
-  entries: Entries;
-  nodes: Entry[];
-  deviationsOf: (nodeId: string) => Entry[];
-  ownerListId: string;
-  onEdit: (edit: GovernanceEdit) => void;
-  onPromoteToRecommendation?: (item: ParkingItem, nodeId?: string) => void;
-  onJumpToNode?: (nodeId: string, deviationId?: string) => void;
-};
-
-function ParkingLotTab({
-  data,
-  entries,
-  nodes,
-  deviationsOf,
-  ownerListId,
-  onEdit,
-  onPromoteToRecommendation,
-  onJumpToNode,
-}: ParkingLotTabProps) {
-  const [text, setText] = useState('');
-  const [category, setCategory] = useState<ParkingCategory>('question');
-  const [nodeId, setNodeId] = useState('');
-  const [deviationId, setDeviationId] = useState('');
-  const [owner, setOwner] = useState('');
-
-  const [statusFilter, setStatusFilter] = useState<'all' | ParkingStatus>('all');
-  const [categoryFilter, setCategoryFilter] = useState<'all' | ParkingCategory>('all');
-  const [nodeFilter, setNodeFilter] = useState('all');
-  const [query, setQuery] = useState('');
-
-  const [promoting, setPromoting] = useState<ParkingItem | null>(null);
-  const [promoteNodeId, setPromoteNodeId] = useState('');
-
-  const availableDeviations = nodeId ? deviationsOf(nodeId) : [];
-
-  const counts = useMemo(() => {
-    let open = 0;
-    let resolved = 0;
-    let promoted = 0;
-    for (const item of data.parkingLot) {
-      if (item.status === 'open') open++;
-      else if (item.status === 'resolved') resolved++;
-      else if (item.status === 'promoted') promoted++;
-    }
-    return { open, resolved, promoted, total: data.parkingLot.length };
+  const cnt = useMemo(() => {
+    let open = 0, res = 0, prm = 0;
+    for (const i of data.parkingLot) if (i.status === 'open') open++; else if (i.status === 'resolved') res++; else prm++;
+    return { open, res, prm, total: data.parkingLot.length };
   }, [data.parkingLot]);
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return data.parkingLot.filter((item) => {
-      if (statusFilter !== 'all' && item.status !== statusFilter) return false;
-      if (categoryFilter !== 'all' && item.category !== categoryFilter) return false;
-      if (nodeFilter === '__none__' && item.nodeId) return false;
-      if (nodeFilter !== 'all' && nodeFilter !== '__none__' && item.nodeId !== nodeFilter) return false;
-      if (q) {
-        const hay = `${item.text} ${item.owner} ${item.resolution}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [data.parkingLot, statusFilter, categoryFilter, nodeFilter, query]);
+  const list = useMemo(() => {
+    const s = q.trim().toLowerCase();
+    return data.parkingLot.filter((i) =>
+      (stF === 'all' || i.status === stF) && (catF === 'all' || i.category === catF) &&
+      (ndF === '__none__' ? !i.nodeId : ndF === 'all' || i.nodeId === ndF) &&
+      (!s || `${i.text} ${i.owner} ${i.resolution}`.toLowerCase().includes(s)),
+    );
+  }, [data.parkingLot, stF, catF, ndF, q]);
 
-  function handleAdd() {
-    const trimmed = text.trim();
-    if (!trimmed) return;
-    onEdit({
-      change: 'addParkingItem',
-      item: newParkingItem({
-        text: trimmed,
-        category,
-        nodeId: nodeId || undefined,
-        deviationId: deviationId || undefined,
-        owner,
-      }),
-    });
-    setText('');
-  }
-
-  function openPromoteDialog(item: ParkingItem) {
-    setPromoting(item);
-    setPromoteNodeId(item.nodeId && entries.has(item.nodeId) ? item.nodeId : (nodes[0]?.id ?? ''));
-  }
-
-  function confirmPromote() {
-    if (!promoting) return;
-    const targetNode = promoteNodeId || undefined;
-    if (onPromoteToRecommendation) {
-      onPromoteToRecommendation(promoting, targetNode);
-    } else {
-      onEdit({
-        change: 'markPromoted',
-        id: promoting.id,
-        resolution: promoting.resolution || 'Promoted to recommendation',
-      });
-    }
-    setPromoting(null);
-  }
+  const nOpts = useMemo(() => nodes.map((n): Opt => [n.id, lbl(n)]), [nodes]);
+  const flt: readonly [string, string, Opt[], (v: string) => void][] = [
+    ['Filter by status', stF, [['all', 'All statuses'], ...ST_OPTS], (v) => setStF(v as 'all' | G.ParkingStatus)],
+    ['Filter by category', catF, [['all', 'All categories'], ...CAT_OPTS], (v) => setCatF(v as 'all' | G.ParkingCategory)],
+    ['Filter by node', ndF, [['all', 'All nodes'], ['__none__', 'General (no node)'], ...nOpts], setNdF],
+  ];
 
   return (
     <>
-      <div className="gov-stats" aria-label="Parking lot summary">
-        <div className={`gov-stat${counts.open > 0 ? ' is-warn' : ''}`}>
-          <strong>{counts.open}</strong>
-          <span>Open</span>
-        </div>
-        <div className="gov-stat is-success">
-          <strong>{counts.resolved}</strong>
-          <span>Resolved</span>
-        </div>
-        <div className="gov-stat is-accent">
-          <strong>{counts.promoted}</strong>
-          <span>Promoted</span>
-        </div>
-        <div className="gov-stat">
-          <strong>{counts.total}</strong>
-          <span>Total items</span>
-        </div>
-      </div>
-
-      <section className="gov-card" aria-label="Quick add parking lot item">
-        <div className="gov-card-head">
-          <h2>Add parking lot item</h2>
-          <small>Tip: press Ctrl+Shift+N from anywhere during a meeting to capture quickly.</small>
-        </div>
-        <form
-          className="gov-form-grid"
-          onSubmit={(e) => {
-            e.preventDefault();
-            handleAdd();
-          }}
-        >
-          <div className="gov-field grow">
-            <label htmlFor="gov-pl-text">Item description</label>
-            <input
-              id="gov-pl-text"
-              type="text"
-              placeholder="e.g. Confirm PSV-104 set pressure with relief basis"
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-            />
-          </div>
-          <div className="gov-field sm">
-            <label htmlFor="gov-pl-cat">Category</label>
-            <select
-              id="gov-pl-cat"
-              value={category}
-              onChange={(e) => setCategory(e.target.value as ParkingCategory)}
-            >
-              {PARKING_CATEGORIES.map((c) => (
-                <option key={c} value={c}>
-                  {PARKING_CATEGORY_LABELS[c]}
-                </option>
-              ))}
-            </select>
-          </div>
-          {nodes.length > 0 && (
-            <div className="gov-field md">
-              <label htmlFor="gov-pl-node">Node</label>
-              <select
-                id="gov-pl-node"
-                value={nodeId}
-                onChange={(e) => {
-                  setNodeId(e.target.value);
-                  setDeviationId('');
-                }}
-              >
-                <option value="">General (no node)</option>
-                {nodes.map((n) => (
-                  <option key={n.id} value={n.id}>
-                    {labelOf(n, '(unnamed node)')}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-          {availableDeviations.length > 0 && (
-            <div className="gov-field md">
-              <label htmlFor="gov-pl-dev">Deviation</label>
-              <select id="gov-pl-dev" value={deviationId} onChange={(e) => setDeviationId(e.target.value)}>
-                <option value="">Any deviation</option>
-                {availableDeviations.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {labelOf(d, '(unnamed deviation)')}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-          <div className="gov-field md">
-            <label htmlFor="gov-pl-owner">Owner</label>
-            <input
-              id="gov-pl-owner"
-              type="text"
-              list={ownerListId}
-              placeholder="Assignee"
-              value={owner}
-              onChange={(e) => setOwner(e.target.value)}
-            />
-          </div>
-          <Button type="submit" kind="primary" disabled={!text.trim()}>
-            Add item
-          </Button>
+      <Stats l="Parking lot summary" items={[[cnt.open, 'Open', cnt.open > 0 ? 'warn' : undefined], [cnt.res, 'Resolved', 'success'], [cnt.prm, 'Promoted', 'accent'], [cnt.total, 'Total items']]} />
+      <Card l="Quick add parking lot item" t="Add parking lot item" sub="Ctrl+Shift+N captures from anywhere.">
+        <form className="gov-form-grid" onSubmit={(e) => { e.preventDefault(); const item = d.build(); if (item) { edit({ change: 'addParkingItem', item }); d.setText(''); } }}>
+          <F id="gov-pl-text" l="Item description" sz="grow" ph="e.g. Confirm PSV-104 set pressure" v={d.text} set={d.setText} />
+          <F id="gov-pl-cat" l="Category" sz="sm" v={d.cat} opts={CAT_OPTS} set={(v) => d.setCat(v as G.ParkingCategory)} />
+          <NodeDev pfx="gov-pl" nodes={nodes} devs={d.nid ? devsOf(d.nid) : []} nid={d.nid} did={d.did} sz="md" setN={d.setN} setD={d.setD} />
+          <F id="gov-pl-owner" l="Owner" sz="md" list={oid} ph="Assignee" v={d.owner} set={d.setOwner} />
+          <Button type="submit" kind="primary" disabled={!d.text.trim()}>Add item</Button>
         </form>
-      </section>
-
+      </Card>
       <div className="gov-filters" role="search" aria-label="Filter parking lot items">
-        <input
-          type="search"
-          aria-label="Search parking lot"
-          placeholder="Search items, owners, or resolutions..."
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <select
-          aria-label="Filter by status"
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as 'all' | ParkingStatus)}
-        >
-          <option value="all">All statuses</option>
-          {PARKING_STATUSES.map((s) => (
-            <option key={s} value={s}>
-              {PARKING_STATUS_LABELS[s]}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="Filter by category"
-          value={categoryFilter}
-          onChange={(e) => setCategoryFilter(e.target.value as 'all' | ParkingCategory)}
-        >
-          <option value="all">All categories</option>
-          {PARKING_CATEGORIES.map((c) => (
-            <option key={c} value={c}>
-              {PARKING_CATEGORY_LABELS[c]}
-            </option>
-          ))}
-        </select>
-        <select aria-label="Filter by node" value={nodeFilter} onChange={(e) => setNodeFilter(e.target.value)}>
-          <option value="all">All nodes</option>
-          <option value="__none__">General (no node)</option>
-          {nodes.map((n) => (
-            <option key={n.id} value={n.id}>
-              {labelOf(n, '(unnamed node)')}
-            </option>
-          ))}
-        </select>
+        <input type="search" aria-label="Search parking lot" placeholder="Search items, owners, or resolutions..." value={q} onChange={(e) => setQ(e.target.value)} />
+        {flt.map(([a, v, opts, fn]) => <Sel key={a} aria={a} v={v} opts={opts} set={fn} />)}
       </div>
+      {!list.length ? <Empty>{!data.parkingLot.length ? 'No parking lot items yet.' : 'No items match filters.'}</Empty> : <div className="gov-parking-list">{list.map((i) => {
+        const ne = i.nodeId ? entries.get(i.nodeId) : undefined, de = i.deviationId ? entries.get(i.deviationId) : undefined;
+        const nTxt = ne ? `${lbl(ne)}${de ? ` · ${lbl(de, '')}` : ''}` : '', patch = (p: Partial<G.ParkingItem>) => edit({ change: 'updateParkingItem', id: i.id, patch: p });
+        return (
+          <article key={i.id} className={`gov-parking-item is-${i.status}`}>
+            <div className="gov-parking-top">
+              <div className="gov-parking-text">
+                <div className="gov-meta-row">
+                  <span className={`gov-pill cat-${i.category}`}>{G.PARKING_CATEGORY_LABELS[i.category]}</span>
+                  <span className={`gov-pill status-${i.status}`}>{G.PARKING_STATUS_LABELS[i.status]}</span>
+                  {ne && (onJump ? <button type="button" className="gov-node-link" onClick={() => onJump(ne.id, de?.id)}>{nTxt}</button> : <span>{nTxt}</span>)}
+                  <span>Created {i.createdAt || '—'}</span>
+                </div>
+                <p>{i.text}</p>
+              </div>
+              <div className="gov-parking-actions">
+                {onPromote && i.status !== 'promoted' && <Button onClick={() => { setProm(i); setPromNd(i.nodeId && entries.has(i.nodeId) ? i.nodeId : (nodes[0]?.id ?? '')); }}>Promote to recommendation</Button>}
+                <Button kind="danger" aria-label={`Remove parking lot item: ${i.text}`} onClick={() => edit({ change: 'removeParkingItem', id: i.id })}>Remove</Button>
+              </div>
+            </div>
+            <div className="gov-parking-edit">
+              <F id={`pl-status-${i.id}`} l="Status" sz="sm" v={i.status} opts={ST_OPTS} set={(v) => patch({ status: v as G.ParkingStatus })} />
+              <F id={`pl-owner-${i.id}`} l="Owner" sz="md" list={oid} ph="Unassigned" v={i.owner} set={(owner) => patch({ owner })} />
+              <F id={`pl-res-${i.id}`} l="Resolution / notes" sz="grow" ph="Decision, answer, or follow-up" v={i.resolution} set={(resolution) => patch({ resolution })} />
+            </div>
+          </article>
+        );
+      })}</div>}
+      {prom && (
+        <Modal t="Promote to recommendation" btn="Promote" close={() => setProm(null)} ok={() => {
+          if (onPromote) onPromote(prom, promNd || undefined);
+          else edit({ change: 'markPromoted', id: prom.id, resolution: prom.resolution || 'Promoted to recommendation' });
+          setProm(null);
+        }}>
+          <p>{prom.text}</p>
+          <F id="gov-promote-node" l="Target node" af v={promNd} opts={[['', 'No specific node'], ...nOpts]} set={setPromNd} />
+          <p className="gov-muted">Passes item to recommendations and marks it Promoted.</p>
+        </Modal>
+      )}
+    </>
+  );
+}
 
-      {filtered.length === 0 ? (
-        <div className="gov-empty">
-          {data.parkingLot.length === 0
-            ? 'No parking lot items yet. Capture open questions above to keep workshop momentum.'
-            : 'No parking lot items match the current filters.'}
-        </div>
-      ) : (
-        <div className="gov-parking-list">
-          {filtered.map((item) => {
-            const nodeEntry = item.nodeId ? entries.get(item.nodeId) : undefined;
-            const devEntry = item.deviationId ? entries.get(item.deviationId) : undefined;
+const MEM_COLS: readonly Col<'name' | 'role' | 'discipline' | 'company' | 'email'>[] = [
+  ['name', 'Name', 'grow', 'Full name'], ['role', 'Role', 'md', 'Facilitator, Scribe, SME...'],
+  ['discipline', 'Discipline', 'md', 'Process, Ops, I&E...'], ['company', 'Company', 'md', 'Organization'],
+  ['email', 'Email', 'md', 'name@example.com', 'Email', 'email'],
+];
+const SESS_COLS: readonly Col<'label' | 'date' | 'notes'>[] = [
+  ['label', 'Label', 'md', '', 'Session label'], ['date', 'Date', 'sm', '', 'Date', 'date'], ['notes', 'Notes', 'grow', 'Nodes covered or key decisions'],
+];
+const DRW_COLS: readonly Col<'number' | 'title' | 'revision' | 'date'>[] = [
+  ['number', 'Number', 'md', 'e.g. PID-101', 'Drawing number'], ['title', 'Title', 'grow', 'e.g. Feed Surge Drum'],
+  ['revision', 'Rev', 'sm', 'Rev C', 'Revision'], ['date', 'Date', 'sm', '', 'Date', 'date'],
+];
+const initMem = () => ({ name: '', role: '', discipline: '', company: '', email: '' });
+const initDrw = () => ({ number: '', title: '', revision: '', date: '' });
+
+function TeamTab({ data, edit }: Ctx) {
+  const mat = useMemo(() => G.attendanceMatrix(data), [data]);
+  return (
+    <>
+      <Card l="Attendance matrix" sub={`${data.members.length} member${data.members.length === 1 ? '' : 's'} × ${data.sessions.length} session${data.sessions.length === 1 ? '' : 's'}`}>
+        {!data.members.length || !data.sessions.length ? <Empty>Add at least one member and one session below.</Empty> : (
+          <div className="gov-table-scroll"><table className="gov-table gov-matrix">
+            <thead><tr><th className="sticky-col" scope="col">Team member</th>{mat.sessions.map((s) => <th key={s.id} className="session-col" scope="col">{s.label || 'Untitled'}<small>{s.date || 'No date'}</small></th>)}<th className="total-col" scope="col">Total</th></tr></thead>
+            <tbody>{mat.members.map((m) => (
+              <tr key={m.id}>
+                <th className="sticky-col" scope="row">{m.name || '(unnamed)'}{(m.role || m.discipline) && <span className="member-sub">{[m.role, m.discipline].filter(Boolean).join(' · ')}</span>}</th>
+                {mat.sessions.map((s) => <td key={s.id} className="check-cell"><label><input type="checkbox" checked={mat.isPresent(m.id, s.id)} aria-label={`${m.name || 'Member'} attended ${s.label || s.date || 'session'}`} onChange={(e) => edit({ change: 'setAttendance', sessionId: s.id, memberId: m.id, present: e.target.checked })} /></label></td>)}
+                <td className="total-col">{mat.memberTotals[m.id] ?? 0}/{mat.sessions.length}</td>
+              </tr>
+            ))}</tbody>
+            <tfoot><tr><th className="sticky-col" scope="row">Present per session</th>{mat.sessions.map((s) => <td key={s.id} className="total-col">{mat.sessionTotals[s.id] ?? 0}/{mat.members.length}</td>)}<td className="total-col">—</td></tr></tfoot>
+          </table></div>
+        )}
+      </Card>
+      <CrudSection l="Team roster" sub="Removing a member clears their session attendance." pfx="gov-mem" cols={MEM_COLS} init={initMem} btn="Add member" req="name" rows={data.members} add={(v, set) => { edit({ change: 'addMember', member: G.newTeamMember(v) }); set(initMem()); }} patch={(id, k, s) => edit({ change: 'updateMember', id, patch: { [k]: s } })} rm={(id) => edit({ change: 'removeMember', id })} />
+      <CrudSection l="Workshop sessions" t="Sessions" sub="Record each workshop day or review meeting." pfx="gov-sess" cols={SESS_COLS} init={() => ({ label: '', date: G.todayIsoDate(), notes: '' })} phOf={(k) => (k === 'label' ? `Session ${data.sessions.length + 1}` : undefined)} btn="Add session" rows={data.sessions} exH={<th scope="col" className="narrow">Present</th>} exC={(s) => <td className="narrow">{mat.sessionTotals[s.id] ?? 0}</td>} add={(v, set) => { edit({ change: 'addSession', session: G.newSession({ label: v.label.trim() || `Session ${data.sessions.length + 1}`, date: v.date, notes: v.notes }) }); set({ ...v, label: '', notes: '' }); }} patch={(id, k, s) => edit({ change: 'updateSession', id, patch: { [k]: s } })} rm={(id) => edit({ change: 'removeSession', id })} />
+    </>
+  );
+}
+
+function DrawingsTab({ data, nodes, edit, onJump }: Ctx) {
+  const byN = useMemo(() => G.drawingByNode(data), [data]), miss = useMemo(() => nodes.filter((n) => !byN.get(n.id)?.length).length, [nodes, byN]);
+  return (
+    <>
+      <Stats l="Drawing register summary" items={[[data.drawings.length, 'Drawings'], [nodes.length - miss, 'Nodes covered', 'success'], [miss, 'Nodes without P&ID', miss > 0 && nodes.length > 0 ? 'warn' : undefined]]} />
+      <CrudSection l="Add drawing" t="Add drawing or document" sub="Link P&IDs or documents to study nodes." pfx="gov-drw" cols={DRW_COLS} init={initDrw} btn="Add drawing" req="number" rows={data.drawings} regL="Drawing register" empty="No drawings registered yet." exH={<th scope="col">Assigned nodes</th>} exC={(d) => (
+        <td>{!nodes.length ? <span className="gov-muted">No study nodes yet</span> : (
+          <div className="gov-node-checks">{nodes.map((n) => {
+            const on = d.nodeIds.includes(n.id);
+            return <label key={n.id} className={`gov-node-check${on ? ' is-linked' : ''}`}><input type="checkbox" checked={on} onChange={(e) => edit({ change: 'setDrawingNode', drawingId: d.id, nodeId: n.id, linked: e.target.checked })} /><span>{lbl(n, '(unnamed)')}</span></label>;
+          })}</div>
+        )}</td>
+      )} add={(v, set) => { edit({ change: 'addDrawing', drawing: G.newDrawing(v) }); set(initDrw()); }} patch={(id, k, s) => edit({ change: 'updateDrawing', id, patch: { [k]: s } })} rm={(id) => edit({ change: 'removeDrawing', id })} />
+      {nodes.length > 0 && (
+        <Card l="Coverage by node" sub="Amber nodes have no assigned drawings.">
+          <div className="gov-coverage-grid">{nodes.map((n) => {
+            const xs = byN.get(n.id) ?? [], nm = lbl(n);
+            return <div key={n.id} className={`gov-coverage-item${!xs.length ? ' is-missing' : ''}`}>{onJump ? <button type="button" className="gov-node-link" onClick={() => onJump(n.id)}>{nm}</button> : <strong>{nm}</strong>}<span>{!xs.length ? 'No drawings assigned' : xs.map((d) => (d.revision ? `${d.number} (${d.revision})` : d.number)).join(', ')}</span></div>;
+          })}</div>
+        </Card>
+      )}
+    </>
+  );
+}
+
+function ChecklistsTab({ data, sum, edit }: Ctx) {
+  const [selId, setSelId] = useState(data.checklists[0]?.id ?? ''), [stF, setStF] = useState<'all' | G.ChecklistStatus>('all');
+  const [qTxt, setQTxt] = useState(''), [open, setOpen] = useState(false), [title, setTitle] = useState(''), [desc, setDesc] = useState('');
+  const cur = data.checklists.find((c) => c.id === selId) ?? data.checklists[0];
+  const qs = useMemo(() => (!cur ? [] : stF === 'all' ? cur.questions : cur.questions.filter((q) => q.status === stF)), [cur, stF]);
+  const done = sum.percentComplete === 100 && sum.total > 0;
+  return (
+    <>
+      <Stats l="Checklist compliance summary" items={[[`${sum.percentComplete}%`, `Complete (${sum.answered}/${sum.total})`, done ? 'success' : 'accent'], [sum.yes, 'Yes', 'success'], [sum.no, 'No (findings)', sum.no > 0 ? 'danger' : undefined], [sum.na, 'N/A'], [sum.unanswered, 'Unanswered', sum.unanswered > 0 ? 'warn' : undefined]]} />
+      <div className="gov-progress-track" aria-label={`Overall checklist completion ${sum.percentComplete}%`}><div className={`gov-progress-fill${done ? ' is-complete' : ''}`} style={{ width: `${sum.percentComplete}%` }} /></div>
+      <div className="gov-checklist-tabs" role="group" aria-label="Select checklist">
+        {data.checklists.map((cl) => {
+          const c = sum.byChecklist[cl.id];
+          return <button key={cl.id} type="button" className="gov-checklist-pill" aria-pressed={cl.id === cur?.id} onClick={() => setSelId(cl.id)}><strong>{cl.title}</strong><small>{c ? `${c.answered}/${c.total} answered` : '0/0 answered'}{c && c.no > 0 ? ` · ${c.no} No` : ''}</small></button>;
+        })}
+        <Button onClick={() => setOpen(true)}>+ New checklist</Button>
+      </div>
+      {!cur ? <Empty>No checklists yet.</Empty> : (
+        <Card l={cur.title} sub={cur.description || undefined} act={
+          <div className="gov-parking-actions">
+            <Sel aria="Filter checklist questions" v={stF} opts={[['all', `All (${sum.byChecklist[cur.id]?.total ?? 0})`], ...CL_OPTS]} set={(v) => setStF(v as 'all' | G.ChecklistStatus)} />
+            <Button kind="danger" onClick={() => { const fb = data.checklists.find((c) => c.id !== cur.id)?.id ?? ''; edit({ change: 'removeChecklist', id: cur.id }); setSelId(fb); }}>Remove checklist</Button>
+          </div>
+        }>
+          {!qs.length ? <Empty>No questions match this filter.</Empty> : <div className="gov-question-list">{qs.map((q) => {
+            const patch = (p: { status?: G.ChecklistStatus; notes?: string; recommendationText?: string | null }) => edit({ change: 'updateChecklistQuestion', checklistId: cur.id, questionId: q.id, patch: p });
             return (
-              <article key={item.id} className={`gov-parking-item is-${item.status}`}>
-                <div className="gov-parking-top">
-                  <div className="gov-parking-text">
-                    <div className="gov-meta-row">
-                      <span className={`gov-pill cat-${item.category}`}>{PARKING_CATEGORY_LABELS[item.category]}</span>
-                      <span className={`gov-pill status-${item.status}`}>{PARKING_STATUS_LABELS[item.status]}</span>
-                      {nodeEntry &&
-                        (onJumpToNode ? (
-                          <button
-                            type="button"
-                            className="gov-node-link"
-                            onClick={() => onJumpToNode(nodeEntry.id, devEntry?.id)}
-                          >
-                            {labelOf(nodeEntry, '(unnamed node)')}
-                            {devEntry ? ` · ${labelOf(devEntry, '')}` : ''}
-                          </button>
-                        ) : (
-                          <span>
-                            {labelOf(nodeEntry, '(unnamed node)')}
-                            {devEntry ? ` · ${labelOf(devEntry, '')}` : ''}
-                          </span>
-                        ))}
-                      <span>Created {item.createdAt || '—'}</span>
-                    </div>
-                    <p>{item.text}</p>
-                  </div>
-
-                  <div className="gov-parking-actions">
-                    {onPromoteToRecommendation && item.status !== 'promoted' && (
-                      <Button onClick={() => openPromoteDialog(item)}>Promote to recommendation</Button>
-                    )}
-                    <Button
-                      kind="danger"
-                      aria-label={`Remove parking lot item: ${item.text}`}
-                      onClick={() => onEdit({ change: 'removeParkingItem', id: item.id })}
-                    >
-                      Remove
-                    </Button>
+              <article key={q.id} className={`gov-question status-${q.status}`}>
+                <div className="gov-question-head">
+                  <p>{q.prompt}</p>
+                  <div className="gov-status-group" role="group" aria-label={`Status for: ${q.prompt}`}>
+                    {G.CHECKLIST_STATUSES.map((s) => <button key={s} type="button" className={`val-${s}`} aria-pressed={q.status === s} onClick={() => patch({ status: s })}>{G.CHECKLIST_STATUS_LABELS[s]}</button>)}
                   </div>
                 </div>
-
-                <div className="gov-parking-edit">
-                  <div className="gov-field sm">
-                    <label htmlFor={`pl-status-${item.id}`}>Status</label>
-                    <select
-                      id={`pl-status-${item.id}`}
-                      value={item.status}
-                      onChange={(e) =>
-                        onEdit({
-                          change: 'updateParkingItem',
-                          id: item.id,
-                          patch: { status: e.target.value as ParkingStatus },
-                        })
-                      }
-                    >
-                      {PARKING_STATUSES.map((s) => (
-                        <option key={s} value={s}>
-                          {PARKING_STATUS_LABELS[s]}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="gov-field md">
-                    <label htmlFor={`pl-owner-${item.id}`}>Owner</label>
-                    <input
-                      id={`pl-owner-${item.id}`}
-                      type="text"
-                      list={ownerListId}
-                      value={item.owner}
-                      placeholder="Unassigned"
-                      onChange={(e) =>
-                        onEdit({
-                          change: 'updateParkingItem',
-                          id: item.id,
-                          patch: { owner: e.target.value },
-                        })
-                      }
-                    />
-                  </div>
-                  <div className="gov-field grow">
-                    <label htmlFor={`pl-res-${item.id}`}>Resolution / notes</label>
-                    <input
-                      id={`pl-res-${item.id}`}
-                      type="text"
-                      value={item.resolution}
-                      placeholder="Record decision, answer, or follow-up"
-                      onChange={(e) =>
-                        onEdit({
-                          change: 'updateParkingItem',
-                          id: item.id,
-                          patch: { resolution: e.target.value },
-                        })
-                      }
-                    />
-                  </div>
+                <div className="gov-question-fields">
+                  <F id={`cl-notes-${q.id}`} l="Notes" rows={2} v={q.notes} ph="Evidence, observations, or justification" set={(notes) => patch({ notes })} />
+                  {(q.status === 'no' || Boolean(q.recommendationText)) && <F id={`cl-rec-${q.id}`} l="Recommendation text" rows={2} v={q.recommendationText ?? ''} ph="Recommended follow-up action" set={(v) => patch({ recommendationText: v || null })} />}
                 </div>
+                <div className="gov-parking-actions"><Button kind="subtle" aria-label={`Remove question: ${q.prompt}`} onClick={() => edit({ change: 'removeChecklistQuestion', checklistId: cur.id, questionId: q.id })}>Remove question</Button></div>
               </article>
             );
-          })}
-        </div>
-      )}
-
-      {promoting && (
-        <Dialog
-          title="Promote to recommendation"
-          primaryText="Promote"
-          secondaryText="Cancel"
-          onPrimary={confirmPromote}
-          onSecondary={() => setPromoting(null)}
-          onClose={() => setPromoting(null)}
-        >
-          <div className="gov-quick-form">
-            <p>{promoting.text}</p>
-            <div className="gov-field">
-              <label htmlFor="gov-promote-node">Target node</label>
-              <select
-                id="gov-promote-node"
-                data-autofocus
-                value={promoteNodeId}
-                onChange={(e) => setPromoteNodeId(e.target.value)}
-              >
-                <option value="">No specific node</option>
-                {nodes.map((n) => (
-                  <option key={n.id} value={n.id}>
-                    {labelOf(n, '(unnamed node)')}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <p className="gov-muted">
-              This will pass the item to the recommendation handler and mark it as Promoted in the parking lot.
-            </p>
-          </div>
-        </Dialog>
-      )}
-    </>
-  );
-}
-
-// =============================================================================
-// Tab 2: Team & Attendance Matrix
-// =============================================================================
-
-function TeamAttendanceTab({
-  data,
-  onEdit,
-}: {
-  data: GovernanceData;
-  onEdit: (edit: GovernanceEdit) => void;
-}) {
-  const matrix = useMemo(() => attendanceMatrix(data), [data]);
-
-  const [memberName, setMemberName] = useState('');
-  const [memberRole, setMemberRole] = useState('');
-  const [memberDiscipline, setMemberDiscipline] = useState('');
-  const [memberCompany, setMemberCompany] = useState('');
-  const [memberEmail, setMemberEmail] = useState('');
-
-  const [sessionLabel, setSessionLabel] = useState('');
-  const [sessionDate, setSessionDate] = useState(todayIsoDate);
-  const [sessionNotes, setSessionNotes] = useState('');
-
-  function handleAddMember() {
-    if (!memberName.trim()) return;
-    onEdit({
-      change: 'addMember',
-      member: newTeamMember({
-        name: memberName,
-        role: memberRole,
-        discipline: memberDiscipline,
-        company: memberCompany,
-        email: memberEmail,
-      }),
-    });
-    setMemberName('');
-    setMemberRole('');
-    setMemberDiscipline('');
-    setMemberCompany('');
-    setMemberEmail('');
-  }
-
-  function handleAddSession() {
-    const label = sessionLabel.trim() || `Session ${data.sessions.length + 1}`;
-    onEdit({
-      change: 'addSession',
-      session: newSession({ label, date: sessionDate, notes: sessionNotes }),
-    });
-    setSessionLabel('');
-    setSessionNotes('');
-  }
-
-  return (
-    <>
-      <section className="gov-card" aria-label="Attendance matrix">
-        <div className="gov-card-head">
-          <h2>Attendance matrix</h2>
-          <small>
-            {data.members.length} team member{data.members.length === 1 ? '' : 's'} × {data.sessions.length} session
-            {data.sessions.length === 1 ? '' : 's'}
-          </small>
-        </div>
-
-        {data.members.length === 0 || data.sessions.length === 0 ? (
-          <div className="gov-empty">
-            Add at least one team member and one session below to record workshop attendance.
-          </div>
-        ) : (
-          <div className="gov-table-scroll">
-            <table className="gov-table gov-matrix">
-              <thead>
-                <tr>
-                  <th className="sticky-col" scope="col">
-                    Team member
-                  </th>
-                  {matrix.sessions.map((session) => (
-                    <th key={session.id} className="session-col" scope="col">
-                      {session.label || 'Untitled session'}
-                      <small>{session.date || 'No date'}</small>
-                    </th>
-                  ))}
-                  <th className="total-col" scope="col">
-                    Total
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {matrix.members.map((member) => (
-                  <tr key={member.id}>
-                    <th className="sticky-col" scope="row">
-                      {member.name || '(unnamed)'}
-                      {(member.role || member.discipline) && (
-                        <span className="member-sub">
-                          {[member.role, member.discipline].filter(Boolean).join(' · ')}
-                        </span>
-                      )}
-                    </th>
-                    {matrix.sessions.map((session) => {
-                      const checked = matrix.isPresent(member.id, session.id);
-                      const sessionName = session.label || session.date || 'session';
-                      return (
-                        <td key={session.id} className="check-cell">
-                          <label>
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              aria-label={`${member.name || 'Member'} attended ${sessionName}`}
-                              onChange={(e) =>
-                                onEdit({
-                                  change: 'setAttendance',
-                                  sessionId: session.id,
-                                  memberId: member.id,
-                                  present: e.target.checked,
-                                })
-                              }
-                            />
-                          </label>
-                        </td>
-                      );
-                    })}
-                    <td className="total-col">
-                      {matrix.memberTotals[member.id] ?? 0}/{matrix.sessions.length}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-              <tfoot>
-                <tr>
-                  <th className="sticky-col" scope="row">
-                    Present per session
-                  </th>
-                  {matrix.sessions.map((session) => (
-                    <td key={session.id} className="total-col">
-                      {matrix.sessionTotals[session.id] ?? 0}/{matrix.members.length}
-                    </td>
-                  ))}
-                  <td className="total-col">—</td>
-                </tr>
-              </tfoot>
-            </table>
-          </div>
-        )}
-      </section>
-
-      <section className="gov-card" aria-label="Team roster">
-        <div className="gov-card-head">
-          <h2>Team roster</h2>
-          <small>Removing a member also removes their attendance ticks from sessions.</small>
-        </div>
-
-        <form
-          className="gov-form-grid"
-          onSubmit={(e) => {
-            e.preventDefault();
-            handleAddMember();
-          }}
-        >
-          <div className="gov-field grow">
-            <label htmlFor="gov-mem-name">Name</label>
-            <input
-              id="gov-mem-name"
-              type="text"
-              placeholder="Full name"
-              value={memberName}
-              onChange={(e) => setMemberName(e.target.value)}
-            />
-          </div>
-          <div className="gov-field md">
-            <label htmlFor="gov-mem-role">Role</label>
-            <input
-              id="gov-mem-role"
-              type="text"
-              placeholder="Facilitator, Scribe, SME..."
-              value={memberRole}
-              onChange={(e) => setMemberRole(e.target.value)}
-            />
-          </div>
-          <div className="gov-field md">
-            <label htmlFor="gov-mem-disc">Discipline</label>
-            <input
-              id="gov-mem-disc"
-              type="text"
-              placeholder="Process, Ops, I&E..."
-              value={memberDiscipline}
-              onChange={(e) => setMemberDiscipline(e.target.value)}
-            />
-          </div>
-          <div className="gov-field md">
-            <label htmlFor="gov-mem-comp">Company</label>
-            <input
-              id="gov-mem-comp"
-              type="text"
-              placeholder="Organization"
-              value={memberCompany}
-              onChange={(e) => setMemberCompany(e.target.value)}
-            />
-          </div>
-          <div className="gov-field md">
-            <label htmlFor="gov-mem-email">Email</label>
-            <input
-              id="gov-mem-email"
-              type="email"
-              placeholder="name@example.com"
-              value={memberEmail}
-              onChange={(e) => setMemberEmail(e.target.value)}
-            />
-          </div>
-          <Button type="submit" kind="primary" disabled={!memberName.trim()}>
-            Add member
-          </Button>
-        </form>
-
-        {data.members.length > 0 && (
-          <div className="gov-table-scroll">
-            <table className="gov-table">
-              <thead>
-                <tr>
-                  <th scope="col">Name</th>
-                  <th scope="col">Role</th>
-                  <th scope="col">Discipline</th>
-                  <th scope="col">Company</th>
-                  <th scope="col">Email</th>
-                  <th scope="col" className="narrow">
-                    Actions
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.members.map((member) => (
-                  <tr key={member.id}>
-                    <td>
-                      <input
-                        type="text"
-                        aria-label={`Member name ${member.name}`}
-                        value={member.name}
-                        onChange={(e) =>
-                          onEdit({ change: 'updateMember', id: member.id, patch: { name: e.target.value } })
-                        }
-                      />
-                    </td>
-                    <td>
-                      <input
-                        type="text"
-                        aria-label={`Role for ${member.name}`}
-                        value={member.role}
-                        onChange={(e) =>
-                          onEdit({ change: 'updateMember', id: member.id, patch: { role: e.target.value } })
-                        }
-                      />
-                    </td>
-                    <td>
-                      <input
-                        type="text"
-                        aria-label={`Discipline for ${member.name}`}
-                        value={member.discipline}
-                        onChange={(e) =>
-                          onEdit({ change: 'updateMember', id: member.id, patch: { discipline: e.target.value } })
-                        }
-                      />
-                    </td>
-                    <td>
-                      <input
-                        type="text"
-                        aria-label={`Company for ${member.name}`}
-                        value={member.company}
-                        onChange={(e) =>
-                          onEdit({ change: 'updateMember', id: member.id, patch: { company: e.target.value } })
-                        }
-                      />
-                    </td>
-                    <td>
-                      <input
-                        type="email"
-                        aria-label={`Email for ${member.name}`}
-                        value={member.email}
-                        onChange={(e) =>
-                          onEdit({ change: 'updateMember', id: member.id, patch: { email: e.target.value } })
-                        }
-                      />
-                    </td>
-                    <td className="narrow">
-                      <Button
-                        kind="danger"
-                        aria-label={`Remove ${member.name}`}
-                        onClick={() => onEdit({ change: 'removeMember', id: member.id })}
-                      >
-                        Remove
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-
-      <section className="gov-card" aria-label="Workshop sessions">
-        <div className="gov-card-head">
-          <h2>Sessions</h2>
-          <small>Record each workshop day or review meeting.</small>
-        </div>
-
-        <form
-          className="gov-form-grid"
-          onSubmit={(e) => {
-            e.preventDefault();
-            handleAddSession();
-          }}
-        >
-          <div className="gov-field md">
-            <label htmlFor="gov-sess-label">Session label</label>
-            <input
-              id="gov-sess-label"
-              type="text"
-              placeholder={`Session ${data.sessions.length + 1}`}
-              value={sessionLabel}
-              onChange={(e) => setSessionLabel(e.target.value)}
-            />
-          </div>
-          <div className="gov-field sm">
-            <label htmlFor="gov-sess-date">Date</label>
-            <input
-              id="gov-sess-date"
-              type="date"
-              value={sessionDate}
-              onChange={(e) => setSessionDate(e.target.value)}
-            />
-          </div>
-          <div className="gov-field grow">
-            <label htmlFor="gov-sess-notes">Notes</label>
-            <input
-              id="gov-sess-notes"
-              type="text"
-              placeholder="Nodes covered, key decisions, or room details"
-              value={sessionNotes}
-              onChange={(e) => setSessionNotes(e.target.value)}
-            />
-          </div>
-          <Button type="submit" kind="primary">
-            Add session
-          </Button>
-        </form>
-
-        {data.sessions.length > 0 && (
-          <div className="gov-table-scroll">
-            <table className="gov-table">
-              <thead>
-                <tr>
-                  <th scope="col">Label</th>
-                  <th scope="col">Date</th>
-                  <th scope="col">Notes</th>
-                  <th scope="col" className="narrow">
-                    Present
-                  </th>
-                  <th scope="col" className="narrow">
-                    Actions
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.sessions.map((session) => (
-                  <tr key={session.id}>
-                    <td>
-                      <input
-                        type="text"
-                        aria-label={`Session label ${session.label}`}
-                        value={session.label}
-                        onChange={(e) =>
-                          onEdit({ change: 'updateSession', id: session.id, patch: { label: e.target.value } })
-                        }
-                      />
-                    </td>
-                    <td>
-                      <input
-                        type="date"
-                        aria-label={`Date for ${session.label}`}
-                        value={session.date}
-                        onChange={(e) =>
-                          onEdit({ change: 'updateSession', id: session.id, patch: { date: e.target.value } })
-                        }
-                      />
-                    </td>
-                    <td>
-                      <input
-                        type="text"
-                        aria-label={`Notes for ${session.label}`}
-                        value={session.notes}
-                        onChange={(e) =>
-                          onEdit({ change: 'updateSession', id: session.id, patch: { notes: e.target.value } })
-                        }
-                      />
-                    </td>
-                    <td className="narrow">{matrix.sessionTotals[session.id] ?? 0}</td>
-                    <td className="narrow">
-                      <Button
-                        kind="danger"
-                        aria-label={`Remove ${session.label || 'session'}`}
-                        onClick={() => onEdit({ change: 'removeSession', id: session.id })}
-                      >
-                        Remove
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-    </>
-  );
-}
-
-// =============================================================================
-// Tab 3: Drawings / P&IDs
-// =============================================================================
-
-function DrawingsTab({
-  data,
-  nodes,
-  onEdit,
-  onJumpToNode,
-}: {
-  data: GovernanceData;
-  nodes: Entry[];
-  onEdit: (edit: GovernanceEdit) => void;
-  onJumpToNode?: (nodeId: string, deviationId?: string) => void;
-}) {
-  const [number, setNumber] = useState('');
-  const [title, setTitle] = useState('');
-  const [revision, setRevision] = useState('');
-  const [date, setDate] = useState('');
-
-  const byNode = useMemo(() => drawingByNode(data), [data]);
-  const unlinkedNodes = useMemo(
-    () => nodes.filter((n) => (byNode.get(n.id)?.length ?? 0) === 0),
-    [nodes, byNode],
-  );
-
-  function handleAdd() {
-    if (!number.trim()) return;
-    onEdit({
-      change: 'addDrawing',
-      drawing: newDrawing({ number, title, revision, date }),
-    });
-    setNumber('');
-    setTitle('');
-    setRevision('');
-    setDate('');
-  }
-
-  return (
-    <>
-      <div className="gov-stats" aria-label="Drawing register summary">
-        <div className="gov-stat">
-          <strong>{data.drawings.length}</strong>
-          <span>Drawings</span>
-        </div>
-        <div className="gov-stat is-success">
-          <strong>{nodes.length - unlinkedNodes.length}</strong>
-          <span>Nodes covered</span>
-        </div>
-        <div className={`gov-stat${unlinkedNodes.length > 0 && nodes.length > 0 ? ' is-warn' : ''}`}>
-          <strong>{unlinkedNodes.length}</strong>
-          <span>Nodes without P&amp;ID</span>
-        </div>
-      </div>
-
-      <section className="gov-card" aria-label="Add drawing">
-        <div className="gov-card-head">
-          <h2>Add drawing or document</h2>
-          <small>Link each P&amp;ID or reference document to the study nodes it covers.</small>
-        </div>
-
-        <form
-          className="gov-form-grid"
-          onSubmit={(e) => {
-            e.preventDefault();
-            handleAdd();
-          }}
-        >
-          <div className="gov-field md">
-            <label htmlFor="gov-drw-num">Drawing number</label>
-            <input
-              id="gov-drw-num"
-              type="text"
-              placeholder="e.g. PID-101"
-              value={number}
-              onChange={(e) => setNumber(e.target.value)}
-            />
-          </div>
-          <div className="gov-field grow">
-            <label htmlFor="gov-drw-title">Title</label>
-            <input
-              id="gov-drw-title"
-              type="text"
-              placeholder="e.g. Feed Surge Drum & Pumps"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-            />
-          </div>
-          <div className="gov-field sm">
-            <label htmlFor="gov-drw-rev">Revision</label>
-            <input
-              id="gov-drw-rev"
-              type="text"
-              placeholder="Rev C"
-              value={revision}
-              onChange={(e) => setRevision(e.target.value)}
-            />
-          </div>
-          <div className="gov-field sm">
-            <label htmlFor="gov-drw-date">Date</label>
-            <input id="gov-drw-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-          </div>
-          <Button type="submit" kind="primary" disabled={!number.trim()}>
-            Add drawing
-          </Button>
-        </form>
-      </section>
-
-      {data.drawings.length === 0 ? (
-        <div className="gov-empty">No drawings registered yet. Add P&amp;IDs or PFDs above to track revisions.</div>
-      ) : (
-        <section className="gov-card" aria-label="Drawing register">
-          <div className="gov-card-head">
-            <h2>Drawing register</h2>
-          </div>
-          <div className="gov-table-scroll">
-            <table className="gov-table">
-              <thead>
-                <tr>
-                  <th scope="col">Number</th>
-                  <th scope="col">Title</th>
-                  <th scope="col">Rev</th>
-                  <th scope="col">Date</th>
-                  <th scope="col">Assigned nodes</th>
-                  <th scope="col" className="narrow">
-                    Actions
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.drawings.map((drawing) => (
-                  <tr key={drawing.id}>
-                    <td>
-                      <input
-                        type="text"
-                        aria-label={`Drawing number ${drawing.number}`}
-                        value={drawing.number}
-                        onChange={(e) =>
-                          onEdit({ change: 'updateDrawing', id: drawing.id, patch: { number: e.target.value } })
-                        }
-                      />
-                    </td>
-                    <td>
-                      <input
-                        type="text"
-                        aria-label={`Title for ${drawing.number}`}
-                        value={drawing.title}
-                        onChange={(e) =>
-                          onEdit({ change: 'updateDrawing', id: drawing.id, patch: { title: e.target.value } })
-                        }
-                      />
-                    </td>
-                    <td>
-                      <input
-                        type="text"
-                        aria-label={`Revision for ${drawing.number}`}
-                        value={drawing.revision}
-                        onChange={(e) =>
-                          onEdit({ change: 'updateDrawing', id: drawing.id, patch: { revision: e.target.value } })
-                        }
-                      />
-                    </td>
-                    <td>
-                      <input
-                        type="date"
-                        aria-label={`Date for ${drawing.number}`}
-                        value={drawing.date}
-                        onChange={(e) =>
-                          onEdit({ change: 'updateDrawing', id: drawing.id, patch: { date: e.target.value } })
-                        }
-                      />
-                    </td>
-                    <td>
-                      {nodes.length === 0 ? (
-                        <span className="gov-muted">No study nodes yet</span>
-                      ) : (
-                        <div className="gov-node-checks">
-                          {nodes.map((node) => {
-                            const linked = drawing.nodeIds.includes(node.id);
-                            return (
-                              <label
-                                key={node.id}
-                                className={`gov-node-check${linked ? ' is-linked' : ''}`}
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={linked}
-                                  onChange={(e) =>
-                                    onEdit({
-                                      change: 'setDrawingNode',
-                                      drawingId: drawing.id,
-                                      nodeId: node.id,
-                                      linked: e.target.checked,
-                                    })
-                                  }
-                                />
-                                <span>{labelOf(node, '(unnamed)')}</span>
-                              </label>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </td>
-                    <td className="narrow">
-                      <Button
-                        kind="danger"
-                        aria-label={`Remove drawing ${drawing.number}`}
-                        onClick={() => onEdit({ change: 'removeDrawing', id: drawing.id })}
-                      >
-                        Remove
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
-
-      {nodes.length > 0 && (
-        <section className="gov-card" aria-label="Coverage by node">
-          <div className="gov-card-head">
-            <h2>Coverage by node</h2>
-            <small>Nodes highlighted in amber have no assigned drawings yet.</small>
-          </div>
-          <div className="gov-coverage-grid">
-            {nodes.map((node) => {
-              const linked = byNode.get(node.id) ?? [];
-              return (
-                <div key={node.id} className={`gov-coverage-item${linked.length === 0 ? ' is-missing' : ''}`}>
-                  {onJumpToNode ? (
-                    <button type="button" className="gov-node-link" onClick={() => onJumpToNode(node.id)}>
-                      {labelOf(node, '(unnamed node)')}
-                    </button>
-                  ) : (
-                    <strong>{labelOf(node, '(unnamed node)')}</strong>
-                  )}
-                  <span>
-                    {linked.length === 0
-                      ? 'No drawings assigned'
-                      : linked.map((d) => (d.revision ? `${d.number} (${d.revision})` : d.number)).join(', ')}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-    </>
-  );
-}
-
-// =============================================================================
-// Tab 4: Compliance Checklists
-// =============================================================================
-
-function ChecklistsTab({
-  data,
-  summary,
-  onEdit,
-}: {
-  data: GovernanceData;
-  summary: ReturnType<typeof checklistSummary>;
-  onEdit: (edit: GovernanceEdit) => void;
-}) {
-  const [selectedId, setSelectedId] = useState<string>(data.checklists[0]?.id ?? '');
-  const [statusFilter, setStatusFilter] = useState<'all' | ChecklistStatus>('all');
-  const [newQuestionText, setNewQuestionText] = useState('');
-  const [addingChecklist, setAddingChecklist] = useState(false);
-  const [newTitle, setNewTitle] = useState('');
-  const [newDescription, setNewDescription] = useState('');
-
-  const active: Checklist | undefined =
-    data.checklists.find((c) => c.id === selectedId) ?? data.checklists[0];
-
-  const activeCounts = active ? summary.byChecklist[active.id] : undefined;
-
-  const visibleQuestions = useMemo(() => {
-    if (!active) return [];
-    if (statusFilter === 'all') return active.questions;
-    return active.questions.filter((q) => q.status === statusFilter);
-  }, [active, statusFilter]);
-
-  function handleAddChecklist() {
-    if (!newTitle.trim()) return;
-    const checklist = newChecklist({ title: newTitle, description: newDescription });
-    onEdit({ change: 'addChecklist', checklist });
-    setSelectedId(checklist.id);
-    setNewTitle('');
-    setNewDescription('');
-    setAddingChecklist(false);
-  }
-
-  function handleAddQuestion() {
-    if (!active || !newQuestionText.trim()) return;
-    onEdit({
-      change: 'addChecklistQuestion',
-      checklistId: active.id,
-      question: newChecklistQuestion({ prompt: newQuestionText }),
-    });
-    setNewQuestionText('');
-  }
-
-  return (
-    <>
-      <div className="gov-stats" aria-label="Checklist compliance summary">
-        <div className={`gov-stat${summary.percentComplete === 100 && summary.total > 0 ? ' is-success' : ' is-accent'}`}>
-          <strong>{summary.percentComplete}%</strong>
-          <span>
-            Complete ({summary.answered}/{summary.total})
-          </span>
-        </div>
-        <div className="gov-stat is-success">
-          <strong>{summary.yes}</strong>
-          <span>Yes</span>
-        </div>
-        <div className={`gov-stat${summary.no > 0 ? ' is-danger' : ''}`}>
-          <strong>{summary.no}</strong>
-          <span>No (findings)</span>
-        </div>
-        <div className="gov-stat">
-          <strong>{summary.na}</strong>
-          <span>N/A</span>
-        </div>
-        <div className={`gov-stat${summary.unanswered > 0 ? ' is-warn' : ''}`}>
-          <strong>{summary.unanswered}</strong>
-          <span>Unanswered</span>
-        </div>
-      </div>
-
-      <div className="gov-progress-track" aria-label={`Overall checklist completion ${summary.percentComplete}%`}>
-        <div
-          className={`gov-progress-fill${summary.percentComplete === 100 && summary.total > 0 ? ' is-complete' : ''}`}
-          style={{ width: `${summary.percentComplete}%` }}
-        />
-      </div>
-
-      <div className="gov-checklist-tabs" role="group" aria-label="Select checklist">
-        {data.checklists.map((checklist) => {
-          const counts = summary.byChecklist[checklist.id];
-          const isSelected = checklist.id === active?.id;
-          return (
-            <button
-              key={checklist.id}
-              type="button"
-              className="gov-checklist-pill"
-              aria-pressed={isSelected}
-              onClick={() => setSelectedId(checklist.id)}
-            >
-              <strong>{checklist.title}</strong>
-              <small>
-                {counts ? `${counts.answered}/${counts.total} answered` : '0/0 answered'}
-                {counts && counts.no > 0 ? ` · ${counts.no} No` : ''}
-              </small>
-            </button>
-          );
-        })}
-        <Button onClick={() => setAddingChecklist(true)}>+ New checklist</Button>
-      </div>
-
-      {!active ? (
-        <div className="gov-empty">No checklists yet. Create one to start tracking regulatory compliance items.</div>
-      ) : (
-        <section className="gov-card" aria-label={active.title}>
-          <div className="gov-card-head">
-            <div>
-              <h2>{active.title}</h2>
-              {active.description && <small>{active.description}</small>}
-            </div>
-            <div className="gov-parking-actions">
-              <select
-                aria-label="Filter checklist questions"
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value as 'all' | ChecklistStatus)}
-              >
-                <option value="all">All ({activeCounts?.total ?? 0})</option>
-                {CHECKLIST_STATUSES.map((s) => (
-                  <option key={s} value={s}>
-                    {CHECKLIST_STATUS_LABELS[s]}
-                  </option>
-                ))}
-              </select>
-              <Button
-                kind="danger"
-                onClick={() => {
-                  const fallback = data.checklists.find((c) => c.id !== active.id)?.id ?? '';
-                  onEdit({ change: 'removeChecklist', id: active.id });
-                  setSelectedId(fallback);
-                }}
-              >
-                Remove checklist
-              </Button>
-            </div>
-          </div>
-
-          {visibleQuestions.length === 0 ? (
-            <div className="gov-empty">No questions match this filter.</div>
-          ) : (
-            <div className="gov-question-list">
-              {visibleQuestions.map((question) => {
-                const showRec = question.status === 'no' || Boolean(question.recommendationText);
-                return (
-                  <article key={question.id} className={`gov-question status-${question.status}`}>
-                    <div className="gov-question-head">
-                      <p>{question.prompt}</p>
-                      <div className="gov-status-group" role="group" aria-label={`Status for: ${question.prompt}`}>
-                        {CHECKLIST_STATUSES.map((status) => (
-                          <button
-                            key={status}
-                            type="button"
-                            className={`val-${status}`}
-                            aria-pressed={question.status === status}
-                            onClick={() =>
-                              onEdit({
-                                change: 'updateChecklistQuestion',
-                                checklistId: active.id,
-                                questionId: question.id,
-                                patch: { status },
-                              })
-                            }
-                          >
-                            {CHECKLIST_STATUS_LABELS[status]}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="gov-question-fields">
-                      <div className="gov-field">
-                        <label htmlFor={`cl-notes-${question.id}`}>Notes</label>
-                        <textarea
-                          id={`cl-notes-${question.id}`}
-                          rows={2}
-                          value={question.notes}
-                          placeholder="Evidence reviewed, observations, or justification"
-                          onChange={(e) =>
-                            onEdit({
-                              change: 'updateChecklistQuestion',
-                              checklistId: active.id,
-                              questionId: question.id,
-                              patch: { notes: e.target.value },
-                            })
-                          }
-                        />
-                      </div>
-                      {showRec && (
-                        <div className="gov-field">
-                          <label htmlFor={`cl-rec-${question.id}`}>Recommendation text</label>
-                          <textarea
-                            id={`cl-rec-${question.id}`}
-                            rows={2}
-                            value={question.recommendationText ?? ''}
-                            placeholder="Recommended follow-up action for this finding"
-                            onChange={(e) =>
-                              onEdit({
-                                change: 'updateChecklistQuestion',
-                                checklistId: active.id,
-                                questionId: question.id,
-                                patch: { recommendationText: e.target.value || null },
-                              })
-                            }
-                          />
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="gov-parking-actions">
-                      <Button
-                        kind="subtle"
-                        aria-label={`Remove question: ${question.prompt}`}
-                        onClick={() =>
-                          onEdit({
-                            change: 'removeChecklistQuestion',
-                            checklistId: active.id,
-                            questionId: question.id,
-                          })
-                        }
-                      >
-                        Remove question
-                      </Button>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          )}
-
-          <form
-            className="gov-form-grid"
-            onSubmit={(e) => {
-              e.preventDefault();
-              handleAddQuestion();
-            }}
-          >
-            <div className="gov-field grow">
-              <label htmlFor="gov-cl-new-q">Add question to {active.title}</label>
-              <input
-                id="gov-cl-new-q"
-                type="text"
-                placeholder="Enter a checklist prompt..."
-                value={newQuestionText}
-                onChange={(e) => setNewQuestionText(e.target.value)}
-              />
-            </div>
-            <Button type="submit" disabled={!newQuestionText.trim()}>
-              Add question
-            </Button>
+          })}</div>}
+          <form className="gov-form-grid" onSubmit={(e) => { e.preventDefault(); if (qTxt.trim()) { edit({ change: 'addChecklistQuestion', checklistId: cur.id, question: G.newChecklistQuestion({ prompt: qTxt }) }); setQTxt(''); } }}>
+            <F id="gov-cl-new-q" l={`Add question to ${cur.title}`} sz="grow" ph="Enter a checklist prompt..." v={qTxt} set={setQTxt} />
+            <Button type="submit" disabled={!qTxt.trim()}>Add question</Button>
           </form>
-        </section>
+        </Card>
       )}
-
-      {addingChecklist && (
-        <Dialog
-          title="New compliance checklist"
-          primaryText="Create"
-          secondaryText="Cancel"
-          primaryDisabled={!newTitle.trim()}
-          onPrimary={handleAddChecklist}
-          onSecondary={() => setAddingChecklist(false)}
-          onClose={() => setAddingChecklist(false)}
-        >
-          <div className="gov-quick-form">
-            <div className="gov-field">
-              <label htmlFor="gov-new-cl-title">Title</label>
-              <input
-                id="gov-new-cl-title"
-                data-autofocus
-                type="text"
-                placeholder="e.g. RAGAGEP Verification"
-                value={newTitle}
-                onChange={(e) => setNewTitle(e.target.value)}
-              />
-            </div>
-            <div className="gov-field">
-              <label htmlFor="gov-new-cl-desc">Description</label>
-              <textarea
-                id="gov-new-cl-desc"
-                rows={2}
-                placeholder="Regulatory citation or scope"
-                value={newDescription}
-                onChange={(e) => setNewDescription(e.target.value)}
-              />
-            </div>
-          </div>
-        </Dialog>
+      {open && (
+        <Modal t="New compliance checklist" btn="Create" dis={!title.trim()} close={() => setOpen(false)} ok={() => {
+          if (!title.trim()) return;
+          const cl = G.newChecklist({ title, description: desc });
+          edit({ change: 'addChecklist', checklist: cl }); setSelId(cl.id); setTitle(''); setDesc(''); setOpen(false);
+        }}>
+          <F id="gov-new-cl-title" l="Title" af ph="e.g. RAGAGEP Verification" v={title} set={setTitle} />
+          <F id="gov-new-cl-desc" l="Description" rows={2} ph="Regulatory citation or scope" v={desc} set={setDesc} />
+        </Modal>
       )}
     </>
   );
 }
 
-// =============================================================================
-// QuickParkingLot — compact Ctrl+Shift+N dialog for mid-meeting capture
-// =============================================================================
+export type QuickParkingLotProps = { entries: Entries; defaultNodeId?: string; defaultDeviationId?: string; defaultOwner?: string; onAdd: (item: G.ParkingItem) => void; onClose: () => void };
 
-export type QuickParkingLotProps = {
-  entries: Entries;
-  defaultNodeId?: string;
-  defaultDeviationId?: string;
-  defaultOwner?: string;
-  onAdd: (item: ParkingItem) => void;
-  onClose: () => void;
-};
-
-/**
- * Compact dialog designed to open with Ctrl+Shift+N so scribes can drop a
- * question, missing datum, or follow-up into the parking lot without leaving
- * the active HAZOP/LOPA row.
- */
-export function QuickParkingLot({
-  entries,
-  defaultNodeId = '',
-  defaultDeviationId = '',
-  defaultOwner = '',
-  onAdd,
-  onClose,
-}: QuickParkingLotProps) {
-  const index = useMemo(() => buildIndex(entries), [entries]);
-  const gov = governanceOf(entries);
-  const ownerListId = useId();
-
-  const [text, setText] = useState('');
-  const [category, setCategory] = useState<ParkingCategory>('question');
-  const [nodeId, setNodeId] = useState(defaultNodeId);
-  const [deviationId, setDeviationId] = useState(defaultDeviationId);
-  const [owner, setOwner] = useState(defaultOwner);
-
-  const deviations = nodeId ? index.childrenOf(nodeId).filter((e) => e.kind === 'deviation') : [];
-
-  function submit() {
-    const trimmed = text.trim();
-    if (!trimmed) return;
-    onAdd(
-      newParkingItem({
-        text: trimmed,
-        category,
-        nodeId: nodeId || undefined,
-        deviationId: deviationId || undefined,
-        owner,
-      }),
-    );
-    onClose();
-  }
-
+export function QuickParkingLot({ entries, defaultNodeId = '', defaultDeviationId = '', defaultOwner = '', onAdd, onClose }: QuickParkingLotProps) {
+  const idx = useMemo(() => buildIndex(entries), [entries]), oid = useId(), d = useDraft(defaultNodeId, defaultDeviationId, defaultOwner);
+  const submit = () => { const item = d.build(); if (item) { onAdd(item); onClose(); } };
   return (
-    <Dialog
-      title="Quick parking lot"
-      primaryText="Add item"
-      secondaryText="Cancel"
-      primaryDisabled={!text.trim()}
-      onPrimary={submit}
-      onSecondary={onClose}
-      onClose={onClose}
-    >
-      <div
-        className="gov-quick-form"
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-            e.preventDefault();
-            submit();
-          }
-        }}
-      >
-        <datalist id={ownerListId}>
-          {gov.members
-            .filter((m) => m.name.trim())
-            .map((m) => (
-              <option key={m.id} value={m.name} />
-            ))}
-        </datalist>
-
-        <div className="gov-field">
-          <label htmlFor="quick-pl-text">Question, missing data, or action</label>
-          <textarea
-            id="quick-pl-text"
-            data-autofocus
-            rows={3}
-            placeholder="Capture it now and return later..."
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-          />
-        </div>
-
-        <div className="gov-quick-row">
-          <div className="gov-field">
-            <label htmlFor="quick-pl-cat">Category</label>
-            <select
-              id="quick-pl-cat"
-              value={category}
-              onChange={(e) => setCategory(e.target.value as ParkingCategory)}
-            >
-              {PARKING_CATEGORIES.map((c) => (
-                <option key={c} value={c}>
-                  {PARKING_CATEGORY_LABELS[c]}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="gov-field">
-            <label htmlFor="quick-pl-owner">Owner</label>
-            <input
-              id="quick-pl-owner"
-              type="text"
-              list={ownerListId}
-              placeholder="Optional"
-              value={owner}
-              onChange={(e) => setOwner(e.target.value)}
-            />
-          </div>
-        </div>
-
-        {index.nodes.length > 0 && (
-          <div className="gov-quick-row">
-            <div className="gov-field">
-              <label htmlFor="quick-pl-node">Node</label>
-              <select
-                id="quick-pl-node"
-                value={nodeId}
-                onChange={(e) => {
-                  setNodeId(e.target.value);
-                  setDeviationId('');
-                }}
-              >
-                <option value="">General (no node)</option>
-                {index.nodes.map((n) => (
-                  <option key={n.id} value={n.id}>
-                    {labelOf(n, '(unnamed node)')}
-                  </option>
-                ))}
-              </select>
-            </div>
-            {deviations.length > 0 && (
-              <div className="gov-field">
-                <label htmlFor="quick-pl-dev">Deviation</label>
-                <select id="quick-pl-dev" value={deviationId} onChange={(e) => setDeviationId(e.target.value)}>
-                  <option value="">Any deviation</option>
-                  {deviations.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {labelOf(d, '(unnamed deviation)')}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-          </div>
-        )}
-
-        <p className="gov-muted">Press Ctrl+Enter to save, or Esc to cancel.</p>
+    <Modal t="Quick parking lot" btn="Add item" dis={!d.text.trim()} ok={submit} close={onClose} onKey={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(); } }}>
+      <Owners id={oid} xs={G.governanceOf(entries).members} />
+      <F id="quick-pl-text" l="Question, missing data, or action" rows={3} af ph="Capture now and return later..." v={d.text} set={d.setText} />
+      <div className="gov-quick-row">
+        <F id="quick-pl-cat" l="Category" v={d.cat} opts={CAT_OPTS} set={(v) => d.setCat(v as G.ParkingCategory)} />
+        <F id="quick-pl-owner" l="Owner" list={oid} ph="Optional" v={d.owner} set={d.setOwner} />
       </div>
-    </Dialog>
+      {idx.nodes.length > 0 && <div className="gov-quick-row"><NodeDev pfx="quick-pl" nodes={idx.nodes} devs={d.nid ? idx.childrenOf(d.nid).filter((e) => e.kind === 'deviation') : []} nid={d.nid} did={d.did} setN={d.setN} setD={d.setD} /></div>}
+      <p className="gov-muted">Ctrl+Enter to save · Esc to cancel</p>
+    </Modal>
   );
 }

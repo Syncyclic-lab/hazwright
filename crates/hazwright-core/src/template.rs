@@ -38,7 +38,7 @@ impl Study {
     /// The text of a setup file holding this study's settings.
     pub fn setup_file(&self) -> Result<String> {
         let mut sections = Map::new();
-        let mut query = self.db.prepare("SELECT text, detail FROM record WHERE kind = 'setup' ORDER BY text")?;
+        let mut query = self.db.prepare_cached("SELECT text, detail FROM record WHERE kind = 'setup' ORDER BY text")?;
         let rows = query.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
         for row in rows {
             let (name, json) = row?;
@@ -70,7 +70,7 @@ impl Study {
 fn apply_initial_setup(mut study: Study, path: &Path, setup: &str) -> Result<Study> {
     let loaded = study.apply(Action::UseSetup { json: setup.into() }).and_then(|_| {
         study.write(|| {
-            study.db.execute("DELETE FROM history", [])?;
+            study.db.prepare_cached("DELETE FROM history")?.execute([])?;
             Ok(())
         })
     });

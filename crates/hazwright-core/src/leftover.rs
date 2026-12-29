@@ -19,8 +19,14 @@ use crate::study::APPLICATION_ID;
 /// `in_file` is what the study file itself may be holding.
 pub(crate) fn mark(db: &Connection, in_file: &[String]) -> Result<()> {
     let mut put = db.prepare_cached("INSERT OR REPLACE INTO info VALUES (?1, ?2)")?;
-    put.execute(["stamp", &uuid::Uuid::new_v4().to_string()])?;
-    put.execute(["tidied", &in_file.join(" ")])?;
+    let mut buf = [0u8; uuid::fmt::Hyphenated::LENGTH];
+    let stamp: &str = uuid::Uuid::new_v4().hyphenated().encode_lower(&mut buf);
+    put.execute(["stamp", stamp])?;
+    if in_file.len() == 1 {
+        put.execute(["tidied", in_file[0].as_str()])?;
+    } else {
+        put.execute(["tidied", &in_file.join(" ")])?;
+    }
     Ok(())
 }
 
@@ -30,8 +36,8 @@ pub(crate) fn stamp(db: &Connection) -> rusqlite::Result<String> {
 }
 
 fn value(db: &Connection, key: &str) -> rusqlite::Result<String> {
-    let found = db.query_row("SELECT value FROM info WHERE key = ?1", [key], |row| row.get(0));
-    Ok(found.optional()?.unwrap_or_default())
+    let mut stmt = db.prepare_cached("SELECT value FROM info WHERE key = ?1")?;
+    Ok(stmt.query_row([key], |row| row.get(0)).optional()?.unwrap_or_default())
 }
 
 #[derive(Default)]

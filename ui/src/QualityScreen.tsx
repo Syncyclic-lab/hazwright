@@ -1,326 +1,117 @@
-// Study quality & completeness checker screen.
-// Shows audit findings across HAZOP, risk matrix, LOPA, and revalidation review,
-// with filtering, search, jump-to-cell navigation, and deviation status controls.
-import { useMemo, useState } from 'react';
-import type { Entries, Index } from './model';
+import {useMemo,useState} from 'react';
+import type {Entries,Index} from './model';
 import {
-  auditStudy,
-  CATEGORY_LABELS,
-  CATEGORY_ORDER,
-  DEVIATION_STATUS_LABELS,
-  DEVIATION_STATUS_OPTIONS,
-  deviationOverviews,
-  deviationStatusOf,
-  filterFindings,
-  healthLabel,
-  SEVERITY_LABELS,
-  SEVERITY_ORDER,
-  type DeviationStatus,
-  type FindingCategory,
-  type FindingSeverity,
-  type JumpTarget,
-  type QualityAudit,
+auditStudy,CATEGORY_LABELS,CATEGORY_ORDER,DEVIATION_STATUS_LABELS,DEVIATION_STATUS_OPTIONS,
+deviationOverviews,deviationStatusOf,filterFindings,healthLabel,SEVERITY_LABELS,SEVERITY_ORDER,
+type DeviationStatus,type FindingCategory,type FindingSeverity,type JumpTarget,type QualityAudit,
 } from './quality';
-import { Button } from './ui';
+import {Button} from './ui';
 import './quality.scss';
-
-export type QualityScreenProps = {
-  entries: Entries;
-  index: Index;
-  /** Optional precomputed audit (avoids recomputing when App.tsx already computes it for StatusBar). */
-  audit?: QualityAudit;
-  onJump: (target: JumpTarget) => void;
-  onSetDeviationStatus: (deviationId: string, status: DeviationStatus) => void;
+export type QualityScreenProps={
+entries:Entries;index:Index;audit?:QualityAudit;
+onJump:(target:JumpTarget)=>void;
+onSetDeviationStatus:(deviationId:string,status:DeviationStatus)=>void;
 };
-
-export function QualityScreen({ entries, index, audit: providedAudit, onJump, onSetDeviationStatus }: QualityScreenProps) {
-  const [severity, setSeverity] = useState<FindingSeverity | 'all'>('all');
-  const [category, setCategory] = useState<FindingCategory | 'all'>('all');
-  const [query, setQuery] = useState('');
-
-  const audit = useMemo(() => providedAudit ?? auditStudy(entries, index), [providedAudit, entries, index]);
-  const deviations = useMemo(() => deviationOverviews(index), [index]);
-  const visible = useMemo(
-    () => filterFindings(audit.findings, { severity, category, query }),
-    [audit.findings, severity, category, query],
-  );
-
-  const hasFilters = severity !== 'all' || category !== 'all' || query.trim().length > 0;
-  const resetFilters = () => {
-    setSeverity('all');
-    setCategory('all');
-    setQuery('');
-  };
-
-  const { counts, health } = audit;
-  const statusText = healthLabel(health.score, counts);
-  const healthClass = counts.error > 0 ? 'is-error' : counts.warning > 0 || health.score < 95 ? 'is-warn' : 'is-healthy';
-  const deviationsDone = health.deviationsWithCauses + health.deviationsResolved;
-  const emptyDeviations = deviations.filter((d) => d.causeCount === 0);
-
-  const toggleSeverity = (next: FindingSeverity) => setSeverity((cur) => (cur === next ? 'all' : next));
-
-  return (
-    <main className="quality-screen" aria-label="Study quality checker">
-      <div className="quality-inner">
-        <header className="quality-head">
-          <div>
-            <h1>Study quality</h1>
-            <p>
-              Checks unrated causes, missing safeguards, orphan recommendations, revalidation review status, and HAZOP↔LOPA / IPL rules.
-            </p>
-          </div>
-          <div className={`quality-health ${healthClass}`} role="status" aria-live="polite">
-            <span className="quality-score">{health.score}</span>
-            <span>{statusText}</span>
-          </div>
-        </header>
-
-        <section className="quality-summary" aria-label="Quality summary">
-          <button
-            type="button"
-            className={`quality-stat${counts.error > 0 ? ' is-error' : ''}`}
-            aria-pressed={severity === 'error'}
-            onClick={() => toggleSeverity('error')}
-          >
-            <span className="label">Errors</span>
-            <span className="value">{counts.error}</span>
-            <span className="meta">Must resolve</span>
-          </button>
-          <button
-            type="button"
-            className={`quality-stat${counts.warning > 0 ? ' is-warning' : ''}`}
-            aria-pressed={severity === 'warning'}
-            onClick={() => toggleSeverity('warning')}
-          >
-            <span className="label">Warnings</span>
-            <span className="value">{counts.warning}</span>
-            <span className="meta">Review recommended</span>
-          </button>
-          <button
-            type="button"
-            className={`quality-stat${counts.info > 0 ? ' is-info' : ''}`}
-            aria-pressed={severity === 'info'}
-            onClick={() => toggleSeverity('info')}
-          >
-            <span className="label">Info</span>
-            <span className="value">{counts.info}</span>
-            <span className="meta">Open items</span>
-          </button>
-          <div className={`quality-stat${health.deviations > 0 && health.deviationsEmpty === 0 ? ' is-healthy' : ''}`}>
-            <span className="label">Deviations</span>
-            <span className="value">
-              {deviationsDone}/{health.deviations}
-            </span>
-            <span className="meta">
-              {health.deviationsResolved > 0 ? `${health.deviationsResolved} marked` : `${health.deviationsEmpty} empty`}
-            </span>
-          </div>
-          <div className={`quality-stat${health.causes > 0 && health.causesFullyRated === health.causes ? ' is-healthy' : ''}`}>
-            <span className="label">Causes rated</span>
-            <span className="value">
-              {health.causesFullyRated}/{health.causes}
-            </span>
-            <span className="meta">
-              {health.causesWithConsequence}/{health.causes} consequences
-            </span>
-          </div>
-          <div className={`quality-stat${health.lopaSheets > 0 && health.lopaMet === health.lopaSheets ? ' is-healthy' : ''}`}>
-            <span className="label">LOPA met</span>
-            <span className="value">
-              {health.lopaMet}/{health.lopaSheets}
-            </span>
-            <span className="meta">
-              {health.lopaShort} short · {health.lopaIncomplete} incomplete
-            </span>
-          </div>
-        </section>
-
-        <section className="quality-filters" aria-label="Filter findings">
-          <div className="quality-filter-group" role="group" aria-label="Filter by severity">
-            <button
-              type="button"
-              className="quality-filter-pill"
-              aria-pressed={severity === 'all'}
-              onClick={() => setSeverity('all')}
-            >
-              All ({counts.total})
-            </button>
-            {SEVERITY_ORDER.map((sev) => (
-              <button
-                key={sev}
-                type="button"
-                className="quality-filter-pill"
-                aria-pressed={severity === sev}
-                onClick={() => setSeverity(sev)}
-              >
-                {SEVERITY_LABELS[sev]} ({counts[sev]})
-              </button>
-            ))}
-          </div>
-
-          <select
-            className="quality-category-select"
-            aria-label="Filter by category"
-            value={category}
-            onChange={(event) => setCategory(event.target.value as FindingCategory | 'all')}
-          >
-            <option value="all">All categories ({counts.total})</option>
-            {CATEGORY_ORDER.map((cat) => (
-              <option key={cat} value={cat}>
-                {CATEGORY_LABELS[cat]} ({counts.byCategory[cat]})
-              </option>
-            ))}
-          </select>
-
-          <input
-            type="search"
-            className="quality-search"
-            aria-label="Search findings"
-            placeholder="Search findings, nodes, deviations, safeguards, recommendations, layers…"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-
-          {hasFilters && (
-            <Button kind="subtle" onClick={resetFilters}>
-              Reset filters
-            </Button>
-          )}
-        </section>
-
-        <section aria-labelledby="quality-findings-title">
-          <div className="quality-findings-head">
-            <h2 id="quality-findings-title">Findings</h2>
-            <span>
-              Showing {visible.length} of {counts.total}
-            </span>
-          </div>
-
-          {visible.length === 0 ? (
-            <div className="quality-empty" role="status">
-              <h3>{counts.total === 0 ? 'No quality issues found' : 'No findings match these filters'}</h3>
-              <p>
-                {counts.total === 0
-                  ? health.deviations === 0 && health.lopaSheets === 0
-                    ? 'Add nodes, deviations, causes, or LOPA sheets to run completeness and consistency checks.'
-                    : 'Every deviation, cause, safeguard, recommendation, risk rating, and LOPA/IPL check passed.'
-                  : 'Try clearing your search or widening the severity and category filters.'}
-              </p>
-              {hasFilters && <Button onClick={resetFilters}>Clear filters</Button>}
-            </div>
-          ) : (
-            <ul className="quality-findings">
-              {visible.map((finding) => {
-                const deviationId = finding.rule === 'empty-deviation' ? finding.target.deviationId : undefined;
-                const devEntry = deviationId ? entries.get(deviationId) : undefined;
-                const currentStatus: DeviationStatus = devEntry ? deviationStatusOf(devEntry) : '';
-                const jumpText = finding.target.view === 'lopa' ? 'Open LOPA →' : 'Open HAZOP →';
-
-                return (
-                  <li key={finding.id} className={`quality-finding sev-${finding.severity}`}>
-                    <button
-                      type="button"
-                      className="quality-finding-main"
-                      onClick={() => onJump(finding.target)}
-                    >
-                      <div className="quality-finding-top">
-                        <span className={`quality-badge sev-${finding.severity}`}>
-                          {SEVERITY_LABELS[finding.severity]}
-                        </span>
-                        <span className="quality-badge cat">{CATEGORY_LABELS[finding.category]}</span>
-                        <span className="quality-finding-location">{finding.location}</span>
-                        <span className="quality-finding-jump">{jumpText}</span>
-                      </div>
-                      <span className="quality-finding-title">{finding.title}</span>
-                      <span className="quality-finding-detail">{finding.detail}</span>
-                    </button>
-
-                    {deviationId && (
-                      <div className="quality-finding-actions">
-                        <label htmlFor={`status-${finding.id}`}>Status</label>
-                        <select
-                          id={`status-${finding.id}`}
-                          aria-label={`Status for ${finding.location}`}
-                          value={currentStatus}
-                          onChange={(event) => onSetDeviationStatus(deviationId, event.target.value as DeviationStatus)}
-                        >
-                          {DEVIATION_STATUS_OPTIONS.map((opt) => (
-                            <option key={opt || 'open'} value={opt}>
-                              {DEVIATION_STATUS_LABELS[opt]}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </section>
-
-        {deviations.length > 0 && (
-          <details className="quality-deviations" open={emptyDeviations.length > 0 && counts.total === emptyDeviations.length}>
-            <summary>
-              <strong>Deviation status</strong>
-              <span>
-                {deviationsDone}/{deviations.length} addressed ({emptyDeviations.length} empty)
-              </span>
-            </summary>
-            <div className="quality-deviations-body">
-              <table className="quality-deviations-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Node</th>
-                    <th scope="col">Deviation</th>
-                    <th scope="col">Causes</th>
-                    <th scope="col">Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {deviations.map((dev) => (
-                    <tr key={dev.deviationId}>
-                      <td>{dev.nodeName}</td>
-                      <td>
-                        <button
-                          type="button"
-                          className="quality-dev-link"
-                          onClick={() =>
-                            onJump({ view: 'hazop', nodeId: dev.nodeId, deviationId: dev.deviationId })
-                          }
-                        >
-                          {dev.deviationName}
-                        </button>
-                      </td>
-                      <td className="quality-dev-count">{dev.causeCount}</td>
-                      <td>
-                        {dev.causeCount > 0 ? (
-                          <span className="quality-badge cat">Has causes</span>
-                        ) : (
-                          <select
-                            aria-label={`Status for ${dev.nodeName} · ${dev.deviationName}`}
-                            value={dev.status}
-                            onChange={(event) =>
-                              onSetDeviationStatus(dev.deviationId, event.target.value as DeviationStatus)
-                            }
-                          >
-                            {DEVIATION_STATUS_OPTIONS.map((opt) => (
-                              <option key={opt || 'open'} value={opt}>
-                                {DEVIATION_STATUS_LABELS[opt]}
-                              </option>
-                            ))}
-                          </select>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </details>
-        )}
-      </div>
-    </main>
-  );
+const SEVS:[FindingSeverity,string,string,string][]=[
+['error','Errors','Must resolve','is-error'],
+['warning','Warnings','Review recommended','is-warning'],
+['info','Info','Open items','is-info'],
+];
+const StatusSel=(p:{id?:string;label:string;v:DeviationStatus;set:(s:DeviationStatus)=>void})=>(
+<select id={p.id} aria-label={p.label} value={p.v} onChange={(e)=>p.set(e.target.value as DeviationStatus)}>
+{DEVIATION_STATUS_OPTIONS.map((o)=><option key={o||'open'} value={o}>{DEVIATION_STATUS_LABELS[o]}</option>)}
+</select>
+);
+const card=(l:string,v:string|number,m:string)=><><span className="label">{l}</span><span className="value">{v}</span><span className="meta">{m}</span></>;
+export function QualityScreen({entries,index,audit:auditProp,onJump,onSetDeviationStatus:setDev}:QualityScreenProps){
+const [flt,setFlt]=useState<{sev:FindingSeverity|'all';cat:FindingCategory|'all';q:string}>({sev:'all',cat:'all',q:''});
+const audit=useMemo(()=>auditProp??auditStudy(entries,index),[auditProp,entries,index]);
+const devs=useMemo(()=>deviationOverviews(index),[index]);
+const vis=useMemo(()=>filterFindings(audit.findings,{severity:flt.sev,category:flt.cat,query:flt.q}),[audit.findings,flt]);
+const hasF=flt.sev!=='all'||flt.cat!=='all'||flt.q.trim().length>0;
+const reset=()=>setFlt({sev:'all',cat:'all',q:''});
+const {counts:c,health:h}=audit;
+const tone=c.error>0?'is-error':c.warning>0||h.score<95?'is-warn':'is-healthy';
+const done=h.deviationsWithCauses+h.deviationsResolved,empty=devs.filter((d)=>!d.causeCount);
+const stats:[string,string,string,boolean][]=[
+['Deviations',`${done}/${h.deviations}`,h.deviationsResolved>0?`${h.deviationsResolved} marked`:`${h.deviationsEmpty} empty`,h.deviations>0&&!h.deviationsEmpty],
+['Causes rated',`${h.causesFullyRated}/${h.causes}`,`${h.causesWithConsequence}/${h.causes} consequences`,h.causes>0&&h.causesFullyRated===h.causes],
+['LOPA met',`${h.lopaMet}/${h.lopaSheets}`,`${h.lopaShort} short · ${h.lopaIncomplete} incomplete`,h.lopaSheets>0&&h.lopaMet===h.lopaSheets],
+];
+return (
+<main className="quality-screen" aria-label="Study quality checker">
+<div className="quality-inner">
+<header className="quality-head">
+<div><h1>Study quality</h1><p>Checks unrated causes, missing safeguards, orphan recommendations, revalidation review status, and HAZOP↔LOPA / IPL rules.</p></div>
+<div className={`quality-health ${tone}`} role="status" aria-live="polite"><span className="quality-score">{h.score}</span><span>{healthLabel(h.score,c)}</span></div>
+</header>
+<section className="quality-summary" aria-label="Quality summary">
+{SEVS.map(([s,l,m,cls])=><button key={s} type="button" className={`quality-stat${c[s]>0?` ${cls}`:''}`} aria-pressed={flt.sev===s} onClick={()=>setFlt((p)=>({...p,sev:p.sev===s?'all':s}))}>{card(l,c[s],m)}</button>)}
+{stats.map(([l,v,m,ok])=><div key={l} className={`quality-stat${ok?' is-healthy':''}`}>{card(l,v,m)}</div>)}
+</section>
+<section className="quality-filters" aria-label="Filter findings">
+<div className="quality-filter-group" role="group" aria-label="Filter by severity">
+{(['all',...SEVERITY_ORDER] as const).map((s)=><button key={s} type="button" className="quality-filter-pill" aria-pressed={flt.sev===s} onClick={()=>setFlt((p)=>({...p,sev:s}))}>{s==='all'?`All (${c.total})`:`${SEVERITY_LABELS[s]} (${c[s]})`}</button>)}
+</div>
+<select className="quality-category-select" aria-label="Filter by category" value={flt.cat} onChange={(e)=>setFlt((p)=>({...p,cat:e.target.value as FindingCategory|'all'}))}>
+<option value="all">All categories ({c.total})</option>
+{CATEGORY_ORDER.map((k)=><option key={k} value={k}>{CATEGORY_LABELS[k]} ({c.byCategory[k]})</option>)}
+</select>
+<input type="search" className="quality-search" aria-label="Search findings" placeholder="Search findings, nodes, deviations, safeguards, recommendations, layers…" value={flt.q} onChange={(e)=>setFlt((p)=>({...p,q:e.target.value}))}/>
+{hasF&&<Button kind="subtle" onClick={reset}>Reset filters</Button>}
+</section>
+<section aria-labelledby="quality-findings-title">
+<div className="quality-findings-head"><h2 id="quality-findings-title">Findings</h2><span>Showing {vis.length} of {c.total}</span></div>
+{!vis.length?(
+<div className="quality-empty" role="status">
+<h3>{!c.total?'No quality issues found':'No findings match these filters'}</h3>
+<p>{!c.total?(!h.deviations&&!h.lopaSheets?'Add nodes, deviations, causes, or LOPA sheets to run completeness and consistency checks.':'Every deviation, cause, safeguard, recommendation, risk rating, and LOPA/IPL check passed.'):'Try clearing your search or widening the severity and category filters.'}</p>
+{hasF&&<Button onClick={reset}>Clear filters</Button>}
+</div>
+):(
+<ul className="quality-findings">
+{vis.map((f)=>{
+const dId=f.rule==='empty-deviation'?f.target.deviationId:undefined,dev=dId?entries.get(dId):undefined;
+return (
+<li key={f.id} className={`quality-finding sev-${f.severity}`}>
+<button type="button" className="quality-finding-main" onClick={()=>onJump(f.target)}>
+<div className="quality-finding-top">
+<span className={`quality-badge sev-${f.severity}`}>{SEVERITY_LABELS[f.severity]}</span>
+<span className="quality-badge cat">{CATEGORY_LABELS[f.category]}</span>
+<span className="quality-finding-location">{f.location}</span>
+<span className="quality-finding-jump">{f.target.view==='lopa'?'Open LOPA →':'Open HAZOP →'}</span>
+</div>
+<span className="quality-finding-title">{f.title}</span>
+<span className="quality-finding-detail">{f.detail}</span>
+</button>
+{dId&&<div className="quality-finding-actions"><label htmlFor={`status-${f.id}`}>Status</label><StatusSel id={`status-${f.id}`} label={`Status for ${f.location}`} v={dev?deviationStatusOf(dev):''} set={(s)=>setDev(dId,s)}/></div>}
+</li>
+);
+})}
+</ul>
+)}
+</section>
+{devs.length>0&&(
+<details className="quality-deviations" open={empty.length>0&&c.total===empty.length}>
+<summary><strong>Deviation status</strong><span>{done}/{devs.length} addressed ({empty.length} empty)</span></summary>
+<div className="quality-deviations-body">
+<table className="quality-deviations-table">
+<thead><tr>{['Node','Deviation','Causes','Status'].map((x)=><th key={x} scope="col">{x}</th>)}</tr></thead>
+<tbody>
+{devs.map((d)=>(
+<tr key={d.deviationId}>
+<td>{d.nodeName}</td>
+<td><button type="button" className="quality-dev-link" onClick={()=>onJump({view:'hazop',nodeId:d.nodeId,deviationId:d.deviationId})}>{d.deviationName}</button></td>
+<td className="quality-dev-count">{d.causeCount}</td>
+<td>{d.causeCount>0?<span className="quality-badge cat">Has causes</span>:<StatusSel label={`Status for ${d.nodeName} · ${d.deviationName}`} v={d.status} set={(s)=>setDev(d.deviationId,s)}/>}</td>
+</tr>
+))}
+</tbody>
+</table>
+</div>
+</details>
+)}
+</div>
+</main>
+);
 }

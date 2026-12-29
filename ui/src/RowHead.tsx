@@ -1,14 +1,11 @@
 // The start of a worksheet row: its number, the ⋯ menu, the LOPA pill and, on the
 // row being worked on, a bar of actions. The pill and the bar lie along the bottom
 // of the row, so they take no column of their own.
-import type { MouseEvent } from 'react';
+import { memo, type MouseEvent } from 'react';
 import { Menu, type MenuItem } from './Menu';
 import type { Pill } from './row';
 
-/** Keeps the cursor in its box while a button is pressed. */
 const hold = (event: MouseEvent) => event.preventDefault();
-
-/** Leaving the box saves what is in it, so the action that follows sees the new words. */
 const leave = () => (document.activeElement as HTMLElement | null)?.blur();
 
 export type Quick = { label: string; name: string; keys?: string; run: () => void; disabled?: boolean };
@@ -20,11 +17,10 @@ type Props = {
   onBowtie?: () => void;
   menu: MenuItem[];
   quick: Quick[];
-  /** The cause cannot go below its own words until they are saved. */
   onAddBelow: () => void;
 };
 
-export function RowHead({ number, pill, onLopa, onBowtie, menu, quick, onAddBelow }: Props) {
+export const RowHead = memo(function RowHead({ number, pill, onLopa, onBowtie, menu, quick, onAddBelow }: Props) {
   const buttons: Quick[] = [
     {
       label: '+ Below',
@@ -66,7 +62,6 @@ export function RowHead({ number, pill, onLopa, onBowtie, menu, quick, onAddBelo
         >
           {pill.text}
         </button>
-        {/* Out of the Tab order: the ⋯ menu and the shortcut keys do the same from the keyboard. */}
         <div className="row-bar" role="toolbar" aria-label={`Quick actions for cause ${number}`}>
           {buttons.map((action) => (
             <button
@@ -87,4 +82,4 @@ export function RowHead({ number, pill, onLopa, onBowtie, menu, quick, onAddBelo
       </div>
     </td>
   );
-}
+});

@@ -1,7 +1,7 @@
 // The LOPA screen: the study's sheets on the left, and on the right one sheet laid
 // out in the order of the sum. The sum and its answer are pinned at the top, so the
 // whole room watches the gap change as layers are ticked (docs/lessons/22).
-import { useMemo, type FocusEvent } from 'react';
+import { useMemo, useRef, type FocusEvent } from 'react';
 import type { Action } from './api';
 import { Cell } from './Cell';
 import { valueKey } from './hazop';
@@ -46,9 +46,7 @@ type Props = {
   restored: Draft | null;
   send: (action: Action, after?: (patch: Patch) => void) => void;
   onSheet: (id: string) => void;
-  /** Keeps a safety copy of what is being typed. */
   onDraft: (sheet: string, cell: string, text: string | null) => void;
-  /** Puts the cursor in a cell once it is on screen. */
   focus: (cell: string) => void;
   onCause: (node: string, deviation: string) => void;
   onSetup: () => void;
@@ -56,12 +54,14 @@ type Props = {
   onOpenBowtieFromLopa?: (sheetId: string) => void;
 };
 
-/** "LOPA-01": the sheet's place in the list, short enough to say aloud. */
 const numberOf = (at: number) => `LOPA-${String(at + 1).padStart(2, '0')}`;
+const stored = (value: number | null) => (value === null ? '' : String(value));
+const noop = () => {};
 
 export function Lopa(props: Props) {
   const { entries, index, send } = props;
-  const setup = setupOf(entries);
+  const lopaEntry = entries.get('setup:lopa');
+  const setup = useMemo(() => setupOf(entries), [lopaEntry]);
   const sheets = useMemo(() => summarize(entries, index), [entries, index]);
   const at = Math.max(
     0,
@@ -69,7 +69,7 @@ export function Lopa(props: Props) {
   );
   const current = sheets[at];
   const started = useMemo(() => new Set(sheets.map((s) => s.sheet.values[KEY.from])), [sheets]);
-  const met = sheets.filter((s) => s.verdict.state === 'met').length;
+  const met = useMemo(() => sheets.filter((s) => s.verdict.state === 'met').length, [sheets]);
 
   const add = (from: string | null) =>
     send({ do: 'addLopa', from }, (patch) => {
@@ -160,11 +160,9 @@ export function Lopa(props: Props) {
   );
 }
 
-/** Tabbing backwards can put the cursor underneath the pinned sum. This brings it out. */
 function clearOfPinned({ currentTarget: main, target }: FocusEvent<HTMLElement>) {
   const pinned = main.querySelector('.lopa-pinned');
   if (!pinned || pinned.contains(target)) return;
-  // The browser scrolls to the new box just after this event, so look on the next frame.
   requestAnimationFrame(() => {
     const hidden = pinned.getBoundingClientRect().bottom - target.getBoundingClientRect().top;
     if (hidden > 0) main.scrollBy(0, -hidden - 8);
@@ -183,33 +181,34 @@ type SheetProps = Props & {
 
 function SheetView(props: SheetProps) {
   const { entries, index, setup, sheet, input, verdict, send } = props;
-  const matrix = matrixOf(entries);
-  const modifiers = rowsOf(index, sheet.id, 'modifier');
-  const layers = rowsOf(index, sheet.id, 'layer');
-  const from = causeOf(entries, sheet);
-  const missing = unlisted(entries, index, sheet);
+  const latest = useRef({ send, onDraft: props.onDraft, numbers: setup.numbers, sheetId: sheet.id });
+  latest.current = { send, onDraft: props.onDraft, numbers: setup.numbers, sheetId: sheet.id };
+
+  const matrixEntry = entries.get('setup:matrix');
+  const matrix = useMemo(() => matrixOf(entries), [matrixEntry]);
+  const modifiers = useMemo(() => rowsOf(index, sheet.id, 'modifier'), [index, sheet.id]);
+  const layers = useMemo(() => rowsOf(index, sheet.id, 'layer'), [index, sheet.id]);
+  const from = useMemo(() => causeOf(entries, sheet), [entries, sheet]);
+  const missing = useMemo(() => unlisted(entries, index, sheet), [entries, index, sheet]);
   const tagWarnings = useMemo(
     () => auditLopaSheetTagIndependence(sheet, from?.cause.text ?? '', index, setup),
     [sheet, from?.cause.text, index, setup],
   );
   const severity = matrix.severities.find((s) => s.id === sheet.values[KEY.severity]);
-  const setValues = (id: string, values: Record<string, string>) => send({ do: 'setValues', id, values });
-  // A team that works by reduction factor types and reads the inverse of each number.
+  const setValues = (id: string, values: Record<string, string>) => latest.current.send({ do: 'setValues', id, values });
   const byFactor = setup.numbers === 'factor';
   const words = byFactor
     ? { howOften: 'Once in how many years', pfd: 'RRF', chance: 'Reduction factor' }
     : { howOften: 'How often, per year', pfd: 'PFD', chance: 'Chance' };
-  /** A usual value as it is offered in a list: "0.01", "RRF 100" or "1 in 10 years". */
+
   const usual = (value: number | null, isEvent = false) => {
     if (value === null) return '';
     if (!byFactor) return ` (${formatNumber(value)})`;
     return ` (${isEvent ? frequencyWords(value, 'factor') : `RRF ${shown(String(value), 'factor')}`})`;
   };
-  // Up to five checks get a column each. More than that would squeeze the layer's name.
   const checks = setup.requireChecks ? setup.checks : [];
   const spread = checks.length <= 5;
 
-  /** One typed box. It is saved on Enter or on leaving, with the same safety copy as the worksheet. */
   const field = (
     cell: string,
     label: string,
@@ -217,33 +216,32 @@ function SheetView(props: SheetProps) {
     commit: (text: string) => void,
     problem?: string,
     allowTags = true,
-  ) => {
-    return (
-      <>
-        <Cell
-          key={cell}
-          cell={cell}
-          label={label}
-          value={value}
-          restored={props.restored?.cell === cell ? props.restored.text : undefined}
-          tagCatalog={allowTags ? props.tagCatalog : undefined}
-          preferredNodeId={from?.node.id}
-          onCommit={commit}
-          onDraft={(c, text) => props.onDraft(sheet.id, c, text)}
-          onFocusText={() => {}}
-        />
-        {problem && <p className="problem">{problem}</p>}
-      </>
-    );
-  };
+  ) => (
+    <>
+      <Cell
+        key={cell}
+        cell={cell}
+        label={label}
+        value={value}
+        restored={props.restored?.cell === cell ? props.restored.text : undefined}
+        tagCatalog={allowTags ? props.tagCatalog : undefined}
+        preferredNodeId={from?.node.id}
+        onCommit={commit}
+        onDraft={(c, text) => latest.current.onDraft(latest.current.sheetId, c, text)}
+        onFocusText={noop}
+      />
+      {problem && <p className="problem">{problem}</p>}
+    </>
+  );
+
   const text = (entry: Entry, label: string, part: 'text' | 'detail' = 'text') =>
     field(`${entry.id}:${part}`, label, entry[part], (value) =>
-      send({ do: 'setText', id: entry.id, field: part, value }),
+      latest.current.send({ do: 'setText', id: entry.id, field: part, value }),
     );
   const number = (entry: Entry, key: string, label: string, valid: (text: string) => number | null) => {
     const value = entry.values[key] ?? '';
     const problem = value && valid(value) === null ? problemWith(valid, setup.numbers) : undefined;
-    const commit = (next: string) => setValues(entry.id, { [key]: kept(next, setup.numbers) });
+    const commit = (next: string) => setValues(entry.id, { [key]: kept(next, latest.current.numbers) });
     return field(`${entry.id}:${key}`, label, shown(value, setup.numbers), commit, problem, false);
   };
 
@@ -253,10 +251,6 @@ function SheetView(props: SheetProps) {
       if (added) props.focus(`${added.id}:${name ? (kind === 'layer' ? KEY.pfd : KEY.chance) : 'text'}`);
     });
 
-  /**
-   * The list under a table: the team's usual rows with their numbers, or an empty one.
-   * A native list, because Windows always draws it on screen, however low the button sits.
-   */
   const addList = (label: string, kind: 'layer' | 'modifier', rows: LibraryRow[], key: string) => (
     <select
       className="add"
@@ -279,12 +273,9 @@ function SheetView(props: SheetProps) {
     </select>
   );
 
-  const stored = (value: number | null) => (value === null ? '' : String(value));
-
-  /** Layers and modifiers share one order, so a move jumps to the neighbour of the same kind. */
   const move = (rows: Entry[], at: number, by: number) => {
     const all = index.childrenOf(sheet.id);
-    send({ do: 'move', id: rows[at].id, by: all.indexOf(rows[at + by]) - all.indexOf(rows[at]) });
+    send({ do: 'move', id: rows[at]!.id, by: all.indexOf(rows[at + by]!) - all.indexOf(rows[at]!) });
   };
   const rowMenu = (name: string, rows: Entry[], at: number) => (
     <span className="at-end up">
@@ -294,13 +285,12 @@ function SheetView(props: SheetProps) {
         items={[
           { name: 'Move up', disabled: at === 0, run: () => move(rows, at, -1) },
           { name: 'Move down', disabled: at === rows.length - 1, run: () => move(rows, at, 1) },
-          { name: 'Remove (Undo brings it back)', run: () => send({ do: 'delete', id: rows[at].id }) },
+          { name: 'Remove (Undo brings it back)', run: () => send({ do: 'delete', id: rows[at]!.id }) },
         ]}
       />
     </span>
   );
 
-  /** One check. Its column shows Yes or No; a narrow window shows the check's name instead. */
   const tick = (layer: Entry, check: { id: string; name: string }, inColumn: boolean) => (
     <label>
       <input
@@ -313,6 +303,8 @@ function SheetView(props: SheetProps) {
       <span className={inColumn ? 'name in-column' : 'name'}>{check.name}</span>
     </label>
   );
+
+  const customCols = setup.columns.filter((c) => !c.hidden);
 
   return (
     <>
@@ -337,20 +329,9 @@ function SheetView(props: SheetProps) {
               label="Sheet"
               items={[
                 { name: 'Copy this sheet', run: () => send({ do: 'copyLopa', id: sheet.id }) },
-                {
-                  name: 'Move up the list',
-                  disabled: props.first,
-                  run: () => send({ do: 'move', id: sheet.id, by: -1 }),
-                },
-                {
-                  name: 'Move down the list',
-                  disabled: props.last,
-                  run: () => send({ do: 'move', id: sheet.id, by: 1 }),
-                },
-                {
-                  name: 'Delete this sheet (Undo brings it back)',
-                  run: () => send({ do: 'delete', id: sheet.id }),
-                },
+                { name: 'Move up the list', disabled: props.first, run: () => send({ do: 'move', id: sheet.id, by: -1 }) },
+                { name: 'Move down the list', disabled: props.last, run: () => send({ do: 'move', id: sheet.id, by: 1 }) },
+                { name: 'Delete this sheet (Undo brings it back)', run: () => send({ do: 'delete', id: sheet.id }) },
               ]}
             />
           </span>
@@ -561,18 +542,15 @@ function SheetView(props: SheetProps) {
 
       <section>
         <h2>Our own boxes</h2>
-        {setup.columns.some((c) => !c.hidden) ? (
+        {customCols.length > 0 ? (
           <div className="fields">
-            {setup.columns
-              .filter((c) => !c.hidden)
-              .map((column) => (
+            {customCols.map((column) => {
+              const key = valueKey(column.id);
+              return (
                 <label key={column.id} className={column.width === 'wide' ? 'wide' : undefined}>
                   {column.name}
                   {column.type === 'list' ? (
-                    <select
-                      value={sheet.values[valueKey(column.id)] ?? ''}
-                      onChange={(e) => setValues(sheet.id, { [valueKey(column.id)]: e.target.value })}
-                    >
+                    <select value={sheet.values[key] ?? ''} onChange={(e) => setValues(sheet.id, { [key]: e.target.value })}>
                       <option value="">Choose…</option>
                       {column.choices.map((choice) => (
                         <option key={choice.id} value={choice.id}>
@@ -581,15 +559,13 @@ function SheetView(props: SheetProps) {
                       ))}
                     </select>
                   ) : (
-                    field(
-                      `${sheet.id}:${valueKey(column.id)}`,
-                      column.name,
-                      sheet.values[valueKey(column.id)] ?? '',
-                      (value) => setValues(sheet.id, { [valueKey(column.id)]: value }),
+                    field(`${sheet.id}:${key}`, column.name, sheet.values[key] ?? '', (value) =>
+                      setValues(sheet.id, { [key]: value }),
                     )
                   )}
                 </label>
-              ))}
+              );
+            })}
           </div>
         ) : (
           <p className="hint">
@@ -610,7 +586,6 @@ function problemWith(valid: (text: string) => number | null, numbers: Numbers) {
     : 'Type a number above 0, such as 0.1 or 1e-5';
 }
 
-/** The answer in a few words, beside the sheet's title. */
 function Badge({ verdict }: { verdict: Verdict }) {
   const words =
     verdict.state === 'met'
@@ -627,11 +602,6 @@ function Badge({ verdict }: { verdict: Verdict }) {
 
 type EquationProps = { input: LopaInput; setup: LopaSetup; verdict: Verdict; event: string; severity?: string };
 
-/**
- * The sum, one box for each term, in the order anyone in the room would say it.
- * By probability it multiplies down to events per year, and lower is better. By
- * reduction factor the same sum is upside down: years times factors, higher is better.
- */
 function Equation({ input, setup, verdict, event, severity }: EquationProps) {
   const sum = sumOf(input, setup);
   const byFactor = setup.numbers === 'factor';
@@ -642,7 +612,6 @@ function Equation({ input, setup, verdict, event, severity }: EquationProps) {
   const part = (product: number) => (byFactor ? count(1 / product) : scientific(product));
   const counted = (of: { counted: number; total: number }) =>
     of.total === 0 ? 'none listed' : `${of.counted} of ${of.total} counted`;
-  // By factor, the layers also say what they have to add up to.
   const needed =
     byFactor && input.target !== null && sum.frequency !== null
       ? (sum.frequency * sum.modifiers.product) / input.target
@@ -650,7 +619,6 @@ function Equation({ input, setup, verdict, event, severity }: EquationProps) {
   const layersNote = [counted(sum.layers), needed !== null && needed > 1 ? `${count(needed)} needed` : '']
     .filter(Boolean)
     .join(', ');
-  // How far the result is from the target, the same count whichever way up the numbers are.
   const distance =
     verdict.state === 'incomplete'
       ? 'not finished'

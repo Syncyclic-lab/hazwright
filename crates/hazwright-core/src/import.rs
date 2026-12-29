@@ -36,13 +36,7 @@ impl Study {
             Some(setup) => Study::create_with_setup(path, title, setup)?,
             None => Study::create(path, title)?,
         };
-        let filled = study.fill(imported).and_then(|()| {
-            study.write(|| {
-                study.db.execute("DELETE FROM history", [])?;
-                Ok(())
-            })
-        });
-        if let Err(error) = filled {
+        if let Err(error) = study.fill(imported) {
             drop(study); // close the file before removing it
             let _ = std::fs::remove_file(path);
             let _ = std::fs::remove_file(leftover::side_file(path));
@@ -63,25 +57,36 @@ impl Study {
         if let Some(setup) = imported.lopa.clone() {
             self.apply(Action::Lopa { edit: LopaEdit::Replace { setup: Box::new(setup) } })?;
         }
-        self.step("import", |step| {
+        self.write(|| {
+            let mut put =
+                self.db.prepare_cached("INSERT OR REPLACE INTO record VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")?;
             for record in &imported.records {
                 if record.kind == Kind::Setup {
                     return Err(Error::WrongKind); // settings only come in above
                 }
-                let mut record = record.clone();
-                record.text = clean(&record.text);
-                record.detail = clean(&record.detail);
-                record.values = record
+                let text = clean(&record.text);
+                let detail = clean(&record.detail);
+                let values: crate::model::Values = record
                     .values
-                    .into_iter()
-                    .map(|(key, value)| (key, clean(&value)))
+                    .iter()
+                    .map(|(key, value)| (key.clone(), clean(value)))
                     .filter(|(_, value)| !value.is_empty())
                     .collect();
-                step.put(record)?;
+                let values_json = if values.is_empty() { "{}".to_owned() } else { serde_json::to_string(&values)? };
+                put.execute(rusqlite::params![
+                    record.id,
+                    record.kind.as_str(),
+                    record.parent,
+                    record.item,
+                    record.position,
+                    text,
+                    detail,
+                    values_json
+                ])?;
             }
+            self.db.prepare_cached("DELETE FROM history")?.execute([])?;
             Ok(())
-        })?;
-        Ok(())
+        })
     }
 
     /// The study's settings, for an importer that has to fit its data to them.

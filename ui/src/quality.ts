@@ -1,779 +1,192 @@
-// Pure study quality & completeness audit logic (HAZOP, risk matrix, LOPA, and revalidation).
-// No React and no Tauri, so every rule is fast and easy to test.
-import { cellName, ownText, setupOf as hazopSetupOf } from './hazop';
-import {
-  asChance,
-  causeOf,
-  count,
-  formatNumber,
-  KEY,
-  layerInput,
-  notCounted,
-  rowsOf,
-  setupOf as lopaSetupOf,
-  shortAnswer,
-  summarize,
-  unlisted,
-} from './lopa';
-import { linkedItems, type Entries, type Entry, type Index } from './model';
-import { matrixOf, ratingOf, type Level, type Matrix, type Named, type Rating, type RiskLevel } from './risk';
-
-// ---- Deviation status ----
-
-export const DEVIATION_STATUS_KEY = 'dev.status';
-
-export type DeviationStatus = '' | 'reviewed-none' | 'not-applicable';
-
-export const DEVIATION_STATUS_OPTIONS: DeviationStatus[] = ['', 'reviewed-none', 'not-applicable'];
-
-export const DEVIATION_STATUS_LABELS: Record<DeviationStatus, string> = {
-  '': 'Open',
-  'reviewed-none': 'Reviewed — no causes',
-  'not-applicable': 'Not applicable',
+import {cellName,ownText,setupOf as hazopOf} from './hazop';
+import {asChance,causeOf,count,formatNumber,KEY,notCounted,rowsOf,setupOf as lopaOf,shortAnswer,summarize,unlisted} from './lopa';
+import type {Entries,Entry,Index} from './model';
+import {matrixOf,ratingOf,type Level,type Rating} from './risk';
+export const DEVIATION_STATUS_KEY='dev.status';
+export type DeviationStatus=''|'reviewed-none'|'not-applicable';
+export const DEVIATION_STATUS_OPTIONS:DeviationStatus[]=['','reviewed-none','not-applicable'];
+export const DEVIATION_STATUS_LABELS:Record<DeviationStatus,string>={'':'Open','reviewed-none':'Reviewed — no causes','not-applicable':'Not applicable'};
+export const deviationStatusOf=(e:Pick<Entry,'values'>):DeviationStatus=>{const v=e.values[DEVIATION_STATUS_KEY];return v==='reviewed-none'||v==='not-applicable'?v:'';};
+export const isDeviationResolved=(e:Pick<Entry,'values'>):boolean=>deviationStatusOf(e)!=='';
+export type FindingSeverity='error'|'warning'|'info';
+export type FindingCategory='hazop'|'risk'|'lopa'|'revalidation';
+export const SEVERITY_ORDER:FindingSeverity[]=['error','warning','info'];
+export const CATEGORY_ORDER:FindingCategory[]=['hazop','risk','lopa','revalidation'];
+export const SEVERITY_LABELS:Record<FindingSeverity,string>={error:'Error',warning:'Warning',info:'Info'};
+export const CATEGORY_LABELS:Record<FindingCategory,string>={hazop:'HAZOP',risk:'Risk',lopa:'LOPA',revalidation:'Revalidation'};
+export type JumpTarget={view:'hazop'|'lopa';nodeId?:string;deviationId?:string;scenarioId?:string;sheetId?:string;cell?:string};
+export type FindingRule='empty-deviation'|'missing-consequence'|'missing-safeguard'|'orphan-recommendation'|'missing-risk'|'risk-increased'|'high-risk-unmitigated'|'unreviewed-row'|'lopa-unlisted-safeguard'|'lopa-unchecked-ipl'|'lopa-severity-mismatch'|'lopa-no-recommendation'|'lopa-bpcs-double-count'|'lopa-aggressive-alarm-pfd';
+export type Finding={id:string;rule:FindingRule;severity:FindingSeverity;category:FindingCategory;title:string;detail:string;location:string;target:JumpTarget};
+export type QualityCounts={total:number;error:number;warning:number;info:number;byCategory:Record<FindingCategory,number>};
+export type HealthBreakdown={nodes:number;deviations:number;deviationsWithCauses:number;deviationsResolved:number;deviationsEmpty:number;causes:number;causesWithConsequence:number;causesFullyRated:number;lopaSheets:number;lopaMet:number;lopaShort:number;lopaIncomplete:number;score:number};
+export type QualityAudit={findings:Finding[];counts:QualityCounts;health:HealthBreakdown};
+export type QualityFilter={severity?:FindingSeverity|'all';category?:FindingCategory|'all';query?:string};
+export type DeviationOverview={nodeId:string;nodeName:string;deviationId:string;deviationName:string;causeCount:number;status:DeviationStatus};
+const RANK:Record<FindingSeverity,number>={error:0,warning:1,info:2};
+const HIGH_RE=/\b(high|critical|extreme|intolerable|unacceptable|catastrophic)\b/i;
+const BPCS_RE=/\b(bpcs|basic process control|control (?:loop|system|valve)|dcs|pid|auto(?:matic)? control|fic|lic|pic|tic|fcv|lcv|pcv|tcv)\b/i;
+const PLC_RE=/\bplc\b/i,SIS_RE=/\b(sis|sif|safety instrumented|safety plc)\b/i;
+const ALARM_RE=/\b(operator|alarm|human|manual (?:response|action|intervention|shutdown|isolation|trip)|alert|annunciat(?:or|ion)|high[- ]?(?:level|pressure|temp(?:erature)?|flow) alarm|low[- ]?(?:level|pressure|temp(?:erature)?|flow) alarm|lah|lal|pah|pal|tah|tal|fah|fal)\b/i;
+const un=(s:string)=>`(unnamed ${s})`,UN_N=un('node'),UN_D=un('deviation'),UN_C='(no cause written)',RECS='Recommendations',qt=(s:string)=>`“${s}”`;
+export const mentionsBpcs=(t:string):boolean=>Boolean(t.trim())&&(BPCS_RE.test(t)||(PLC_RE.test(t)&&!SIS_RE.test(t)));
+export const isOperatorOrAlarmLayer=(t:string):boolean=>ALARM_RE.test(t);
+const lbl=(e:Entry|undefined,fb:string)=>e?.text.trim()||fb;
+const hz=(nodeId?:string,deviationId?:string,scenarioId?:string,cell?:string,sheetId?:string):JumpTarget=>({view:'hazop',...(nodeId&&{nodeId}),...(deviationId&&{deviationId}),...(scenarioId&&{scenarioId}),...(sheetId&&{sheetId}),...(cell&&{cell})});
+export const healthLabel=(s:number,c:QualityCounts):string=>(c.error>0?'Action required':c.warning>0||s<95?'Needs attention':'Healthy');
+export function qualitySummaryText(c:QualityCounts):string{
+if(!c.total)return 'Quality: clean';
+const p:string[]=[];
+if(c.error)p.push(`${c.error} ${c.error===1?'error':'errors'}`);
+if(c.warning)p.push(`${c.warning} ${c.warning===1?'warning':'warnings'}`);
+if(c.info)p.push(`${c.info} info`);
+return `Quality: ${p.join(', ')}`;
+}
+export function deviationOverviews(index:Index):DeviationOverview[]{
+const out:DeviationOverview[]=[];
+for(const n of index.nodes){
+const nodeName=lbl(n,UN_N);
+for(const d of index.childrenOf(n.id)){
+if(d.kind!=='deviation')continue;
+let causeCount=0;
+for(const c of index.childrenOf(d.id))if(c.kind==='scenario')causeCount++;
+out.push({nodeId:n.id,nodeName,deviationId:d.id,deviationName:lbl(d,UN_D),causeCount,status:deviationStatusOf(d)});
+}
+}
+return out;
+}
+const worstSev=(sRank:Map<string,number>,r?:Rating):Level|undefined=>{
+if(!r)return undefined;
+if(r.worst)return r.worst.severity;
+const ls=Object.values(r.severities);
+return ls.length?ls.reduce((a,b)=>((sRank.get(b.id)??-1)>(sRank.get(a.id)??-1)?b:a)):undefined;
 };
-
-/** Reads a deviation's intentional status, normalizing unknown or blank values to `''`. */
-export function deviationStatusOf(entry: Pick<Entry, 'values'>): DeviationStatus {
-  const raw = entry.values[DEVIATION_STATUS_KEY] ?? '';
-  return raw === 'reviewed-none' || raw === 'not-applicable' ? raw : '';
+const aCache=new WeakMap<Entries,{size:number;byI:WeakMap<Index,QualityAudit>}>();
+export function auditStudy(entries:Entries,index:Index):QualityAudit{
+let slot=aCache.get(entries);
+if(slot&&slot.size===entries.size){const hit=slot.byI.get(index);if(hit)return hit;}
+else slot=undefined;
+const fs:Finding[]=[],m=matrixOf(entries),rc=hazopOf(entries).columns.find((c)=>c.id==='review'),lp=lopaOf(entries);
+const rRank=new Map(m.risks.map((r,i)=>[r.id,i])),sRank=new Map(m.severities.map((s,i)=>[s.id,i]));
+const hi=new Set(m.risks.filter((r,i)=>i===m.risks.length-1||HIGH_RE.test(r.name)).map((r)=>r.id));
+const bSt=m.stages.find((s)=>s.id==='before')??m.stages[0];
+const rawA=m.stages.find((s)=>s.id==='after')??(m.stages.length>1?m.stages[m.stages.length-1]:undefined);
+const aSt=rawA&&rawA.id!==bSt?.id?rawA:undefined;
+const add=(severity:FindingSeverity,category:FindingCategory,rule:FindingRule,sfx:string,title:string,detail:string,location:string,target:JumpTarget)=>fs.push({id:`${rule}:${sfx}`,rule,severity,category,title,detail,location,target});
+const wn=(c:FindingCategory,r:FindingRule,s:string,t:string,d:string,l:string,g:JumpTarget)=>add('warning',c,r,s,t,d,l,g);
+const er=(c:FindingCategory,r:FindingRule,s:string,t:string,d:string,l:string,g:JumpTarget)=>add('error',c,r,s,t,d,l,g);
+const ls=summarize(entries,index),lc=new Set<string>();
+for(const {sheet} of ls)if(sheet.values[KEY.from])lc.add(sheet.values[KEY.from]!);
+const rIds=index.items.recommendation.length?new Set(index.items.recommendation.map((r)=>r.id)):null,rL=new Map<string,Entry[]>();
+if(rIds)for(const e of entries.values())if(e.kind==='link'&&e.item&&rIds.has(e.item)){const l=rL.get(e.item);if(l)l.push(e);else rL.set(e.item,[e]);}
+const hasRecOn=(id:string)=>index.childrenOf(id).some((lk)=>Boolean(lk.item&&(rIds?rIds.has(lk.item):entries.get(lk.item)?.kind==='recommendation')));
+let devs=0,devsC=0,devsR=0,devsE=0,causes=0,cCons=0,cRated=0;
+for(const n of index.nodes){
+const nName=lbl(n,UN_N);
+for(const d of index.childrenOf(n.id)){
+if(d.kind!=='deviation')continue;
+devs++;
+const dName=lbl(d,UN_D),loc=`${nName} · ${dName}`,kids=index.childrenOf(d.id);
+if(!kids.some((k)=>k.kind==='scenario')){
+if(isDeviationResolved(d))devsR++;
+else{devsE++;add('info','hazop','empty-deviation',d.id,'Untouched empty deviation',`${qt(dName)} has no causes and is not marked as reviewed or not applicable.`,loc,hz(n.id,d.id));}
+continue;
 }
-
-/** True when an empty deviation has been deliberately resolved rather than left untouched. */
-export function isDeviationResolved(entry: Pick<Entry, 'values'>): boolean {
-  return deviationStatusOf(entry) !== '';
+devsC++;
+for(const sc of kids){
+if(sc.kind!=='scenario')continue;
+causes++;
+const ct=lbl(sc,UN_C),qCt=qt(ct),hasCons=sc.detail.trim().length>0;
+if(hasCons)cCons++;
+else wn('hazop','missing-consequence',sc.id,'Cause missing consequence',`${qCt} has no consequence recorded.`,loc,hz(n.id,d.id,sc.id,`${sc.id}:detail`));
+let hasSg=false,hasRec=false;
+for(const lk of index.childrenOf(sc.id))if(lk.item){if(rIds?.has(lk.item))hasRec=true;else if(entries.get(lk.item)?.kind==='safeguard')hasSg=true;}
+let hasAny=false,allR=m.stages.length>0,bR:Rating|undefined,aR:Rating|undefined;
+for(const st of m.stages){
+const r=ratingOf(m,sc,st.id),hs=Object.keys(r.severities).length>0,hl=Boolean(r.likelihood);
+if(r.worst||hl||hs)hasAny=true;
+if(st.id===bSt?.id)bR=r;
+if(st.id===aSt?.id)aR=r;
+if(!r.worst){
+allR=false;
+const why=hs&&!hl?`is missing likelihood for ${st.name}.`:!hs&&hl?`is missing severity for ${st.name}.`:hs&&hl?`has an incomplete ${st.name} risk rating.`:`has no ${st.name} risk rating yet.`;
+wn('risk','missing-risk',`${sc.id}:${st.id}`,`Missing ${st.name} risk rating`,`${qCt} ${why}`,loc,hz(n.id,d.id,sc.id,`${sc.id}:col:risk:${st.id}`));
 }
-
-// ---- Finding types ----
-
-export type FindingSeverity = 'error' | 'warning' | 'info';
-export type FindingCategory = 'hazop' | 'risk' | 'lopa' | 'revalidation';
-
-export const SEVERITY_ORDER: FindingSeverity[] = ['error', 'warning', 'info'];
-export const CATEGORY_ORDER: FindingCategory[] = ['hazop', 'risk', 'lopa', 'revalidation'];
-
-export const SEVERITY_LABELS: Record<FindingSeverity, string> = {
-  error: 'Error',
-  warning: 'Warning',
-  info: 'Info',
-};
-
-export const CATEGORY_LABELS: Record<FindingCategory, string> = {
-  hazop: 'HAZOP',
-  risk: 'Risk',
-  lopa: 'LOPA',
-  revalidation: 'Revalidation',
-};
-
-export type JumpTarget = {
-  view: 'hazop' | 'lopa';
-  nodeId?: string;
-  deviationId?: string;
-  scenarioId?: string;
-  sheetId?: string;
-  cell?: string;
-};
-
-export type FindingRule =
-  | 'empty-deviation'
-  | 'missing-consequence'
-  | 'missing-safeguard'
-  | 'orphan-recommendation'
-  | 'missing-risk'
-  | 'risk-increased'
-  | 'high-risk-unmitigated'
-  | 'unreviewed-row'
-  | 'lopa-unlisted-safeguard'
-  | 'lopa-unchecked-ipl'
-  | 'lopa-severity-mismatch'
-  | 'lopa-no-recommendation'
-  | 'lopa-bpcs-double-count'
-  | 'lopa-aggressive-alarm-pfd';
-
-export type Finding = {
-  id: string;
-  rule: FindingRule;
-  severity: FindingSeverity;
-  category: FindingCategory;
-  title: string;
-  detail: string;
-  /** Short breadcrumb such as "Node 1 · High pressure". */
-  location: string;
-  target: JumpTarget;
-};
-
-export type QualityCounts = {
-  total: number;
-  error: number;
-  warning: number;
-  info: number;
-  byCategory: Record<FindingCategory, number>;
-};
-
-export type HealthBreakdown = {
-  nodes: number;
-  deviations: number;
-  deviationsWithCauses: number;
-  deviationsResolved: number;
-  deviationsEmpty: number;
-  causes: number;
-  causesWithConsequence: number;
-  causesFullyRated: number;
-  lopaSheets: number;
-  lopaMet: number;
-  lopaShort: number;
-  lopaIncomplete: number;
-  /** 0–100 integer score summarizing completeness and rule compliance. */
-  score: number;
-};
-
-export type QualityAudit = {
-  findings: Finding[];
-  counts: QualityCounts;
-  health: HealthBreakdown;
-};
-
-export type QualityFilter = {
-  severity?: FindingSeverity | 'all';
-  category?: FindingCategory | 'all';
-  query?: string;
-};
-
-export type DeviationOverview = {
-  nodeId: string;
-  nodeName: string;
-  deviationId: string;
-  deviationName: string;
-  causeCount: number;
-  status: DeviationStatus;
-};
-
-// ---- Rule helpers ----
-
-const SEVERITY_RANK: Record<FindingSeverity, number> = { error: 0, warning: 1, info: 2 };
-
-const HIGH_RISK_RE = /\b(high|critical|extreme|intolerable|unacceptable|catastrophic)\b/i;
-
-const BPCS_RE =
-  /\b(bpcs|basic process control|control (?:loop|system|valve)|dcs|pid|auto(?:matic)? control|fic|lic|pic|tic|fcv|lcv|pcv|tcv)\b/i;
-const PLC_RE = /\bplc\b/i;
-const SIS_RE = /\b(sis|sif|safety instrumented|safety plc)\b/i;
-
-const OPERATOR_ALARM_RE =
-  /\b(operator|alarm|human|manual (?:response|action|intervention|shutdown|isolation|trip)|alert|annunciat(?:or|ion)|high[- ]?(?:level|pressure|temp(?:erature)?|flow) alarm|low[- ]?(?:level|pressure|temp(?:erature)?|flow) alarm|lah|lal|pah|pal|tah|tal|fah|fal)\b/i;
-
-const ALARM_PFD_FLOOR = 0.1;
-const FLOAT_EPS = 1e-12;
-
-/** True if text references a Basic Process Control System rather than a dedicated SIS/SIF. */
-export function mentionsBpcs(text: string): boolean {
-  if (!text.trim()) return false;
-  if (BPCS_RE.test(text)) return true;
-  return PLC_RE.test(text) && !SIS_RE.test(text);
 }
-
-/** True if layer wording describes operator response to an alarm or manual action. */
-export function isOperatorOrAlarmLayer(text: string): boolean {
-  return OPERATOR_ALARM_RE.test(text);
+if(allR)cRated++;
+if((hasCons||hasAny)&&!hasSg)wn('hazop','missing-safeguard',sc.id,'Cause has no safeguards',`${qCt} has no safeguards recorded.`,loc,hz(n.id,d.id,sc.id,`add:safeguard:${sc.id}`));
+if(bSt&&aSt&&bR?.worst&&aR?.worst&&(rRank.get(aR.worst.risk.id)??-1)>(rRank.get(bR.worst.risk.id)??-1)){
+er('risk','risk-increased',sc.id,'Risk increased after safeguards',`${qCt} moves from ${bR.worst.severity.code}${bR.likelihood?.code??''} ${bR.worst.risk.name} (${bSt.name}) to ${aR.worst.severity.code}${aR.likelihood?.code??''} ${aR.worst.risk.name} (${aSt.name}).`,loc,hz(n.id,d.id,sc.id,`${sc.id}:col:risk:${aSt.id}`));
 }
-
-function riskOrder(matrix: Matrix, risk: RiskLevel): number {
-  return matrix.risks.findIndex((r) => r.id === risk.id);
+const effW=aR?.worst??bR?.worst,effS=aR?.worst?aSt:bSt;
+if(effW&&effS&&hi.has(effW.risk.id)&&!hasRec&&!lc.has(sc.id))er('risk','high-risk-unmitigated',sc.id,'High-risk cause needs recommendation or LOPA',`${qCt} is rated ${effW.risk.name} (${effS.name}) with neither a recommendation nor a linked LOPA sheet.`,loc,hz(n.id,d.id,sc.id,`add:recommendation:${sc.id}`));
+if(rc&&!ownText(rc,sc).trim())wn('revalidation','unreviewed-row',sc.id,'Unreviewed revalidation row',`${qCt} has no value in the ${rc.name} column.`,loc,hz(n.id,d.id,sc.id,cellName(rc,sc.id)));
 }
-
-function isHighRisk(matrix: Matrix, risk: RiskLevel): boolean {
-  if (matrix.risks.length === 0) return false;
-  const idx = riskOrder(matrix, risk);
-  if (idx < 0) return false;
-  if (idx === matrix.risks.length - 1) return true;
-  return HIGH_RISK_RE.test(risk.name);
 }
-
-function stagePair(matrix: Matrix): { before?: Named; after?: Named; all: Named[] } {
-  const before = matrix.stages.find((s) => s.id === 'before') ?? matrix.stages[0];
-  const after =
-    matrix.stages.find((s) => s.id === 'after') ??
-    (matrix.stages.length > 1 ? matrix.stages[matrix.stages.length - 1] : undefined);
-  return {
-    before,
-    after: after && after.id !== before?.id ? after : undefined,
-    all: matrix.stages,
-  };
 }
-
-function worstSeverityOf(matrix: Matrix, rating: Rating | undefined): Level | undefined {
-  if (!rating) return undefined;
-  if (rating.worst) return rating.worst.severity;
-  const levels = Object.values(rating.severities);
-  if (levels.length === 0) return undefined;
-  const rank = (level: Level) => matrix.severities.findIndex((s) => s.id === level.id);
-  return levels.reduce((best, current) => (rank(current) > rank(best) ? current : best));
+for(const rec of index.items.recommendation){
+const rt=rec.text.trim();
+if(!(index.usage.get(rec.id)??0)){
+wn('hazop','orphan-recommendation',rec.id,!rt?'Empty orphan recommendation':'Orphan recommendation',!rt?'A recommendation has empty wording and is not linked to any cause.':`${qt(rt)} is not linked to any cause.`,RECS,hz());
+continue;
 }
-
-function missingRatingDetail(rating: Rating, stageName: string, causeText: string): string {
-  const hasSeverity = Object.keys(rating.severities).length > 0;
-  const hasLikelihood = Boolean(rating.likelihood);
-  if (hasSeverity && !hasLikelihood) return `“${causeText}” is missing likelihood for ${stageName}.`;
-  if (!hasSeverity && hasLikelihood) return `“${causeText}” is missing severity for ${stageName}.`;
-  if (hasSeverity && hasLikelihood) return `“${causeText}” has an incomplete ${stageName} risk rating.`;
-  return `“${causeText}” has no ${stageName} risk rating yet.`;
+let live:Entry|undefined,dang=0;
+for(const lk of rL.get(rec.id)??[]){const p=lk.parent?entries.get(lk.parent):undefined;if(p?.kind==='scenario')live??=p;else dang++;}
+if(dang>0){
+const rl=qt(rt||'(empty recommendation)');
+wn('hazop','orphan-recommendation',`dangling:${rec.id}`,!live?'Recommendation points to missing cause':'Recommendation has dangling link',!live?`${rl} only links to a deleted or missing cause.`:`${rl} has ${dang} ${dang===1?'link':'links'} pointing to a deleted or missing cause.`,RECS,hz());
 }
-
-function labelFor(entry: Entry | undefined, fallback: string): string {
-  const text = entry?.text.trim();
-  return text || fallback;
+if(!rt&&live){
+const dev=live.parent?entries.get(live.parent):undefined,n=dev?.parent?entries.get(dev.parent):undefined;
+wn('hazop','orphan-recommendation',`empty:${rec.id}`,'Recommendation has empty wording',`A recommendation linked to ${qt(lbl(live,UN_C))} has no wording.`,n&&dev?`${lbl(n,UN_N)} · ${lbl(dev,UN_D)}`:RECS,n&&dev?hz(n.id,dev.id,live.id,`add:recommendation:${live.id}`):hz());
 }
-
-function computeScore(counts: QualityCounts): number {
-  const penalty = counts.error * 12 + counts.warning * 5 + counts.info * 1;
-  return Math.max(0, Math.min(100, 100 - penalty));
 }
-
-/** Short status label matching the health score. */
-export function healthLabel(score: number, counts: QualityCounts): string {
-  if (counts.error > 0) return 'Action required';
-  if (counts.warning > 0 || score < 95) return 'Needs attention';
-  return 'Healthy';
+let lMet=0,lShort=0,lInc=0;
+for(const {sheet,input,verdict} of ls){
+if(verdict.state==='met')lMet++;else if(verdict.state==='short')lShort++;else lInc++;
+const from=causeOf(entries,sheet),st=lbl(sheet,un('LOPA sheet')),qSt=qt(st);
+const loc=from?`LOPA · ${lbl(from.node,UN_N)} · ${lbl(from.deviation,UN_D)}`:`LOPA · ${st}`;
+const baseT:JumpTarget=from?{view:'lopa',sheetId:sheet.id,nodeId:from.node.id,deviationId:from.deviation.id,scenarioId:from.cause.id}:{view:'lopa',sheetId:sheet.id};
+const miss=unlisted(entries,index,sheet);
+if(miss.length)wn('lopa','lopa-unlisted-safeguard',sheet.id,`LOPA missing ${miss.length} linked ${miss.length===1?'safeguard':'safeguards'}`,`Safeguards on the HAZOP cause not listed on ${qSt}: ${miss.map((s)=>lbl(s,un('safeguard'))).join(', ')}.`,loc,baseT);
+if(from){
+const lSev=m.severities[sRank.get(sheet.values[KEY.severity]??'')??-1];
+if(lSev){
+const bS=bSt?worstSev(sRank,ratingOf(m,from.cause,bSt.id)):undefined;
+const hSev=bS??(aSt?worstSev(sRank,ratingOf(m,from.cause,aSt.id)):undefined),hSt=bS?bSt:aSt;
+if(hSev&&hSt&&hSev.id!==lSev.id)er('lopa','lopa-severity-mismatch',sheet.id,'HAZOP and LOPA severity mismatch',`HAZOP rates ${hSev.code} ${hSev.name} (${hSt.name}), but ${qSt} uses ${lSev.code} ${lSev.name}.`,loc,baseT);
 }
-
-/** Compact one-line summary for StatusBar or badges. */
-export function qualitySummaryText(counts: QualityCounts): string {
-  if (counts.total === 0) return 'Quality: clean';
-  const parts: string[] = [];
-  if (counts.error > 0) parts.push(`${counts.error} ${counts.error === 1 ? 'error' : 'errors'}`);
-  if (counts.warning > 0) parts.push(`${counts.warning} ${counts.warning === 1 ? 'warning' : 'warnings'}`);
-  if (counts.info > 0) parts.push(`${counts.info} info`);
-  return `Quality: ${parts.join(', ')}`;
+if(verdict.state!=='met'&&!hasRecOn(from.cause.id)){
+const sh=verdict.state==='short',why=verdict.state==='short'?verdict.needs:verdict.reason;
+add(sh?'error':'warning','lopa','lopa-no-recommendation',sheet.id,`${sh?'Short':'Incomplete'} LOPA sheet has no recommendation`,`${qSt} is ${shortAnswer(verdict).toLowerCase()} (${why}), and linked cause ${qt(lbl(from.cause,UN_C))} has no recommendation.`,loc,hz(from.node.id,from.deviation.id,from.cause.id,`add:recommendation:${from.cause.id}`,sheet.id));
 }
-
-// ---- Main audit ----
-
-/** Lists every deviation in study order with its cause count and review status. */
-export function deviationOverviews(index: Index): DeviationOverview[] {
-  const list: DeviationOverview[] = [];
-  for (const node of index.nodes) {
-    const nodeName = labelFor(node, '(unnamed node)');
-    for (const dev of index.childrenOf(node.id)) {
-      if (dev.kind !== 'deviation') continue;
-      const causes = index.childrenOf(dev.id).filter((e) => e.kind === 'scenario');
-      list.push({
-        nodeId: node.id,
-        nodeName,
-        deviationId: dev.id,
-        deviationName: labelFor(dev, '(unnamed deviation)'),
-        causeCount: causes.length,
-        status: deviationStatusOf(dev),
-      });
-    }
-  }
-  return list;
 }
-
-/** Audits every HAZOP deviation/cause and LOPA sheet in a study. */
-export function auditStudy(entries: Entries, index: Index): QualityAudit {
-  const findings: Finding[] = [];
-  const matrix = matrixOf(entries);
-  const hazopSetup = hazopSetupOf(entries);
-  const lopaSetup = lopaSetupOf(entries);
-  const stages = stagePair(matrix);
-  const reviewCol = hazopSetup.columns.find((c) => c.id === 'review');
-
-  const lopaSummaries = summarize(entries, index);
-  const lopaByCause = new Map<string, (typeof lopaSummaries)[number][]>();
-  for (const item of lopaSummaries) {
-    const fromId = item.sheet.values[KEY.from];
-    if (!fromId) continue;
-    const list = lopaByCause.get(fromId);
-    if (list) list.push(item);
-    else lopaByCause.set(fromId, [item]);
-  }
-
-  let deviations = 0;
-  let deviationsWithCauses = 0;
-  let deviationsResolved = 0;
-  let deviationsEmpty = 0;
-  let causes = 0;
-  let causesWithConsequence = 0;
-  let causesFullyRated = 0;
-
-  // 1. HAZOP completeness, risk integrity, and revalidation checks
-  for (const node of index.nodes) {
-    const nodeName = labelFor(node, '(unnamed node)');
-    for (const dev of index.childrenOf(node.id)) {
-      if (dev.kind !== 'deviation') continue;
-      deviations += 1;
-      const devName = labelFor(dev, '(unnamed deviation)');
-      const devLocation = `${nodeName} · ${devName}`;
-      const scenarios = index.childrenOf(dev.id).filter((e) => e.kind === 'scenario');
-
-      if (scenarios.length === 0) {
-        if (isDeviationResolved(dev)) {
-          deviationsResolved += 1;
-        } else {
-          deviationsEmpty += 1;
-          findings.push({
-            id: `empty-deviation:${dev.id}`,
-            rule: 'empty-deviation',
-            severity: 'info',
-            category: 'hazop',
-            title: `Untouched empty deviation`,
-            detail: `“${devName}” has no causes and is not marked as reviewed or not applicable.`,
-            location: devLocation,
-            target: { view: 'hazop', nodeId: node.id, deviationId: dev.id },
-          });
-        }
-        continue;
-      }
-
-      deviationsWithCauses += 1;
-
-      for (const scenario of scenarios) {
-        causes += 1;
-        const causeText = labelFor(scenario, '(no cause written)');
-        const hasConsequence = scenario.detail.trim().length > 0;
-        if (hasConsequence) {
-          causesWithConsequence += 1;
-        } else {
-          findings.push({
-            id: `missing-consequence:${scenario.id}`,
-            rule: 'missing-consequence',
-            severity: 'warning',
-            category: 'hazop',
-            title: 'Cause missing consequence',
-            detail: `“${causeText}” has no consequence recorded.`,
-            location: devLocation,
-            target: {
-              view: 'hazop',
-              nodeId: node.id,
-              deviationId: dev.id,
-              scenarioId: scenario.id,
-              cell: `${scenario.id}:detail`,
-            },
-          });
-        }
-
-        const stageRatings = new Map<string, Rating>();
-        let hasAnyRating = false;
-        for (const stage of stages.all) {
-          const rating = ratingOf(matrix, scenario, stage.id);
-          stageRatings.set(stage.id, rating);
-          if (rating.worst || rating.likelihood || Object.keys(rating.severities).length > 0) {
-            hasAnyRating = true;
-          }
-        }
-        const beforeRating = stages.before ? stageRatings.get(stages.before.id) : undefined;
-        const afterRating = stages.after ? stageRatings.get(stages.after.id) : undefined;
-
-        const linkedSafeguards = linkedItems(entries, index, scenario.id, 'safeguard');
-        if ((hasConsequence || hasAnyRating) && linkedSafeguards.length === 0) {
-          findings.push({
-            id: `missing-safeguard:${scenario.id}`,
-            rule: 'missing-safeguard',
-            severity: 'warning',
-            category: 'hazop',
-            title: 'Cause has no safeguards',
-            detail: `“${causeText}” has no safeguards recorded.`,
-            location: devLocation,
-            target: {
-              view: 'hazop',
-              nodeId: node.id,
-              deviationId: dev.id,
-              scenarioId: scenario.id,
-              cell: `add:safeguard:${scenario.id}`,
-            },
-          });
-        }
-
-        let allStagesRated = stages.all.length > 0;
-        for (const stage of stages.all) {
-          const rating = stageRatings.get(stage.id)!;
-          if (!rating.worst) {
-            allStagesRated = false;
-            findings.push({
-              id: `missing-risk:${scenario.id}:${stage.id}`,
-              rule: 'missing-risk',
-              severity: 'warning',
-              category: 'risk',
-              title: `Missing ${stage.name} risk rating`,
-              detail: missingRatingDetail(rating, stage.name, causeText),
-              location: devLocation,
-              target: {
-                view: 'hazop',
-                nodeId: node.id,
-                deviationId: dev.id,
-                scenarioId: scenario.id,
-                cell: `${scenario.id}:col:risk:${stage.id}`,
-              },
-            });
-          }
-        }
-        if (allStagesRated) causesFullyRated += 1;
-
-        if (stages.before && stages.after && beforeRating?.worst && afterRating?.worst) {
-          const beforeRank = riskOrder(matrix, beforeRating.worst.risk);
-          const afterRank = riskOrder(matrix, afterRating.worst.risk);
-          if (afterRank > beforeRank) {
-            findings.push({
-              id: `risk-increased:${scenario.id}`,
-              rule: 'risk-increased',
-              severity: 'error',
-              category: 'risk',
-              title: `Risk increased after safeguards`,
-              detail: `“${causeText}” moves from ${beforeRating.worst.severity.code}${beforeRating.likelihood?.code ?? ''} ${beforeRating.worst.risk.name} (${stages.before.name}) to ${afterRating.worst.severity.code}${afterRating.likelihood?.code ?? ''} ${afterRating.worst.risk.name} (${stages.after.name}).`,
-              location: devLocation,
-              target: {
-                view: 'hazop',
-                nodeId: node.id,
-                deviationId: dev.id,
-                scenarioId: scenario.id,
-                cell: `${scenario.id}:col:risk:${stages.after.id}`,
-              },
-            });
-          }
-        }
-
-        const effectiveWorst = afterRating?.worst ?? beforeRating?.worst;
-        const effectiveStage = afterRating?.worst ? stages.after : stages.before;
-        if (effectiveWorst && effectiveStage && isHighRisk(matrix, effectiveWorst.risk)) {
-          const hasRecommendation = linkedItems(entries, index, scenario.id, 'recommendation').length > 0;
-          const hasLopa = (lopaByCause.get(scenario.id)?.length ?? 0) > 0;
-          if (!hasRecommendation && !hasLopa) {
-            findings.push({
-              id: `high-risk-unmitigated:${scenario.id}`,
-              rule: 'high-risk-unmitigated',
-              severity: 'error',
-              category: 'risk',
-              title: `High-risk cause needs recommendation or LOPA`,
-              detail: `“${causeText}” is rated ${effectiveWorst.risk.name} (${effectiveStage.name}) with neither a recommendation nor a linked LOPA sheet.`,
-              location: devLocation,
-              target: {
-                view: 'hazop',
-                nodeId: node.id,
-                deviationId: dev.id,
-                scenarioId: scenario.id,
-                cell: `add:recommendation:${scenario.id}`,
-              },
-            });
-          }
-        }
-
-        if (reviewCol) {
-          const reviewValue = ownText(reviewCol, scenario).trim();
-          if (!reviewValue) {
-            findings.push({
-              id: `unreviewed-row:${scenario.id}`,
-              rule: 'unreviewed-row',
-              severity: 'warning',
-              category: 'revalidation',
-              title: 'Unreviewed revalidation row',
-              detail: `“${causeText}” has no value in the ${reviewCol.name} column.`,
-              location: devLocation,
-              target: {
-                view: 'hazop',
-                nodeId: node.id,
-                deviationId: dev.id,
-                scenarioId: scenario.id,
-                cell: cellName(reviewCol, scenario.id),
-              },
-            });
-          }
-        }
-      }
-    }
-  }
-
-  // 1b. Orphan, dangling, or empty recommendations
-  const linksByItem = new Map<string, Entry[]>();
-  for (const entry of entries.values()) {
-    if (entry.kind !== 'link' || !entry.item) continue;
-    const list = linksByItem.get(entry.item);
-    if (list) list.push(entry);
-    else linksByItem.set(entry.item, [entry]);
-  }
-
-  for (const rec of index.items.recommendation) {
-    const recText = rec.text.trim();
-    const isEmpty = recText.length === 0;
-    const usageCount = index.usage.get(rec.id) ?? 0;
-
-    if (usageCount === 0) {
-      findings.push({
-        id: `orphan-recommendation:${rec.id}`,
-        rule: 'orphan-recommendation',
-        severity: 'warning',
-        category: 'hazop',
-        title: isEmpty ? 'Empty orphan recommendation' : 'Orphan recommendation',
-        detail: isEmpty
-          ? 'A recommendation has empty wording and is not linked to any cause.'
-          : `“${recText}” is not linked to any cause.`,
-        location: 'Recommendations',
-        target: { view: 'hazop' },
-      });
-      continue;
-    }
-
-    const links = linksByItem.get(rec.id) ?? [];
-    const liveScenarios: Entry[] = [];
-    let danglingCount = 0;
-    for (const link of links) {
-      const targetScenario = link.parent ? entries.get(link.parent) : undefined;
-      if (targetScenario && targetScenario.kind === 'scenario') {
-        liveScenarios.push(targetScenario);
-      } else {
-        danglingCount += 1;
-      }
-    }
-
-    if (danglingCount > 0) {
-      const recLabel = labelFor(rec, '(empty recommendation)');
-      findings.push({
-        id: `orphan-recommendation:dangling:${rec.id}`,
-        rule: 'orphan-recommendation',
-        severity: 'warning',
-        category: 'hazop',
-        title: liveScenarios.length === 0 ? 'Recommendation points to missing cause' : 'Recommendation has dangling link',
-        detail:
-          liveScenarios.length === 0
-            ? `“${recLabel}” only links to a deleted or missing cause.`
-            : `“${recLabel}” has ${danglingCount} ${danglingCount === 1 ? 'link' : 'links'} pointing to a deleted or missing cause.`,
-        location: 'Recommendations',
-        target: { view: 'hazop' },
-      });
-    }
-
-    if (isEmpty && liveScenarios.length > 0) {
-      const firstScenario = liveScenarios[0]!;
-      const dev = firstScenario.parent ? entries.get(firstScenario.parent) : undefined;
-      const node = dev?.parent ? entries.get(dev.parent) : undefined;
-      const recLocation =
-        node && dev
-          ? `${labelFor(node, '(unnamed node)')} · ${labelFor(dev, '(unnamed deviation)')}`
-          : 'Recommendations';
-      findings.push({
-        id: `orphan-recommendation:empty:${rec.id}`,
-        rule: 'orphan-recommendation',
-        severity: 'warning',
-        category: 'hazop',
-        title: 'Recommendation has empty wording',
-        detail: `A recommendation linked to “${labelFor(firstScenario, '(no cause written)')}” has no wording.`,
-        location: recLocation,
-        target:
-          node && dev
-            ? {
-                view: 'hazop',
-                nodeId: node.id,
-                deviationId: dev.id,
-                scenarioId: firstScenario.id,
-                cell: `add:recommendation:${firstScenario.id}`,
-              }
-            : { view: 'hazop' },
-      });
-    }
-  }
-
-  // 2. HAZOP ↔ LOPA consistency and CCPS / IEC 61511 rule checks
-  let lopaMet = 0;
-  let lopaShort = 0;
-  let lopaIncomplete = 0;
-
-  for (const { sheet, verdict } of lopaSummaries) {
-    if (verdict.state === 'met') lopaMet += 1;
-    else if (verdict.state === 'short') lopaShort += 1;
-    else lopaIncomplete += 1;
-
-    const from = causeOf(entries, sheet);
-    const sheetTitle = labelFor(sheet, '(unnamed LOPA sheet)');
-    const location = from
-      ? `LOPA · ${labelFor(from.node, '(unnamed node)')} · ${labelFor(from.deviation, '(unnamed deviation)')}`
-      : `LOPA · ${sheetTitle}`;
-    const baseTarget: JumpTarget = {
-      view: 'lopa',
-      sheetId: sheet.id,
-      ...(from ? { nodeId: from.node.id, deviationId: from.deviation.id, scenarioId: from.cause.id } : {}),
-    };
-
-    // 2a. Unlisted safeguards added on the linked HAZOP cause
-    const missingSafeguards = unlisted(entries, index, sheet);
-    if (missingSafeguards.length > 0) {
-      const names = missingSafeguards.map((s) => s.text.trim() || '(unnamed safeguard)').join(', ');
-      findings.push({
-        id: `lopa-unlisted-safeguard:${sheet.id}`,
-        rule: 'lopa-unlisted-safeguard',
-        severity: 'warning',
-        category: 'lopa',
-        title: `LOPA missing ${missingSafeguards.length} linked ${missingSafeguards.length === 1 ? 'safeguard' : 'safeguards'}`,
-        detail: `Safeguards on the HAZOP cause not listed on “${sheetTitle}”: ${names}.`,
-        location,
-        target: baseTarget,
-      });
-    }
-
-    // 2b. Severity mismatch between linked HAZOP cause and LOPA sheet
-    const lopaSeverityId = sheet.values[KEY.severity] ?? '';
-    const lopaSeverity = lopaSeverityId ? matrix.severities.find((s) => s.id === lopaSeverityId) : undefined;
-    if (from && lopaSeverity) {
-      const beforeRating = stages.before ? ratingOf(matrix, from.cause, stages.before.id) : undefined;
-      const afterRating = stages.after ? ratingOf(matrix, from.cause, stages.after.id) : undefined;
-      const beforeSev = worstSeverityOf(matrix, beforeRating);
-      const afterSev = worstSeverityOf(matrix, afterRating);
-      const hazopSeverity = beforeSev ?? afterSev;
-      const hazopStage = beforeSev ? stages.before : stages.after;
-      if (hazopSeverity && hazopStage && hazopSeverity.id !== lopaSeverity.id) {
-        findings.push({
-          id: `lopa-severity-mismatch:${sheet.id}`,
-          rule: 'lopa-severity-mismatch',
-          severity: 'error',
-          category: 'lopa',
-          title: 'HAZOP and LOPA severity mismatch',
-          detail: `HAZOP rates ${hazopSeverity.code} ${hazopSeverity.name} (${hazopStage.name}), but “${sheetTitle}” uses ${lopaSeverity.code} ${lopaSeverity.name}.`,
-          location,
-          target: baseTarget,
-        });
-      }
-    }
-
-    // 2c. Incomplete or short-target LOPA sheet with no recommendation on the linked cause
-    if (from && (verdict.state === 'short' || verdict.state === 'incomplete')) {
-      const hasRec = linkedItems(entries, index, from.cause.id, 'recommendation').length > 0;
-      if (!hasRec) {
-        const isShort = verdict.state === 'short';
-        const reason = isShort ? verdict.needs : verdict.reason;
-        findings.push({
-          id: `lopa-no-recommendation:${sheet.id}`,
-          rule: 'lopa-no-recommendation',
-          severity: isShort ? 'error' : 'warning',
-          category: 'lopa',
-          title: isShort ? 'Short LOPA sheet has no recommendation' : 'Incomplete LOPA sheet has no recommendation',
-          detail: `“${sheetTitle}” is ${shortAnswer(verdict).toLowerCase()} (${reason}), and linked cause “${labelFor(from.cause, '(no cause written)')}” has no recommendation.`,
-          location,
-          target: {
-            view: 'hazop',
-            nodeId: from.node.id,
-            deviationId: from.deviation.id,
-            scenarioId: from.cause.id,
-            sheetId: sheet.id,
-            cell: `add:recommendation:${from.cause.id}`,
-          },
-        });
-      }
-    }
-
-    // 2d. Protection layer rules: unchecked IPLs, BPCS double-counting & aggressive operator/alarm PFD
-    const countedLayers: Entry[] = [];
-    for (const layer of rowsOf(index, sheet.id, 'layer')) {
-      const reason = notCounted(layerInput(layer, lopaSetup), lopaSetup);
-      if (reason !== null) {
-        const layerName = labelFor(layer, '(unnamed layer)');
-        findings.push({
-          id: `lopa-unchecked-ipl:${sheet.id}:${layer.id}`,
-          rule: 'lopa-unchecked-ipl',
-          severity: 'warning',
-          category: 'lopa',
-          title: 'LOPA layer excluded from credit',
-          detail: `Layer “${layerName}” on “${sheetTitle}” is not counted (${reason}).`,
-          location,
-          target: { ...baseTarget, cell: `${layer.id}:${KEY.pfd}` },
-        });
-      } else {
-        countedLayers.push(layer);
-      }
-    }
-    const countedBpcs = countedLayers.filter((layer) => mentionsBpcs(layer.text));
-    const eventText = sheet.values[KEY.event] ?? '';
-
-    if (mentionsBpcs(eventText) && countedBpcs.length > 0) {
-      const names = countedBpcs.map((l) => `“${l.text.trim()}”`).join(', ');
-      findings.push({
-        id: `lopa-bpcs-double-count:ie:${sheet.id}`,
-        rule: 'lopa-bpcs-double-count',
-        severity: 'error',
-        category: 'lopa',
-        title: 'BPCS double-counted as initiator and layer',
-        detail: `Initiating event “${eventText.trim()}” involves BPCS, and counted layer ${names} also relies on BPCS (CCPS / IEC 61511 independence rule).`,
-        location,
-        target: baseTarget,
-      });
-    }
-
-    if (countedBpcs.length > 1) {
-      const names = countedBpcs.map((l) => `“${l.text.trim()}”`).join(', ');
-      findings.push({
-        id: `lopa-bpcs-double-count:multi:${sheet.id}`,
-        rule: 'lopa-bpcs-double-count',
-        severity: 'error',
-        category: 'lopa',
-        title: `Multiple BPCS layers counted (${countedBpcs.length})`,
-        detail: `“${sheetTitle}” takes credit for ${countedBpcs.length} BPCS layers (${names}). Confirm independence per CCPS / IEC 61511.`,
-        location,
-        target: baseTarget,
-      });
-    }
-
-    for (const layer of countedLayers) {
-      if (!isOperatorOrAlarmLayer(layer.text)) continue;
-      const pfd = asChance(layer.values[KEY.pfd] ?? '');
-      if (pfd !== null && pfd < ALARM_PFD_FLOOR - FLOAT_EPS) {
-        findings.push({
-          id: `lopa-aggressive-alarm-pfd:${sheet.id}:${layer.id}`,
-          rule: 'lopa-aggressive-alarm-pfd',
-          severity: 'warning',
-          category: 'lopa',
-          title: `Aggressive operator/alarm PFD (${formatNumber(pfd)})`,
-          detail: `Layer “${layer.text.trim()}” claims PFD ${formatNumber(pfd)} (RRF ${count(1 / pfd)}), stronger than the typical 0.1 limit (RRF 10) for operator/alarm response.`,
-          location,
-          target: { ...baseTarget, cell: `${layer.id}:${KEY.pfd}` },
-        });
-      }
-    }
-  }
-
-  findings.sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity]);
-
-  const counts: QualityCounts = {
-    total: findings.length,
-    error: 0,
-    warning: 0,
-    info: 0,
-    byCategory: { hazop: 0, risk: 0, lopa: 0, revalidation: 0 },
-  };
-  for (const finding of findings) {
-    counts[finding.severity] += 1;
-    counts.byCategory[finding.category] += 1;
-  }
-
-  const health: HealthBreakdown = {
-    nodes: index.nodes.length,
-    deviations,
-    deviationsWithCauses,
-    deviationsResolved,
-    deviationsEmpty,
-    causes,
-    causesWithConsequence,
-    causesFullyRated,
-    lopaSheets: lopaSummaries.length,
-    lopaMet,
-    lopaShort,
-    lopaIncomplete,
-    score: computeScore(counts),
-  };
-
-  return { findings, counts, health };
+const layers=rowsOf(index,sheet.id,'layer'),counted:Entry[]=[],bpcs:Entry[]=[];
+for(let i=0;i<layers.length;i++){
+const l=layers[i]!,why=notCounted(input.layers[i]!,lp);
+if(why!==null)wn('lopa','lopa-unchecked-ipl',`${sheet.id}:${l.id}`,'LOPA layer excluded from credit',`Layer ${qt(lbl(l,un('layer')))} on ${qSt} is not counted (${why}).`,loc,{...baseT,cell:`${l.id}:${KEY.pfd}`});
+else{counted.push(l);if(mentionsBpcs(l.text))bpcs.push(l);}
 }
-
-/** Filters findings by severity, category, and free-text search query. */
-export function filterFindings(findings: Finding[], filter: QualityFilter): Finding[] {
-  const severity = filter.severity ?? 'all';
-  const category = filter.category ?? 'all';
-  const q = (filter.query ?? '').trim().toLowerCase();
-  return findings.filter((f) => {
-    if (severity !== 'all' && f.severity !== severity) return false;
-    if (category !== 'all' && f.category !== category) return false;
-    if (!q) return true;
-    return (
-      f.title.toLowerCase().includes(q) ||
-      f.detail.toLowerCase().includes(q) ||
-      f.location.toLowerCase().includes(q) ||
-      f.rule.toLowerCase().includes(q) ||
-      CATEGORY_LABELS[f.category].toLowerCase().includes(q)
-    );
-  });
+const ev=sheet.values[KEY.event]??'';
+if(bpcs.length){
+const names=bpcs.map((l)=>qt(l.text.trim())).join(', ');
+if(mentionsBpcs(ev))er('lopa','lopa-bpcs-double-count',`ie:${sheet.id}`,'BPCS double-counted as initiator and layer',`Initiating event ${qt(ev.trim())} involves BPCS, and counted layer ${names} also relies on BPCS (CCPS / IEC 61511 independence rule).`,loc,baseT);
+if(bpcs.length>1)er('lopa','lopa-bpcs-double-count',`multi:${sheet.id}`,`Multiple BPCS layers counted (${bpcs.length})`,`${qSt} takes credit for ${bpcs.length} BPCS layers (${names}). Confirm independence per CCPS / IEC 61511.`,loc,baseT);
+}
+for(const l of counted){
+if(!isOperatorOrAlarmLayer(l.text))continue;
+const pfd=asChance(l.values[KEY.pfd]??'');
+if(pfd!==null&&pfd<0.1-1e-12)wn('lopa','lopa-aggressive-alarm-pfd',`${sheet.id}:${l.id}`,`Aggressive operator/alarm PFD (${formatNumber(pfd)})`,`Layer ${qt(l.text.trim())} claims PFD ${formatNumber(pfd)} (RRF ${count(1/pfd)}), stronger than the typical 0.1 limit (RRF 10) for operator/alarm response.`,loc,{...baseT,cell:`${l.id}:${KEY.pfd}`});
+}
+}
+fs.sort((a,b)=>RANK[a.severity]-RANK[b.severity]);
+const cs:QualityCounts={total:fs.length,error:0,warning:0,info:0,byCategory:{hazop:0,risk:0,lopa:0,revalidation:0}};
+for(const f of fs){cs[f.severity]++;cs.byCategory[f.category]++;}
+const res:QualityAudit={findings:fs,counts:cs,health:{nodes:index.nodes.length,deviations:devs,deviationsWithCauses:devsC,deviationsResolved:devsR,deviationsEmpty:devsE,causes,causesWithConsequence:cCons,causesFullyRated:cRated,lopaSheets:ls.length,lopaMet:lMet,lopaShort:lShort,lopaIncomplete:lInc,score:Math.max(0,Math.min(100,100-(cs.error*12+cs.warning*5+cs.info)))}};
+if(!slot){slot={size:entries.size,byI:new WeakMap()};aCache.set(entries,slot);}
+slot.byI.set(index,res);
+return res;
+}
+export function filterFindings(fs:Finding[],f:QualityFilter):Finding[]{
+const sev=f.severity??'all',cat=f.category??'all',q=(f.query??'').trim().toLowerCase();
+return fs.filter((x)=>(sev==='all'||x.severity===sev)&&(cat==='all'||x.category===cat)&&(!q||[x.title,x.detail,x.location,x.rule,CATEGORY_LABELS[x.category]].some((s)=>s.toLowerCase().includes(q))));
 }

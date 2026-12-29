@@ -1,777 +1,211 @@
-// Study-wide Find & Replace engine. Pure logic: no React and no Tauri.
-import type { Action } from './api';
-import type { Column } from './columns';
-import { ownText, setupOf as hazopOf, valueKey } from './hazop';
-import { causeOf, KEY, rowsOf, setupOf as lopaOf, sheetsOf } from './lopa';
-import { buildIndex, linkedItems, sameWording, type Entries, type Entry, type Index, type ItemKind } from './model';
-import { detailsOf, nodeKey } from './report';
-
-export type SearchArea = 'hazop' | 'lopa';
-
-export type SearchKind =
-  | 'node'
-  | 'deviation'
-  | 'cause'
-  | 'consequence'
-  | 'safeguard'
-  | 'recommendation'
-  | 'column'
-  | 'lopa'
-  | 'layer'
-  | 'modifier';
-
-export const SEARCH_KIND_LABELS: Record<SearchKind, string> = {
-  node: 'Node',
-  deviation: 'Deviation',
-  cause: 'Cause',
-  consequence: 'Consequence',
-  safeguard: 'Safeguard',
-  recommendation: 'Recommendation',
-  column: 'Custom column',
-  lopa: 'LOPA sheet',
-  layer: 'Protection layer',
-  modifier: 'Modifier',
+import type {Action} from './api';
+import type {Column} from './columns';
+import {ownText,setupOf as hazopOf,valueKey} from './hazop';
+import {causeOf,KEY,setupOf as lopaOf,sheetsOf} from './lopa';
+import {buildIndex,type Entries,type Entry,type Index,type ItemKind} from './model';
+import {buildRegisters} from './registers';
+export type SearchArea='hazop'|'lopa';
+export type SearchKind='node'|'deviation'|'cause'|'consequence'|'safeguard'|'recommendation'|'column'|'lopa'|'layer'|'modifier';
+export const SEARCH_KIND_LABELS:Record<SearchKind,string>={node:'Node',deviation:'Deviation',cause:'Cause',consequence:'Consequence',safeguard:'Safeguard',recommendation:'Recommendation',column:'Custom column',lopa:'LOPA sheet',layer:'Protection layer',modifier:'Modifier'};
+export type JumpTarget={view:'hazop'|'lopa';nodeId?:string;deviationId?:string;scenarioId?:string;sheetId?:string;cell?:string};
+export type TextSnippet={text:string;start:number;end:number};
+export type SearchMatch={id:string;area:SearchArea;kind:SearchKind;entryId:string;slot:{type:'field';field:'text'|'detail'}|{type:'value';key:string}|{type:'item';linkId:string;allLinkIds:string[]};context:string;fieldLabel:string;ref?:string;nodeId?:string;fullText:string;matchStart:number;matchEnd:number;snippet:TextSnippet;target:JumpTarget;replaceable:boolean;readOnlyReason?:string;shared:boolean;affectedCauses:number;causeRefs:string[]};
+export type SearchOptions={matchCase?:boolean;wholeWord?:boolean;areas?:SearchArea[];kinds?:SearchKind[];nodeId?:string;snippetContext?:number};
+export type ReplaceOptions={everywhere?:boolean};
+export type ReplacePlanItem={entryId:string;kind:SearchKind;fieldLabel:string;context:string;ref?:string;before:string;after:string;matchCount:number;shared:boolean;affectedCauses:number;causeRefs:string[];action:Action};
+export type ReplacePlan={actions:Action[];items:ReplacePlanItem[];skipped:{match:SearchMatch;reason:string}[];affectedSharedCount:number;totalReplacements:number;warnings:string[]};
+type Span={start:number;end:number};
+const WORD_RE=/[\p{L}\p{N}_]/u,NO_SPANS:Span[]=[];
+const F_T={type:'field',field:'text'} as const,F_D={type:'field',field:'detail'} as const,V_EV={type:'value',key:KEY.event} as const;
+const RO_LIST='Pick-list column: change choices in Study setup';
+const norm=(t:string)=>t.trim().replace(/\s+/g,' ').toLowerCase();
+const slotKey=(s:SearchMatch['slot'])=>(s.type==='field'?s.field:s.type==='value'?s.key:'item');
+const hzT=(nodeId:string,deviationId?:string,scenarioId?:string,cell?:string):JumpTarget=>({view:'hazop',nodeId,...(deviationId&&{deviationId}),...(scenarioId&&{scenarioId}),...(cell&&{cell})});
+const lpT=(sheetId:string,nodeId:string|undefined,cell:string):JumpTarget=>({view:'lopa',sheetId,nodeId,cell});
+const isW=(t:string,i:number)=>{
+if(i<0||i>=t.length)return false;
+const c=t.charCodeAt(i);
+return c<128?(c>=48&&c<=57)||(c>=65&&c<=90)||(c>=97&&c<=122)||c===95:WORD_RE.test(t[i]!);
 };
-
-export type JumpTarget = {
-  view: 'hazop' | 'lopa';
-  nodeId?: string;
-  deviationId?: string;
-  scenarioId?: string;
-  sheetId?: string;
-  cell?: string;
-};
-
-export type TextSnippet = {
-  text: string;
-  start: number;
-  end: number;
-};
-
-export type SearchMatch = {
-  /** Stable identifier for this specific match occurrence. */
-  id: string;
-  area: SearchArea;
-  kind: SearchKind;
-  /** The Entry that holds the matched text (item id for safeguards/recommendations). */
-  entryId: string;
-  /** Storage slot on the Entry. */
-  slot:
-    | { type: 'field'; field: 'text' | 'detail' }
-    | { type: 'value'; key: string }
-    | { type: 'item'; linkId: string; allLinkIds: string[] };
-  /** Short context label shown beside the snippet, e.g. `1.2.1 · High pressure`. */
-  context: string;
-  /** Which field matched, e.g. `Cause`, `Design intent`, `Owner`, `Safeguard`. */
-  fieldLabel: string;
-  /** Reference code if applicable (`1.2.1`, `S1`, `R2`, `LOPA 1`). */
-  ref?: string;
-  /** Node id containing this match, if any (also resolved for linked LOPA sheets). */
-  nodeId?: string;
-  /** Full text in which the match occurred. */
-  fullText: string;
-  /** Exact UTF-16 span of the match inside `fullText`. */
-  matchStart: number;
-  matchEnd: number;
-  /** Cropped preview snippet with match offsets inside `snippet.text`. */
-  snippet: TextSnippet;
-  /** Where clicking the match should jump. */
-  target: JumpTarget;
-  /** Whether `planReplace` can emit a safe Action for this match. */
-  replaceable: boolean;
-  /** Explanation when `replaceable` is false (e.g. pick-list column). */
-  readOnlyReason?: string;
-  /** True when a safeguard/recommendation is linked to more than one cause. */
-  shared: boolean;
-  /** Number of HAZOP causes affected if this shared item is reworded everywhere. */
-  affectedCauses: number;
-  /** Cause refs (`1.2.1`, ...) affected by this item. */
-  causeRefs: string[];
-};
-
-export type SearchOptions = {
-  matchCase?: boolean;
-  wholeWord?: boolean;
-  areas?: SearchArea[];
-  kinds?: SearchKind[];
-  nodeId?: string;
-  /** Maximum characters to include before/after the match in snippet previews. */
-  snippetContext?: number;
-};
-
-export type ReplaceOptions = {
-  /** For shared safeguards/recommendations: update every linked cause (default true) or only the first link. */
-  everywhere?: boolean;
-};
-
-export type ReplacePlanItem = {
-  entryId: string;
-  kind: SearchKind;
-  fieldLabel: string;
-  context: string;
-  ref?: string;
-  before: string;
-  after: string;
-  matchCount: number;
-  shared: boolean;
-  affectedCauses: number;
-  causeRefs: string[];
-  action: Action;
-};
-
-export type ReplacePlan = {
-  actions: Action[];
-  items: ReplacePlanItem[];
-  skipped: { match: SearchMatch; reason: string }[];
-  affectedSharedCount: number;
-  totalReplacements: number;
-  warnings: string[];
-};
-
-type SearchableField = {
-  area: SearchArea;
-  kind: SearchKind;
-  entryId: string;
-  slot: SearchMatch['slot'];
-  context: string;
-  fieldLabel: string;
-  ref?: string;
-  nodeId?: string;
-  nodeIds?: string[];
-  text: string;
-  target: JumpTarget;
-  replaceable: boolean;
-  readOnlyReason?: string;
-  shared: boolean;
-  affectedCauses: number;
-  causeRefs: string[];
-};
-
-const WORD_CHAR = /[\p{L}\p{N}_]/u;
-
-function isWordChar(ch: string | undefined): boolean {
-  return ch !== undefined && WORD_CHAR.test(ch);
+function spansOf(t:string,ndl:string,mc:boolean,ww:boolean):Span[]{
+if(!t||!ndl||t.length<ndl.length)return NO_SPANS;
+const hay=mc?t:t.toLowerCase(),lim=hay.length-ndl.length;
+let from=0,out:Span[]|undefined;
+while(from<=lim){
+const at=hay.indexOf(ndl,from);
+if(at<0)break;
+const end=at+ndl.length;
+if(!ww||(!isW(t,at-1)&&!isW(t,end))){(out??=[]).push({start:at,end});from=end;}
+else from=at+1;
 }
-
-/** Finds every literal occurrence of `query` in `text`, respecting case and whole-word flags. */
-export function findOccurrences(
-  text: string,
-  query: string,
-  matchCase = false,
-  wholeWord = false,
-): { start: number; end: number }[] {
-  if (!query || !text) return [];
-  const haystack = matchCase ? text : text.toLowerCase();
-  const needle = matchCase ? query : query.toLowerCase();
-  if (!needle.length) return [];
-
-  const spans: { start: number; end: number }[] = [];
-  let from = 0;
-  while (from <= haystack.length - needle.length) {
-    const at = haystack.indexOf(needle, from);
-    if (at < 0) break;
-    const end = at + needle.length;
-    const wordOk = !wholeWord || (!isWordChar(text[at - 1]) && !isWordChar(text[end]));
-    if (wordOk) {
-      spans.push({ start: at, end });
-      from = end; // non-overlapping matches
-    } else {
-      from = at + 1;
-    }
-  }
-  return spans;
+return out??NO_SPANS;
 }
-
-/** Builds a cropped preview snippet centered around `[start, end]`. */
-export function makeSnippet(text: string, start: number, end: number, contextChars = 48): TextSnippet {
-  const flat = text.replace(/\s+/g, ' ');
-  // If whitespace normalization shifted lengths, keep original text so offsets stay exact.
-  const source = flat.length === text.length ? flat : text;
-  const rawLeft = Math.max(0, start - contextChars);
-  const rawRight = Math.min(source.length, end + contextChars);
-
-  let left = rawLeft;
-  if (left > 0) {
-    const space = source.indexOf(' ', left);
-    if (space > left && space < start) left = space + 1;
-  }
-  let right = rawRight;
-  if (right < source.length) {
-    const space = source.lastIndexOf(' ', right);
-    if (space > end && space < right) right = space;
-  }
-
-  const prefix = left > 0 ? '…' : '';
-  const suffix = right < source.length ? '…' : '';
-  const body = source.slice(left, right);
-  return {
-    text: `${prefix}${body}${suffix}`,
-    start: prefix.length + (start - left),
-    end: prefix.length + (end - left),
-  };
+export function findOccurrences(text:string,query:string,matchCase=false,wholeWord=false):Span[]{
+if(!query||!text)return [];
+const sp=spansOf(text,matchCase?query:query.toLowerCase(),matchCase,wholeWord);
+return sp===NO_SPANS?[]:sp;
 }
-
-function collectCauseRefs(entries: Entries, index: Index) {
-  const details = detailsOf(entries);
-  const refs = new Map<string, string>();
-  const itemInfo = new Map<
-    string,
-    {
-      ref: string;
-      item: Entry;
-      causes: { causeId: string; ref: string; nodeId: string; deviationId: string; linkId: string }[];
-    }
-  >();
-  const counts = { safeguard: 0, recommendation: 0 };
-  const letter = { safeguard: 'S', recommendation: 'R' };
-
-  // Mirror report-content.ts ordering so refs match printed reports.
-  const orderedNodes = index.nodes.map((node, i) => ({
-    node,
-    number: i + 1,
-    inReport: details[nodeKey(node.id)] !== 'out',
-  }));
-  const passOrder = [
-    ...orderedNodes.filter((n) => n.inReport),
-    ...orderedNodes.filter((n) => !n.inReport),
-  ];
-
-  for (const { node, number } of passOrder) {
-    index.childrenOf(node.id).forEach((deviation, d) => {
-      index.childrenOf(deviation.id).forEach((cause, c) => {
-        const ref = `${number}.${d + 1}.${c + 1}`;
-        refs.set(cause.id, ref);
-        for (const kind of ['safeguard', 'recommendation'] as ItemKind[]) {
-          for (const { link, item } of linkedItems(entries, index, cause.id, kind)) {
-            const known = itemInfo.get(item.id);
-            const loc = { causeId: cause.id, ref, nodeId: node.id, deviationId: deviation.id, linkId: link.id };
-            if (known) known.causes.push(loc);
-            else itemInfo.set(item.id, { ref: `${letter[kind]}${++counts[kind]}`, item, causes: [loc] });
-          }
-        }
-      });
-    });
-  }
-
-  return { refs, itemInfo };
+export function makeSnippet(text:string,start:number,end:number,ctx=48):TextSnippet{
+const flat=text.replace(/\s+/g,' '),src=flat.length===text.length?flat:text;
+let l=Math.max(0,start-ctx),r=Math.min(src.length,end+ctx);
+if(l>0){const s=src.indexOf(' ',l);if(s>l&&s<start)l=s+1;}
+if(r<src.length){const s=src.lastIndexOf(' ',r);if(s>end&&s<r)r=s;}
+const pre=l>0?'…':'',suf=r<src.length?'…':'';
+return {text:`${pre}${src.slice(l,r)}${suf}`,start:pre.length+(start-l),end:pre.length+(end-l)};
 }
-
-function collectCustomColumnFields(
-  column: Column,
-  entry: Entry,
-  base: Omit<SearchableField, 'kind' | 'slot' | 'fieldLabel' | 'text' | 'target' | 'replaceable' | 'readOnlyReason'>,
-  target: JumpTarget,
-): SearchableField | null {
-  const isList = column.type === 'list';
-  const text = isList ? ownText(column, entry) : (entry.values[valueKey(column.id)] ?? '');
-  if (!text) return null;
-  return {
-    ...base,
-    kind: 'column',
-    slot: { type: 'value', key: valueKey(column.id) },
-    fieldLabel: column.name,
-    text,
-    target,
-    replaceable: !isList,
-    readOnlyReason: isList ? 'Pick-list column: change choices in Study setup' : undefined,
-  };
+type Cached={size:number;idx:Index;sheets:Entry[];nodeNum:Map<string,number>;nBlobs:string[];sBlobs:string[];iBlobs:Record<ItemKind,string>;byW?:Map<string,Entry[]>};
+const sCache=new WeakMap<Entries,Cached>();
+const blobOf=(es:Entry[])=>es.map((e)=>`${e.text}\n${e.detail}\n${Object.values(e.values).join('\n')}`).join('\n').toLowerCase();
+function cachedOf(entries:Entries):Cached{
+let c=sCache.get(entries);
+if(!c||c.size!==entries.size){
+const idx=buildIndex(entries),sheets=sheetsOf(entries),hz=hazopOf(entries),lp=lopaOf(entries);
+const lw=[...hz.nodeFields,...hz.columns,...lp.columns].flatMap((col)=>(col.type==='list'?col.choices.map((ch)=>ch.name):[])).join('\n').toLowerCase();
+const nBlobs=idx.nodes.map((n)=>`${lw}\n${blobOf([n,...idx.childrenOf(n.id).flatMap((d)=>[d,...idx.childrenOf(d.id)])])}`);
+const sBlobs=sheets.map((s)=>`${lw}\n${blobOf([s,...idx.childrenOf(s.id)])}`);
+c={size:entries.size,idx,sheets,nodeNum:new Map(idx.nodes.map((n,i)=>[n.id,i+1])),nBlobs,sBlobs,iBlobs:{safeguard:blobOf(idx.items.safeguard),recommendation:blobOf(idx.items.recommendation)}};
+sCache.set(entries,c);
 }
-
-function collectFields(entries: Entries, index: Index): SearchableField[] {
-  const fields: SearchableField[] = [];
-  const hazop = hazopOf(entries);
-  const lopa = lopaOf(entries);
-  const { refs, itemInfo } = collectCauseRefs(entries, index);
-  const customCauseCols = hazop.columns.filter((c) => !c.builtin && c.type !== 'risk');
-  const nodeFields = hazop.nodeFields;
-  const customLopaCols = lopa.columns.filter((c) => c.type !== 'risk');
-
-  index.nodes.forEach((node, n) => {
-    const nodeNum = n + 1;
-    const nodeLabel = `Node ${nodeNum}: ${node.text || '(unnamed)'}`;
-    const nodeBase = {
-      area: 'hazop' as const,
-      entryId: node.id,
-      context: nodeLabel,
-      nodeId: node.id,
-      shared: false,
-      affectedCauses: 0,
-      causeRefs: [] as string[],
-    };
-
-    if (node.text) {
-      fields.push({
-        ...nodeBase,
-        kind: 'node',
-        slot: { type: 'field', field: 'text' },
-        fieldLabel: 'Node name',
-        ref: String(nodeNum),
-        text: node.text,
-        target: { view: 'hazop', nodeId: node.id },
-        replaceable: true,
-      });
-    }
-    if (node.detail) {
-      fields.push({
-        ...nodeBase,
-        kind: 'node',
-        slot: { type: 'field', field: 'detail' },
-        fieldLabel: 'Design intent',
-        ref: String(nodeNum),
-        text: node.detail,
-        target: { view: 'hazop', nodeId: node.id },
-        replaceable: true,
-      });
-    }
-    for (const col of nodeFields) {
-      const colField = collectCustomColumnFields(
-        col,
-        node,
-        { ...nodeBase, ref: String(nodeNum) },
-        { view: 'hazop', nodeId: node.id, cell: `node:${node.id}:col:${col.id}` },
-      );
-      if (colField) fields.push(colField);
-    }
-
-    index.childrenOf(node.id).forEach((deviation, d) => {
-      const devRef = `${nodeNum}.${d + 1}`;
-      if (deviation.text) {
-        fields.push({
-          area: 'hazop',
-          kind: 'deviation',
-          entryId: deviation.id,
-          slot: { type: 'field', field: 'text' },
-          context: `${devRef} · ${node.text || `Node ${nodeNum}`}`,
-          fieldLabel: 'Deviation',
-          ref: devRef,
-          nodeId: node.id,
-          text: deviation.text,
-          target: { view: 'hazop', nodeId: node.id, deviationId: deviation.id },
-          replaceable: true,
-          shared: false,
-          affectedCauses: 0,
-          causeRefs: [],
-        });
-      }
-
-      index.childrenOf(deviation.id).forEach((cause) => {
-        const ref = refs.get(cause.id) ?? devRef;
-        const context = `${ref} · ${deviation.text || 'Deviation'}`;
-        const causeBase = {
-          area: 'hazop' as const,
-          entryId: cause.id,
-          context,
-          ref,
-          nodeId: node.id,
-          shared: false,
-          affectedCauses: 1,
-          causeRefs: [ref],
-        };
-
-        if (cause.text) {
-          fields.push({
-            ...causeBase,
-            kind: 'cause',
-            slot: { type: 'field', field: 'text' },
-            fieldLabel: 'Cause',
-            text: cause.text,
-            target: { view: 'hazop', nodeId: node.id, deviationId: deviation.id, scenarioId: cause.id, cell: `${cause.id}:text` },
-            replaceable: true,
-          });
-        }
-        if (cause.detail) {
-          fields.push({
-            ...causeBase,
-            kind: 'consequence',
-            slot: { type: 'field', field: 'detail' },
-            fieldLabel: 'Consequence',
-            text: cause.detail,
-            target: { view: 'hazop', nodeId: node.id, deviationId: deviation.id, scenarioId: cause.id, cell: `${cause.id}:detail` },
-            replaceable: true,
-          });
-        }
-        for (const col of customCauseCols) {
-          const colField = collectCustomColumnFields(
-            col,
-            cause,
-            causeBase,
-            { view: 'hazop', nodeId: node.id, deviationId: deviation.id, scenarioId: cause.id, cell: `${cause.id}:col:${col.id}` },
-          );
-          if (colField) fields.push(colField);
-        }
-      });
-    });
-  });
-
-  // Shared safeguards & recommendations: emitted once per unique item so Replace All stays consistent.
-  for (const { ref, item, causes } of itemInfo.values()) {
-    if (!item.text || !causes.length) continue;
-    const first = causes[0]!;
-    const kind = item.kind as ItemKind;
-    const causeRefs = causes.map((c) => c.ref);
-    const shared = causes.length > 1;
-    fields.push({
-      area: 'hazop',
-      kind,
-      entryId: item.id,
-      slot: { type: 'item', linkId: first.linkId, allLinkIds: causes.map((c) => c.linkId) },
-      context: shared ? `${ref} · Used on ${causes.length} causes (${causeRefs.slice(0, 3).join(', ')}${causeRefs.length > 3 ? ', …' : ''})` : `${ref} · Cause ${first.ref}`,
-      fieldLabel: kind === 'safeguard' ? 'Safeguard' : 'Recommendation',
-      ref,
-      nodeId: first.nodeId,
-      nodeIds: [...new Set(causes.map((c) => c.nodeId))],
-      text: item.text,
-      target: {
-        view: 'hazop',
-        nodeId: first.nodeId,
-        deviationId: first.deviationId,
-        scenarioId: first.causeId,
-        cell: `add:${kind}:${first.causeId}`,
-      },
-      replaceable: true,
-      shared,
-      affectedCauses: causes.length,
-      causeRefs,
-    });
-  }
-
-  // LOPA sheets, protection layers, modifiers, and custom LOPA columns.
-  sheetsOf(entries).forEach((sheet, s) => {
-    const sheetRef = `LOPA ${s + 1}`;
-    const from = causeOf(entries, sheet);
-    const linkedNodeId = from?.node.id;
-    const causeRef = from ? refs.get(from.cause.id) : undefined;
-    const sheetContext = sheet.text ? `${sheetRef} · ${sheet.text}` : sheetRef;
-    const sheetBase = {
-      area: 'lopa' as const,
-      entryId: sheet.id,
-      context: causeRef ? `${sheetContext} (Cause ${causeRef})` : sheetContext,
-      ref: sheetRef,
-      nodeId: linkedNodeId,
-      shared: false,
-      affectedCauses: causeRef ? 1 : 0,
-      causeRefs: causeRef ? [causeRef] : [],
-    };
-
-    if (sheet.text) {
-      fields.push({
-        ...sheetBase,
-        kind: 'lopa',
-        slot: { type: 'field', field: 'text' },
-        fieldLabel: 'LOPA title',
-        text: sheet.text,
-        target: { view: 'lopa', sheetId: sheet.id, nodeId: linkedNodeId, cell: `lopa:${sheet.id}:text` },
-        replaceable: true,
-      });
-    }
-    if (sheet.detail) {
-      fields.push({
-        ...sheetBase,
-        kind: 'lopa',
-        slot: { type: 'field', field: 'detail' },
-        fieldLabel: 'LOPA consequence',
-        text: sheet.detail,
-        target: { view: 'lopa', sheetId: sheet.id, nodeId: linkedNodeId, cell: `lopa:${sheet.id}:detail` },
-        replaceable: true,
-      });
-    }
-    const eventText = sheet.values[KEY.event] ?? '';
-    if (eventText) {
-      fields.push({
-        ...sheetBase,
-        kind: 'lopa',
-        slot: { type: 'value', key: KEY.event },
-        fieldLabel: 'Initiating event',
-        text: eventText,
-        target: { view: 'lopa', sheetId: sheet.id, nodeId: linkedNodeId, cell: `lopa:${sheet.id}:event` },
-        replaceable: true,
-      });
-    }
-    for (const col of customLopaCols) {
-      const colField = collectCustomColumnFields(
-        col,
-        sheet,
-        sheetBase,
-        { view: 'lopa', sheetId: sheet.id, nodeId: linkedNodeId, cell: `lopa:${sheet.id}:col:${col.id}` },
-      );
-      if (colField) fields.push(colField);
-    }
-
-    for (const layer of rowsOf(index, sheet.id, 'layer')) {
-      if (!layer.text) continue;
-      fields.push({
-        ...sheetBase,
-        entryId: layer.id,
-        kind: 'layer',
-        slot: { type: 'field', field: 'text' },
-        fieldLabel: 'Protection layer',
-        text: layer.text,
-        target: { view: 'lopa', sheetId: sheet.id, nodeId: linkedNodeId, cell: `layer:${layer.id}` },
-        replaceable: true,
-      });
-    }
-
-    for (const modifier of rowsOf(index, sheet.id, 'modifier')) {
-      if (!modifier.text) continue;
-      fields.push({
-        ...sheetBase,
-        entryId: modifier.id,
-        kind: 'modifier',
-        slot: { type: 'field', field: 'text' },
-        fieldLabel: 'Conditional modifier',
-        text: modifier.text,
-        target: { view: 'lopa', sheetId: sheet.id, nodeId: linkedNodeId, cell: `modifier:${modifier.id}` },
-        replaceable: true,
-      });
-    }
-  });
-
-  return fields;
+return c;
 }
-
-/** Searches across the whole study (HAZOP + LOPA) and returns matches with snippets and jump targets. */
-export function searchStudy(entries: Entries, query: string, options: SearchOptions = {}): SearchMatch[] {
-  const trimmed = query;
-  if (!trimmed) return [];
-  const { matchCase = false, wholeWord = false, areas, kinds, nodeId, snippetContext = 48 } = options;
-  const areaSet = areas?.length ? new Set(areas) : null;
-  const kindSet = kinds?.length ? new Set(kinds) : null;
-
-  const index = buildIndex(entries);
-  const fields = collectFields(entries, index);
-  const matches: SearchMatch[] = [];
-
-  for (const field of fields) {
-    if (areaSet && !areaSet.has(field.area)) continue;
-    if (kindSet && !kindSet.has(field.kind)) continue;
-    if (nodeId) {
-      const inNode = field.nodeIds ? field.nodeIds.includes(nodeId) : field.nodeId === nodeId;
-      if (!inNode) continue;
-    }
-
-    const spans = findOccurrences(field.text, trimmed, matchCase, wholeWord);
-    spans.forEach((span, i) => {
-      const slotKey =
-        field.slot.type === 'field' ? field.slot.field : field.slot.type === 'value' ? field.slot.key : 'item';
-      matches.push({
-        id: `${field.entryId}:${slotKey}:${span.start}-${span.end}:${i}`,
-        area: field.area,
-        kind: field.kind,
-        entryId: field.entryId,
-        slot: field.slot,
-        context: field.context,
-        fieldLabel: field.fieldLabel,
-        ref: field.ref,
-        nodeId: field.nodeId,
-        fullText: field.text,
-        matchStart: span.start,
-        matchEnd: span.end,
-        snippet: makeSnippet(field.text, span.start, span.end, snippetContext),
-        target: field.target,
-        replaceable: field.replaceable,
-        readOnlyReason: field.readOnlyReason,
-        shared: field.shared,
-        affectedCauses: field.affectedCauses,
-        causeRefs: field.causeRefs,
-      });
-    });
-  }
-
-  return matches;
+export function searchStudy(entries:Entries,query:string,options:SearchOptions={}):SearchMatch[]{
+if(!query)return [];
+const {matchCase=false,wholeWord=false,areas,kinds,nodeId,snippetContext:sCtx=48}=options;
+const ndlLow=query.toLowerCase(),ndl=matchCase?query:ndlLow,skip=!ndlLow.includes('\n');
+const scan=(t:string)=>spansOf(t,ndl,matchCase,wholeWord);
+const wantH=!areas?.length||areas.includes('hazop'),wantL=!areas?.length||areas.includes('lopa');
+const kSet=kinds?.length?new Set(kinds):null,want=(k:SearchKind)=>!kSet||kSet.has(k);
+const {idx,sheets,nodeNum,nBlobs,sBlobs,iBlobs}=cachedOf(entries);
+const hz=hazopOf(entries),nCols=hz.nodeFields,cCols=hz.columns.filter((c)=>!c.builtin&&c.type!=='risk'),lCols=lopaOf(entries).columns.filter((c)=>c.type!=='risk');
+const out:SearchMatch[]=[];
+const push=(sp:Span[],area:SearchArea,kind:SearchKind,entryId:string,slot:SearchMatch['slot'],context:string,fieldLabel:string,fullText:string,target:JumpTarget,ref?:string,nId?:string,affectedCauses=0,causeRefs:string[]=[],replaceable=true,readOnlyReason?:string,shared=false)=>{
+const sk=slotKey(slot);
+for(let i=0;i<sp.length;i++){
+const s=sp[i]!;
+out.push({id:`${entryId}:${sk}:${s.start}-${s.end}:${i}`,area,kind,entryId,slot,context,fieldLabel,ref,nodeId:nId,fullText,matchStart:s.start,matchEnd:s.end,snippet:makeSnippet(fullText,s.start,s.end,sCtx),target,replaceable,readOnlyReason,shared,affectedCauses,causeRefs});
 }
-
-/** Applies non-overlapping span replacements from end to start so offsets stay exact. */
-function applySpans(text: string, spans: { start: number; end: number }[], replacement: string): string {
-  const sorted = [...spans].sort((a, b) => b.start - a.start);
-  let next = text;
-  let lastStart = Infinity;
-  for (const span of sorted) {
-    if (span.end > lastStart) continue; // skip overlapping duplicate match
-    next = next.slice(0, span.start) + replacement + next.slice(span.end);
-    lastStart = span.start;
-  }
-  return next;
+};
+const scanCols=(cs:Column[],area:SearchArea,e:Entry,meta:(c:Column)=>[string,JumpTarget,string?,string?,number?,string[]?])=>{
+for(const col of cs){
+const isL=col.type==='list',vk=valueKey(col.id),t=isL?ownText(col,e):(e.values[vk]??''),sp=scan(t);
+if(sp.length){const [ctx,target,ref,nId,aff=0,cr=[]]=meta(col);push(sp,area,'column',e.id,{type:'value',key:vk},ctx,col.name,t,target,ref,nId,aff,cr,!isL,isL?RO_LIST:undefined);}
 }
-
-/**
- * Turns selected search matches into concrete, safe `Action[]` compatible with
- * the existing Rust command handler:
- * - `setText` for nodes, deviations, causes, consequences, LOPA sheets/layers/modifiers
- * - `setValues` (merged per entry) for custom text columns and LOPA initiating event
- * - `editItem` for shared safeguards and recommendations (never `setText`, which Rust rejects)
- */
-export function planReplace(
-  matches: SearchMatch[],
-  replacement: string,
-  entries?: Entries,
-  options: ReplaceOptions = {},
-): ReplacePlan {
-  const { everywhere = true } = options;
-  const skipped: { match: SearchMatch; reason: string }[] = [];
-  const warnings: string[] = [];
-
-  // Group replaceable matches by entryId + slot so multiple hits in one field apply together.
-  const fieldGroups = new Map<string, { matches: SearchMatch[]; field: 'text' | 'detail' }>();
-  const valueGroups = new Map<string, { entryId: string; byKey: Map<string, SearchMatch[]> }>();
-  const itemGroups = new Map<string, SearchMatch[]>();
-
-  for (const match of matches) {
-    if (!match.replaceable) {
-      skipped.push({ match, reason: match.readOnlyReason ?? 'This match cannot be replaced automatically' });
-      continue;
-    }
-    if (match.slot.type === 'field') {
-      const key = `${match.entryId}:${match.slot.field}`;
-      const existing = fieldGroups.get(key);
-      if (existing) existing.matches.push(match);
-      else fieldGroups.set(key, { matches: [match], field: match.slot.field });
-    } else if (match.slot.type === 'value') {
-      let group = valueGroups.get(match.entryId);
-      if (!group) {
-        group = { entryId: match.entryId, byKey: new Map() };
-        valueGroups.set(match.entryId, group);
-      }
-      const list = group.byKey.get(match.slot.key) ?? [];
-      list.push(match);
-      group.byKey.set(match.slot.key, list);
-    } else {
-      const list = itemGroups.get(match.entryId) ?? [];
-      list.push(match);
-      itemGroups.set(match.entryId, list);
-    }
-  }
-
-  const items: ReplacePlanItem[] = [];
-  const actions: Action[] = [];
-  let affectedSharedCount = 0;
-  let totalReplacements = 0;
-
-  for (const { matches: groupMatches, field } of fieldGroups.values()) {
-    const first = groupMatches[0]!;
-    const after = applySpans(
-      first.fullText,
-      groupMatches.map((m) => ({ start: m.matchStart, end: m.matchEnd })),
-      replacement,
-    );
-    if (after === first.fullText) continue;
-    const action: Action = { do: 'setText', id: first.entryId, field, value: after };
-    actions.push(action);
-    totalReplacements += groupMatches.length;
-    items.push({
-      entryId: first.entryId,
-      kind: first.kind,
-      fieldLabel: first.fieldLabel,
-      context: first.context,
-      ref: first.ref,
-      before: first.fullText,
-      after,
-      matchCount: groupMatches.length,
-      shared: false,
-      affectedCauses: first.affectedCauses,
-      causeRefs: first.causeRefs,
-      action,
-    });
-  }
-
-  for (const group of valueGroups.values()) {
-    const values: Record<string, string> = {};
-    const changedItems: ReplacePlanItem[] = [];
-    for (const [key, keyMatches] of group.byKey.entries()) {
-      const first = keyMatches[0]!;
-      const after = applySpans(
-        first.fullText,
-        keyMatches.map((m) => ({ start: m.matchStart, end: m.matchEnd })),
-        replacement,
-      );
-      if (after === first.fullText) continue;
-      values[key] = after;
-      totalReplacements += keyMatches.length;
-      changedItems.push({
-        entryId: first.entryId,
-        kind: first.kind,
-        fieldLabel: first.fieldLabel,
-        context: first.context,
-        ref: first.ref,
-        before: first.fullText,
-        after,
-        matchCount: keyMatches.length,
-        shared: false,
-        affectedCauses: first.affectedCauses,
-        causeRefs: first.causeRefs,
-        action: { do: 'setValues', id: group.entryId, values: { [key]: after } },
-      });
-    }
-    if (!changedItems.length) continue;
-    const mergedAction: Action = { do: 'setValues', id: group.entryId, values };
-    actions.push(mergedAction);
-    for (const item of changedItems) {
-      items.push({ ...item, action: mergedAction });
-    }
-  }
-
-  for (const groupMatches of itemGroups.values()) {
-    const first = groupMatches[0]!;
-    if (first.slot.type !== 'item') continue;
-    const after = applySpans(
-      first.fullText,
-      groupMatches.map((m) => ({ start: m.matchStart, end: m.matchEnd })),
-      replacement,
-    );
-    if (after === first.fullText) continue;
-    // Rust edit_item deletes the link when given empty text (even when everywhere: true).
-    if (!after.trim()) {
-      for (const m of groupMatches) {
-        skipped.push({
-          match: m,
-          reason: `Cannot replace ${m.ref ?? m.fieldLabel} with empty text (would unlink it instead of rewording)`,
-        });
-      }
-      warnings.push(
-        `Skipped ${first.ref ?? first.fieldLabel}: empty wording would unlink it from its cause.`,
-      );
-      continue;
-    }
-
-    if (entries) {
-      const collision = [...entries.values()].find(
-        (e) =>
-          (e.kind === 'safeguard' || e.kind === 'recommendation') &&
-          e.kind === first.kind &&
-          e.id !== first.entryId &&
-          sameWording(e.text, after),
-      );
-      if (collision) {
-        warnings.push(
-          `${first.ref ?? first.fieldLabel} will merge with existing ${first.kind} “${collision.text}”.`,
-        );
-      }
-    }
-
-    const action: Action = { do: 'editItem', link: first.slot.linkId, text: after, everywhere };
-    actions.push(action);
-    totalReplacements += groupMatches.length;
-    if (first.shared && everywhere) affectedSharedCount += 1;
-    items.push({
-      entryId: first.entryId,
-      kind: first.kind,
-      fieldLabel: first.fieldLabel,
-      context: first.context,
-      ref: first.ref,
-      before: first.fullText,
-      after,
-      matchCount: groupMatches.length,
-      shared: first.shared,
-      affectedCauses: everywhere ? first.affectedCauses : 1,
-      causeRefs: everywhere ? first.causeRefs : first.causeRefs.slice(0, 1),
-      action,
-    });
-  }
-
-  if (affectedSharedCount > 0) {
-    warnings.unshift(
-      `${affectedSharedCount} shared ${affectedSharedCount === 1 ? 'item' : 'items'} will update across multiple causes.`,
-    );
-  }
-
-  return { actions, items, skipped, affectedSharedCount, totalReplacements, warnings };
+};
+if(wantH){
+const wN=want('node'),wD=want('deviation'),wC=want('cause'),wX=want('consequence'),wCol=want('column');
+if(wN||wD||wC||wX||wCol)idx.nodes.forEach((node,n)=>{
+if((nodeId&&node.id!==nodeId)||(skip&&!nBlobs[n]!.includes(ndlLow)))return;
+const num=n+1,nRef=String(num),nCtx=`Node ${num}: ${node.text||'(unnamed)'}`;
+if(wN)for(const [sl,lb,tx] of [[F_T,'Node name',node.text],[F_D,'Design intent',node.detail]] as const){
+const sp=scan(tx);if(sp.length)push(sp,'hazop','node',node.id,sl,nCtx,lb,tx,hzT(node.id),nRef,node.id);
+}
+if(wCol&&nCols.length)scanCols(nCols,'hazop',node,(c)=>[nCtx,hzT(node.id,undefined,undefined,`node:${node.id}:col:${c.id}`),nRef,node.id]);
+if(!wD&&!wC&&!wX&&!(wCol&&cCols.length))return;
+idx.childrenOf(node.id).forEach((dev,d)=>{
+const dRef=`${num}.${d+1}`;
+if(wD){const sp=scan(dev.text);if(sp.length)push(sp,'hazop','deviation',dev.id,F_T,`${dRef} · ${node.text||`Node ${num}`}`,'Deviation',dev.text,hzT(node.id,dev.id),dRef,node.id);}
+if(!wC&&!wX&&!(wCol&&cCols.length))return;
+idx.childrenOf(dev.id).forEach((sc,c)=>{
+for(const [on,kd,sl,lb,tx,sfx] of [[wC,'cause',F_T,'Cause',sc.text,'text'],[wX,'consequence',F_D,'Consequence',sc.detail,'detail']] as const)if(on){
+const sp=scan(tx);
+if(sp.length){const r=`${dRef}.${c+1}`;push(sp,'hazop',kd,sc.id,sl,`${r} · ${dev.text||'Deviation'}`,lb,tx,hzT(node.id,dev.id,sc.id,`${sc.id}:${sfx}`),r,node.id,1,[r]);}
+}
+if(wCol&&cCols.length)scanCols(cCols,'hazop',sc,(col)=>{const r=`${dRef}.${c+1}`;return [`${r} · ${dev.text||'Deviation'}`,hzT(node.id,dev.id,sc.id,`${sc.id}:col:${col.id}`),r,node.id,1,[r]];});
+});
+});
+});
+const hits=new Map<string,Span[]>();
+for(const k of ['safeguard','recommendation'] as ItemKind[])if(want(k)&&(!skip||iBlobs[k].includes(ndlLow))){
+for(const it of idx.items[k]){const sp=scan(it.text);if(sp.length)hits.set(it.id,sp);}
+}
+if(hits.size>0){
+const reg=buildRegisters(entries);
+for(const row of [...reg.safeguards,...reg.recommendations]){
+const sp=hits.get(row.itemId);
+if(!sp||(nodeId&&!row.nodeIds.includes(nodeId)))continue;
+const f=row.causes[0]!,k:ItemKind=row.ref[0]==='S'?'safeguard':'recommendation',cr=row.causes.map((c)=>c.ref),sh=row.causes.length>1;
+const ctx=sh?`${row.ref} · Used on ${row.causes.length} causes (${cr.slice(0,3).join(', ')}${cr.length>3?', …':''})`:`${row.ref} · Cause ${f.ref}`;
+push(sp,'hazop',k,row.itemId,{type:'item',linkId:f.linkId!,allLinkIds:row.causes.map((c)=>c.linkId!)},ctx,k==='safeguard'?'Safeguard':'Recommendation',row.text,hzT(f.nodeId,f.deviationId,f.causeId,`add:${k}:${f.causeId}`),row.ref,f.nodeId,row.causes.length,cr,true,undefined,sh);
+}
+}
+}
+if(wantL&&sheets.length){
+const wS=want('lopa'),wLay=want('layer'),wMod=want('modifier'),wCol=want('column')&&lCols.length>0;
+if(wS||wLay||wMod||wCol)sheets.forEach((sh,s)=>{
+if(skip&&!sBlobs[s]!.includes(ndlLow))return;
+const from=causeOf(entries,sh),lNode=from?.node.id;
+if(nodeId&&lNode!==nodeId)return;
+let ctx='',cr:string[]=[],aff=0,sRef='';
+const meta=()=>{
+if(sRef)return;
+sRef=`LOPA ${s+1}`;
+const nn=from?nodeNum.get(from.node.id):undefined,di=nn&&from?idx.childrenOf(from.node.id).indexOf(from.deviation):-1,ci=di>=0&&from?idx.childrenOf(from.deviation.id).indexOf(from.cause):-1;
+const cRef=nn&&di>=0&&ci>=0?`${nn}.${di+1}.${ci+1}`:undefined,base=sh.text?`${sRef} · ${sh.text}`:sRef;
+ctx=cRef?`${base} (Cause ${cRef})`:base;
+if(cRef){cr=[cRef];aff=1;}
+};
+const lTry=(t:string,k:SearchKind,id:string,slot:SearchMatch['slot'],lbl:string,cell:string)=>{
+const sp=scan(t);if(sp.length){meta();push(sp,'lopa',k,id,slot,ctx,lbl,t,lpT(sh.id,lNode,cell),sRef,lNode,aff,cr);}
+};
+if(wS)for(const [tx,sl,lb,cl] of [[sh.text,F_T,'LOPA title','text'],[sh.detail,F_D,'LOPA consequence','detail'],[sh.values[KEY.event]??'',V_EV,'Initiating event','event']] as const)lTry(tx,'lopa',sh.id,sl,lb,`lopa:${sh.id}:${cl}`);
+if(wCol)scanCols(lCols,'lopa',sh,(c)=>{meta();return [ctx,lpT(sh.id,lNode,`lopa:${sh.id}:col:${c.id}`),sRef,lNode,aff,cr];});
+if(wLay||wMod)for(const r of idx.childrenOf(sh.id)){
+if(wLay&&r.kind==='layer')lTry(r.text,'layer',r.id,F_T,'Protection layer',`layer:${r.id}`);
+else if(wMod&&r.kind==='modifier')lTry(r.text,'modifier',r.id,F_T,'Conditional modifier',`modifier:${r.id}`);
+}
+});
+}
+return out;
+}
+function applySpans(t:string,ms:SearchMatch[],rep:string):string{
+if(ms.length===1)return t.slice(0,ms[0]!.matchStart)+rep+t.slice(ms[0]!.matchEnd);
+let next=t,last=Infinity;
+for(const m of [...ms].sort((a,b)=>b.matchStart-a.matchStart))if(m.matchEnd<=last){next=next.slice(0,m.matchStart)+rep+next.slice(m.matchEnd);last=m.matchStart;}
+return next;
+}
+export function planReplace(matches:SearchMatch[],replacement:string,entries?:Entries,options:ReplaceOptions={}):ReplacePlan{
+const {everywhere=true}=options;
+const skipped:{match:SearchMatch;reason:string}[]=[],warnings:string[]=[],groups=new Map<string,SearchMatch[]>();
+for(const m of matches){
+if(!m.replaceable)skipped.push({match:m,reason:m.readOnlyReason??'This match cannot be replaced automatically'});
+else{const k=`${m.slot.type}:${m.entryId}:${slotKey(m.slot)}`,l=groups.get(k);if(l)l.push(m);else groups.set(k,[m]);}
+}
+const items:ReplacePlanItem[]=[],actions:Action[]=[],vM=new Map<string,{vals:Record<string,string>;rows:[SearchMatch,string,number][]}>(),iP:[SearchMatch,SearchMatch[],string][]=[];
+let shCnt=0,tot=0;
+const mk=(f:SearchMatch,after:string,matchCount:number,action:Action,shared=false,affectedCauses=f.affectedCauses,causeRefs=f.causeRefs):ReplacePlanItem=>({entryId:f.entryId,kind:f.kind,fieldLabel:f.fieldLabel,context:f.context,ref:f.ref,before:f.fullText,after,matchCount,shared,affectedCauses,causeRefs,action});
+for(const gm of groups.values()){
+const f=gm[0]!,after=applySpans(f.fullText,gm,replacement);
+if(after===f.fullText)continue;
+if(f.slot.type==='field'){const act:Action={do:'setText',id:f.entryId,field:f.slot.field,value:after};actions.push(act);tot+=gm.length;items.push(mk(f,after,gm.length,act));}
+else if(f.slot.type==='value'){let g=vM.get(f.entryId);if(!g){g={vals:{},rows:[]};vM.set(f.entryId,g);}g.vals[f.slot.key]=after;g.rows.push([f,after,gm.length]);tot+=gm.length;}
+else iP.push([f,gm,after]);
+}
+for(const [id,{vals,rows}] of vM){const act:Action={do:'setValues',id,values:vals};actions.push(act);for(const [f,after,cnt] of rows)items.push(mk(f,after,cnt,act));}
+if(iP.length){
+let byW:Map<string,Entry[]>|undefined;
+if(entries){
+const c=cachedOf(entries);
+if(!c.byW){
+c.byW=new Map();
+for(const k of ['safeguard','recommendation'] as ItemKind[])for(const e of c.idx.items[k]){const wk=`${k}:${norm(e.text)}`,l=c.byW.get(wk);if(l)l.push(e);else c.byW.set(wk,[e]);}
+}
+byW=c.byW;
+}
+for(const [f,gm,after] of iP){
+if(f.slot.type!=='item')continue;
+if(!after.trim()){
+for(const m of gm)skipped.push({match:m,reason:`Cannot replace ${m.ref??m.fieldLabel} with empty text (would unlink it instead of rewording)`});
+warnings.push(`Skipped ${f.ref??f.fieldLabel}: empty wording would unlink it from its cause.`);
+continue;
+}
+const col=byW?.get(`${f.kind}:${norm(after)}`)?.find((e)=>e.id!==f.entryId);
+if(col)warnings.push(`${f.ref??f.fieldLabel} will merge with existing ${f.kind} “${col.text}”.`);
+const act:Action={do:'editItem',link:f.slot.linkId,text:after,everywhere};
+actions.push(act);tot+=gm.length;
+if(f.shared&&everywhere)shCnt++;
+items.push(mk(f,after,gm.length,act,f.shared,everywhere?f.affectedCauses:1,everywhere?f.causeRefs:f.causeRefs.slice(0,1)));
+}
+}
+if(shCnt>0)warnings.unshift(`${shCnt} shared ${shCnt===1?'item':'items'} will update across multiple causes.`);
+return {actions,items,skipped,affectedSharedCount:shCnt,totalReplacements:tot,warnings};
 }

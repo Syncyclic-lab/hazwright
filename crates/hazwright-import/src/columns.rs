@@ -103,13 +103,31 @@ enum When {
 }
 
 fn lower(text: &str) -> String {
-    text.to_lowercase().replace(['\n', '\r', '-', '_'], " ").split_whitespace().collect::<Vec<_>>().join(" ")
+    let mut out = String::with_capacity(text.len());
+    let mut prev_space = true;
+    for ch in text.chars() {
+        let mapped = if matches!(ch, '\n' | '\r' | '-' | '_') || ch.is_whitespace() { ' ' } else { ch };
+        if mapped == ' ' {
+            if !prev_space {
+                out.push(' ');
+                prev_space = true;
+            }
+        } else {
+            for lc in mapped.to_lowercase() {
+                out.push(lc);
+            }
+            prev_space = false;
+        }
+    }
+    if out.ends_with(' ') {
+        out.pop();
+    }
+    out
 }
 
 fn when(text: &str) -> Option<When> {
     let text = lower(text);
-    let words: Vec<&str> = text.split(|c: char| !c.is_alphanumeric()).collect();
-    let has = |word: &str| words.contains(&word);
+    let has = |word: &str| text.split(|c: char| !c.is_alphanumeric()).any(|w| w == word);
     // "Unmitigated" is checked first, as it contains "mitigated".
     if ["unmitigated", "inherent", "initial", "raw", "gross"].iter().any(|w| has(w))
         || text.contains("before safeguard")
@@ -140,8 +158,7 @@ fn bare(text: &str) -> String {
     for phrase in ["before safeguards", "without safeguards", "with safeguards", "after safeguards"] {
         text = text.replace(phrase, " ");
     }
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    text.trim_matches([':', '.', '*', '#', ' ']).to_owned()
+    hazwright_core::clean(text.trim_matches([':', '.', '*', '#', ' ']))
 }
 
 fn base(heading: &str) -> Option<Base> {
@@ -149,25 +166,27 @@ fn base(heading: &str) -> Option<Base> {
     let name = bare(heading);
     // A rating heading may carry words such as "initial" or "residual".
     find(&name).or_else(|| {
-        let plain = name
-            .split(' ')
-            .filter(|w| {
-                !matches!(
-                    *w,
-                    "unmitigated"
-                        | "mitigated"
-                        | "inherent"
-                        | "initial"
-                        | "residual"
-                        | "current"
-                        | "before"
-                        | "after"
-                        | "raw"
-                        | "gross"
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(" ");
+        let mut plain = String::with_capacity(name.len());
+        for w in name.split(' ') {
+            if !matches!(
+                w,
+                "unmitigated"
+                    | "mitigated"
+                    | "inherent"
+                    | "initial"
+                    | "residual"
+                    | "current"
+                    | "before"
+                    | "after"
+                    | "raw"
+                    | "gross"
+            ) {
+                if !plain.is_empty() {
+                    plain.push(' ');
+                }
+                plain.push_str(w);
+            }
+        }
         find(&plain).filter(|base| !matches!(base, Base::Plain(_)))
     })
 }

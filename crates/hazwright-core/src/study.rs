@@ -27,9 +27,11 @@ pub(crate) const TABLES: &str = "
         detail   TEXT NOT NULL,
         extra_values TEXT NOT NULL DEFAULT '{}'
     );
-    CREATE INDEX record_parent ON record (parent);
+    CREATE INDEX record_parent ON record (parent, position);
     CREATE INDEX record_item   ON record (item);
-    CREATE INDEX record_kind   ON record (kind);
+    CREATE INDEX record_kind   ON record (kind, position);
+    CREATE INDEX record_lookup ON record (kind, text COLLATE NOCASE, position)
+        WHERE kind IN ('safeguard', 'recommendation');
     CREATE TABLE history (
         step    INTEGER PRIMARY KEY AUTOINCREMENT,
         at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
@@ -51,7 +53,7 @@ pub fn is_encrypted(path: &Path) -> Result<bool> {
         _ => Error::File(error),
     })?;
     let len = file.metadata()?.len();
-    if len < 4096 || len % 4096 != 0 {
+    if len < 4096 || !len.is_multiple_of(4096) {
         return Ok(false);
     }
     let mut header = [0u8; 16];
@@ -82,6 +84,7 @@ fn apply_key(db: &Connection, passphrase: &str) -> Result<()> {
 pub struct Study {
     pub(crate) db: Connection,
     pub(crate) path: PathBuf,
+    pub(crate) wal_path: PathBuf,
     /// The passphrase used to unlock this study, if it is encrypted at rest.
     pub(crate) passphrase: Option<String>,
     /// The stamps the study file itself may be holding (see `leftover`).
@@ -190,7 +193,7 @@ impl Study {
             return Err(Error::Damaged);
         }
         let stamp = leftover::stamp(&study.db)?;
-        study.in_file.borrow_mut().push(checked.file_stamp.unwrap_or_else(|| stamp.clone()));
+        study.in_file.borrow_mut().push(checked.file_stamp.unwrap_or(stamp));
         study.upgrade(version)?; // also gives a study from before stamps its first one
         // If the program crashed last time, this brings the study file up to date.
         let _ = study.tidy();
@@ -208,6 +211,10 @@ impl Study {
                      PRAGMA user_version = 2;",
                 )?;
             }
+            self.db.execute_batch(
+                "CREATE INDEX IF NOT EXISTS record_lookup ON record (kind, text COLLATE NOCASE, position)
+                     WHERE kind IN ('safeguard', 'recommendation');",
+            )?;
             // One transaction, so a power cut leaves either the old file or the new one.
             setup::seed(&self.db)
         })
@@ -228,12 +235,15 @@ impl Study {
                 }
             }
         }
-        // EXCLUSIVE keeps the lock until the study is closed.
-        db.pragma_update(None, "locking_mode", "EXCLUSIVE")?;
-        // FULL waits until the disk confirms each save, so a power cut cannot undo it.
-        db.pragma_update(None, "synchronous", "FULL")?;
-        // Only `tidy` moves saves into the study file, so we always know what it holds.
-        db.pragma_update_and_check(None, "wal_autocheckpoint", 0, |_| Ok(()))?;
+        // EXCLUSIVE keeps the lock until closed; FULL waits for disk confirmation on every save;
+        // wal_autocheckpoint=0 reserves checkpointing for `tidy`; temp_store=MEMORY and 16 MB cache keep B-trees hot.
+        db.execute_batch(
+            "PRAGMA locking_mode = EXCLUSIVE;
+             PRAGMA synchronous = FULL;
+             PRAGMA wal_autocheckpoint = 0;
+             PRAGMA temp_store = MEMORY;
+             PRAGMA cache_size = -16000;",
+        )?;
         let mut study = Study::around(db, path);
         study.passphrase = passphrase.map(str::to_owned);
         Ok(study)
@@ -243,6 +253,7 @@ impl Study {
         Study {
             db,
             path: path.to_owned(),
+            wal_path: leftover::side_file(path),
             passphrase: None,
             in_file: RefCell::default(),
             notice: RefCell::default(),
@@ -252,8 +263,7 @@ impl Study {
     /// SQLite would empty a long side file by itself, but that is turned off (see
     /// `connect`), so do it here in case nobody has called `tidy` for a while.
     pub(crate) fn tidy_if_long(&self) {
-        let long = std::fs::metadata(leftover::side_file(&self.path)).is_ok_and(|side| side.len() > 4_000_000);
-        if long {
+        if std::fs::metadata(&self.wal_path).is_ok_and(|side| side.len() > 4_000_000) {
             let _ = self.tidy(); // the save that follows is safe either way
         }
     }
@@ -268,23 +278,19 @@ impl Study {
     }
 
     /// With a write-ahead log a save is added to the end of a side file (`-wal`) and
-    /// needs one wait for the disk, where SQLite's default needs several. On Windows
-    /// those waits are most of the cost of saving. Closing the study folds the side
-    /// file back into the study and removes it.
+    /// needs one wait for the disk, where SQLite's default needs several.
     fn use_write_ahead_log(&self) -> Result<()> {
         self.db.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0))?;
         Ok(())
     }
 
     /// Moves recent saves from the `-wal` side file into the study itself and empties it.
-    ///
-    /// Call it after each save. A side file left full by a crash belongs to the study as it
-    /// was then. If someone put a backup back under the same name, SQLite would pour the
-    /// old side file into the backup and ruin it. An empty side file has nothing to pour.
-    /// A save is already safe on disk before this runs, so a failure here loses nothing.
     pub fn tidy(&self) -> Result<()> {
         let stamp = leftover::stamp(&self.db)?;
-        let moved = self.db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get::<_, i32>(0));
+        let moved = self
+            .db
+            .prepare_cached("PRAGMA wal_checkpoint(TRUNCATE)")?
+            .query_row([], |row| row.get::<_, i32>(0));
         let mut in_file = self.in_file.borrow_mut();
         // If it stopped partway, the file may hold either the old saves or the new.
         if matches!(moved, Ok(0)) {
@@ -300,8 +306,17 @@ impl Study {
     }
 
     pub fn load(&self) -> Result<Opened> {
-        let mut query = self.db.prepare("SELECT * FROM record ORDER BY position")?;
-        let records = query.query_map([], read_record)?.collect::<rusqlite::Result<_>>()?;
+        let count = self.db.prepare_cached("SELECT count(*) FROM record")?.query_row([], |row| row.get::<_, i64>(0))?
+            as usize;
+        let mut query = self
+            .db
+            .prepare_cached("SELECT id, kind, parent, item, position, text, detail, extra_values FROM record")?;
+        let mut rows = query.query([])?;
+        let mut records = Vec::with_capacity(count);
+        while let Some(row) = rows.next()? {
+            records.push(read_record(row)?);
+        }
+        records.sort_by_key(|r| r.position);
         Ok(Opened {
             path: self.path.display().to_string(),
             title: self.info("title")?.unwrap_or_default(),
@@ -319,22 +334,19 @@ impl Study {
         self.write(|| match draft {
             Some(text) => self.set_info("draft", text),
             None => {
-                self.db.execute("DELETE FROM info WHERE key = 'draft'", [])?;
+                self.db.prepare_cached("DELETE FROM info WHERE key = 'draft'")?.execute([])?;
                 Ok(())
             }
         })
     }
 
     /// Writes a second file that is safe to send to someone: the study as it is now,
-    /// without the undo history (which holds deleted and earlier wording) or any
-    /// half-typed text. If this study is encrypted, the copy stays encrypted with the
-    /// same passphrase.
+    /// without the undo history or any half-typed text.
     pub fn save_copy(&self, target: &Path) -> Result<()> {
         self.export_copy(target, self.passphrase.as_deref())
     }
 
     /// Writes a clean, history-free encrypted copy of this study using `passphrase`.
-    /// Works on both unencrypted and already-encrypted studies.
     pub fn encrypt_copy(&self, target: &Path, passphrase: &str) -> Result<()> {
         validate_passphrase(passphrase)?;
         self.export_copy(target, Some(passphrase))
@@ -344,14 +356,10 @@ impl Study {
         if target.exists() {
             return Err(Error::AlreadyExists);
         }
-        // Build it under a working name, so a failure never leaves a file that looks
-        // finished but still holds the history.
         let name = target.file_name().unwrap_or_default().to_string_lossy();
         let working = target.with_file_name(format!("{name}.{}.part", uuid::Uuid::new_v4()));
         let made = (|| -> Result<()> {
             if let Some(key) = passphrase {
-                // `self.db` was opened without `SQLITE_OPEN_CREATE`, so create the empty
-                // destination file first before `ATTACH DATABASE` opens it.
                 std::fs::File::create_new(&working)?;
                 let working_str = working.to_string_lossy();
                 self.db.execute_batch(&format!(
@@ -381,11 +389,15 @@ impl Study {
     }
 
     fn info(&self, key: &str) -> Result<Option<String>> {
-        Ok(self.db.query_row("SELECT value FROM info WHERE key = ?1", [key], |row| row.get(0)).optional()?)
+        Ok(self
+            .db
+            .prepare_cached("SELECT value FROM info WHERE key = ?1")?
+            .query_row([key], |row| row.get(0))
+            .optional()?)
     }
 
     pub(crate) fn set_info(&self, key: &str, value: &str) -> Result<()> {
-        self.db.execute("INSERT OR REPLACE INTO info VALUES (?1, ?2)", params![key, value])?;
+        self.db.prepare_cached("INSERT OR REPLACE INTO info VALUES (?1, ?2)")?.execute(params![key, value])?;
         Ok(())
     }
 }
@@ -396,35 +408,40 @@ fn remove_history(path: &Path, passphrase: Option<&str>) -> Result<()> {
     let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     if let Some(key) = passphrase {
         apply_key(&db, key)?;
-        // `sqlcipher_export` does not copy `application_id`; ensure headers match.
         db.execute_batch(&format!(
             "PRAGMA application_id = {APPLICATION_ID};
              PRAGMA user_version = {FILE_VERSION};"
         ))?;
     }
     db.execute_batch("DELETE FROM history; DELETE FROM info WHERE key = 'draft';")?;
-    // The copy is a different file from the study, so it must not share its stamp.
     leftover::mark(&db, &[])?;
     db.execute_batch("VACUUM;")?;
     db.close().map_err(|(_, error)| error)?;
     Ok(())
 }
 
-/// Turns one table row into a `Record`.
+/// Turns one table row (`SELECT id, kind, parent, item, position, text, detail, extra_values`) into a `Record`.
 pub(crate) fn read_record(row: &Row) -> rusqlite::Result<Record> {
-    let kind: String = row.get("kind")?;
+    let kind_str = row.get_ref(1)?.as_str()?;
+    let kind = Kind::parse(kind_str).ok_or_else(|| {
+        rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, "unknown kind".into())
+    })?;
+    let raw_values = row.get_ref(7)?.as_str()?;
+    let values = if raw_values.is_empty() || raw_values == "{}" {
+        crate::model::Values::new()
+    } else {
+        serde_json::from_str(raw_values).map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(7, rusqlite::types::Type::Text, Box::new(error))
+        })?
+    };
     Ok(Record {
-        id: row.get("id")?,
-        kind: Kind::parse(&kind).ok_or_else(|| {
-            rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, "unknown kind".into())
-        })?,
-        parent: row.get("parent")?,
-        item: row.get("item")?,
-        position: row.get("position")?,
-        text: row.get("text")?,
-        detail: row.get("detail")?,
-        values: serde_json::from_str(&row.get::<_, String>("extra_values")?).map_err(|error| {
-            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(error))
-        })?,
+        id: row.get(0)?,
+        kind,
+        parent: row.get(2)?,
+        item: row.get(3)?,
+        position: row.get(4)?,
+        text: row.get(5)?,
+        detail: row.get(6)?,
+        values,
     })
 }

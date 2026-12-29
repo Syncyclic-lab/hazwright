@@ -5,7 +5,7 @@
 //! with the cause written only on the first. Those two habits are what this file
 //! follows. Every row either goes into the study or is listed in the report.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use hazwright_core::{Choice, Column, ColumnType, HazopSetup, Imported, Kind, Matrix, Width, clean, match_key};
 use serde::{Deserialize, Serialize};
@@ -322,11 +322,13 @@ impl Context {
                 Banner::Deviation(name) => self.set_deviation(&name),
                 Banner::Guideword(word) => {
                     self.guideword = word;
-                    self.set_deviation(&composed(&self.guideword.clone(), &self.parameter.clone()));
+                    let dev = composed(&self.guideword, &self.parameter);
+                    self.set_deviation(&dev);
                 }
                 Banner::Parameter(word) => {
                     self.parameter = word;
-                    self.set_deviation(&composed(&self.guideword.clone(), &self.parameter.clone()));
+                    let dev = composed(&self.guideword, &self.parameter);
+                    self.set_deviation(&dev);
                 }
                 Banner::Other => {}
             }
@@ -350,17 +352,17 @@ fn composed(guideword: &str, parameter: &str) -> String {
 
 /// The separate entries written in one box, one to a line.
 fn entries(text: &str, split: bool) -> Vec<String> {
-    let lines: Vec<&str> = if split { text.lines().collect() } else { vec![text] };
-    lines
-        .into_iter()
-        .map(|line| {
-            let line = line.trim();
-            // A bullet is decoration. Numbers stay, as action lists refer to them.
-            let bare = line.strip_prefix(['•', '·', '▪', '●', '*', '-', '–']).filter(|rest| rest.starts_with(' '));
-            clean(bare.unwrap_or(line))
-        })
-        .filter(|line| !line.is_empty())
-        .collect()
+    let clean_line = |line: &str| {
+        let line = line.trim();
+        let bare = line.strip_prefix(['•', '·', '▪', '●', '*', '-', '–']).filter(|rest| rest.starts_with(' '));
+        clean(bare.unwrap_or(line))
+    };
+    if split {
+        text.lines().map(clean_line).filter(|l| !l.is_empty()).collect()
+    } else {
+        let one = clean_line(text);
+        if one.is_empty() { Vec::new() } else { vec![one] }
+    }
 }
 
 /// The level a written rating plainly means, or nothing. No guessing by position.
@@ -395,7 +397,6 @@ struct Reader<'a> {
     ranks_differ: Vec<String>,
     /// Cause, column heading, the rank written, and whether the matrix says the same.
     ranks: Vec<(String, String, String, bool)>,
-    rank_words: Vec<(String, String, String)>,
 }
 
 /// A row's words, sorted by what they are.
@@ -655,7 +656,6 @@ pub fn convert(input: Input) -> (Outcome, Vec<RatingValue>) {
         no_deviation: 0,
         ranks_differ: Vec::new(),
         ranks: Vec::new(),
-        rank_words: Vec::new(),
     };
     let mut context = Context::default();
     for (table, plan) in input.tables.iter().zip(input.plans) {
@@ -778,17 +778,13 @@ impl Reader<'_> {
             ));
         }
         // A rank the matrix gives by itself need not be kept twice.
-        let mut kept = Vec::new();
-        for (scenario, heading, words, confirmed) in std::mem::take(&mut self.ranks) {
-            if !confirmed && !kept.contains(&heading) {
-                kept.push(heading.clone());
-            }
-            self.rank_words.push((scenario, heading, words));
-        }
-        for (scenario, heading, words) in std::mem::take(&mut self.rank_words) {
-            if kept.contains(&heading) {
-                let column = self.layout.own(&heading, &words);
-                self.build.value(&scenario, &format!("col.{column}"), &words);
+        let ranks = std::mem::take(&mut self.ranks);
+        let kept: HashSet<&str> =
+            ranks.iter().filter(|(_, _, _, confirmed)| !*confirmed).map(|(_, h, _, _)| h.as_str()).collect();
+        for (scenario, heading, words, _) in &ranks {
+            if kept.contains(heading.as_str()) {
+                let column = self.layout.own(heading, words);
+                self.build.value(scenario, &format!("col.{column}"), words);
             }
         }
         let report = &mut self.report;
@@ -830,11 +826,11 @@ impl Reader<'_> {
 /// had them.
 fn hazop_setup(base: &HazopSetup, layout: &Layout, review_column: bool) -> HazopSetup {
     let mut left: Vec<Column> = base.columns.clone();
-    let mut columns: Vec<Column> = Vec::new();
+    let mut columns: Vec<Column> = Vec::with_capacity(layout.columns.len() + left.len() + 1);
     for wanted in &layout.columns {
+        let wanted_key = match_key(&wanted.name);
         let found = left.iter().position(|c| {
-            c.id == wanted.id
-                || (c.kind == ColumnType::Text && !c.builtin && match_key(&c.name) == match_key(&wanted.name))
+            c.id == wanted.id || (c.kind == ColumnType::Text && !c.builtin && match_key(&c.name) == wanted_key)
         });
         let column = match found {
             Some(at) => {
@@ -895,15 +891,16 @@ pub(crate) fn review(columns: &[Column]) -> Column {
 
 /// Two columns may not share a name, so a second one is numbered.
 pub(crate) fn distinct_names(columns: &mut [Column]) {
-    let mut seen: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::with_capacity(columns.len());
     for column in columns.iter_mut().filter(|c| c.kind != ColumnType::Risk) {
         let mut name = column.name.clone();
+        let mut key = match_key(&name);
         let mut n = 2;
-        while seen.contains(&match_key(&name)) {
+        while !seen.insert(key) {
             name = format!("{} ({n})", column.name);
+            key = match_key(&name);
             n += 1;
         }
-        seen.push(match_key(&name));
         column.name = name;
     }
 }

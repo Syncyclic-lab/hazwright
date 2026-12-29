@@ -50,10 +50,19 @@ impl Kind {
     }
 
     pub fn parse(text: &str) -> Option<Kind> {
-        use Kind::*;
-        [Node, Deviation, Scenario, Link, Safeguard, Recommendation, Setup, Lopa, Layer, Modifier]
-            .into_iter()
-            .find(|kind| kind.as_str() == text)
+        Some(match text {
+            "node" => Kind::Node,
+            "deviation" => Kind::Deviation,
+            "scenario" => Kind::Scenario,
+            "link" => Kind::Link,
+            "safeguard" => Kind::Safeguard,
+            "recommendation" => Kind::Recommendation,
+            "setup" => Kind::Setup,
+            "lopa" => Kind::Lopa,
+            "layer" => Kind::Layer,
+            "modifier" => Kind::Modifier,
+            _ => return None,
+        })
     }
 
     /// Items are the entries that several scenarios can share.
@@ -105,12 +114,45 @@ impl Record {
     }
 }
 
+/// True when `text` is pure ASCII and already `clean` (no leading/trailing/repeated spaces or control whitespace).
+pub(crate) fn is_clean_ascii(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    if bytes.first() == Some(&b' ') || bytes.last() == Some(&b' ') {
+        return false;
+    }
+    let mut prev_space = false;
+    for &b in bytes {
+        if !b.is_ascii() || (b.is_ascii_whitespace() && b != b' ') || (b == b' ' && prev_space) {
+            return false;
+        }
+        prev_space = b == b' ';
+    }
+    true
+}
+
 /// Tidies typed or pasted text: one line, single spaces, no space at the ends.
 pub fn clean(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    let trimmed = text.trim();
+    if is_clean_ascii(trimmed) {
+        return trimmed.to_owned();
+    }
+    let mut out = String::with_capacity(trimmed.len());
+    for word in trimmed.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out
 }
 
 /// Two entries with the same key are treated as the same wording.
 pub fn match_key(text: &str) -> String {
-    clean(text).to_lowercase()
+    let mut out = clean(text);
+    if out.is_ascii() {
+        out.make_ascii_lowercase();
+        out
+    } else {
+        out.to_lowercase()
+    }
 }

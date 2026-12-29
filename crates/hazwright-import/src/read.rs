@@ -45,9 +45,11 @@ pub enum Source {
 const LARGEST_FILE: u64 = 100_000_000;
 
 pub fn read(path: &Path) -> Result<Source, String> {
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .and_then(|file| file.take(LARGEST_FILE + 1).read_to_end(&mut bytes))
+    let file = std::fs::File::open(path).map_err(|error| format!("The file could not be read: {error}"))?;
+    let cap = file.metadata().map(|m| (m.len().min(LARGEST_FILE + 1)) as usize).unwrap_or(0);
+    let mut bytes = Vec::with_capacity(cap);
+    file.take(LARGEST_FILE + 1)
+        .read_to_end(&mut bytes)
         .map_err(|error| format!("The file could not be read: {error}"))?;
     if bytes.len() as u64 > LARGEST_FILE {
         return Err("That file is over 100 MB, which is too large to import.".into());
@@ -123,11 +125,10 @@ fn looks_encrypted(text: &str) -> bool {
 }
 
 fn zipped(bytes: Vec<u8>, stem: &str) -> Result<Source, String> {
-    let names: Vec<String> = zip::ZipArchive::new(std::io::Cursor::new(&bytes))
-        .map(|archive| archive.file_names().flatten().map(|name| name.into_owned()).collect())
-        .map_err(|_| "That file is damaged.".to_owned())?;
-    let has = |name: &str| names.iter().any(|n| n == name);
+    let archive = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).map_err(|_| "That file is damaged.".to_owned())?;
+    let has = |target: &str| archive.file_names().flatten().any(|name| name == target);
     let format = if has("word/document.xml") {
+        drop(archive);
         return word::read(bytes);
     } else if has("xl/workbook.xml") {
         excel::Format::Xlsx
@@ -136,7 +137,9 @@ fn zipped(bytes: Vec<u8>, stem: &str) -> Result<Source, String> {
     } else if has("content.xml") {
         excel::Format::Ods
     } else {
+        drop(archive);
         return crate::phapro::read_zip(bytes, stem);
     };
+    drop(archive);
     excel::read(bytes, format)
 }

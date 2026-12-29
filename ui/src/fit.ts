@@ -1,14 +1,24 @@
 // Makes a text box as tall as its text.
 
-/** Newer browsers, including the one inside the Windows program, do this from the style sheet. */
 const boxesFitThemselves = typeof CSS !== 'undefined' && CSS.supports('field-sizing', 'content');
+const fitted = new WeakMap<HTMLElement, { text: string; width: number }>();
 
 /**
- * For browsers that cannot. Measuring makes the browser lay the whole page out again, so
- * with hundreds of boxes it is very slow: 500 causes once took minutes to open on Windows.
+ * Fallback auto-height for engines without `field-sizing: content`.
+ * Tracks the last fitted `(text, width)` so unchanged or empty boxes never force a layout reflow.
  */
 export function fit(box: HTMLElement) {
   if (boxesFitThemselves) return;
+  const text = (box as HTMLTextAreaElement).value ?? box.textContent ?? '';
+  if (!text) {
+    if (box.style.height) box.style.height = '';
+    fitted.set(box, { text: '', width: 0 });
+    return;
+  }
+  const width = box.clientWidth;
+  const prev = fitted.get(box);
+  if (prev && prev.text === text && prev.width === width && width > 0) return;
   box.style.height = 'auto';
   box.style.height = `${box.scrollHeight}px`;
+  fitted.set(box, { text, width });
 }

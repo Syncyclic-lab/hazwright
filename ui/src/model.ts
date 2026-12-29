@@ -3,7 +3,16 @@
 import type { ColumnType } from './columns';
 
 export type Kind =
-  'node' | 'deviation' | 'scenario' | 'link' | 'safeguard' | 'recommendation' | 'setup' | 'lopa' | 'layer' | 'modifier';
+  | 'node'
+  | 'deviation'
+  | 'scenario'
+  | 'link'
+  | 'safeguard'
+  | 'recommendation'
+  | 'setup'
+  | 'lopa'
+  | 'layer'
+  | 'modifier';
 export type ItemKind = 'safeguard' | 'recommendation';
 
 export type Entry = {
@@ -27,9 +36,7 @@ export type Opened = {
   undo: string | null;
   redo: string | null;
   draft: string | null;
-  /** Something to tell the person about how the study was opened. */
   notice: string | null;
-  /** True when the `.hazw` file on disk is encrypted at rest with SQLCipher. */
   encrypted?: boolean;
 };
 
@@ -38,57 +45,150 @@ export type Draft = { deviation: string; cell: string; text: string };
 
 export type Entries = Map<string, Entry>;
 
+const normKey = (text: string) => text.trim().replace(/\s+/g, ' ').toLowerCase();
+
 /** Do two wordings differ only in capitals or spacing? Then they are one entry. */
 export function sameWording(a: string, b: string) {
-  const key = (text: string) => text.trim().split(/\s+/).join(' ').toLowerCase();
-  return key(a) === key(b);
+  return a === b || normKey(a) === normKey(b);
 }
 
-export const toEntries = (records: Entry[]): Entries => new Map(records.map((r) => [r.id, r]));
+export const toEntries = (records: Entry[]): Entries => {
+  const map: Entries = new Map();
+  for (let i = 0; i < records.length; i++) {
+    const r = records[i]!;
+    map.set(r.id, r);
+  }
+  return map;
+};
+
+const immutableMaps = new WeakSet<Entries>();
 
 export function applyPatch(entries: Entries, patch: Patch): Entries {
+  const { changes } = patch;
+  if (changes.length === 0) return entries;
+  let mutated = false;
+  for (let i = 0; i < changes.length; i++) {
+    const { id, after } = changes[i]!;
+    if (after ? entries.get(id) !== after : entries.has(id)) {
+      mutated = true;
+      break;
+    }
+  }
+  if (!mutated) return entries;
   const next = new Map(entries);
-  for (const { id, after } of patch.changes) {
+  for (let i = 0; i < changes.length; i++) {
+    const { id, after } = changes[i]!;
     if (after) next.set(id, after);
     else next.delete(id);
   }
+  immutableMaps.add(next);
   return next;
 }
 
-/** Lookups built once per change, so drawing the screen stays quick in large studies. */
-export function buildIndex(entries: Entries) {
-  const children = new Map<string, Entry[]>();
-  const nodes: Entry[] = [];
-  const items: Record<ItemKind, Entry[]> = { safeguard: [], recommendation: [] };
-  const usage = new Map<string, number>();
-  for (const entry of entries.values()) {
-    if (entry.kind === 'node') nodes.push(entry);
-    if (entry.kind === 'safeguard' || entry.kind === 'recommendation') items[entry.kind].push(entry);
-    if (entry.parent) {
-      const list = children.get(entry.parent);
-      if (list) list.push(entry);
-      else children.set(entry.parent, [entry]);
+const EMPTY_ENTRIES: Entry[] = [];
+const inOrder = (a: Entry, b: Entry) => a.position - b.position;
+
+function sortIfNeeded(list: Entry[]) {
+  for (let i = 1; i < list.length; i++) {
+    if (list[i - 1]!.position > list[i]!.position) {
+      list.sort(inOrder);
+      return;
     }
-    if (entry.item) usage.set(entry.item, (usage.get(entry.item) ?? 0) + 1);
   }
-  const inOrder = (a: Entry, b: Entry) => a.position - b.position;
-  nodes.sort(inOrder);
-  for (const list of children.values()) list.sort(inOrder);
-  return {
-    nodes,
-    items,
-    usage,
-    childrenOf: (id: string): Entry[] => children.get(id) ?? [],
-  };
 }
-export type Index = ReturnType<typeof buildIndex>;
+
+export type Index = {
+  nodes: Entry[];
+  items: Record<ItemKind, Entry[]>;
+  usage: Map<string, number>;
+  childrenOf: (id: string) => Entry[];
+};
+
+type CachedIndex = { index: Index; itemLinks: Map<string, Entry[]>; snap: Entry[] };
+const indexCache = new WeakMap<Entries, CachedIndex>();
+
+function getValidCached(entries: Entries): CachedIndex | null {
+  const cached = indexCache.get(entries);
+  if (!cached || cached.snap.length !== entries.size) return null;
+  if (entries.size > 256 && immutableMaps.has(entries)) return cached;
+  let i = 0;
+  for (const e of entries.values()) {
+    if (e !== cached.snap[i++]) return null;
+  }
+  return cached;
+}
+
+/** Lookups built once per Entries state and cached by WeakMap reference across all screens. */
+export function buildIndex(entries: Entries): Index {
+  const valid = getValidCached(entries);
+  if (valid) return valid.index;
+
+  const children = new Map<string, Entry[]>();
+  const itemLinks = new Map<string, Entry[]>();
+  const nodes: Entry[] = [];
+  const safeguards: Entry[] = [];
+  const recommendations: Entry[] = [];
+  const usage = new Map<string, number>();
+  const snap: Entry[] = [];
+
+  for (const entry of entries.values()) {
+    snap.push(entry);
+    const { kind, parent, item } = entry;
+    if (kind === 'node') nodes.push(entry);
+    else if (kind === 'safeguard') safeguards.push(entry);
+    else if (kind === 'recommendation') recommendations.push(entry);
+
+    if (parent) {
+      const list = children.get(parent);
+      if (list) list.push(entry);
+      else children.set(parent, [entry]);
+    }
+    if (item) {
+      usage.set(item, (usage.get(item) ?? 0) + 1);
+      const links = itemLinks.get(item);
+      if (links) links.push(entry);
+      else itemLinks.set(item, [entry]);
+    }
+  }
+
+  sortIfNeeded(nodes);
+  for (const list of children.values()) {
+    if (list.length > 1) sortIfNeeded(list);
+  }
+
+  const built: Index = {
+    nodes,
+    items: { safeguard: safeguards, recommendation: recommendations },
+    usage,
+    childrenOf: (id: string): Entry[] => children.get(id) ?? EMPTY_ENTRIES,
+  };
+  indexCache.set(entries, { index: built, itemLinks, snap });
+  return built;
+}
 
 /** A link together with the safeguard or recommendation it points to. */
 export function linkedItems(entries: Entries, index: Index, scenario: string, kind: ItemKind) {
-  return index.childrenOf(scenario).flatMap((link) => {
+  const links = index.childrenOf(scenario);
+  if (links.length === 0) return [] as { link: Entry; item: Entry }[];
+  const out: { link: Entry; item: Entry }[] = [];
+  for (let i = 0; i < links.length; i++) {
+    const link = links[i]!;
     const item = link.item ? entries.get(link.item) : undefined;
-    return item?.kind === kind ? [{ link, item }] : [];
-  });
+    if (item?.kind === kind) out.push({ link, item });
+  }
+  return out;
+}
+
+const wordTokensCache = new WeakMap<Entry, { lower: string; words: string[] }>();
+
+function tokensOf(item: Entry) {
+  let cached = wordTokensCache.get(item);
+  if (!cached) {
+    const lower = item.text.toLowerCase();
+    cached = { lower, words: lower.split(/[\s-]+/) };
+    wordTokensCache.set(item, cached);
+  }
+  return cached;
 }
 
 /**
@@ -98,22 +198,21 @@ export function linkedItems(entries: Entries, index: Index, scenario: string, ki
  */
 export function suggest(items: Entry[], typed: string, usage: Map<string, number>, taken: Set<string>): Entry[] {
   const query = typed.trim().toLowerCase();
-  if (!query) return [];
+  if (!query || items.length === 0) return [];
   const words = query.split(/\s+/);
   const scored: { item: Entry; score: number }[] = [];
-  for (const item of items) {
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]!;
     if (taken.has(item.id)) continue;
-    const text = item.text.toLowerCase();
-    if (text === query) continue;
-    const score = text.startsWith(query)
-      ? 0
-      : text.split(/[\s-]+/).some((word) => word.startsWith(query))
-        ? 1
-        : words.every((word) => text.includes(word))
-          ? 2
-          : -1;
+    const { lower, words: itemWords } = tokensOf(item);
+    if (lower === query) continue;
+    let score = -1;
+    if (lower.startsWith(query)) score = 0;
+    else if (itemWords.some((w) => w.startsWith(query))) score = 1;
+    else if (words.every((w) => lower.includes(w))) score = 2;
     if (score >= 0) scored.push({ item, score });
   }
+  if (scored.length === 0) return [];
   scored.sort(
     (a, b) =>
       a.score - b.score ||
@@ -125,9 +224,17 @@ export function suggest(items: Entry[], typed: string, usage: Map<string, number
 
 /** Every cause that relies on an item, shown before a shared wording is changed. */
 export function causesUsing(entries: Entries, item: string): string[] {
+  let cached = getValidCached(entries);
+  if (!cached) {
+    buildIndex(entries);
+    cached = indexCache.get(entries) ?? null;
+  }
+  const links = cached?.itemLinks.get(item);
+  if (!links) return [];
   const causes: string[] = [];
-  for (const link of entries.values()) {
-    if (link.item === item && link.parent) causes.push(entries.get(link.parent)?.text || '(no cause written)');
+  for (let i = 0; i < links.length; i++) {
+    const parent = links[i]!.parent;
+    if (parent) causes.push(entries.get(parent)?.text || '(no cause written)');
   }
   return causes;
 }
@@ -148,26 +255,21 @@ export const DEFAULT_DEVIATIONS = [
   'Loss of containment',
 ];
 
-/** One column of the cause being discussed, as the projector shows it. */
 export type RoomField = {
   id: string;
   name: string;
   type: ColumnType;
   lines: string[];
-  /** For a rating: the rank's colour, and the text colour that reads on it. */
   color?: string;
   ink?: string;
 };
 
-/** What the projector window shows. */
 export type RoomData = {
   title: string;
   node: string;
   intent: string;
-  /** The team's own boxes beside the node's name, such as a drawing number. */
   nodeFields: { name: string; value: string }[];
   deviation: string;
-  /** The current cause, in the team's columns and order. */
   fields: RoomField[];
   causeNumber: number;
   causeCount: number;
