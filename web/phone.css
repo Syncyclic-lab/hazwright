@@ -134,7 +134,7 @@
   .screen header button:nth-of-type(3) {
     display: none;
   }
-  .screen header .cds--btn {
+  .screen header .btn {
     min-width: 0;
     padding-left: 6px;
     padding-right: 6px;
@@ -158,11 +158,16 @@
     min-height: 44px;
   }
 
-  .heading {
-    gap: 4px;
+  /* The tree and node header have their own layout; see ui/src/hazop-nav.scss. */
+  .body > nav.tree {
+    display: none;
   }
-  .heading label {
-    flex: 1 1 100%;
+  body.places .body > nav.tree {
+    display: flex;
+  }
+  .node-banner.folded .banner-node,
+  .node-banner.folded .banner-deviation {
+    grid-column: 1 / -1;
   }
 
   /* Each cause becomes a card with its four boxes under one another. */
@@ -183,23 +188,26 @@
   .body td {
     border-right: 0;
   }
-  .body td::before {
+  .body td[data-label]::before {
+    content: attr(data-label);
     display: block;
     padding: 4px 4px 0;
     color: #525252;
     font-size: 12px;
   }
-  .body td:nth-child(1)::before {
-    content: 'Cause';
+  /* On a card the number, the LOPA pill and the actions are one line at the top. */
+  .body td.row-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
   }
-  .body td:nth-child(2)::before {
-    content: 'Consequence';
+  .body .row-strip {
+    position: static;
+    flex-wrap: wrap;
   }
-  .body td:nth-child(3)::before {
-    content: 'Safeguards';
-  }
-  .body td:nth-child(4)::before {
-    content: 'Recommendations';
+  .body td.under-strip {
+    padding-bottom: 2px;
   }
 
   .room {

@@ -1,5 +1,6 @@
 // Pure logic for the screen: no React and no Tauri, so it is easy to test.
 // The shapes below match the Rust structs in crates/hazwright-core.
+import type { ColumnType } from './columns';
 
 export type Kind =
   'node' | 'deviation' | 'scenario' | 'link' | 'safeguard' | 'recommendation' | 'setup' | 'lopa' | 'layer' | 'modifier';
@@ -145,18 +146,27 @@ export const DEFAULT_DEVIATIONS = [
   'Loss of containment',
 ];
 
+/** One column of the cause being discussed, as the projector shows it. */
+export type RoomField = {
+  id: string;
+  name: string;
+  type: ColumnType;
+  lines: string[];
+  /** For a rating: the rank's colour, and the text colour that reads on it. */
+  color?: string;
+  ink?: string;
+};
+
 /** What the projector window shows. */
 export type RoomData = {
   title: string;
   node: string;
   intent: string;
+  /** The team's own boxes beside the node's name, such as a drawing number. */
+  nodeFields: { name: string; value: string }[];
   deviation: string;
-  cause: string;
-  consequence: string;
-  safeguards: string[];
-  recommendations: string[];
-  /** The current cause's rating at each stage. */
-  ratings: { stage: string; text: string; color: string; ink: string }[];
+  /** The current cause, in the team's columns and order. */
+  fields: RoomField[];
   causeNumber: number;
   causeCount: number;
   deviationId: string;

@@ -58,13 +58,23 @@ export const api: (typeof windows)['api'] = {
   },
   create: async (_path, title) => changed(read<Opened>(engine.create_study(title))),
   // There are no files to choose from here, so "open" always means the sample study.
-  open: async () => changed(createSample()),
+  // Picking a file loads the sample afresh; the start screen's list goes back to what is here.
+  open: async (path) => (path === 'sample.hazw' ? changed(createSample()) : read<Opened>(engine.load())),
   apply: async (action) => changed(apply(action)),
   undo: async () => changed(read<Patch>(engine.undo())),
   redo: async () => changed(read<Patch>(engine.redo())),
   saveDraft: async (draft) => changed(engine.save_draft(draft)),
   saveCopy: async () => {},
   openRoom: async () => setState({ roomOpen: true }),
+  pickReportFile: async (suggested) => suggested,
+  // A browser downloads it.
+  savePdf: async (name, bytes) => {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([bytes.slice()], { type: 'application/pdf' }));
+    link.download = name;
+    link.click();
+    URL.revokeObjectURL(link.href);
+  },
   exportMatrix: async () => {},
   importMatrix: async () => {
     throw 'Matrix files work only in the Windows program.';
@@ -74,6 +84,15 @@ export const api: (typeof windows)['api'] = {
   },
   pickMatrixFile: async () => {
     throw 'Matrix files work only in the Windows program.';
+  },
+  pickImportFile: async () => {
+    throw 'Importing works only in the Windows program.';
+  },
+  importPreview: async () => {
+    throw 'Importing works only in the Windows program.';
+  },
+  importCreate: async () => {
+    throw 'Importing works only in the Windows program.';
   },
   pickNewFile: async (suggested) => {
     if (suggested !== 'New study.hazw') {
@@ -90,6 +109,11 @@ export const api: (typeof windows)['api'] = {
   pickSetupFile: async () => {
     throw 'Setup files work only in the Windows program.';
   },
+  backdrop: async () => false,
+  standardSetup: async () => '', // the phone build always starts with the standard setup
+  missingFiles: async () => [],
+  version: async () => '',
+  onFileDrop: async () => () => {}, // a phone has no files to drag in
   pickFile: async () => {
     const answer = await ask('Load the sample study again? It replaces the study kept on this phone.');
     return answer === null ? null : 'sample.hazw';
@@ -100,6 +124,8 @@ export const api: (typeof windows)['api'] = {
 const shown = new Set<(data: RoomData) => void>();
 const asked = new Set<() => void>();
 const looked = new Set<(history: History) => void>();
+const freezes = new Set<() => void>();
+const froze = new Set<(frozen: boolean) => void>();
 
 function listen<T>(list: Set<T>, handle: T) {
   list.add(handle);
@@ -113,4 +139,9 @@ export const room: (typeof windows)['room'] = {
   onHistory: (handle) => listen(looked, handle),
   ready: async () => asked.forEach((handle) => handle()),
   onReady: (handle) => listen(asked, handle),
+  onClosed: () => Promise.resolve(() => {}), // the phone's Room view is part of the same page
+  toggleFreeze: async () => freezes.forEach((handle) => handle()),
+  onToggleFreeze: (handle) => listen(freezes, handle),
+  frozen: async (frozen) => froze.forEach((handle) => handle(frozen)),
+  onFrozen: (handle) => listen(froze, handle),
 };

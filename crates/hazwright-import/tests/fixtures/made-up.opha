@@ -1,0 +1,333 @@
+{
+ "Overview": {
+  "Study_Name": "Made-up study",
+  "Facility": "Example plant"
+ },
+ "Settings": {
+  "Encrypt": false
+ },
+ "Team_Members": [
+  {
+   "ID": "t1",
+   "Name": "A. Example",
+   "Title": "Facilitator"
+  }
+ ],
+ "Sessions": [
+  {
+   "ID": "d1",
+   "Date": "2021-03-02",
+   "Session": "Day 1",
+   "Facilitator_ID": "t1"
+  }
+ ],
+ "Nodes": [
+  {
+   "ID": "n1",
+   "Node_Description": "Reactor R-1",
+   "Intention": "React A with B",
+   "Design_Conditions": "10 barg",
+   "A_New_Field": "kept too",
+   "Deviations": [
+    {
+     "ID": "v1",
+     "Deviation": "High pressure",
+     "Guide_Word": "High",
+     "Parameter": "Pressure",
+     "Design_Intent": "Stay below 8 barg",
+     "Causes": [
+      {
+       "ID": "c1",
+       "Cause": "Cooling fails",
+       "Frequency": "0.1",
+       "Enabling_Events": [
+        {
+         "ID": "q1",
+         "EE_Description": "Exothermic step running",
+         "EE_Probability": "0.5"
+        }
+       ],
+       "Consequences": [
+        {
+         "ID": "o1",
+         "Consequence": "Vessel rupture",
+         "Consequence_Severity_ID_Before_Safeguards": "s3",
+         "Likelihood_ID_Before_Safeguards": "f3",
+         "Risk_Rank_ID_Before_Safeguards": "k3",
+         "Consequence_Severity_ID": "e3",
+         "Likelihood_ID": "f1",
+         "Risk_Rank_ID": "k1",
+         "Lopa_Required": "true",
+         "Tmel": "1E-5",
+         "Mel": "5E-4",
+         "Conditional_Modifiers": [
+          {
+           "ID": "m1",
+           "CM_Description": "Someone nearby",
+           "CM_Probability": "0.3"
+          }
+         ],
+         "Safeguard_IDs": [
+          {
+           "ID": "g1"
+          },
+          {
+           "ID": "g2"
+          }
+         ],
+         "Pha_Recommendation_IDs": [
+          {
+           "ID": "r1"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "ID": "empty",
+       "Cause": "",
+       "Consequences": [
+        {
+         "ID": "empty",
+         "Consequence": "",
+         "Mel": "0",
+         "Lopa_Required": "false"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "Safeguards": [
+  {
+   "ID": "g1",
+   "Safeguard": "Relief valve PSV-1",
+   "Is_Ipl": "true",
+   "Pfd": "0.01",
+   "Ipl_Tag": "PSV-1",
+   "Safeguard_Independent": "true",
+   "Safeguard_Auditable": "true",
+   "Safeguard_Effective": "true"
+  },
+  {
+   "ID": "g2",
+   "Safeguard": "Operator watches gauge",
+   "Is_Ipl": "false",
+   "Pfd": ""
+  },
+  {
+   "ID": "g3",
+   "Safeguard": "Nobody uses this one",
+   "Is_Ipl": "false"
+  }
+ ],
+ "Pha_Recommendations": [
+  {
+   "ID": "r1",
+   "Pha_Recommendation": "Add a high pressure trip",
+   "Pha_Recommendation_Priority": "High",
+   "Pha_Recommendation_Responsible_Party": "B. Example"
+  }
+ ],
+ "Risk_Criteria": {
+  "Likelihoods": [
+   {
+    "ID": "f1",
+    "Code": "L",
+    "RM_Description": "Low",
+    "Frequency": "1E-3"
+   },
+   {
+    "ID": "f2",
+    "Code": "M",
+    "RM_Description": "Medium",
+    "Frequency": "1E-2"
+   },
+   {
+    "ID": "f3",
+    "Code": "H",
+    "RM_Description": "High",
+    "Frequency": "1E-1"
+   }
+  ],
+  "Severities": [
+   {
+    "ID": "s3",
+    "Severity_Type": "Safety",
+    "Code": "3",
+    "RM_Description": "Severe",
+    "RM_Tmel": "1E-5"
+   },
+   {
+    "ID": "s2",
+    "Severity_Type": "Safety",
+    "Code": "2",
+    "RM_Description": "Serious",
+    "RM_Tmel": "1E-4"
+   },
+   {
+    "ID": "s1",
+    "Severity_Type": "Safety",
+    "Code": "1",
+    "RM_Description": "Minor",
+    "RM_Tmel": "1E-2"
+   },
+   {
+    "ID": "e3",
+    "Severity_Type": "Environment",
+    "Code": "3",
+    "RM_Description": "Severe",
+    "RM_Tmel": "1E-5"
+   },
+   {
+    "ID": "e2",
+    "Severity_Type": "Environment",
+    "Code": "2",
+    "RM_Description": "Serious",
+    "RM_Tmel": "1E-4"
+   },
+   {
+    "ID": "e1",
+    "Severity_Type": "Environment",
+    "Code": "1",
+    "RM_Description": "Minor",
+    "RM_Tmel": "1E-2"
+   }
+  ],
+  "Intersections": [
+   {
+    "ID": "xs3f1",
+    "Severity_ID": "s3",
+    "Likelihood_ID": "f1",
+    "Risk_Rank_ID": "k2"
+   },
+   {
+    "ID": "xs3f2",
+    "Severity_ID": "s3",
+    "Likelihood_ID": "f2",
+    "Risk_Rank_ID": "k3"
+   },
+   {
+    "ID": "xs3f3",
+    "Severity_ID": "s3",
+    "Likelihood_ID": "f3",
+    "Risk_Rank_ID": "k3"
+   },
+   {
+    "ID": "xs2f1",
+    "Severity_ID": "s2",
+    "Likelihood_ID": "f1",
+    "Risk_Rank_ID": "k1"
+   },
+   {
+    "ID": "xs2f2",
+    "Severity_ID": "s2",
+    "Likelihood_ID": "f2",
+    "Risk_Rank_ID": "k2"
+   },
+   {
+    "ID": "xs2f3",
+    "Severity_ID": "s2",
+    "Likelihood_ID": "f3",
+    "Risk_Rank_ID": "k3"
+   },
+   {
+    "ID": "xs1f1",
+    "Severity_ID": "s1",
+    "Likelihood_ID": "f1",
+    "Risk_Rank_ID": "k1"
+   },
+   {
+    "ID": "xs1f2",
+    "Severity_ID": "s1",
+    "Likelihood_ID": "f2",
+    "Risk_Rank_ID": "k1"
+   },
+   {
+    "ID": "xs1f3",
+    "Severity_ID": "s1",
+    "Likelihood_ID": "f3",
+    "Risk_Rank_ID": "k2"
+   },
+   {
+    "ID": "xe3f1",
+    "Severity_ID": "e3",
+    "Likelihood_ID": "f1",
+    "Risk_Rank_ID": "k2"
+   },
+   {
+    "ID": "xe3f2",
+    "Severity_ID": "e3",
+    "Likelihood_ID": "f2",
+    "Risk_Rank_ID": "k3"
+   },
+   {
+    "ID": "xe3f3",
+    "Severity_ID": "e3",
+    "Likelihood_ID": "f3",
+    "Risk_Rank_ID": "k3"
+   },
+   {
+    "ID": "xe2f1",
+    "Severity_ID": "e2",
+    "Likelihood_ID": "f1",
+    "Risk_Rank_ID": "k1"
+   },
+   {
+    "ID": "xe2f2",
+    "Severity_ID": "e2",
+    "Likelihood_ID": "f2",
+    "Risk_Rank_ID": "k2"
+   },
+   {
+    "ID": "xe2f3",
+    "Severity_ID": "e2",
+    "Likelihood_ID": "f3",
+    "Risk_Rank_ID": "k3"
+   },
+   {
+    "ID": "xe1f1",
+    "Severity_ID": "e1",
+    "Likelihood_ID": "f1",
+    "Risk_Rank_ID": "k1"
+   },
+   {
+    "ID": "xe1f2",
+    "Severity_ID": "e1",
+    "Likelihood_ID": "f2",
+    "Risk_Rank_ID": "k1"
+   },
+   {
+    "ID": "xe1f3",
+    "Severity_ID": "e1",
+    "Likelihood_ID": "f3",
+    "Risk_Rank_ID": "k2"
+   }
+  ],
+  "Risk_Rankings": [
+   {
+    "ID": "k3",
+    "RM_Description": "High",
+    "Color": "Red",
+    "Priority": "1",
+    "Required_Lopa_Credits": "2"
+   },
+   {
+    "ID": "k2",
+    "RM_Description": "Medium",
+    "Color": "Yellow",
+    "Priority": "2",
+    "Required_Lopa_Credits": "1"
+   },
+   {
+    "ID": "k1",
+    "RM_Description": "Low",
+    "Color": "Green",
+    "Priority": "3",
+    "Required_Lopa_Credits": "0"
+   }
+  ]
+ }
+}

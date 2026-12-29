@@ -1,0 +1,190 @@
+// The start screen and the "drop it here" cover. Colours and corners come from theme.scss.
+@use './spacing' as *;
+
+$width: 1120px;
+
+.start {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--hw-shell);
+
+  > header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: $spacing-05;
+    width: 100%;
+    max-width: $width;
+    margin: 0 auto;
+    padding: $spacing-05 $spacing-06 0;
+
+    h1 {
+      font-size: 20px;
+    }
+    p {
+      color: var(--hw-ink-2);
+      font-size: 12px;
+    }
+  }
+
+  > main {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    align-content: start;
+    align-items: start;
+    gap: $spacing-05;
+    width: 100%;
+    max-width: $width;
+    margin: 0 auto;
+    padding: $spacing-05 $spacing-06 $spacing-06;
+  }
+
+  .card {
+    background: var(--hw-surface);
+    border: 1px solid var(--hw-stroke);
+    border-radius: var(--hw-radius-lg);
+    padding: $spacing-05;
+
+    h2 {
+      margin-bottom: $spacing-03;
+      color: var(--hw-ink-2);
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    ul + h2,
+    .hint + h2 {
+      margin-top: $spacing-06;
+    }
+  }
+
+  .buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: $spacing-03;
+  }
+  .hint {
+    margin-top: $spacing-03;
+    color: var(--hw-ink-2);
+    font-size: 12px;
+  }
+
+  li {
+    display: flex;
+    align-items: center;
+    gap: $spacing-02;
+    border-top: 1px solid var(--hw-stroke);
+    padding: $spacing-02 0;
+  }
+  li:first-child {
+    border-top: 0;
+  }
+
+  // A whole recent study is one large button.
+  .study {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: $spacing-03;
+    min-width: 0;
+    padding: $spacing-03;
+    border-color: transparent;
+    text-align: left;
+  }
+
+  .words {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+
+    > * {
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+    strong {
+      font-weight: 600;
+    }
+    small {
+      color: var(--hw-ink-2);
+      font-size: 12px;
+    }
+  }
+
+  .badge {
+    flex: none;
+    padding: 1px $spacing-03;
+    border: 1px solid currentColor;
+    border-radius: var(--hw-radius);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .badge.warn {
+    color: var(--hw-warn);
+    background: var(--hw-warn-tint);
+  }
+  .badge.success {
+    color: var(--hw-success);
+    background: var(--hw-success-tint);
+  }
+  .badge.info {
+    color: var(--hw-accent);
+    background: var(--hw-row-active);
+  }
+  .badge.quiet {
+    color: var(--hw-ink-2);
+    background: var(--hw-surface-2);
+  }
+
+  .remove {
+    flex: none;
+    width: var(--hw-control-h);
+    padding: 0;
+    border-color: transparent;
+    background: transparent;
+    color: var(--hw-ink-2);
+  }
+
+  .empty {
+    color: var(--hw-ink-2);
+    padding: $spacing-02 0 $spacing-03;
+  }
+  .add {
+    margin-top: $spacing-03;
+    color: var(--hw-accent);
+  }
+  .statusbar .version {
+    margin-left: auto;
+  }
+}
+
+// One column when the window is narrow.
+@media (max-width: 760px) {
+  .start > main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.drop-hint {
+  position: fixed;
+  inset: $spacing-03;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--hw-accent);
+  border-radius: var(--hw-radius-lg);
+  background: color-mix(in srgb, var(--hw-accent) 12%, transparent);
+  pointer-events: none; // the file must still reach the window below
+
+  p {
+    padding: $spacing-04 $spacing-06;
+    border-radius: var(--hw-radius-lg);
+    background: var(--hw-surface);
+    box-shadow: var(--hw-shadow-flyout);
+    font-weight: 600;
+  }
+}

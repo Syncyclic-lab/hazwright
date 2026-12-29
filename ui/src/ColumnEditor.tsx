@@ -1,6 +1,5 @@
-// Where a person builds their own columns: add, rename, reorder, resize, hide, remove.
+// Where a person builds their own columns: add, rename, drag to reorder, resize, hide, remove.
 // It only hands back a new list. The tab that uses it decides how to save it.
-import { Button } from '@carbon/react';
 import { useState } from 'react';
 import {
   choicesFromLines,
@@ -12,6 +11,8 @@ import {
   type ColumnType,
   type Width,
 } from './columns';
+import { DragHandle } from './DragHandle';
+import { Button } from './ui';
 
 type Props = {
   columns: Column[];
@@ -45,10 +46,16 @@ export function ColumnEditor({ columns, onChange, types = ['text', 'list'], alwa
 
   return (
     <div className="column-editor">
-      <ul>
+      <ul className="drag-list">
         {columns.map((column, i) => (
           <li key={column.id}>
-            <div className="row">
+            <div className="column-row">
+              <DragHandle
+                name={column.name}
+                index={i}
+                count={columns.length}
+                onMove={(from, to) => onChange(moved(columns, from, to - from))}
+              />
               <input
                 disabled={column.type === 'risk'}
                 // A new key after each save, so the box always shows what was stored.
@@ -81,19 +88,8 @@ export function ColumnEditor({ columns, onChange, types = ['text', 'list'], alwa
                 />
                 Shown
               </label>
-              <Button size="sm" kind="ghost" disabled={i === 0} onClick={() => onChange(moved(columns, i, -1))}>
-                Move up
-              </Button>
-              <Button
-                size="sm"
-                kind="ghost"
-                disabled={i === columns.length - 1}
-                onClick={() => onChange(moved(columns, i, 1))}
-              >
-                Move down
-              </Button>
               {!column.builtin && column.type !== 'risk' && (
-                <Button size="sm" kind="danger--ghost" onClick={() => setRemoving(column.id)}>
+                <Button kind="danger" onClick={() => setRemoving(column.id)}>
                   Remove
                 </Button>
               )}
@@ -119,10 +115,10 @@ export function ColumnEditor({ columns, onChange, types = ['text', 'list'], alwa
                   {used?.(column.id) ? ` ${used(column.id)} row(s) have something in it, which goes too.` : ''} Undo
                   brings it back.
                 </span>
-                <Button size="sm" kind="danger" onClick={() => remove(column.id)}>
+                <Button kind="danger" onClick={() => remove(column.id)}>
                   Remove column
                 </Button>
-                <Button size="sm" kind="ghost" onClick={() => setRemoving('')}>
+                <Button kind="subtle" onClick={() => setRemoving('')}>
                   Keep it
                 </Button>
               </div>
@@ -150,7 +146,7 @@ export function ColumnEditor({ columns, onChange, types = ['text', 'list'], alwa
             </option>
           ))}
         </select>
-        <Button size="sm" type="submit" disabled={!name.trim()}>
+        <Button kind="primary" type="submit" disabled={!name.trim()}>
           Add column
         </Button>
       </form>

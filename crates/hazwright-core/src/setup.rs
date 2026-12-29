@@ -21,6 +21,7 @@ use crate::history::Step;
 use crate::lopa::{self, LopaSetup};
 use crate::matrix::{self, Matrix};
 use crate::model::{Kind, Record};
+use crate::report::{self, ReportSetup};
 use crate::study::Study;
 
 fn id(name: &str) -> String {
@@ -32,7 +33,9 @@ fn id(name: &str) -> String {
 pub(crate) fn seed(db: &Connection) -> Result<()> {
     add_if_missing(db, matrix::NAME, &Matrix::default())?;
     add_if_missing(db, hazop::NAME, &HazopSetup::default())?;
-    add_if_missing(db, lopa::NAME, &LopaSetup::default())
+    add_if_missing(db, lopa::NAME, &LopaSetup::default())?;
+    add_if_missing(db, report::NAME, &ReportSetup::default())?;
+    add_if_missing(db, report::DETAILS, &std::collections::BTreeMap::<String, String>::new())
 }
 
 fn add_if_missing<T: Serialize>(db: &Connection, name: &str, settings: &T) -> Result<()> {

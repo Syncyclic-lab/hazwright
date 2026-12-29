@@ -75,7 +75,7 @@ const type = (...keys) =>
 const chord = (modifier, key) => driver.actions().keyDown(modifier).sendKeys(key).keyUp(modifier).perform();
 const focusLabel = (label) => js((l) => document.querySelector(`[aria-label="${l}"]`).focus(), label);
 const values = (label) => js((l) => [...document.querySelectorAll(`[aria-label="${l}"]`)].map((t) => t.value), label);
-const banner = () => js(() => document.querySelector('.cds--inline-notification')?.textContent ?? '');
+const banner = () => js(() => document.querySelector('.message')?.textContent ?? '');
 const shot = async (name) => {
   if (!shots) return;
   mkdirSync(shots, { recursive: true });
@@ -295,7 +295,7 @@ const checks = {
       }
       const leave = await timed(() => document.activeElement.blur());
       const switching = await timed(() => {
-        const buttons = [...document.querySelectorAll('nav button')];
+        const buttons = [...document.querySelectorAll('.tree-deviation')];
         buttons.at(-1).click();
       });
       const palette = await timed(() =>

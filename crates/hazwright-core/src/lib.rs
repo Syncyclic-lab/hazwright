@@ -9,19 +9,24 @@
 //! 6. `setup`    - choices a team makes for one study, stored in the file
 //! 7. `matrix`   - the team's own risk matrix
 //! 8. `lopa`     - LOPA sheets, and how the team does LOPA
+//! 9. `report`   - how the team lays out its PDF report
+//! 10. `import`  - starting a study from another program's work
 
 mod actions;
 mod columns;
 mod error;
 mod hazop;
 mod history;
+mod import;
 mod leftover;
 mod lopa;
 mod matrix;
 #[cfg(feature = "memory")]
 mod memory;
 mod model;
+mod report;
 mod setup;
+mod standard;
 mod study;
 mod template;
 
@@ -30,7 +35,12 @@ pub use columns::{Choice, Column, ColumnType, Width, check_columns, keeps_value,
 pub use error::{Error, Result};
 pub use hazop::{BUILTIN_COLUMNS, HazopEdit, HazopSetup, NodeType, check_setup};
 pub use history::{Change, Patch};
-pub use lopa::{Library, LibraryRow, LopaEdit, LopaNames, LopaSetup, Part, RowField};
+pub use import::Imported;
+pub use lopa::{Library, LibraryRow, LopaEdit, LopaNames, LopaSetup, Numbers, Part, RowField};
 pub use matrix::{Axis, Level, LevelField, List, Matrix, MatrixEdit, Named, RiskField, RiskLevel, Template};
-pub use model::{Kind, Record, Values};
+pub use model::{Kind, Record, Values, clean, match_key};
+pub use report::{
+    Margins, Paper, Picture, ReportEdit, ReportOption, ReportSetup, Section, SectionField, SectionKind, Slot,
+};
+pub use standard::standard_setup;
 pub use study::{Opened, Study};

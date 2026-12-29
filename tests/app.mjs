@@ -43,6 +43,7 @@ const shot = async (name) => {
   writeFileSync(join(shots, `${name}.png`), await driver.takeScreenshot(), 'base64');
 };
 const has = async (text) => (await values()).includes(text);
+const click = (xpath) => driver.findElement(By.xpath(xpath)).click();
 const addCause = () => driver.executeScript(() => document.querySelector('[aria-label="Add cause"]').focus());
 /** Ends the program without warning, as a crash would. */
 const crash = async () => {
@@ -84,7 +85,7 @@ try {
   await type(Key.BACK_SPACE, Key.ENTER);
   await pause();
   assert.equal((await values()).filter((v) => v.startsWith('LSHH-103')).length, 1);
-  assert.equal((await driver.findElements(By.css('.cds--inline-notification'))).length, 0, 'no error');
+  assert.equal((await driver.findElements(By.css('.message'))).length, 0, 'no error');
   await chord(Key.CONTROL, 'z');
   await pause();
 
@@ -92,24 +93,49 @@ try {
   await driver.executeScript(() => document.querySelector('[aria-label="Add cause"]').focus());
   await type('Thrown away', Key.ESCAPE);
   assert.equal(await has('Thrown away'), false);
-  // Shared wording asks first, and Cancel puts the old wording back.
-  await driver.executeScript(
-    () =>
-      document.querySelector('[aria-label="safeguard wording"]:nth-of-type(1)') &&
-      [...document.querySelectorAll('[aria-label="safeguard wording"]')]
-        .find((t) => t.value.startsWith('LSHH'))
-        .focus(),
-  );
-  await type(' changed', Key.ENTER);
+  // Words that two causes share offer a choice beside the box. Nothing pops up.
+  const shared = () =>
+    driver.executeScript(() => {
+      const box = [...document.querySelectorAll('[aria-label="safeguard wording"]')].find((t) =>
+        t.value.startsWith('LSHH'),
+      );
+      box.focus();
+      box.setSelectionRange(box.value.length, box.value.length);
+    });
+  const lshh = async () => (await values()).filter((v) => v.startsWith('LSHH')).sort();
+  const pressed = () =>
+    driver.executeScript(() => document.querySelector('.scope button[aria-pressed="true"]')?.textContent);
+  const original = 'LSHH-103 trip closes inlet valve XV-103';
+  await shared();
+  assert.equal(await pressed(), 'Only this row');
+  await shot('shared');
+  // Escape throws the typing away.
+  await type(' changed', Key.ESCAPE);
+  assert.deepEqual(await lshh(), [original, original]);
+  // Left alone, only the row being typed in changes.
+  await type(' here', Key.ENTER);
   await pause();
-  await shot('reword');
+  assert.deepEqual(await lshh(), [original, `${original} here`]);
+  assert.equal((await driver.findElements(By.css('dialog[open]'))).length, 0, 'no dialog');
+  await chord(Key.CONTROL, 'z');
+  await pause();
+  // Ctrl+E changes every row that uses the words.
+  await shared();
+  await chord(Key.CONTROL, 'e');
+  assert.equal(await pressed(), 'Edit everywhere (2)');
+  await shot('shared-everywhere');
+  await type(' both', Key.ENTER);
+  await pause();
+  assert.deepEqual(await lshh(), [`${original} both`, `${original} both`]);
+  await chord(Key.CONTROL, 'z');
+  await pause();
+  assert.deepEqual(await lshh(), [original, original]);
+  // So does the button, without losing the cursor.
+  await shared();
+  await driver.findElement(By.xpath('//div[@class="scope"]/button[starts-with(., "Edit everywhere")]')).click();
+  assert.equal(await focused(), 'safeguard wording');
+  assert.equal(await pressed(), 'Edit everywhere (2)');
   await type(Key.ESCAPE);
-  await pause();
-  assert.equal(
-    (await values()).some((v) => v.includes('changed')),
-    false,
-    'cancel restores the wording',
-  );
 
   // The command box finds a deviation by name.
   await chord(Key.CONTROL, 'k');
@@ -120,6 +146,114 @@ try {
   await pause();
   assert.equal(await has('Outlet valve LV-101 fails closed'), true);
   await shot('sheet');
+
+  // The tree's filter finds a line by node and deviation words, and Enter goes there.
+  const current = () =>
+    driver.executeScript(() => document.querySelector('.tree-deviation[aria-current] span').textContent);
+  const filter = () => driver.findElement(By.css('input[aria-label="Filter nodes and deviations"]'));
+  await filter().sendKeys('drum low level');
+  assert.equal((await driver.findElements(By.css('.tree-deviation'))).length, 1);
+  await filter().sendKeys(Key.ENTER);
+  await pause();
+  assert.equal(await current(), 'Low level');
+  assert.equal(await focused(), 'Add cause', 'ready to type a cause there');
+  assert.equal(await filter().getAttribute('value'), '', 'the filter is cleared');
+  // A node closes and opens, and stays as it was left.
+  const lines = async () => (await driver.findElements(By.css('.tree-deviation'))).length;
+  const toggle = () => driver.findElement(By.css('.tree-toggle'));
+  await toggle().click();
+  assert.equal(await lines(), 0);
+  await toggle().click();
+  assert.equal(await lines(), 3);
+  await chord(Key.ALT, Key.PAGE_UP);
+  await pause();
+  assert.equal(await current(), 'High level');
+
+  // The node header folds down to one line, and Enter skips the folded boxes.
+  const intent = async () => (await driver.findElements(By.css('[aria-label="Design intent"]'))).length;
+  // An earlier run that stopped half way may have left it folded: the choice is kept.
+  if (!(await intent())) await driver.findElement(By.css('button[aria-label="Node details"]')).click();
+  await driver.findElement(By.css('button[aria-label="Node details"]')).click();
+  assert.equal(await intent(), 0);
+  const preview = await driver.executeScript(() => document.querySelector('.banner-preview').textContent);
+  assert.match(preview, /Design intent: Remove liquid/);
+  await driver.findElement(By.css('[aria-label="Node name"]')).sendKeys(Key.ENTER);
+  assert.equal(await focused(), 'Deviation');
+  await shot('header-folded');
+  await driver.findElement(By.css('.banner-preview')).click();
+  assert.equal(await intent(), 1);
+
+  // The header stays put while the rows scroll under it.
+  const top = await driver.executeScript(() => {
+    const scroller = document.querySelector('.sheet-scroll');
+    scroller.style.maxHeight = '80px';
+    const before = document.querySelector('.node-banner').getBoundingClientRect().top;
+    scroller.scrollTop = 9999;
+    const after = document.querySelector('.node-banner').getBoundingClientRect().top;
+    const moved = scroller.scrollTop;
+    scroller.style.maxHeight = '';
+    return { before, after, moved };
+  });
+  assert.ok(top.moved > 0, 'the rows scrolled');
+  assert.equal(top.after, top.before);
+
+  // The row being worked on shows its actions. No column is given up to them.
+  // (This runs before the Room view opens: with no window manager, the main window
+  // would not get the keyboard back, and a window without it has no active row.)
+  const rowCount = () => driver.executeScript(() => document.querySelectorAll('tbody tr[data-scenario]').length);
+  const rowsBefore = await rowCount();
+  const barShown = (at) =>
+    driver.executeScript(
+      (n) => getComputedStyle(document.querySelectorAll('.row-bar')[n]).display !== 'none',
+      at,
+    );
+  await driver.executeScript(() => document.querySelector('[aria-label="Deviation"]').focus());
+  await driver.actions().move({ x: 5, y: 5 }).perform();
+  assert.equal(await barShown(0), false);
+  await driver.executeScript(() => document.querySelector('tbody tr textarea').focus());
+  assert.equal(await barShown(0), true);
+  assert.ok(await driver.executeScript(() => document.querySelector('td.row-head').offsetWidth < 70));
+  // Nothing the strip covers is a word box.
+  const covered = () =>
+    driver.executeScript(() => {
+      const strip = document.querySelector('.row-strip').getBoundingClientRect();
+      return [...document.querySelectorAll('tbody tr:first-child textarea, tbody tr:first-child .rating')].filter(
+        (box) => {
+          const r = box.getBoundingClientRect();
+          return r.left < strip.right && r.right > strip.left && r.top < strip.bottom - 1 && r.bottom > strip.top + 1;
+        },
+      ).length;
+    });
+  assert.equal(await covered(), 0);
+  await shot('row-actions');
+  await click('//button[@aria-label="Add cause below"]');
+  await pause();
+  assert.equal(await rowCount(), rowsBefore + 1);
+  assert.equal(await focused(), 'Cause');
+  // Moving keeps the cursor with the cause.
+  await type('Moved cause', Key.TAB);
+  await pause();
+  const causes = () =>
+    driver.executeScript(() =>
+      [...document.querySelectorAll('tbody tr[data-scenario] textarea[aria-label="Cause"]')].map((t) => t.value),
+    );
+  assert.equal((await causes())[1], 'Moved cause');
+  await driver.findElement(By.xpath('(//button[@aria-label="Move cause up"])[2]')).click();
+  await pause();
+  assert.equal((await causes())[0], 'Moved cause');
+  await driver.findElement(By.xpath('(//button[@aria-label="Delete cause"])[1]')).click();
+  await pause();
+  assert.equal(await rowCount(), rowsBefore);
+  // A right click on the row opens the same menu.
+  await driver.executeScript(() =>
+    document
+      .querySelector('tbody td.row-head')
+      .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 300 })),
+  );
+  await driver.wait(until.elementLocated(By.css('.menu.context')), 5000);
+  await shot('right-click');
+  await type(Key.ESCAPE);
+  assert.equal((await driver.findElements(By.css('.menu.context'))).length, 0);
 
   // The Room view follows the worksheet in a second window.
   const main = await driver.getWindowHandle();
@@ -133,11 +267,53 @@ try {
   // What was recorded earlier can be looked back on, without moving the worksheet.
   assert.equal((await driver.findElements(By.css('.recorded tbody tr'))).length, 2);
   await shot('room');
+
+  // Light to start with, dark on request.
+  const look = () => driver.executeScript(() => document.querySelector('.room').dataset.theme);
+  const press = (name) => driver.findElement(By.xpath(`//button[normalize-space()="${name}"]`)).click();
+  assert.equal(await look(), 'light');
+  await press('Dark');
+  await pause();
+  assert.equal(await look(), 'dark');
+  await shot('room-dark');
+  await press('Light');
+
+  // Freeze from the worksheet: the projector holds still while the scribe carries on.
   await driver.switchTo().window(main);
+  const projected = async () => {
+    await driver.switchTo().window(room);
+    await pause();
+    const words = await driver.findElement(By.css('.room')).getText();
+    await driver.switchTo().window(main);
+    return words;
+  };
+  const freeze = async () => {
+    await driver
+      .actions()
+      .keyDown(Key.CONTROL)
+      .keyDown(Key.SHIFT)
+      .sendKeys('p')
+      .keyUp(Key.SHIFT)
+      .keyUp(Key.CONTROL)
+      .perform();
+    await pause();
+  };
+  await freeze();
+  assert.match(await driver.findElement(By.css('.statusbar')).getText(), /Room view frozen/);
+  await addCause();
+  await type('Typed while frozen');
+  assert.doesNotMatch(await projected(), /Typed while frozen/);
+  await shot('frozen-worksheet');
+  await type(Key.ESCAPE);
+  await addCause();
+  await type('Typed after release');
+  await freeze();
+  assert.match(await projected(), /Typed after release/, 'the projector catches up');
+  await driver.executeScript(() => document.querySelector('[aria-label="Add cause"]').focus());
+  await type(Key.ESCAPE);
 
   // Rate a cause: the grid opens from a button, and two keys fill it in.
   const ratings = () => driver.executeScript(() => [...document.querySelectorAll('.rating')].map((b) => b.textContent));
-  const click = (xpath) => driver.findElement(By.xpath(xpath)).click();
   assert.equal((await ratings())[0], '4D High', 'the sample cause is rated');
   await driver.executeScript(() => document.querySelectorAll('.rating')[1].click());
   await driver.wait(until.elementLocated(By.css('.picker')), 5000);
@@ -153,6 +329,28 @@ try {
   assert.match(await driver.findElement(By.css('.room .ratings')).getText(), /4D High[\s\S]*4B Medium/);
   await shot('room-rated');
   await driver.switchTo().window(main);
+
+  // Or pick severity and frequency in the row itself. Typing a code is enough.
+  const box = (name, row) =>
+    driver.executeScript(
+      (label, at) => document.querySelectorAll(`tbody [aria-label="${label}"]`)[at].focus(),
+      name,
+      row,
+    );
+  assert.equal((await ratings())[2], 'Matrix', 'the second cause is not rated yet');
+  await box('Before safeguards: severity', 1);
+  await type('4');
+  await pause();
+  assert.equal((await ratings())[2], 'Needs frequency');
+  await box('Before safeguards: frequency', 1);
+  await type('d');
+  await pause();
+  assert.equal((await ratings())[2], '4D High');
+  await shot('severity-frequency');
+  await chord(Key.CONTROL, 'z');
+  await chord(Key.CONTROL, 'z');
+  await pause();
+  assert.equal((await ratings())[2], 'Matrix');
 
   // The team's own matrix: rename a rank and add a level, and the worksheet follows.
   await click('//button[normalize-space()="Study setup"]');
@@ -178,12 +376,8 @@ try {
   await click('//button[@aria-label="Remove severity level Major"]');
   await driver.wait(until.elementLocated(By.xpath('//*[contains(text(),"rated with it")]')), 5000);
   await shot('remove-level');
-  await click('//div[contains(@class,"is-visible")]//button[normalize-space()="Cancel"]');
-  // The dialog fades out, and until it has gone it takes any click meant for what is under it.
-  await driver.wait(
-    () => driver.executeScript(() => getComputedStyle(document.querySelector('.cds--modal')).visibility === 'hidden'),
-    5000,
-  );
+  await click('//dialog[@open]//button[normalize-space()="Cancel"]');
+  await driver.wait(() => driver.executeScript(() => !document.querySelector('dialog[open]')), 5000);
   await shot('matrix-edited');
   await driver.executeScript(() => document.querySelector('.matrix').parentElement.scrollTo(0, 99999));
   await shot('matrix-lower');
@@ -211,6 +405,52 @@ try {
   await type('Open', Key.ENTER, 'Done', Key.TAB);
   await pause();
   await shot('hazop-setup');
+
+  // Columns move by dragging the grip, with the arrow keys, or from the grip's menu.
+  const columnNames = () =>
+    driver.executeScript(() =>
+      [...document.querySelector('.column-editor').querySelectorAll('.column-row > input')].map((i) => i.value),
+    );
+  const grip = (name) => driver.findElement(By.css(`[aria-label="Move ${name}"]`));
+  const firstOrder = await columnNames();
+  await driver.executeScript(() => document.querySelector('[aria-label="Move Cause"]').scrollIntoView());
+  await driver
+    .actions()
+    .move({ origin: await grip('Owner') })
+    .press()
+    .move({ origin: await grip('Cause'), y: -12 })
+    .release()
+    .perform();
+  await pause();
+  assert.equal((await columnNames())[0], 'Owner', 'dragged to the top');
+  assert.equal((await columnNames()).length, firstOrder.length);
+  await type(Key.ARROW_DOWN);
+  await pause();
+  assert.equal((await columnNames())[1], 'Owner', 'the grip keeps the cursor, so an arrow key moves it on');
+  await (await grip('Owner')).click();
+  await click('//button[@role="menuitem"][normalize-space()="Move up"]');
+  await pause();
+  assert.equal((await columnNames())[0], 'Owner');
+  // Undo is on the setup page too, and says what it takes back.
+  for (let i = 0; i < 3; i++) {
+    await click('//button[normalize-space()="Undo: change HAZOP setup"]');
+    await pause();
+  }
+  assert.deepEqual(await columnNames(), firstOrder);
+  // Node types move the same way. The first one is what "New node" uses.
+  const typeNames = () =>
+    driver.executeScript(() => [...document.querySelectorAll('[aria-label="Node type name"]')].map((i) => i.value));
+  await click('//summary[contains(., "Node types")]');
+  await driver.executeScript(() => document.querySelector('.node-types').scrollIntoView({ block: 'center' }));
+  await (await grip('Vessel or tank')).click();
+  await shot('node-types');
+  await click('//button[@role="menuitem"][normalize-space()="Move up"]');
+  await pause();
+  assert.equal((await typeNames())[0], 'Vessel or tank');
+  await click('//button[normalize-space()="Undo: change HAZOP setup"]');
+  await pause();
+  assert.equal((await typeNames())[0], 'General');
+  await driver.executeScript(() => document.querySelector('.setup-page').scrollTo(0, 0));
   await click('//header//button[normalize-space()="HAZOP"]');
   await pause();
   await driver.findElement(By.css('textarea[aria-label="Owner"]')).sendKeys('Sam', Key.ENTER);
@@ -222,7 +462,7 @@ try {
   const rows = () => driver.executeScript(() => document.querySelectorAll('tbody tr[data-scenario]').length);
   const before = await rows();
   await click('//button[@aria-label="Actions for cause 1"]');
-  await click('//button[@role="menuitem"][normalize-space()="Copy cause"]');
+  await click('//button[@role="menuitem"][starts-with(normalize-space(), "Copy cause")]');
   await pause();
   assert.equal(await rows(), before + 1);
   assert.equal((await values()).filter((v) => v === 'Sam').length, 2);
@@ -230,6 +470,36 @@ try {
   await chord(Key.CONTROL, 'z');
   await pause();
   assert.equal(await rows(), before);
+
+  // Every cause has a LOPA pill. It starts a sheet once, then opens that sheet.
+  const pill = () => driver.executeScript(() => document.querySelector('.lopa-pill').textContent);
+  const sheets = () => driver.executeScript(() => document.querySelectorAll('nav .lopa-link').length);
+  assert.equal(await pill(), '+ LOPA');
+  await driver.findElement(By.css('.lopa-pill')).click();
+  await driver.wait(until.elementLocated(By.css('nav .lopa-link')), 5000);
+  await pause();
+  assert.equal(await sheets(), 1);
+  await click('//header//button[normalize-space()="HAZOP"]');
+  await pause();
+  assert.match(await pill(), /^LOPA: (Met|Gap|Not finished)/);
+  await shot('lopa-pill');
+  await driver.findElement(By.css('.lopa-pill')).click();
+  await pause();
+  assert.equal(await sheets(), 1, 'no second sheet');
+  await click('//header//button[normalize-space()="HAZOP"]');
+  await pause();
+  // Pill and actions together stay inside the two columns that leave room for them,
+  // so they never lie over a rating.
+  const overhang = () =>
+    driver.executeScript(() => {
+      const row = document.querySelector('tbody tr[data-scenario]');
+      const bar = row.querySelector('.row-bar');
+      bar.style.display = 'flex';
+      const by = row.querySelector('.row-strip').getBoundingClientRect().right;
+      bar.style.display = '';
+      return Math.round(by - row.children[2].getBoundingClientRect().right);
+    });
+  assert.ok((await overhang()) <= 0, `the strip hangs over by ${await overhang()} px`);
 
   // Removing a column takes its words with it, and one Undo brings both back.
   await click('//button[normalize-space()="Study setup"]');
@@ -256,13 +526,37 @@ try {
   await click('//label[starts-with(normalize-space(), "Guideword")]//option[normalize-space()="More"]');
   await click('//label[starts-with(normalize-space(), "Parameter")]//option[normalize-space()="Temperature"]');
   await shot('add-deviation');
-  await click('//div[contains(@class,"is-visible")]//button[normalize-space()="Add deviation"]');
+  await click('//dialog[@open]//button[normalize-space()="Add deviation"]');
   await pause();
   assert.ok((await deviationNames()).includes('More temperature'));
   await chord(Key.CONTROL, 'z');
   await chord(Key.CONTROL, 'z');
   await pause();
   assert.equal(await has('Outlet valve LV-101 fails closed'), true, 'back on the first node');
+
+  // The other setup pages, and the command box with its headings and keys.
+  await click('//button[normalize-space()="Study setup"]');
+  await click('//nav//button[normalize-space()="LOPA"]');
+  await shot('setup-lopa');
+  await click('//nav//button[normalize-space()="Save or load"]');
+  await shot('setup-file');
+  await click('//nav//button[normalize-space()="Risk matrix"]');
+  await shot('setup-matrix');
+  await click('//header//button[normalize-space()="HAZOP"]');
+  await pause();
+  await chord(Key.CONTROL, 'k');
+  const headings = () =>
+    driver.executeScript(() => [...document.querySelectorAll('.commands h2')].map((h) => h.textContent));
+  assert.deepEqual(await headings(), ['Go to', 'Edit', 'Workshop and projector', 'Study setup', 'File']);
+  await shot('commands');
+  await type('copy');
+  await shot('commands-search');
+  await type(Key.ESCAPE);
+  await chord(Key.CONTROL, 'l');
+  await pause();
+  assert.equal(await driver.findElement(By.css('header .views [aria-current]')).getText(), 'LOPA', 'Ctrl+L');
+  await click('//header//button[normalize-space()="HAZOP"]');
+  await pause();
 
   // Kill the program while a cell is half typed: the text comes back.
   await driver.executeScript(() => document.querySelector('[aria-label="Add cause"]').focus());
@@ -316,6 +610,62 @@ try {
   await pause();
   assert.equal(await notice(), '', 'the notice goes once it is saved');
   assert.equal((await values()).filter((v) => v === 'FAILSAVE pump trips').length, 1);
+
+  // The start screen lists what has been open here, and takes you back in one click.
+  const click2 = (xpath) => driver.findElement(By.xpath(xpath)).click();
+  const listed = () =>
+    driver.executeScript(() => [...document.querySelectorAll('.start .study strong')].map((s) => s.textContent));
+  const open = () => driver.executeScript(() => document.querySelector('header.bar span').title.split(/[\\/]/).pop());
+  await click2('//header//button[starts-with(normalize-space(), "File")]');
+  await click2('//button[@role="menuitem"][normalize-space()="Start screen"]');
+  await driver.wait(until.elementLocated(By.css('.start')), 5000);
+  assert.equal((await listed())[0], 'failing.hazw', 'the study just closed is at the top');
+  assert.ok((await listed()).includes('steady.hazw'));
+  await shot('start');
+
+  // A new study cannot be made until both methods are chosen, standard or blank.
+  const create = () => driver.findElement(By.xpath('//dialog[@open]//button[normalize-space()="Create study"]'));
+  const choose = (group, id) => driver.findElement(By.css(`dialog[open] input[name="${group}"][value="${id}"]`)).click();
+  await click2('//button[normalize-space()="New study"]');
+  await driver.wait(until.elementLocated(By.css('dialog[open] .new-study')), 5000);
+  assert.equal(await create().isEnabled(), false, 'nothing is chosen in advance');
+  await choose('hazop', 'guideword');
+  assert.equal(await create().isEnabled(), false, 'a LOPA method is still to choose');
+  await choose('lopa', 'blank');
+  assert.equal(await create().isEnabled(), false, 'how to write LOPA numbers is still to choose');
+  await choose('numbers', 'factor');
+  assert.equal(await create().isEnabled(), true);
+  await shot('new-study');
+  // The program knows every template the dialog offers.
+  const ids = (group) =>
+    driver.executeScript((g) => [...document.querySelectorAll(`input[name="${g}"]`)].map((i) => i.value), group);
+  const invoke = (command, args) =>
+    driver.executeAsyncScript(
+      (command, args, done) => window.__TAURI_INTERNALS__.invoke(command, args).then(done, (e) => done(`failed: ${e}`)),
+      command,
+      args,
+    );
+  for (const hazop of await ids('hazop'))
+    for (const lopa of await ids('lopa'))
+      assert.match(await invoke('standard_setup', { hazop, lopa }), /"hazwright": "setup"/, `${hazop} with ${lopa}`);
+  await click2('//dialog[@open]//button[normalize-space()="Cancel"]');
+  await driver.wait(() => driver.executeScript(() => !document.querySelector('dialog[open]')), 5000);
+  await click2('//button[contains(@class, "study")][.//strong[text()="steady.hazw"]]');
+  await driver.wait(until.elementLocated(By.css('tbody textarea')), 10000);
+  assert.equal(await open(), 'steady.hazw');
+
+  // Dragging a study onto the window opens it. A test cannot drag a real file, so it
+  // sends the message Windows would cause.
+  await driver.executeScript(
+    (path) =>
+      window.__TAURI_INTERNALS__.invoke('plugin:event|emit_to', {
+        target: { kind: 'AnyLabel', label: 'main' },
+        event: 'tauri://drag-drop',
+        payload: { paths: [path], position: { x: 10, y: 10 } },
+      }),
+    study,
+  );
+  await driver.wait(async () => (await open()) === 'test.hazw', 10000, 'the dropped study opens');
   console.log('App test passed');
 } finally {
   await driver?.quit().catch(() => {});

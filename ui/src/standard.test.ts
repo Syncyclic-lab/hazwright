@@ -1,0 +1,29 @@
+import { expect, test } from 'vitest';
+import { HAZOP_METHODS, LOPA_METHODS, numbersIn, startFrom, withNumbers } from './standard';
+
+test('a study cannot start until every choice is made', () => {
+  expect(startFrom('', '', '', 'probability')).toBeNull();
+  expect(startFrom('', 'equipment', '', 'probability')).toBeNull();
+  expect(startFrom('', '', 'harm', 'probability')).toBeNull();
+  expect(startFrom('', 'blank', 'blank', '')).toBeNull();
+  expect(startFrom('', 'blank', 'blank', 'factor')).toEqual({ hazop: 'blank', lopa: 'blank', numbers: 'factor' });
+  expect(startFrom('C:\\site.hazsetup', '', '', 'factor')).toEqual({ file: 'C:\\site.hazsetup', numbers: 'factor' });
+});
+
+test('the way of writing numbers is read from a setup file and put into it', () => {
+  const setup = '{"hazwright":"setup","sections":{"lopa":{"requireChecks":false}}}';
+  expect(numbersIn(setup)).toBe('probability');
+  const changed = withNumbers(setup, 'factor');
+  expect(numbersIn(changed)).toBe('factor');
+  expect(JSON.parse(changed).sections.lopa.requireChecks).toBe(false);
+  // A file with no LOPA part gets one, which the program fills with its usual settings.
+  expect(numbersIn(withNumbers('{"hazwright":"setup","sections":{}}', 'factor'))).toBe('factor');
+  // Text that is not a setup file is left for the program to refuse.
+  expect(withNumbers('nonsense', 'factor')).toBe('nonsense');
+  expect(withNumbers(setup)).toBe(setup);
+});
+
+test('each method offers a blank template, last', () => {
+  expect(HAZOP_METHODS.at(-1)?.id).toBe('blank');
+  expect(LOPA_METHODS.at(-1)?.id).toBe('blank');
+});

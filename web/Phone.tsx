@@ -38,7 +38,8 @@ function Bar() {
     // Boxes drawn while the list covered them measured nothing, so size them now.
     if (!places) return fitAll();
     // Choosing a node or deviation closes the list again.
-    const close = (event: Event) => (event.target as Element).closest('nav button') && setPlaces(false);
+    const close = (event: Event) =>
+      (event.target as Element).closest('nav button:not(.tree-toggle, [aria-haspopup])') && setPlaces(false);
     document.addEventListener('click', close);
     return () => document.removeEventListener('click', close);
   }, [places]);

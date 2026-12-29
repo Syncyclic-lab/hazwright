@@ -1,6 +1,8 @@
 // Study setup, "Risk matrix": the grid as the team draws it, edited in place.
 // Every change is sent on its own and saved at once, so Undo works here too.
-import { Button, Modal } from '@carbon/react';
+import { SettingsCard, SettingsExpander, SettingsGroup } from './SettingsCard';
+import { count } from './setup-summary';
+import { Button, Dialog } from './ui';
 import { useEffect, useRef, useState } from 'react';
 import { Field } from './Field';
 import type { Entries } from './model';
@@ -50,28 +52,25 @@ export function MatrixEditor({ entries, send, files }: SetupProps) {
     setQuestion({
       heading,
       body:
-        'This replaces the severity levels, likelihood levels, risk ranks and grid. Undo brings them back.' +
+        'This replaces the severity levels, frequency levels, risk ranks and grid. Undo brings them back.' +
         (count ? ` ${causes(count)} rated; check those ratings afterwards.` : ''),
       edit,
       load: !edit,
     });
   };
 
+  const named = (list: { name: string }[]) => list.map((entry) => entry.name).join(', ');
+
   return (
     <div className="matrix">
-      <h1>Risk matrix</h1>
-      <p className="lead">
-        Make it match your company’s criteria. Changes are saved as you make them and belong to this study.
-      </p>
-
-      <div className="toolbar">
-        <span className="group">
-          Start from
+      <SettingsGroup title="Start here">
+        <SettingsCard
+          title="Start from a ready-made matrix"
+          about="Replaces the levels, ranks and grid. You are asked first."
+        >
           {(['3x3', '4x4', '5x5'] as const).map((template) => (
             <Button
               key={template}
-              size="sm"
-              kind="tertiary"
               disabled={off}
               onClick={() =>
                 replace(`Start again from a ${template.replace('x', '×')} matrix?`, { change: 'useTemplate', template })
@@ -80,24 +79,14 @@ export function MatrixEditor({ entries, send, files }: SetupProps) {
               {template.replace('x', ' × ')}
             </Button>
           ))}
-        </span>
-        <span className="group">
-          <Button size="sm" kind="ghost" onClick={files.saveMatrix}>
-            Save to a file
-          </Button>
-          <Button size="sm" kind="ghost" disabled={off} onClick={() => replace('Load a matrix from a file?')}>
+        </SettingsCard>
+        <SettingsCard title="Matrix file" about="Carry this matrix to another study.">
+          <Button onClick={files.saveMatrix}>Save to a file</Button>
+          <Button disabled={off} onClick={() => replace('Load a matrix from a file?')}>
             Load from a file
           </Button>
-        </span>
-        <span className="group">
-          <Button
-            size="sm"
-            kind="ghost"
-            disabled={off}
-            onClick={() => change({ change: 'setSeverityOnRows', on_rows: !matrix.severityOnRows })}
-          >
-            Swap rows and columns
-          </Button>
+        </SettingsCard>
+        <SettingsCard title="Lock the matrix" about="Stops it being changed by accident during a meeting.">
           <label className="check">
             <input
               type="checkbox"
@@ -106,180 +95,216 @@ export function MatrixEditor({ entries, send, files }: SetupProps) {
             />
             Lock against changes
           </label>
-        </span>
-      </div>
+        </SettingsCard>
+      </SettingsGroup>
 
-      <Grid matrix={matrix} change={change} remove={remove} />
-
-      <h2>Risk ranks</h2>
-      <p className="hint">Lowest first. A cause takes the highest rank of any category.</p>
-      <table className="list">
-        <thead>
-          <tr>
-            <th className="narrow">Colour</th>
-            <th>Name</th>
-            <th className="wide">What the company requires</th>
-            <th className="narrow" />
-          </tr>
-        </thead>
-        <tbody>
-          {matrix.risks.map((risk) => (
-            <tr key={risk.id}>
-              <td>
-                <ColorBox
-                  key={risk.color}
-                  label={`Colour of ${risk.name}`}
-                  disabled={off}
-                  value={risk.color}
-                  onCommit={(value) => change({ change: 'setRisk', id: risk.id, field: 'color', value })}
-                />
-              </td>
-              <td>
-                <Field
-                  label="Rank name"
-                  disabled={off}
-                  value={risk.name}
-                  onCommit={(value) => change({ change: 'setRisk', id: risk.id, field: 'name', value })}
-                />
-              </td>
-              <td>
-                <Field
-                  label={`Required action for ${risk.name}`}
-                  disabled={off}
-                  value={risk.action}
-                  onCommit={(value) => change({ change: 'setRisk', id: risk.id, field: 'action', value })}
-                />
-              </td>
-              <td>
-                <Button
-                  size="sm"
-                  kind="ghost"
-                  disabled={off || matrix.risks.length <= 2}
-                  onClick={() => change({ change: 'removeRisk', id: risk.id })}
-                >
-                  Remove
-                </Button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <Button
-        size="sm"
-        kind="tertiary"
-        disabled={off || matrix.risks.length >= 8}
-        onClick={() => change({ change: 'addRisk' })}
-      >
-        Add rank
-      </Button>
-
-      <div className="pair">
-        <Names
-          title="Consequence categories"
-          hint="Each cause gets a severity for each of these."
-          add="Add category"
-          list="categories"
-          matrix={matrix}
-          change={change}
-          remove={remove}
-          max={8}
-        />
-        <Names
-          title="When risk is rated"
-          hint="Each of these is a column on the worksheet."
-          add="Add rating column"
-          list="stages"
-          matrix={matrix}
-          change={change}
-          remove={remove}
-          max={4}
-        />
-      </div>
-
-      <h2>What each severity level means</h2>
-      <table className="list">
-        <thead>
-          <tr>
-            <th className="narrow">Level</th>
-            {matrix.categories.map((c) => (
-              <th key={c.id}>{c.name}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {matrix.severities.map((level) => (
-            <tr key={level.id}>
-              <th scope="row">
-                {level.code} {level.name}
-              </th>
-              {matrix.categories.map((c) => (
-                <td key={c.id}>
-                  <Field
-                    label={`${level.name} for ${c.name}`}
-                    placeholder="Describe"
-                    disabled={off}
-                    value={level.byCategory[c.id] ?? ''}
-                    onCommit={(value) => change(setLevel('severity', level, { name: 'category', id: c.id }, value))}
-                  />
-                </td>
+      <SettingsGroup title="The matrix">
+        <SettingsExpander
+          title="Severity and frequency grid"
+          about="Name the levels round the edge and pick the rank in each square."
+          state={`${matrix.severities.length} × ${matrix.likelihoods.length}`}
+          open
+        >
+          <Button
+            disabled={off}
+            onClick={() => change({ change: 'setSeverityOnRows', on_rows: !matrix.severityOnRows })}
+          >
+            Swap rows and columns
+          </Button>
+          <Grid matrix={matrix} change={change} remove={remove} />
+        </SettingsExpander>
+        <SettingsExpander
+          title="Risk ranks"
+          about="Lowest first. A cause takes the highest rank of any category."
+          state={count(matrix.risks.length, 'rank')}
+          open
+        >
+          <table className="list">
+            <thead>
+              <tr>
+                <th className="narrow">Colour</th>
+                <th>Name</th>
+                <th className="wide">What the company requires</th>
+                <th className="narrow" />
+              </tr>
+            </thead>
+            <tbody>
+              {matrix.risks.map((risk) => (
+                <tr key={risk.id}>
+                  <td>
+                    <ColorBox
+                      key={risk.color}
+                      label={`Colour of ${risk.name}`}
+                      disabled={off}
+                      value={risk.color}
+                      onCommit={(value) => change({ change: 'setRisk', id: risk.id, field: 'color', value })}
+                    />
+                  </td>
+                  <td>
+                    <Field
+                      label="Rank name"
+                      disabled={off}
+                      value={risk.name}
+                      onCommit={(value) => change({ change: 'setRisk', id: risk.id, field: 'name', value })}
+                    />
+                  </td>
+                  <td>
+                    <Field
+                      label={`Required action for ${risk.name}`}
+                      disabled={off}
+                      value={risk.action}
+                      onCommit={(value) => change({ change: 'setRisk', id: risk.id, field: 'action', value })}
+                    />
+                  </td>
+                  <td>
+                    <Button
+                      kind="subtle"
+                      disabled={off || matrix.risks.length <= 2}
+                      onClick={() => change({ change: 'removeRisk', id: risk.id })}
+                    >
+                      Remove
+                    </Button>
+                  </td>
+                </tr>
               ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
+            </tbody>
+          </table>
+          <Button disabled={off || matrix.risks.length >= 8} onClick={() => change({ change: 'addRisk' })}>
+            Add rank
+          </Button>
+        </SettingsExpander>
+      </SettingsGroup>
 
-      <h2>What each likelihood level means</h2>
-      <table className="list">
-        <thead>
-          <tr>
-            <th className="narrow">Level</th>
-            <th className="wide">Description</th>
-            <th>Events per year</th>
-          </tr>
-        </thead>
-        <tbody>
-          {matrix.likelihoods.map((level) => (
-            <tr key={level.id}>
-              <th scope="row">
-                {level.code} {level.name}
-              </th>
-              <td>
-                <Field
-                  label={`Description of ${level.name}`}
-                  placeholder="Describe"
-                  disabled={off}
-                  value={level.description}
-                  onCommit={(value) => change(setLevel('likelihood', level, { name: 'description' }, value))}
-                />
-              </td>
-              <td>
-                <Field
-                  label={`Events per year for ${level.name}`}
-                  placeholder="Such as 0.01"
-                  disabled={off}
-                  value={level.perYear === null ? '' : String(level.perYear)}
-                  onCommit={(value) => change(setLevel('likelihood', level, { name: 'perYear' }, value))}
-                />
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <SettingsGroup title="What gets rated">
+        <SettingsExpander
+          title="Consequence categories"
+          about="Each cause gets a severity for each of these."
+          state={named(matrix.categories)}
+        >
+          <Names
+            title="Consequence categories"
+            add="Add category"
+            list="categories"
+            matrix={matrix}
+            change={change}
+            remove={remove}
+            max={8}
+          />
+        </SettingsExpander>
+        <SettingsExpander
+          title="When risk is rated"
+          about="Each of these is a column on the worksheet."
+          state={named(matrix.stages)}
+        >
+          <Names
+            title="When risk is rated"
+            add="Add rating column"
+            list="stages"
+            matrix={matrix}
+            change={change}
+            remove={remove}
+            max={4}
+          />
+        </SettingsExpander>
+      </SettingsGroup>
 
-      <Modal
-        open={question !== null}
-        modalHeading={question?.heading ?? ''}
-        primaryButtonText={question?.load ? 'Choose a file' : 'Yes'}
-        secondaryButtonText="Cancel"
-        onRequestClose={() => setQuestion(null)}
-        onRequestSubmit={() => {
-          if (question?.edit) change(question.edit);
-          else if (question?.load) files.loadMatrix();
-          setQuestion(null);
-        }}
-      >
-        <p>{question?.body}</p>
-      </Modal>
+      <SettingsGroup title="What the levels mean">
+        <SettingsExpander
+          title="Severity levels"
+          about="What each level means for each consequence category."
+          state={count(matrix.severities.length, 'level')}
+        >
+          <table className="list">
+            <thead>
+              <tr>
+                <th className="narrow">Level</th>
+                {matrix.categories.map((c) => (
+                  <th key={c.id}>{c.name}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {matrix.severities.map((level) => (
+                <tr key={level.id}>
+                  <th scope="row">
+                    {level.code} {level.name}
+                  </th>
+                  {matrix.categories.map((c) => (
+                    <td key={c.id}>
+                      <Field
+                        label={`${level.name} for ${c.name}`}
+                        placeholder="Describe"
+                        disabled={off}
+                        value={level.byCategory[c.id] ?? ''}
+                        onCommit={(value) => change(setLevel('severity', level, { name: 'category', id: c.id }, value))}
+                      />
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </SettingsExpander>
+        <SettingsExpander
+          title="Frequency levels"
+          about="What each level means, and how often it is per year."
+          state={count(matrix.likelihoods.length, 'level')}
+        >
+          <table className="list">
+            <thead>
+              <tr>
+                <th className="narrow">Level</th>
+                <th className="wide">Description</th>
+                <th>Events per year</th>
+              </tr>
+            </thead>
+            <tbody>
+              {matrix.likelihoods.map((level) => (
+                <tr key={level.id}>
+                  <th scope="row">
+                    {level.code} {level.name}
+                  </th>
+                  <td>
+                    <Field
+                      label={`Description of ${level.name}`}
+                      placeholder="Describe"
+                      disabled={off}
+                      value={level.description}
+                      onCommit={(value) => change(setLevel('likelihood', level, { name: 'description' }, value))}
+                    />
+                  </td>
+                  <td>
+                    <Field
+                      label={`Events per year for ${level.name}`}
+                      placeholder="Such as 0.01"
+                      disabled={off}
+                      value={level.perYear === null ? '' : String(level.perYear)}
+                      onCommit={(value) => change(setLevel('likelihood', level, { name: 'perYear' }, value))}
+                    />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </SettingsExpander>
+      </SettingsGroup>
+
+      {question && (
+        <Dialog
+          title={question.heading}
+          primaryText={question.load ? 'Choose a file' : 'Yes'}
+          secondaryText="Cancel"
+          onClose={() => setQuestion(null)}
+          onSecondary={() => setQuestion(null)}
+          onPrimary={() => {
+            if (question.edit) change(question.edit);
+            else if (question.load) files.loadMatrix();
+            setQuestion(null);
+          }}
+        >
+          <p>{question.body}</p>
+        </Dialog>
+      )}
     </div>
   );
 }
@@ -299,6 +324,9 @@ function ColorBox({ label, value, disabled, onCommit }: ColorProps) {
   return <input ref={box} type="color" aria-label={label} title={label} disabled={disabled} defaultValue={value} />;
 }
 type ColorProps = { label: string; value: string; disabled: boolean; onCommit: (value: string) => void };
+
+/** What the screen calls each scale. */
+const AXIS_NAME: Record<Axis, string> = { severity: 'severity', likelihood: 'frequency' };
 
 const setLevel = (axis: Axis, level: Level, field: LevelField, value: string): MatrixEdit => ({
   change: 'setLevel',
@@ -328,13 +356,13 @@ function Grid({ matrix, change, remove }: PartProps) {
       <div>
         <Field
           className="code"
-          label={`Code of ${axis} level ${level.name}`}
+          label={`Code of ${AXIS_NAME[axis]} level ${level.name}`}
           disabled={off}
           value={level.code}
           onCommit={(value) => change(setLevel(axis, level, { name: 'code' }, value))}
         />
         <Field
-          label={`Name of ${axis} level ${level.code}`}
+          label={`Name of ${AXIS_NAME[axis]} level ${level.code}`}
           disabled={off}
           value={level.name}
           onCommit={(value) => change(setLevel(axis, level, { name: 'name' }, value))}
@@ -344,9 +372,13 @@ function Grid({ matrix, change, remove }: PartProps) {
         className="remove"
         disabled={off || levels(axis).length <= 2}
         onClick={() =>
-          remove({ change: 'removeLevel', axis, id: level.id }, `${axis} level ${level.name}`, (_, v) => v === level.id)
+          remove(
+            { change: 'removeLevel', axis, id: level.id },
+            `${AXIS_NAME[axis]} level ${level.name}`,
+            (_, v) => v === level.id,
+          )
         }
-        aria-label={`Remove ${axis} level ${level.name}`}
+        aria-label={`Remove ${AXIS_NAME[axis]} level ${level.name}`}
       >
         Remove
       </button>
@@ -355,12 +387,11 @@ function Grid({ matrix, change, remove }: PartProps) {
 
   const add = (axis: Axis) => (
     <Button
-      size="sm"
-      kind="tertiary"
+      kind="secondary"
       disabled={off || levels(axis).length >= 10}
       onClick={() => change({ change: 'addLevel', axis })}
     >
-      Add {axis} level
+      Add {AXIS_NAME[axis]} level
     </Button>
   );
 
@@ -369,7 +400,7 @@ function Grid({ matrix, change, remove }: PartProps) {
       <div className="grid-scroll">
         <table className="grid">
           <caption>
-            {rowAxis === 'likelihood' ? 'Likelihood down, severity across' : 'Severity down, likelihood across'}
+            {rowAxis === 'likelihood' ? 'Frequency down, severity across' : 'Severity down, frequency across'}
           </caption>
           <thead>
             <tr>
@@ -431,22 +462,19 @@ function Grid({ matrix, change, remove }: PartProps) {
 /** The two short lists: consequence categories and rating columns. */
 function Names({
   title,
-  hint,
   add,
   list,
   max,
   matrix,
   change,
   remove,
-}: PartProps & { title: string; hint: string; add: string; list: NameList; max: number }) {
+}: PartProps & { title: string; add: string; list: NameList; max: number }) {
   const off = matrix.locked;
   const names = matrix[list];
   const uses = (id: string) => (key: string) =>
     list === 'categories' ? key.endsWith(`.s.${id}`) : key.startsWith(`risk.${id}.`);
   return (
-    <section>
-      <h2>{title}</h2>
-      <p className="hint">{hint}</p>
+    <>
       {names.map((entry) => (
         <div className="named" key={entry.id}>
           <Field
@@ -456,8 +484,7 @@ function Names({
             onCommit={(name) => change({ change: 'setName', list, id: entry.id, name })}
           />
           <Button
-            size="sm"
-            kind="ghost"
+            kind="subtle"
             disabled={off || names.length <= 1}
             onClick={() => remove({ change: 'removeName', list, id: entry.id }, entry.name, uses(entry.id))}
           >
@@ -466,13 +493,12 @@ function Names({
         </div>
       ))}
       <Button
-        size="sm"
-        kind="tertiary"
+        kind="secondary"
         disabled={off || names.length >= max}
         onClick={() => change({ change: 'addName', list })}
       >
         {add}
       </Button>
-    </section>
+    </>
   );
 }

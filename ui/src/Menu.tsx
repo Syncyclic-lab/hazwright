@@ -1,13 +1,63 @@
 // A button that opens a short list of actions. Every action on the sheet is behind
 // a button with words on it, so nobody has to know a key to do anything.
-import { useState, type MouseEvent } from 'react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
 
-export type MenuItem = { name: string; run: () => void; disabled?: boolean };
+export type MenuItem = { name: string; keys?: string; run: () => void; disabled?: boolean };
 
 /** Keeps the cursor where it is until we move it. Some browsers do not focus a clicked button. */
 const hold = (event: MouseEvent) => event.preventDefault();
 
-export function Menu({ label, name, items }: { label: string; name?: string; items: MenuItem[] }) {
+function List({ items, onDone }: { items: MenuItem[]; onDone: () => void }) {
+  return (
+    <ul role="menu">
+      {items.map((item) => (
+        <li key={item.name} role="none">
+          <button
+            type="button"
+            role="menuitem"
+            disabled={item.disabled}
+            onMouseDown={hold}
+            onClick={() => {
+              onDone();
+              item.run();
+            }}
+          >
+            {item.name}
+            {item.keys && <kbd>{item.keys}</kbd>}
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The same list, opened by a right click where the pointer is. */
+export function ContextMenu(props: { x: number; y: number; items: MenuItem[]; onClose: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  // Kept on screen, and given the cursor so that Escape and a click elsewhere close it.
+  useEffect(() => {
+    const menu = box.current!;
+    const list = menu.firstElementChild as HTMLElement;
+    menu.style.left = `${Math.max(4, Math.min(props.x, window.innerWidth - list.offsetWidth - 4))}px`;
+    menu.style.top = `${Math.max(4, Math.min(props.y, window.innerHeight - list.offsetHeight - 4))}px`;
+    menu.focus();
+  }, [props.x, props.y]);
+  return (
+    <div
+      ref={box}
+      className="menu context"
+      tabIndex={-1}
+      onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && props.onClose()}
+      onKeyDown={(e) => e.key === 'Escape' && props.onClose()}
+    >
+      <List items={props.items} onDone={props.onClose} />
+    </div>
+  );
+}
+
+type Props = { label: string; name?: string; caret?: boolean; items: MenuItem[] };
+
+export function Menu({ label, name, caret = true, items }: Props) {
   const [open, setOpen] = useState(false);
   return (
     <div
@@ -26,28 +76,10 @@ export function Menu({ label, name, items }: { label: string; name?: string; ite
           setOpen(!open);
         }}
       >
-        {label} ▾
+        {label}
+        {caret && ' ▾'}
       </button>
-      {open && (
-        <ul role="menu">
-          {items.map((item) => (
-            <li key={item.name} role="none">
-              <button
-                type="button"
-                role="menuitem"
-                disabled={item.disabled}
-                onMouseDown={hold}
-                onClick={() => {
-                  setOpen(false);
-                  item.run();
-                }}
-              >
-                {item.name}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+      {open && <List items={items} onDone={() => setOpen(false)} />}
     </div>
   );
 }

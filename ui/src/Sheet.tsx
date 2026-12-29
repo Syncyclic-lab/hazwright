@@ -1,11 +1,12 @@
-// The Scribe sheet: nodes and deviations on the left, one row per cause on the right.
+// The Scribe sheet: the node's header on top, one row per cause under it.
 // Which columns there are, and in what order, comes from the team's HAZOP setup.
-import { useState } from 'react';
-import { AddDeviation } from './AddDeviation';
+import { useMemo, useState, type MouseEvent } from 'react';
 import { Cell } from './Cell';
 import { shares, type Column, type Width } from './columns';
 import { boxAfterCause, layout, ownText, stageOf, valueKey, type HazopSetup } from './hazop';
-import { Menu } from './Menu';
+import { ContextMenu, Menu, type MenuItem } from './Menu';
+import { NodeBanner } from './NodeBanner';
+import { frequencyWords, setupOf, summarize, targetFor } from './lopa';
 import { RiskCell } from './RiskCell';
 import {
   causesUsing,
@@ -18,6 +19,9 @@ import {
   type ItemKind,
 } from './model';
 import type { Matrix } from './risk';
+import { lopaPills, NO_LOPA } from './row';
+import { RowHead } from './RowHead';
+import './hazop-rows.scss';
 
 export type Edits = {
   setText: (id: string, field: 'text' | 'detail', value: string) => void;
@@ -27,13 +31,11 @@ export type Edits = {
   /** `then` names the box to move to once the new cause is saved. */
   addCause: (deviation: string, after: string | null, cause: string, then?: (scenario: string) => string) => void;
   addItem: (scenario: string, kind: ItemKind, text: string) => void;
-  editItem: (link: Entry, item: Entry, text: string, causes: string[]) => void;
+  editItem: (link: Entry, item: Entry, text: string, everywhere: boolean) => void;
   copy: (id: string) => void;
   lopa: (cause: string) => void;
   move: (id: string, by: number) => void;
   remove: (id: string) => void;
-  addNode: (nodeType: string) => void;
-  addDeviation: (node: string, name: string) => void;
   draft: (cell: string, text: string | null) => void;
   typing: (scenario: string | null, text: string) => void;
 };
@@ -47,26 +49,53 @@ type Props = {
   matrix: Matrix;
   restored: Draft | null;
   edits: Edits;
-  onDeviation: (id: string) => void;
-  onNode: (id: string) => void;
 };
 
 /** The narrowest each column may be, in pixels, before the sheet scrolls sideways. */
 const NARROWEST: Record<Width, number> = { narrow: 104, normal: 136, wide: 184 };
-const ACTIONS_WIDTH = 104;
+/** The number and ⋯ menu. The LOPA pill and the row's actions lie along its bottom. */
+const HEAD_WIDTH = 44;
+/** What the pill and the action bar need, from the left edge of the sheet. */
+const STRIP_WIDTH = 344;
+/** Rating columns are a fixed width, so that a level's name always shows in its box. */
+const RATING_WIDTHS: Record<Width, number> = { narrow: 148, normal: 168, wide: 200 };
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 export function Sheet(props: Props) {
-  const { entries, index, node, deviation, setup, matrix, restored, edits, onDeviation, onNode } = props;
-  const [addingDeviation, setAddingDeviation] = useState(false);
+  const { entries, index, node, deviation, setup, matrix, restored, edits } = props;
   const deviations = index.childrenOf(node.id);
   const causes = index.childrenOf(deviation.id);
-  const done = deviations.filter((d) => index.childrenOf(d.id).length > 0).length;
   const saved = (cell: string) => (restored?.cell === cell ? restored.text : undefined);
   const all = layout(setup, matrix.stages);
   const columns = all.filter((c) => !c.hidden);
-  const widths = shares(columns);
+  // The pill and the action bar lie across the foot of the first two columns, which
+  // keep that strip free of words.
+  const underStrip = (i: number) => (i < 2 ? 'under-strip' : '');
+  const pills = useMemo(() => lopaPills(summarize(entries, index)), [entries, index]);
+  const [rightClick, setRightClick] = useState<{ x: number; y: number; cause: string } | null>(null);
+  const words = columns.filter((c) => c.type !== 'risk');
+  const wordShares = shares(words);
+  const widthOf = (c: Column) => (c.type === 'risk' ? RATING_WIDTHS[c.width] : `${wordShares[words.indexOf(c)]}%`);
+  const narrowest = (c: Column) => (c.type === 'risk' ? RATING_WIDTHS : NARROWEST)[c.width];
+  // Wide enough for every column, and for the first two to hold the pill and actions.
+  // Word columns share what the rating columns leave, so work back from that share.
+  const fixed = HEAD_WIDTH + columns.reduce((sum, c) => sum + (c.type === 'risk' ? RATING_WIDTHS[c.width] : 0), 0);
+  const [foot, share] = columns
+    .slice(0, 2)
+    .reduce(
+      ([px, percent], c) =>
+        c.type === 'risk' ? [px + RATING_WIDTHS[c.width], percent] : [px, percent! + wordShares[words.indexOf(c)]!],
+      [HEAD_WIDTH, 0],
+    );
+  const forStrip = share && foot! < STRIP_WIDTH ? fixed + ((STRIP_WIDTH - foot!) * 100) / share : 0;
+  const tableWidth = Math.ceil(Math.max(forStrip, HEAD_WIDTH + columns.reduce((sum, c) => sum + narrowest(c), 0)));
+  const lopaSetup = setupOf(entries);
+  const severities = matrix.severities.map((level) => level.id);
+  const lopaTarget = (severity: string) => {
+    const target = targetFor(lopaSetup, severities, severity);
+    return target === null ? null : frequencyWords(target, lopaSetup.numbers);
+  };
   const count = (kind: ItemKind) =>
     new Set(causes.flatMap((c) => linkedItems(entries, index, c.id, kind).map((l) => l.item.id))).size;
 
@@ -75,7 +104,8 @@ export function Sheet(props: Props) {
     label: string,
     value: string,
     scenario: string | null,
-    onCommit: (t: string) => void,
+    onCommit: (t: string, everywhere: boolean) => void,
+    shared?: { count: number; causes: () => string[] },
   ) => (
     <Cell
       key={cellName}
@@ -83,6 +113,7 @@ export function Sheet(props: Props) {
       label={label}
       value={value}
       restored={saved(cellName)}
+      shared={shared}
       onCommit={onCommit}
       onDraft={edits.draft}
       onFocusText={(text) => edits.typing(scenario, text)}
@@ -121,18 +152,26 @@ export function Sheet(props: Props) {
     const addCell = `add:${kind}:${scenario.id}`;
     return (
       <>
-        {linked.map(({ link, item }) => (
-          <div className="item" key={link.id}>
-            {cell(`${link.id}:${item.id}`, `${kind} wording`, item.text, scenario.id, (text) =>
-              edits.editItem(link, item, text, causesUsing(entries, item.id)),
-            )}
-            {(index.usage.get(item.id) ?? 0) > 1 && (
-              <span className="shared" title="Shared with other causes">
-                ×{index.usage.get(item.id)}
-              </span>
-            )}
-          </div>
-        ))}
+        {linked.map(({ link, item }) => {
+          const uses = index.usage.get(item.id) ?? 0;
+          return (
+            <div className="item" key={link.id}>
+              {cell(
+                `${link.id}:${item.id}`,
+                `${kind} wording`,
+                item.text,
+                scenario.id,
+                (text, everywhere) => edits.editItem(link, item, text, everywhere),
+                uses > 1 ? { count: uses, causes: () => causesUsing(entries, item.id) } : undefined,
+              )}
+              {uses > 1 && (
+                <span className="shared" title="Shared with other causes">
+                  ×{uses}
+                </span>
+              )}
+            </div>
+          );
+        })}
         <Cell
           key={addCell}
           isAdd
@@ -174,6 +213,7 @@ export function Sheet(props: Props) {
               entry={scenario}
               stage={stage}
               onRate={(values) => edits.setValues(scenario.id, values)}
+              lopa={{ target: lopaTarget, open: () => edits.lopa(scenario.id) }}
             />
           );
         }
@@ -191,6 +231,27 @@ export function Sheet(props: Props) {
     ];
   };
 
+  const addBelow = (after: string) => edits.addCause(deviation.id, after, '', (id) => `${id}:text`);
+
+  /** What can be done to one cause, for its ⋯ menu and for a right click. */
+  const rowItems = (cause: Entry): MenuItem[] => {
+    const [up, down, remove] = placeItems(cause, causes, 'cause');
+    return [
+      { name: 'Add cause below', run: () => addBelow(cause.id) },
+      { name: 'Copy cause', keys: 'Ctrl+D', run: () => edits.copy(cause.id) },
+      { ...up!, keys: 'Alt+Up' },
+      { ...down!, keys: 'Alt+Down' },
+      { ...remove!, keys: 'Ctrl+Shift+Del' },
+    ];
+  };
+
+  const openRowMenu = (event: MouseEvent, cause: string) => {
+    // Inside a box the right click keeps Windows' own menu: cut, copy, paste, spelling.
+    if ((event.target as HTMLElement).closest('textarea, input, select')) return;
+    event.preventDefault();
+    setRightClick({ x: event.clientX, y: event.clientY, cause });
+  };
+
   const addBox = `add:cause:${deviation.id}`;
   const addCause = () => {
     const typed = document.querySelector<HTMLElement>(`[data-cell="${CSS.escape(addBox)}"]`);
@@ -199,74 +260,45 @@ export function Sheet(props: Props) {
     else edits.addCause(deviation.id, null, '');
   };
 
+  const nodeFields = setup.nodeFields.filter((field) => !field.hidden);
+  // What the folded header says on its one line.
+  const preview = [
+    node.detail && `Design intent: ${node.detail}`,
+    ...nodeFields.map((field) => ownText(field, node) && `${field.name}: ${ownText(field, node)}`),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const folds = [`${node.id}:detail`, ...nodeFields.map((field) => `${node.id}:col:${field.id}`)];
+
   return (
-    <div className="body">
-      <nav aria-label="Nodes and deviations">
-        <h2>Nodes</h2>
-        {index.nodes.map((n, i) => (
-          <button key={n.id} aria-current={n.id === node.id || undefined} onClick={() => onNode(n.id)}>
-            {i + 1} {n.text || '(unnamed node)'}
-          </button>
-        ))}
-        <div className="add">
-          <Menu
-            label="Add node"
-            items={setup.nodeTypes.map((type) => ({ name: type.name, run: () => edits.addNode(type.id) }))}
-          />
-        </div>
-        <h2>Deviations</h2>
-        {deviations.map((d) => (
-          <button key={d.id} aria-current={d.id === deviation.id || undefined} onClick={() => onDeviation(d.id)}>
-            {d.text || '(unnamed)'}
-            <span>{index.childrenOf(d.id).length || ''}</span>
-          </button>
-        ))}
-        <div className="add">
-          <button type="button" className="plain" onClick={() => setAddingDeviation(true)}>
-            Add deviation
-          </button>
-        </div>
-      </nav>
-      <main>
-        <div className="heading">
-          <label>
-            Node {cell(`${node.id}:text`, 'Node name', node.text, null, (t) => edits.setText(node.id, 'text', t))}
-          </label>
-          <label className="wide">
-            Design intent{' '}
-            {cell(`${node.id}:detail`, 'Design intent', node.detail, null, (t) => edits.setText(node.id, 'detail', t))}
-          </label>
-          {setup.nodeFields
-            .filter((field) => !field.hidden)
-            .map((field) => (
-              <label key={field.id}>
-                {field.name} {own(field, node, `${node.id}:col:${field.id}`, null)}
-              </label>
-            ))}
-          <label>
-            Deviation{' '}
-            {cell(`${deviation.id}:text`, 'Deviation', deviation.text, null, (t) =>
-              edits.setText(deviation.id, 'text', t),
-            )}
-          </label>
-          <div className="summary">
-            <span>
-              {plural(causes.length, 'cause')}, {plural(count('safeguard'), 'safeguard')},{' '}
-              {plural(count('recommendation'), 'recommendation')} here. {done} of {deviations.length} deviations started
-              in this node.
-            </span>
-            <Menu label="Node" items={placeItems(node, index.nodes, 'node')} />
-            <Menu label="This deviation" items={placeItems(deviation, deviations, 'deviation')} />
-          </div>
-        </div>
-        <table
-          className="sheet"
-          style={{ minWidth: ACTIONS_WIDTH + columns.reduce((sum, c) => sum + NARROWEST[c.width], 0) }}
-        >
+    <main className="workbench">
+      <NodeBanner
+        number={index.nodes.findIndex((n) => n.id === node.id) + 1}
+        count={index.nodes.length}
+        name={cell(`${node.id}:text`, 'Node name', node.text, null, (t) => edits.setText(node.id, 'text', t))}
+        intent={cell(`${node.id}:detail`, 'Design intent', node.detail, null, (t) =>
+          edits.setText(node.id, 'detail', t),
+        )}
+        fields={nodeFields.map((field) => ({
+          id: field.id,
+          name: field.name,
+          box: own(field, node, `${node.id}:col:${field.id}`, null),
+        }))}
+        deviation={cell(`${deviation.id}:text`, 'Deviation', deviation.text, null, (t) =>
+          edits.setText(deviation.id, 'text', t),
+        )}
+        tally={`${plural(causes.length, 'cause')}, ${plural(count('safeguard'), 'safeguard')}, ${plural(count('recommendation'), 'recommendation')}`}
+        nodeMenu={<Menu label="Node" items={placeItems(node, index.nodes, 'node')} />}
+        deviationMenu={<Menu label="This deviation" items={placeItems(deviation, deviations, 'deviation')} />}
+        preview={preview}
+        mustOpen={folds.includes(restored?.cell ?? '')}
+      />
+      <div className="sheet-scroll">
+        <table className="sheet" style={{ minWidth: tableWidth }}>
           <colgroup>
-            <col style={{ width: ACTIONS_WIDTH }} />
-            {columns.map((column, i) => (
-              <col key={column.id} style={{ width: `${widths[i]}%` }} />
+            <col style={{ width: HEAD_WIDTH }} />
+            {columns.map((column) => (
+              <col key={column.id} style={{ width: widthOf(column) }} />
             ))}
           </colgroup>
           <thead>
@@ -278,47 +310,46 @@ export function Sheet(props: Props) {
             </tr>
           </thead>
           <tbody>
-            {causes.map((s, row) => (
-              <tr key={s.id} data-scenario={s.id}>
-                <td className="row-actions">
-                  {row + 1}
-                  <Menu
-                    label="Actions"
-                    name={`Actions for cause ${row + 1}`}
-                    items={[
-                      {
-                        name: 'Add cause below',
-                        run: () => edits.addCause(deviation.id, s.id, '', (id) => `${id}:text`),
-                      },
-                      { name: 'Copy cause', run: () => edits.copy(s.id) },
-                      ...placeItems(s, causes, 'cause'),
+            {causes.map((s, row) => {
+              const [, , up, down, remove] = rowItems(s);
+              return (
+                <tr key={s.id} data-scenario={s.id} onContextMenu={(e) => openRowMenu(e, s.id)}>
+                  <RowHead
+                    number={row + 1}
+                    pill={pills.get(s.id) ?? NO_LOPA}
+                    onLopa={() => edits.lopa(s.id)}
+                    menu={rowItems(s)}
+                    onAddBelow={() => addBelow(s.id)}
+                    quick={[
+                      { label: 'Copy', name: 'Copy cause', keys: 'Ctrl+D', run: () => edits.copy(s.id) },
+                      { ...up!, label: '↑' },
+                      { ...down!, label: '↓' },
+                      { ...remove!, label: 'Delete' },
                     ]}
                   />
-                  <button
-                    type="button"
-                    className="plain"
-                    aria-label={`LOPA for cause ${row + 1}`}
-                    onClick={() => edits.lopa(s.id)}
-                  >
-                    LOPA
-                  </button>
-                </td>
-                {columns.map((column) => (
-                  <td key={column.id} className={column.type === 'risk' ? 'rate' : undefined}>
-                    {box(column, s)}
-                  </td>
-                ))}
-              </tr>
-            ))}
+                  {columns.map((column, i) => (
+                    <td
+                      key={column.id}
+                      data-label={column.name}
+                      className={`${column.type === 'risk' ? 'rate' : ''} ${underStrip(i)}`}
+                    >
+                      {box(column, s)}
+                    </td>
+                  ))}
+                </tr>
+              );
+            })}
             <tr>
-              <td className="row-actions">
-                {/* Holding the mouse down keeps the cursor in the box, so its words are not saved twice. */}
-                <button type="button" className="plain" onMouseDown={(e) => e.preventDefault()} onClick={addCause}>
-                  Add cause
-                </button>
+              <td className="row-head">
+                <div className="row-strip">
+                  {/* Holding the mouse down keeps the cursor in the box, so its words are not saved twice. */}
+                  <button type="button" className="plain" onMouseDown={(e) => e.preventDefault()} onClick={addCause}>
+                    + Add cause
+                  </button>
+                </div>
               </td>
-              {columns.map((column) => (
-                <td key={column.id}>
+              {columns.map((column, i) => (
+                <td key={column.id} data-label={column.name} className={underStrip(i)}>
                   {column.id === 'cause' && (
                     <Cell
                       key={addBox}
@@ -340,15 +371,15 @@ export function Sheet(props: Props) {
             </tr>
           </tbody>
         </table>
-      </main>
-      {addingDeviation && (
-        <AddDeviation
-          setup={setup}
-          taken={deviations.map((d) => d.text)}
-          onAdd={(name) => edits.addDeviation(node.id, name)}
-          onClose={() => setAddingDeviation(false)}
+      </div>
+      {rightClick && causes.some((c) => c.id === rightClick.cause) && (
+        <ContextMenu
+          x={rightClick.x}
+          y={rightClick.y}
+          items={rowItems(causes.find((c) => c.id === rightClick.cause)!)}
+          onClose={() => setRightClick(null)}
         />
       )}
-    </div>
+    </main>
   );
 }

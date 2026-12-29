@@ -1,0 +1,341 @@
+// The study tree and the pinned node header of the HAZOP screen
+// (docs/lessons/21-study-tree.md). Colours and shapes come from theme.scss.
+@use './spacing' as *;
+
+// ---- The tree ----
+// A column of three: the filter stays at the top, the add buttons at the bottom,
+// and only the list between them scrolls.
+.body > nav.tree {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0;
+  overflow: visible;
+}
+
+.body > nav.tree h2 {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 0 $spacing-02 $spacing-03;
+
+  span {
+    font-weight: 400;
+  }
+}
+
+.tree-head {
+  padding: $spacing-04 $spacing-03 $spacing-03;
+
+  input {
+    width: 100%;
+    font-size: 13px;
+  }
+}
+
+.tree-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 $spacing-02 $spacing-05;
+
+  button {
+    position: relative;
+    border: 0;
+    background: transparent;
+  }
+  button:hover:not(:disabled) {
+    background: var(--hw-hover);
+  }
+  button:focus-visible {
+    outline-offset: -2px;
+  }
+  .tree-name,
+  .tree-deviation {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: $spacing-03;
+    width: 100%;
+    min-width: 0;
+    padding: $spacing-02 $spacing-03;
+    text-align: left;
+
+    > span:first-child {
+      flex: 1;
+      overflow-wrap: anywhere;
+    }
+  }
+  .tree-name[aria-current] {
+    font-weight: 600;
+  }
+  .tree-deviation {
+    padding-left: $spacing-06;
+    font-size: 13px;
+  }
+  // A filled dot for a deviation with causes, a ring for one still to do.
+  .tree-deviation::before {
+    content: '';
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border: 1px solid var(--hw-stroke-strong);
+    border-radius: 50%;
+  }
+  .tree-deviation.started::before {
+    border-color: var(--hw-accent);
+    background: var(--hw-accent);
+  }
+  .tree-deviation[aria-current] {
+    background: var(--hw-surface);
+    box-shadow: 0 0 0 1px var(--hw-stroke);
+    font-weight: 600;
+  }
+  // The short blue bar Windows puts beside the place you are.
+  .tree-deviation[aria-current]::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 25%;
+    bottom: 25%;
+    width: 3px;
+    border-radius: 2px;
+    background: var(--hw-accent);
+  }
+}
+
+.tree-node {
+  display: flex;
+  align-items: stretch;
+  margin-top: $spacing-02;
+  border-radius: var(--hw-radius);
+
+  &[data-current] {
+    background: var(--hw-selected);
+  }
+  .tree-toggle {
+    flex: none;
+    align-self: flex-start; // level with the node's name, not with the line under it
+    width: 24px;
+    padding: 0;
+  }
+  // How far the node has got, as a thin line under its name.
+  .tree-name {
+    flex-wrap: wrap;
+    row-gap: $spacing-02;
+    padding-left: $spacing-02;
+  }
+  progress {
+    appearance: none;
+    flex-basis: 100%;
+    height: 2px;
+    border: 0;
+    border-radius: 2px;
+    background: var(--hw-stroke);
+
+    &::-webkit-progress-bar {
+      background: var(--hw-stroke);
+    }
+    &::-webkit-progress-value {
+      background: var(--hw-accent);
+    }
+    &::-moz-progress-bar {
+      background: var(--hw-accent);
+    }
+  }
+}
+
+.tree-count {
+  color: var(--hw-ink-2);
+  font-size: 12px;
+  font-weight: 400;
+
+  &.done {
+    color: var(--hw-success);
+  }
+  &.done::before {
+    content: '✓ ';
+  }
+}
+
+.tree-none {
+  padding: $spacing-04 $spacing-03;
+  color: var(--hw-ink-2);
+  font-size: 13px;
+}
+
+// An arrow drawn from two borders: right when closed, down when open.
+.tree-toggle::before,
+.banner-toggle::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border: solid var(--hw-ink-2);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+.tree-toggle[aria-expanded='true']::before,
+.banner-toggle[aria-expanded='true']::before {
+  transform: rotate(45deg);
+}
+
+.tree-foot {
+  display: flex;
+  gap: $spacing-02;
+  padding: $spacing-03;
+  border-top: 1px solid var(--hw-stroke);
+
+  // At the bottom of the window, the list of node types has to open upwards.
+  .menu ul {
+    top: auto;
+    bottom: calc(100% + #{$spacing-01});
+  }
+}
+
+// ---- The work area: a header that stays, and the sheet that scrolls under it ----
+.body > main.workbench {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.sheet-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding-bottom: $spacing-13;
+  // Keeps a box reached with Shift+Tab clear of the column titles.
+  scroll-padding-top: $spacing-08;
+}
+
+.node-banner {
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  column-gap: $spacing-05;
+  row-gap: $spacing-02;
+  padding: $spacing-03 $spacing-05 $spacing-03 $spacing-03;
+  border-bottom: 1px solid var(--hw-stroke);
+  background: var(--hw-surface-2);
+
+  label {
+    min-width: 0;
+
+    > span {
+      font-size: 12px;
+      color: var(--hw-ink-2);
+      white-space: nowrap;
+    }
+  }
+  .cell textarea,
+  select.choice-box {
+    background-color: var(--hw-surface);
+    border: 1px solid var(--hw-stroke);
+    border-bottom-color: var(--hw-stroke-strong);
+    border-radius: var(--hw-radius);
+  }
+  // The menus sit at the right-hand edge, so their lists open leftwards.
+  .menu ul {
+    left: auto;
+    right: 0;
+  }
+}
+
+.banner-node,
+.banner-deviation {
+  display: flex;
+  align-items: center;
+  gap: $spacing-03;
+  min-width: 0;
+  grid-column: 1 / -1;
+
+  label {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: $spacing-03;
+  }
+}
+.banner-node .cell textarea {
+  font-size: 15px;
+  font-weight: 600;
+}
+.banner-deviation .cell textarea {
+  font-weight: 600;
+}
+.banner-toggle {
+  flex: none;
+  width: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+// Lines the labels of the other rows up with the node's.
+.banner-details,
+.banner-deviation,
+.banner-preview {
+  padding-left: 32px;
+}
+.banner-tally {
+  flex: none;
+  font-size: 12px;
+  color: var(--hw-ink-2);
+}
+
+.banner-details {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $spacing-02 $spacing-05;
+  // A very long design intent scrolls here instead of pushing the rows off screen.
+  max-height: 30vh;
+  overflow: auto;
+
+  label {
+    display: flex;
+    flex: 1 1 220px;
+    align-items: center;
+    gap: $spacing-03;
+  }
+  .intent {
+    flex: 3 1 420px;
+  }
+}
+
+// Folded: node and deviation side by side, with the details in one line under them.
+.node-banner.folded {
+  .banner-node {
+    grid-column: 1;
+  }
+  .banner-deviation {
+    grid-column: 2;
+    padding-left: 0;
+  }
+  // Half a line has no room for the tally; the status bar still counts.
+  .banner-tally {
+    display: none;
+  }
+}
+.banner-preview {
+  grid-column: 1 / -1;
+  min-height: 0;
+  border: 0;
+  background: transparent;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--hw-ink-2);
+}
+
+// A narrower window puts the tally away before it squeezes the names.
+@media (max-width: 1100px) {
+  .banner-tally {
+    display: none;
+  }
+}

@@ -1,6 +1,6 @@
 # Lessons
 
-Each lesson matches one commit, whose message starts with `Lesson 1:` to `Lesson 15:`.
+Each lesson matches one commit, whose message starts with `Lesson 1:` to `Lesson 30:`.
 To put your folder in the state at the end of lesson 3:
 
 ```
@@ -29,6 +29,18 @@ Lessons 1 to 3 need Rust only. Run `git switch main` to come back.
 16. [Close the last gaps](16-last-gaps.md)
 17. [Look back from the Room view](17-room-history.md)
 18. [Put the sections together](18-putting-it-together.md)
+19. [The Windows 11 look](19-windows-11-look.md)
+20. [Pick severity and frequency, read the risk](20-severity-and-frequency.md)
+21. [One tree to move around, and a header that stays](21-study-tree.md)
+22. [The LOPA sum, always in view](22-lopa-workbench.md)
+23. [The projector view, rebuilt](23-projector-view.md)
+24. [A start screen that gets you into the meeting](24-start-screen.md)
+25. [Setup cards and a sorted command box](25-setup-cards-and-command-box.md)
+26. [Rows that give the words more room](26-hazop-rows.md)
+27. [Probabilities or reduction factors](27-probabilities-or-factors.md)
+28. [Standard templates, and a choice before every study](28-standard-templates.md)
+29. [Bring in an old PHA, to update it](29-import.md)
+30. [A report builder](30-report-builder.md)
 
 ## Tools to install first (Windows 10 or 11)
 

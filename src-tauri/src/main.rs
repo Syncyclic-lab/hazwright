@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use hazwright_core::{Action, Opened, Patch, Study};
-use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use hazwright_import::{Plan, Preview};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 /// The study that is open now, if any.
 struct Current(Mutex<Option<Study>>);
@@ -46,14 +47,34 @@ fn start(current: State<Current>) -> Answer<Option<Opened>> {
         return current.with(|study| study.load()).map(Some);
     }
     match std::env::args_os().nth(1) {
-        Some(path) => current.switch(|| Study::open(Path::new(&path))).map(Some),
+        // A full path, so the start screen can find this study again later.
+        Some(path) => {
+            let path = std::path::absolute(&path).unwrap_or_else(|_| path.into());
+            current.switch(|| Study::open(&path)).map(Some)
+        }
         None => Ok(None),
     }
 }
 
 #[tauri::command]
-fn create_study(current: State<Current>, path: PathBuf, title: String) -> Answer<Opened> {
-    current.switch(|| Study::create(&path, &title))
+fn create_study(current: State<Current>, path: PathBuf, title: String, setup: Option<String>) -> Answer<Opened> {
+    current.switch(|| match &setup {
+        Some(setup) => Study::create_with_setup(&path, &title, setup),
+        None => Study::create(&path, &title),
+    })
+}
+
+/// The text of a setup file for one standard HAZOP and one standard LOPA template.
+#[tauri::command]
+fn standard_setup(hazop: String, lopa: String) -> Answer<String> {
+    hazwright_core::standard_setup(&hazop, &lopa).map_err(|error| error.to_string())
+}
+
+/// Which of these files cannot be found now, such as one on a memory stick that was
+/// taken out. It is `async` so that a slow network drive does not freeze the window.
+#[tauri::command]
+async fn missing_files(paths: Vec<String>) -> Vec<String> {
+    paths.into_iter().filter(|path| !Path::new(path).is_file()).collect()
 }
 
 #[tauri::command]
@@ -107,6 +128,24 @@ fn save_copy(current: State<Current>, path: PathBuf) -> Answer<()> {
     current.with(|study| study.save_copy(&path))
 }
 
+/// Writes the finished report. The screen builds the PDF and hands its bytes over as
+/// they are, with the file name in a header, so that a long report is not turned into
+/// text on the way. Only `.pdf` names are written to.
+#[tauri::command]
+fn save_pdf(request: tauri::ipc::Request) -> Answer<()> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("The report could not be read.".into());
+    };
+    let path = request.headers().get("path").and_then(|value| value.to_str().ok()).unwrap_or_default();
+    let path = PathBuf::from(percent_encoding::percent_decode_str(path).decode_utf8_lossy().into_owned());
+    if !path.extension().is_some_and(|end| end.eq_ignore_ascii_case("pdf")) {
+        return Err("Give the report a name ending in .pdf.".into());
+    }
+    std::fs::write(path, bytes).map_err(|error| {
+        format!("The PDF could not be written. If it is open in another program, close it and try again. ({error})")
+    })
+}
+
 /// Writes this study's settings to a file that can be loaded into another study.
 #[tauri::command]
 fn save_setup(current: State<Current>, path: PathBuf) -> Answer<()> {
@@ -131,6 +170,44 @@ fn import_matrix(app: AppHandle, current: State<Current>, path: PathBuf) -> Answ
     let answer = current.with(|study| study.import_matrix(&path));
     tidy_later(app);
     answer
+}
+
+/// Reads another program's file and says what study it would make. Nothing is written.
+/// `async`, as are the commands below, so that a big file does not freeze the window.
+#[tauri::command]
+async fn import_preview(source: PathBuf, plan: Option<Plan>, setup: Option<String>) -> Answer<Preview> {
+    hazwright_import::preview(&source, plan, setup.as_deref())
+}
+
+/// Makes a new study from another program's file and opens it.
+#[tauri::command]
+async fn import_create(
+    current: State<'_, Current>,
+    source: PathBuf,
+    plan: Option<Plan>,
+    setup: Option<String>,
+    path: PathBuf,
+    title: String,
+) -> Answer<Opened> {
+    let made = hazwright_import::create(&source, plan, setup.as_deref(), &path, &title)?;
+    *current.lock() = Some(made.study);
+    Ok(made.opened)
+}
+
+/// Gives the window Windows 11's "Mica" backdrop: a faint tint of the desktop behind
+/// the bars and side list. It answers `false` where that is not available, and the
+/// screen then keeps its solid colours.
+#[tauri::command]
+fn backdrop(window: tauri::WebviewWindow) -> bool {
+    #[cfg(windows)]
+    {
+        window_vibrancy::apply_mica(&window, Some(false)).is_ok()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+        false
+    }
 }
 
 /// Opens the projector window, on the second screen when there is one.
@@ -172,16 +249,26 @@ fn main() {
             redo,
             save_draft,
             save_copy,
+            save_pdf,
             save_setup,
             read_setup,
             export_matrix,
             import_matrix,
-            open_room
+            open_room,
+            backdrop,
+            missing_files,
+            standard_setup,
+            import_preview,
+            import_create
         ])
         .on_window_event(|window, event| {
             // Closing the main window ends the program, so the projector window goes too.
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
                 window.app_handle().exit(0);
+            }
+            // The status bar says whether the projector window is open.
+            if window.label() == "room" && matches!(event, tauri::WindowEvent::Destroyed) {
+                let _ = window.app_handle().emit("room-closed", ());
             }
         })
         .run(tauri::generate_context!())

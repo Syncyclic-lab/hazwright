@@ -1,0 +1,186 @@
+// Severity and frequency boxes, the rank they give, and the matrix flyout.
+// The colours are the theme's (--hw-*), with a fallback for when it is absent.
+
+.rate {
+  padding: 4px;
+}
+.rating-set {
+  --caption: 28px;
+  display: grid;
+  gap: 2px;
+
+  label {
+    display: grid;
+    grid-template-columns: var(--caption) minmax(0, 1fr);
+    align-items: center;
+    gap: 2px;
+  }
+  label > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11px;
+    color: var(--hw-ink-2, #525252);
+  }
+  .choice-box {
+    min-width: 0;
+    padding: 3px 2px;
+    font-size: 13px;
+  }
+}
+// Category names are longer than "Sev", so they get more room.
+.rating-set.several {
+  --caption: 44px;
+}
+// The rows' borders make the sheet a pixel wider than its pane, which would
+// leave a scroll bar with nothing to scroll to.
+table.sheet {
+  width: calc(100% - 1px);
+}
+.rating {
+  width: 100%;
+  min-height: 28px;
+  border: 1px solid var(--hw-stroke-strong, #8d8d8d);
+  border-radius: var(--hw-radius, 4px);
+  padding: 2px 8px;
+  font: inherit;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.rating.empty {
+  border-style: dashed;
+  background: var(--hw-surface, #fff);
+  font-weight: 400;
+  color: var(--hw-ink-2, #525252);
+}
+.rating:focus-visible,
+.picker button:focus-visible {
+  outline: 2px solid var(--hw-focus, #0f62fe);
+  outline-offset: 2px;
+}
+
+// Behind the flyout: catches a click outside it, without dimming the worksheet.
+.flyout-back {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+}
+.picker {
+  position: fixed;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+  padding: 12px 16px 16px;
+  border: 1px solid var(--hw-stroke-strong, #c6c6c6);
+  border-radius: var(--hw-radius-lg, 8px);
+  background: var(--hw-surface, #fff);
+  color: var(--hw-ink, #161616);
+  box-shadow: var(--hw-shadow-flyout, 0 8px 24px rgb(0 0 0 / 25%));
+  outline: none;
+
+  button {
+    border: 1px solid var(--hw-stroke, #e0e0e0);
+    border-radius: var(--hw-radius, 4px);
+    font: inherit;
+    cursor: pointer;
+  }
+  .title {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-bottom: 8px;
+
+    h2 {
+      margin: 0 auto 0 0;
+      font-size: 16px;
+      font-weight: 600;
+    }
+  }
+  .keys-hint {
+    font-size: 12px;
+    color: var(--hw-ink-2, #525252);
+  }
+  .close,
+  aside button {
+    padding: 4px 12px;
+    background: var(--hw-surface, #fff);
+    color: inherit;
+  }
+  .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-bottom: 8px;
+
+    button {
+      padding: 4px 12px;
+      background: var(--hw-surface, #fff);
+      color: inherit;
+    }
+    button[aria-pressed='true'] {
+      background: var(--hw-selected, #e0e0e0);
+      font-weight: 600;
+    }
+  }
+  .body-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 16px;
+  }
+  .pick {
+    width: auto;
+    table-layout: auto;
+    border-collapse: collapse;
+
+    th {
+      position: static;
+      padding: 2px 6px;
+      border-radius: var(--hw-radius, 4px);
+      background: none;
+      font-size: 11px;
+      font-weight: 400;
+      text-align: center;
+      white-space: nowrap;
+    }
+    th[scope='row'] {
+      text-align: right;
+    }
+    // The crosshair: the headings of the square pointed at.
+    th.lit {
+      background: var(--hw-selected, #e0e0e0);
+      font-weight: 600;
+    }
+    td {
+      border: 0;
+      padding: 1px;
+    }
+    td button {
+      width: 100%;
+      min-width: 52px;
+      height: 36px;
+      font-weight: 600;
+    }
+    td button:hover {
+      box-shadow: inset 0 0 0 2px var(--hw-ink, #161616);
+    }
+    td button[aria-pressed='true'] {
+      box-shadow: inset 0 0 0 3px var(--hw-ink, #161616);
+    }
+  }
+  aside {
+    width: 232px;
+    font-size: 13px;
+
+    p {
+      margin: 0 0 8px;
+    }
+    .result {
+      font-size: 15px;
+      font-weight: 600;
+    }
+    .lopa-link {
+      margin-bottom: 8px;
+    }
+  }
+}

@@ -3,6 +3,7 @@
 //   Shift+Tab / Tab   previous or next cell (the browser does this)
 //   Down, Enter pick an earlier wording from the list
 //   Escape      put the text back as it was
+//   Ctrl+E      for a shared wording: change it everywhere, or only on this row
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { fit } from './fit';
 import type { Entry } from './model';
@@ -16,7 +17,10 @@ type Props = {
   placeholder?: string;
   suggestions?: (typed: string) => Entry[];
   usage?: Map<string, number>;
-  onCommit: (text: string) => void;
+  /** Set when other causes use these words too: how many, and which. */
+  shared?: { count: number; causes: () => string[] };
+  /** `everywhere` is only ever true for a shared wording. */
+  onCommit: (text: string, everywhere: boolean) => void;
   onDraft: (cell: string, text: string | null) => void;
   onFocusText: (text: string) => void;
 };
@@ -31,6 +35,8 @@ export function Cell(props: Props) {
   const [text, setText] = useState(props.restored ?? props.value);
   const [choice, setChoice] = useState(-1);
   const [focused, setFocused] = useState(false);
+  // Changing only this row is the careful choice, so it is where every edit starts.
+  const [everywhere, setEverywhere] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
   const saved = useRef(props.value);
   const dirty = text !== props.value;
@@ -58,13 +64,17 @@ export function Cell(props: Props) {
     setText(props.isAdd ? '' : chosen);
     // The safety copy is left alone: the study file drops it in the same step that saves
     // these words, so a save that fails leaves it in place.
-    props.onCommit(chosen);
+    props.onCommit(chosen, everywhere);
+    setEverywhere(false);
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     // While a Japanese or Chinese word is being put together, the keys belong to the input method.
     if (event.nativeEvent.isComposing) return;
-    if (event.key === 'ArrowDown' && list.length) {
+    if (props.shared && event.ctrlKey && event.key.toLowerCase() === 'e') {
+      event.preventDefault();
+      setEverywhere((on) => !on);
+    } else if (event.key === 'ArrowDown' && list.length) {
       event.preventDefault();
       setChoice((c) => Math.min(c + 1, list.length - 1));
     } else if (event.key === 'ArrowUp' && choice >= 0) {
@@ -82,12 +92,31 @@ export function Cell(props: Props) {
       event.preventDefault();
       setText(props.value);
       setChoice(-1);
+      setEverywhere(false);
       props.onDraft(props.cell, null);
     }
   };
 
   return (
-    <div className="cell">
+    <div className={props.shared ? 'cell is-shared' : 'cell'}>
+      {focused && props.shared && (
+        <div className="scope" role="group" aria-label="Where a change applies">
+          {[false, true].map((all) => (
+            <button
+              type="button"
+              key={String(all)}
+              tabIndex={-1}
+              aria-pressed={everywhere === all}
+              title={all ? `Used by: ${props.shared!.causes().join('; ')}` : 'The other causes keep the old words'}
+              onMouseDown={(event) => event.preventDefault()} // the cursor stays in the box
+              onClick={() => setEverywhere(all)}
+            >
+              {all ? `Edit everywhere (${props.shared!.count})` : 'Only this row'}
+            </button>
+          ))}
+          <kbd>Ctrl+E</kbd>
+        </div>
+      )}
       <textarea
         ref={box}
         rows={1}

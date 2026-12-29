@@ -1,0 +1,271 @@
+// The Windows 11 look, in one place (docs/lessons/19-windows-11-look.md).
+// Every colour, corner and size on screen comes from a --hw- variable below, so a
+// screen never names a colour of its own. It follows Microsoft's Fluent 2 ideas:
+// a tinted "shell" around a white work area, soft corners, hairlines, one blue.
+
+:root {
+  color-scheme: light;
+
+  // Surfaces
+  --hw-shell: #f0f4f8; // command bar, side list, status bar
+  --hw-surface: #fff; // where the work is
+  --hw-surface-2: #f6f8fb; // column titles, quiet panels
+  --hw-flyout: rgb(250 252 254 / 94%); // menus and pop-ups, a little see-through
+  --hw-stroke: #dde4ed; // hairlines
+  --hw-stroke-strong: #848f9f; // the edge of something you can type in
+
+  // Text
+  --hw-ink: #18212d;
+  --hw-ink-2: #4a5567;
+  --hw-ink-disabled: #9aa4b2;
+
+  // Action
+  --hw-accent: #0f6cbd;
+  --hw-accent-hover: #115ea3;
+  --hw-accent-ink: #fff;
+  --hw-hover: rgb(24 33 45 / 6%);
+  --hw-selected: #dcebf9;
+  --hw-row-active: #eef6fd;
+  --hw-focus: #0f6cbd;
+
+  // Meaning. The text colour and its pale fill are always used as a pair.
+  --hw-danger: #881337;
+  --hw-danger-tint: #fde4e8;
+  --hw-success: #006b4f;
+  --hw-success-tint: #e6f4ee;
+  --hw-warn: #92400e;
+  --hw-warn-tint: #fef3c7;
+  --hw-shared: #b45309; // the edge of words that other causes use too
+
+  // Shape
+  --hw-radius: 4px; // controls
+  --hw-radius-lg: 8px; // panels and pop-ups
+  --hw-shadow-flyout: 0 0 0 1px var(--hw-stroke), 0 8px 16px rgb(0 0 0 / 14%);
+
+  // Density. Compact is for the scribe's laptop; see the block below for the other.
+  --hw-cell-font: 13px;
+  --hw-cell-line: 1.35;
+  --hw-cell-pad: 4px 8px;
+  --hw-row-min: 28px;
+  --hw-control-h: 28px;
+}
+
+:root[data-density='comfortable'] {
+  --hw-cell-font: 14px;
+  --hw-cell-line: 1.45;
+  --hw-cell-pad: 8px 10px;
+  --hw-row-min: 36px;
+  --hw-control-h: 32px;
+}
+
+// Windows 11 gave the window its Mica backdrop (see backdrop.ts), so the shell lets
+// a little of it through. Anywhere else the shell stays a solid colour.
+:root[data-mica] {
+  --hw-shell: rgb(240 244 248 / 60%);
+
+  body {
+    background: transparent;
+  }
+}
+
+// ---- A small reset, so every browser starts from the same place ----
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+:where(html, body, h1, h2, h3, h4, p, ul, ol, li, dl, dt, dd, figure, form, fieldset) {
+  margin: 0;
+  padding: 0;
+}
+:where(ul, ol) {
+  list-style: none;
+}
+:where(h1, h2, h3, h4) {
+  font-size: inherit;
+  font-weight: 600;
+}
+:where(table) {
+  border-collapse: collapse;
+}
+:where(th, td) {
+  padding: 0;
+}
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  // Segoe UI Variable is on every Windows 11 computer. The IBM Plex files travel
+  // inside the program for everywhere else, so nothing is fetched from the internet.
+  font:
+    14px/1.35 'Segoe UI Variable Text',
+    'IBM Plex Sans',
+    system-ui,
+    sans-serif;
+  font-variant-numeric: tabular-nums; // digits line up in columns of numbers
+  color: var(--hw-ink);
+  background: var(--hw-surface);
+  accent-color: var(--hw-accent);
+}
+
+// ---- Controls ----
+// :where() gives these rules no weight, so any class can change them without a fight.
+:where(button) {
+  font: inherit;
+  color: inherit;
+  min-height: var(--hw-control-h);
+  padding: 0 12px;
+  border: 1px solid var(--hw-stroke);
+  border-radius: var(--hw-radius);
+  background: var(--hw-surface);
+  cursor: pointer;
+}
+:where(button:hover:not(:disabled)) {
+  background: #f3f6f9;
+}
+:where(button:disabled) {
+  color: var(--hw-ink-disabled);
+  cursor: default;
+}
+
+// A box to type in: a hairline all round and a darker line underneath.
+:where(input:not([type='checkbox'], [type='radio'], [type='color']), select, textarea) {
+  font: inherit;
+  color: inherit;
+  min-height: var(--hw-control-h);
+  padding: 3px 8px;
+  border: 1px solid var(--hw-stroke);
+  border-bottom-color: var(--hw-stroke-strong);
+  border-radius: var(--hw-radius);
+  background-color: var(--hw-surface);
+}
+// Our own arrow, so a list looks the same in every browser.
+:where(select) {
+  appearance: none;
+  padding-right: 28px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--hw-ink-2) 50%),
+    linear-gradient(-45deg, transparent 50%, var(--hw-ink-2) 50%);
+  background-position:
+    calc(100% - 14px) 50%,
+    calc(100% - 9px) 50%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+:where(input, select, textarea):disabled {
+  border-color: var(--hw-stroke);
+  color: var(--hw-ink-2);
+}
+:where(input[type='color']) {
+  border: 1px solid var(--hw-stroke);
+  border-radius: var(--hw-radius);
+}
+// One focus ring everywhere, shown to keyboard users.
+:where(button, input, select, textarea, summary, a):focus-visible {
+  outline: 2px solid var(--hw-focus);
+  outline-offset: 1px;
+}
+
+// ---- The three button weights (ui.tsx) ----
+.btn {
+  white-space: nowrap;
+}
+.btn-primary {
+  border-color: var(--hw-accent);
+  background: var(--hw-accent);
+  color: var(--hw-accent-ink);
+}
+.btn-primary:hover:not(:disabled) {
+  border-color: var(--hw-accent-hover);
+  background: var(--hw-accent-hover);
+}
+.btn-subtle,
+.btn-danger {
+  border-color: transparent;
+  background: transparent;
+}
+.btn-subtle:hover:not(:disabled),
+.btn-danger:hover:not(:disabled) {
+  background: var(--hw-hover);
+}
+.btn-danger {
+  color: var(--hw-danger);
+}
+.btn:disabled {
+  border-color: var(--hw-stroke);
+  background: transparent;
+  color: var(--hw-ink-disabled);
+}
+.btn-subtle:disabled,
+.btn-danger:disabled {
+  border-color: transparent;
+}
+
+// ---- Dialogs (ui.tsx) ----
+.dialog {
+  width: min(480px, 92vw);
+  max-height: 90vh;
+  padding: 0;
+  border: 0;
+  border-radius: var(--hw-radius-lg);
+  background: var(--hw-surface);
+  color: var(--hw-ink);
+  box-shadow:
+    0 0 0 1px var(--hw-stroke),
+    0 24px 48px rgb(0 0 0 / 22%);
+
+  &::backdrop {
+    background: rgb(24 33 45 / 35%);
+  }
+  header {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 20px 20px 12px 24px;
+
+    h2 {
+      flex: 1;
+      font-size: 20px;
+      line-height: 1.3;
+    }
+  }
+  .dialog-body {
+    padding: 0 24px 20px;
+  }
+  footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 16px 24px;
+    border-top: 1px solid var(--hw-stroke);
+    background: var(--hw-surface-2);
+
+    .btn {
+      min-width: 120px;
+    }
+  }
+}
+
+// ---- A message across the top: something failed, or something to know ----
+.message {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 8px 8px 0;
+  padding: 6px 8px 6px 12px;
+  border-radius: var(--hw-radius);
+  border: 1px solid var(--hw-stroke);
+  background: var(--hw-row-active);
+
+  p {
+    flex: 1;
+    overflow-wrap: anywhere;
+  }
+}
+.message.error {
+  border-color: var(--hw-danger);
+  background: var(--hw-danger-tint);
+  color: var(--hw-danger);
+}

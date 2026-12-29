@@ -4,8 +4,14 @@ import {
   causeOf,
   EMPTY_SETUP,
   formatNumber,
+  frequencyWords,
+  kept,
   needsFor,
   parseNumber,
+  scientific,
+  shown,
+  silFor,
+  sumOf,
   summarize,
   targetFor,
   unlisted,
@@ -130,4 +136,88 @@ it('works out each sheet in a study and links it back to its cause', () => {
   const sheet = entries.get('sheet')!;
   expect(causeOf(entries, sheet)?.node.id).toBe('n');
   expect(unlisted(entries, index, sheet).map((s) => s.id)).toEqual(['alarm']);
+});
+
+describe('the equation strip', () => {
+  it('shows each term, counting only what earns credit', () => {
+    const input = {
+      ...base,
+      modifiers: [{ name: 'Ignition', chance: '0.5' }],
+      layers: [layer('Alarm', '0.1'), layer('Trip', '0.01', []), layer('Valve', '0.01')],
+    };
+    expect(sumOf(input, SETUP)).toMatchObject({
+      frequency: 0.1,
+      modifiers: { counted: 1, total: 1, product: 0.5 },
+      layers: { counted: 2, total: 3, product: 0.001 },
+      mitigated: 5e-5,
+    });
+    expect(sumOf({ ...input, frequency: '' }, SETUP).mitigated).toBeNull();
+    expect(sumOf(input, { ...SETUP, showModifiers: false }).mitigated).toBe(1e-4);
+  });
+
+  it('writes numbers in scientific notation, all the same width', () => {
+    expect([0.1, 1, 1e-5, 0.000123456, 25].map(scientific)).toEqual([
+      '1.00E-01',
+      '1.00E+00',
+      '1.00E-05',
+      '1.23E-04',
+      '2.50E+01',
+    ]);
+  });
+
+  it('names the band a single safety function would need', () => {
+    expect([10, 11, 100, 1000, 10000, 10001].map(silFor)).toEqual([
+      'below SIL 1',
+      'SIL 1',
+      'SIL 1',
+      'SIL 2',
+      'SIL 3',
+      'beyond one function',
+    ]);
+  });
+});
+
+describe('writing by reduction factor', () => {
+  it('shows the inverse of what the study holds', () => {
+    expect(['0.01', '0.1', '1e-5', '1/100', '0.03', '', 'about ten'].map((v) => shown(v, 'factor'))).toEqual([
+      '100',
+      '10',
+      '100000',
+      '100',
+      '33.33',
+      '',
+      'about ten',
+    ]);
+    expect(shown('0.01', 'probability')).toBe('0.01');
+  });
+
+  it('keeps a typed factor as the probability it means', () => {
+    expect(['100', '1e5', '3/2', '', '0', 'ten'].map((v) => kept(v, 'factor'))).toEqual([
+      '1/100',
+      '1/1e5',
+      '2/3',
+      '',
+      '0',
+      'ten',
+    ]);
+    expect(kept('0.01', 'probability')).toBe('0.01');
+  });
+
+  it('gives the same verdict as probabilities for the same layers', () => {
+    const typed = (numbers: 'probability' | 'factor', frequency: string, pfd: string) =>
+      assess(
+        { ...base, frequency: kept(frequency, numbers), layers: [layer('Alarm', kept(pfd, numbers))] },
+        { ...SETUP, numbers },
+      );
+    // Once a year in 10 with a factor of 100 is 0.1 a year with a PFD of 0.01.
+    expect(typed('factor', '10', '100')).toMatchObject({ state: 'short', mitigated: 0.001, factor: 10 });
+    expect(typed('probability', '0.1', '0.01')).toMatchObject({ state: 'short', mitigated: 0.001, factor: 10 });
+  });
+
+  it('takes no credit for a factor below one, and says so in factor words', () => {
+    const verdict = assess({ ...base, layers: [layer('A', kept('0.5', 'factor'))] }, { ...SETUP, numbers: 'factor' });
+    expect(verdict).toMatchObject({ mitigated: 0.1, needs: expect.stringContaining('SIL') });
+    expect(frequencyWords(1e-5, 'factor')).toBe('1 in 100,000 years');
+    expect(frequencyWords(1, 'factor')).toBe('1 in 1 year');
+  });
 });

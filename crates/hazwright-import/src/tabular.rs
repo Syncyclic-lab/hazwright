@@ -1,0 +1,909 @@
+//! Tables of words to a study.
+//!
+//! A HAZOP table reads downwards: a node or deviation is written once and holds
+//! until the next one, and a cause with several safeguards often takes several rows
+//! with the cause written only on the first. Those two habits are what this file
+//! follows. Every row either goes into the study or is listed in the report.
+
+use std::collections::{BTreeMap, HashMap};
+
+use hazwright_core::{Choice, Column, ColumnType, HazopSetup, Imported, Kind, Matrix, Width, clean, match_key};
+use serde::{Deserialize, Serialize};
+
+use crate::Outcome;
+use crate::build::Builder;
+use crate::columns::{self, Role};
+use crate::read::Table;
+use crate::report::Report;
+
+/// What the person has chosen for one table. No roles means "make a guess".
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TablePlan {
+    pub include: bool,
+    /// Which row holds the column headings, counted from 0. None: every row is data.
+    pub header_row: Option<usize>,
+    pub roles: Vec<Role>,
+}
+
+/// Which level of the matrix each written rating means. The key is the rating in
+/// small letters. An empty level keeps it as words only.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RatingChoices {
+    pub severity: BTreeMap<String, String>,
+    pub likelihood: BTreeMap<String, String>,
+}
+
+/// One rating found in the file, for the person to check.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RatingValue {
+    pub axis: &'static str,
+    pub key: String,
+    pub value: String,
+    pub count: usize,
+    /// Empty when it matches no level.
+    pub level: String,
+}
+
+/// What the screen shows of one table.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TableView {
+    pub name: String,
+    pub headings: Vec<String>,
+    /// The first rows of the table as they stand, for choosing the heading row.
+    pub top: Vec<Vec<String>>,
+    /// The first rows under the headings.
+    pub samples: Vec<Vec<String>>,
+    pub rows: usize,
+}
+
+/// The first guess at which tables are worksheets and where their headings are.
+pub fn plan(tables: &[Table], document: bool) -> Vec<TablePlan> {
+    let mut plans: Vec<TablePlan> = Vec::new();
+    let mut last: Option<(usize, Vec<Role>)> = None;
+    for table in tables {
+        let found = heading_row(table);
+        let plan = match found {
+            Some(at) => {
+                let roles = guess_roles(table, Some(at));
+                last = Some((table.rows[at].len(), roles.clone()));
+                TablePlan { include: true, header_row: Some(at), roles }
+            }
+            // A table in a document that carries on from the one before, without headings.
+            None => match &last {
+                Some((width, roles))
+                    if document && table.rows.iter().filter(|r| r.len() == *width).count() > 0 && *width > 1 =>
+                {
+                    TablePlan {
+                        include: table.rows.iter().any(|r| r.len() == *width && filled(r) > 1),
+                        header_row: None,
+                        roles: roles.clone(),
+                    }
+                }
+                _ => TablePlan { include: false, header_row: None, roles: Vec::new() },
+            },
+        };
+        plans.push(plan);
+    }
+    plans
+}
+
+fn heading_row(table: &Table) -> Option<usize> {
+    let mut best: Option<(usize, usize)> = None;
+    for (at, row) in table.rows.iter().take(40).enumerate() {
+        let (score, worksheet) = columns::score(row);
+        if worksheet && score >= 2 && best.is_none_or(|(_, so_far)| score > so_far) {
+            best = Some((at, score));
+        }
+    }
+    best.map(|(at, _)| at)
+}
+
+fn width(table: &Table) -> usize {
+    table.rows.iter().map(Vec::len).max().unwrap_or(0)
+}
+
+fn filled(row: &[String]) -> usize {
+    row.iter().filter(|cell| !cell.trim().is_empty()).count()
+}
+
+fn guess_roles(table: &Table, header_row: Option<usize>) -> Vec<Role> {
+    let headings = headings(table, header_row);
+    // The row above can hold group headings spread over several columns.
+    let mut above = vec![String::new(); headings.len()];
+    if let Some(row) = header_row.and_then(|at| at.checked_sub(1)).and_then(|at| table.rows.get(at)) {
+        let mut group = String::new();
+        for (i, cell) in above.iter_mut().enumerate() {
+            if let Some(words) = row.get(i).filter(|w| !w.trim().is_empty()) {
+                group.clone_from(words);
+            }
+            cell.clone_from(&group);
+        }
+    }
+    columns::guess(&headings, &above)
+}
+
+/// Excel's name for a column: A, B, ... Z, AA.
+fn letter(mut at: usize) -> String {
+    let mut name = String::new();
+    loop {
+        name.insert(0, char::from(b'A' + (at % 26) as u8));
+        if at < 26 {
+            return name;
+        }
+        at = at / 26 - 1;
+    }
+}
+
+fn headings(table: &Table, header_row: Option<usize>) -> Vec<String> {
+    let row = header_row.and_then(|at| table.rows.get(at));
+    (0..width(table))
+        .map(|i| {
+            let words = row.and_then(|r| r.get(i)).map(|w| clean(w)).unwrap_or_default();
+            if words.is_empty() { format!("Column {}", letter(i)) } else { words }
+        })
+        .collect()
+}
+
+/// Makes a plan from the screen fit the tables as they were read.
+pub fn settle(tables: &[Table], document: bool, mut plans: Vec<TablePlan>) -> Vec<TablePlan> {
+    if plans.len() != tables.len() {
+        plans = plan(tables, document);
+    }
+    for (table, plan) in tables.iter().zip(&mut plans) {
+        plan.header_row = plan.header_row.filter(|&at| at < table.rows.len());
+        if plan.roles.len() != width(table) {
+            let mut roles = guess_roles(table, plan.header_row);
+            // A table that carries on keeps the columns it was given.
+            if plan.header_row.is_none() && !plan.roles.is_empty() {
+                roles = plan.roles.clone();
+                roles.resize(width(table), Role::Keep);
+            }
+            plan.roles = roles;
+        }
+    }
+    plans
+}
+
+pub fn view(tables: &[Table], plans: &[TablePlan]) -> Vec<TableView> {
+    tables
+        .iter()
+        .zip(plans)
+        .map(|(table, plan)| {
+            let start = plan.header_row.map_or(0, |at| at + 1);
+            TableView {
+                name: table.name.clone(),
+                headings: headings(table, plan.header_row),
+                top: table.rows.iter().take(12).cloned().collect(),
+                samples: table.rows.iter().skip(start).filter(|r| filled(r) > 0).take(4).cloned().collect(),
+                rows: table.rows.iter().skip(start).filter(|r| filled(r) > 0).count(),
+            }
+        })
+        .collect()
+}
+
+// ---- headings written as rows, such as "Node: 3 Feed pump" ----
+
+#[derive(Debug, PartialEq)]
+enum Banner {
+    Node(String),
+    Intent(String),
+    Deviation(String),
+    Guideword(String),
+    Parameter(String),
+    Other,
+}
+
+fn banner_cell(cell: &str, next: Option<&str>) -> Option<(Banner, bool)> {
+    let text = clean(cell);
+    let lower = text.to_lowercase();
+    // "Node 3" or "Node 3 - Feed pump"
+    if let Some(rest) = lower.strip_prefix("node ") {
+        let rest = rest.trim_start_matches(['#', ' ']);
+        if rest.starts_with(|c: char| c.is_ascii_digit()) && !rest.contains(':') {
+            return Some((Banner::Node(text), false));
+        }
+    }
+    let (label, value) = match text.split_once(':') {
+        Some((label, value)) => (label.trim().to_lowercase(), value.trim().to_owned()),
+        None => (lower.clone(), String::new()),
+    };
+    let make: fn(String) -> Banner = match label.as_str() {
+        "node" | "study node" | "node name" | "node description" | "node no" | "node no." | "node number" => {
+            Banner::Node
+        }
+        "design intent" | "design intention" | "intention" => Banner::Intent,
+        "deviation" => Banner::Deviation,
+        "guide word" | "guideword" => Banner::Guideword,
+        "parameter" => Banner::Parameter,
+        // "Node 3: Feed pump" keeps its number.
+        other if other.starts_with("node ") && !value.is_empty() => return Some((Banner::Node(text), false)),
+        _ => return None,
+    };
+    if !value.is_empty() {
+        return Some((make(value), false));
+    }
+    // The label in one cell and the words in the next.
+    let next = clean(next?);
+    (!next.is_empty()).then(|| (make(next), true))
+}
+
+/// A row that sets the scene for the rows below it, not a row of the worksheet.
+fn banner(row: &[String]) -> Option<Vec<Banner>> {
+    let cells: Vec<&str> = row.iter().map(|c| c.trim()).filter(|c| !c.is_empty()).collect();
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at < cells.len() {
+        match banner_cell(cells[at], cells.get(at + 1).copied()) {
+            Some((what, took_next)) => {
+                found.push(what);
+                at += if took_next { 2 } else { 1 };
+            }
+            // Beside a node's name there is often "Drawing: ..." or "Date: ...".
+            None if !found.is_empty() && cells[at].contains(':') => {
+                found.push(Banner::Other);
+                at += 1;
+            }
+            None => return None,
+        }
+    }
+    (!found.is_empty()).then_some(found)
+}
+
+// ---- the rows ----
+
+/// A column of the new study.
+struct Wanted {
+    /// The id of a built-in column, "risk:<stage>", or a new column's own id.
+    id: String,
+    name: String,
+    longest: usize,
+}
+
+#[derive(Default)]
+struct Layout {
+    columns: Vec<Wanted>,
+    /// New columns by heading, so sheets with the same heading share one.
+    by_name: HashMap<String, usize>,
+}
+
+impl Layout {
+    fn builtin(&mut self, id: &str, name: &str) {
+        if !self.columns.iter().any(|c| c.id == id) {
+            self.columns.push(Wanted { id: id.into(), name: name.into(), longest: 0 });
+        }
+    }
+
+    fn own(&mut self, name: &str, value: &str) -> String {
+        let key = match_key(name);
+        let at = *self.by_name.entry(key).or_insert_with(|| {
+            let id = format!("imp{}", self.columns.len() + 1);
+            self.columns.push(Wanted { id, name: clean(name), longest: 0 });
+            self.columns.len() - 1
+        });
+        let column = &mut self.columns[at];
+        column.longest = column.longest.max(value.chars().count());
+        column.id.clone()
+    }
+}
+
+#[derive(Default)]
+struct Context {
+    node: String,
+    intent: String,
+    deviation: String,
+    guideword: String,
+    parameter: String,
+    /// The cause that rows without a cause of their own belong to.
+    cause: Option<(String, String, String)>, // id, cause, consequence
+}
+
+impl Context {
+    fn set_node(&mut self, name: &str) {
+        if match_key(name) != match_key(&self.node) {
+            *self = Context { node: clean(name), ..Context::default() };
+        }
+    }
+
+    fn set_deviation(&mut self, name: &str) {
+        if match_key(name) != match_key(&self.deviation) {
+            self.deviation = clean(name);
+            self.cause = None;
+        }
+    }
+
+    fn apply(&mut self, banners: Vec<Banner>) {
+        for banner in banners {
+            match banner {
+                Banner::Node(name) => self.set_node(&name),
+                Banner::Intent(words) => self.intent = words,
+                Banner::Deviation(name) => self.set_deviation(&name),
+                Banner::Guideword(word) => {
+                    self.guideword = word;
+                    self.set_deviation(&composed(&self.guideword.clone(), &self.parameter.clone()));
+                }
+                Banner::Parameter(word) => {
+                    self.parameter = word;
+                    self.set_deviation(&composed(&self.guideword.clone(), &self.parameter.clone()));
+                }
+                Banner::Other => {}
+            }
+        }
+    }
+}
+
+/// "More" and "Flow" make "More flow".
+fn composed(guideword: &str, parameter: &str) -> String {
+    let (guideword, parameter) = (clean(guideword), clean(parameter));
+    if guideword.is_empty() || parameter.is_empty() {
+        return format!("{guideword}{parameter}");
+    }
+    let shouted = parameter.chars().filter(|c| c.is_alphabetic()).all(char::is_uppercase);
+    let parameter = match parameter.chars().next() {
+        Some(first) if !shouted => format!("{}{}", first.to_lowercase(), &parameter[first.len_utf8()..]),
+        _ => parameter,
+    };
+    format!("{guideword} {parameter}")
+}
+
+/// The separate entries written in one box, one to a line.
+fn entries(text: &str, split: bool) -> Vec<String> {
+    let lines: Vec<&str> = if split { text.lines().collect() } else { vec![text] };
+    lines
+        .into_iter()
+        .map(|line| {
+            let line = line.trim();
+            // A bullet is decoration. Numbers stay, as action lists refer to them.
+            let bare = line.strip_prefix(['•', '·', '▪', '●', '*', '-', '–']).filter(|rest| rest.starts_with(' '));
+            clean(bare.unwrap_or(line))
+        })
+        .filter(|line| !line.is_empty())
+        .collect()
+}
+
+/// The level a written rating plainly means, or nothing. No guessing by position.
+pub(crate) fn matching_level(value: &str, levels: &[hazwright_core::Level]) -> Option<String> {
+    let find = |word: &str| {
+        let word = word.trim().to_lowercase();
+        levels
+            .iter()
+            .find(|l| l.code.to_lowercase() == word)
+            .or_else(|| levels.iter().find(|l| l.name.to_lowercase() == word))
+    };
+    if let Some(level) = find(value) {
+        return Some(level.id.clone());
+    }
+    // "4 - Major" or "Major (4)": every part has to agree.
+    let parts: Vec<&str> = value.split(['-', '–', '(', ')', ':', '=']).filter(|p| !p.trim().is_empty()).collect();
+    let first = find(parts.first()?)?;
+    (parts.len() > 1 && parts.iter().all(|p| find(p).is_some_and(|l| l.id == first.id))).then(|| first.id.clone())
+}
+
+struct Reader<'a> {
+    matrix: &'a Matrix,
+    choices: &'a RatingChoices,
+    split: bool,
+    build: Builder,
+    layout: Layout,
+    report: Report,
+    ratings: BTreeMap<(&'static str, String), RatingValue>,
+    repeated_headings: usize,
+    long_causes: usize,
+    no_deviation: usize,
+    ranks_differ: Vec<String>,
+    /// Cause, column heading, the rank written, and whether the matrix says the same.
+    ranks: Vec<(String, String, String, bool)>,
+    rank_words: Vec<(String, String, String)>,
+}
+
+/// A row's words, sorted by what they are.
+#[derive(Default)]
+struct Row {
+    node: String,
+    intent: String,
+    deviation: String,
+    guideword: String,
+    parameter: String,
+    cause: String,
+    consequence: String,
+    safeguards: Vec<String>,
+    recommendations: Vec<String>,
+    /// Heading and words, for columns of the team's own.
+    own: Vec<(String, String)>,
+    /// Name of the value on the cause, and the id of the level.
+    rating: Vec<(String, String)>,
+    /// Heading and words of a risk rank, and whether it is the one before safeguards.
+    rank: Vec<(String, String, bool)>,
+}
+
+impl Reader<'_> {
+    fn rate(&mut self, axis: &'static str, value: &str) -> Option<String> {
+        let key = match_key(value);
+        let (levels, chosen) = match axis {
+            "severity" => (&self.matrix.severities, self.choices.severity.get(&key)),
+            _ => (&self.matrix.likelihoods, self.choices.likelihood.get(&key)),
+        };
+        let level = match chosen {
+            Some(id) => levels.iter().find(|l| l.id == *id).map(|l| l.id.clone()),
+            None => matching_level(value, levels),
+        };
+        let seen = self.ratings.entry((axis, key.clone())).or_insert_with(|| RatingValue {
+            axis,
+            key,
+            value: clean(value),
+            count: 0,
+            level: level.clone().unwrap_or_default(),
+        });
+        seen.count += 1;
+        level
+    }
+
+    fn sort(&mut self, cells: &[String], headings: &[String], roles: &[Role], place: &str) -> Row {
+        let mut row = Row::default();
+        let has_deviation = roles.contains(&Role::Deviation);
+        for (i, cell) in cells.iter().enumerate() {
+            let words = cell.trim();
+            if words.is_empty() {
+                continue;
+            }
+            let heading = headings.get(i).map(String::as_str).unwrap_or("Column");
+            let role = roles.get(i).copied().unwrap_or_default();
+            // Where safeguards are rated against, and where without them.
+            let stage = |before: bool| {
+                let stages = &self.matrix.stages;
+                match (before, stages.len()) {
+                    (_, 0) | (true, 1) => None,
+                    (true, _) => Some(stages[0].id.clone()),
+                    (false, 1) => Some(stages[0].id.clone()),
+                    (false, _) => Some(stages[1].id.clone()),
+                }
+            };
+            match role {
+                Role::Node => row.node = words.into(),
+                Role::NodeIntent => row.intent = words.into(),
+                Role::Deviation => row.deviation = words.into(),
+                Role::Guideword if !has_deviation => row.guideword = words.into(),
+                Role::Parameter if !has_deviation => row.parameter = words.into(),
+                Role::Guideword | Role::Parameter | Role::Keep => row.own.push((heading.into(), words.into())),
+                Role::Cause => {
+                    if words.contains('\n') {
+                        self.long_causes += 1;
+                    }
+                    row.cause = clean(words);
+                }
+                Role::Consequence => row.consequence = clean(words),
+                Role::Safeguards => row.safeguards.extend(entries(words, self.split)),
+                Role::Recommendations => row.recommendations.extend(entries(words, self.split)),
+                Role::Skip => {
+                    let title = format!("Column “{heading}” (left out by choice)");
+                    self.report.leave_out(&title, format!("{place}: {words}"));
+                }
+                Role::SeverityBefore | Role::Severity | Role::LikelihoodBefore | Role::Likelihood => {
+                    let before = matches!(role, Role::SeverityBefore | Role::LikelihoodBefore);
+                    let axis =
+                        if matches!(role, Role::SeverityBefore | Role::Severity) { "severity" } else { "likelihood" };
+                    let level = self.rate(axis, words);
+                    let key = stage(before).and_then(|stage| match axis {
+                        "severity" => self.matrix.categories.first().map(|c| format!("risk.{stage}.s.{}", c.id)),
+                        _ => Some(format!("risk.{stage}.l")),
+                    });
+                    match (key, level) {
+                        (Some(key), Some(level)) => row.rating.push((key, level)),
+                        // No level means it: keep the words where they can be seen.
+                        _ => {
+                            let said = !before || heading.to_lowercase().contains("before");
+                            let tag = if said { "" } else { " before" };
+                            row.own.push((format!("{heading}{tag}, as written"), words.into()));
+                        }
+                    }
+                }
+                Role::RiskBefore | Role::Risk => {
+                    let before = role == Role::RiskBefore;
+                    let name = if before { "Risk rank before, as written" } else { "Risk rank, as written" };
+                    row.rank.push((name.into(), words.into(), before));
+                }
+            }
+        }
+        row
+    }
+
+    /// Compares a rank written in the file with the one this matrix gives. True only
+    /// when both ratings are known and give the same rank.
+    fn check_rank(&mut self, row: &Row, written: &str, before: bool, place: &str) -> bool {
+        let stages = &self.matrix.stages;
+        let Some(stage) = (if before { stages.first() } else { stages.get(1).or(stages.first()) }) else {
+            return false;
+        };
+        let level = |key: String| row.rating.iter().find(|(k, _)| *k == key).map(|(_, id)| id.clone());
+        let likelihood = level(format!("risk.{}.l", stage.id));
+        let severity = self.matrix.categories.first().and_then(|c| level(format!("risk.{}.s.{}", stage.id, c.id)));
+        let (Some(likelihood), Some(severity)) = (likelihood, severity) else { return false };
+        let row_at = self.matrix.likelihoods.iter().position(|l| l.id == likelihood);
+        let column_at = self.matrix.severities.iter().position(|s| s.id == severity);
+        let (Some(l), Some(s)) = (row_at, column_at) else { return false };
+        let Some(rank) = self.matrix.risks.iter().find(|r| r.id == self.matrix.cells[l][s]) else { return false };
+        let same = match_key(&rank.name) == match_key(written);
+        if !same {
+            self.ranks_differ.push(format!("{place}: the file says {written}, this matrix says {}", rank.name));
+        }
+        same
+    }
+
+    fn data_row(&mut self, context: &mut Context, row: Row, fallback_node: &str, place: &str) {
+        if !row.node.is_empty() {
+            context.set_node(&row.node);
+        }
+        if !row.intent.is_empty() {
+            context.intent.clone_from(&row.intent);
+        }
+        if !row.deviation.is_empty() {
+            context.set_deviation(&row.deviation);
+        } else if !row.guideword.is_empty() || !row.parameter.is_empty() {
+            if !row.guideword.is_empty() {
+                context.guideword.clone_from(&row.guideword);
+            }
+            if !row.parameter.is_empty() {
+                context.parameter.clone_from(&row.parameter);
+            }
+            let name = composed(&context.guideword, &context.parameter);
+            context.set_deviation(&name);
+        }
+        let has_words = !row.cause.is_empty()
+            || !row.consequence.is_empty()
+            || !row.safeguards.is_empty()
+            || !row.recommendations.is_empty()
+            || !row.own.is_empty()
+            || !row.rating.is_empty()
+            || !row.rank.is_empty();
+        if context.node.is_empty() {
+            context.node = fallback_node.to_owned();
+        }
+        let node = self.build.node(&context.node);
+        if !context.intent.is_empty() {
+            let detail = &mut self.build.get(&node).detail;
+            let intent = clean(&context.intent);
+            if detail.is_empty() {
+                *detail = intent;
+            } else if !detail.contains(&intent) {
+                *detail = format!("{detail}; {intent}");
+            }
+        }
+        if context.deviation.is_empty() {
+            if !has_words {
+                return;
+            }
+            self.no_deviation += 1;
+        }
+        let name = if context.deviation.is_empty() { "Not stated" } else { &context.deviation };
+        let deviation = self.build.deviation(&node, name);
+        if !has_words {
+            return;
+        }
+
+        // Does this row carry on the cause above, or start one?
+        let carried = context.cause.clone().filter(|(id, cause, consequence)| {
+            let same_cause = row.cause.is_empty() || row.cause == *cause;
+            let same_consequence = row.consequence.is_empty() || row.consequence == *consequence;
+            let values = &self.build.get(id).values;
+            let same_rating = row.rating.iter().all(|(key, level)| values.get(key).is_none_or(|there| there == level));
+            same_cause && same_consequence && same_rating
+        });
+        let scenario = match carried {
+            Some((id, ..)) => id,
+            None => {
+                let (mut cause, mut consequence) = (row.cause.clone(), row.consequence.clone());
+                if let Some((_, above, its)) = &context.cause {
+                    // A second consequence of the same cause leaves the cause box empty.
+                    if cause.is_empty() {
+                        cause.clone_from(above);
+                    }
+                    if consequence.is_empty() && cause == *above {
+                        consequence.clone_from(its);
+                    }
+                }
+                let id = self.build.cause(&deviation, &cause, &consequence);
+                context.cause = Some((id.clone(), cause, consequence));
+                id
+            }
+        };
+        for (heading, words, before) in &row.rank {
+            let confirmed = self.check_rank(&row, words, *before, place);
+            self.ranks.push((scenario.clone(), heading.clone(), words.clone(), confirmed));
+        }
+        for (key, level) in &row.rating {
+            self.build.get(&scenario).values.insert(key.clone(), level.clone());
+        }
+        for text in &row.safeguards {
+            self.build.item(&scenario, Kind::Safeguard, text);
+        }
+        for text in &row.recommendations {
+            self.build.item(&scenario, Kind::Recommendation, text);
+        }
+        for (heading, words) in &row.own {
+            let column = self.layout.own(heading, words);
+            self.build.value(&scenario, &format!("col.{column}"), words);
+        }
+    }
+}
+
+pub struct Input<'a> {
+    pub tables: &'a [Table],
+    pub plans: &'a [TablePlan],
+    pub document: bool,
+    /// The file's name, for a node that has no other.
+    pub stem: &'a str,
+    pub matrix: &'a Matrix,
+    pub setup: &'a HazopSetup,
+    pub choices: &'a RatingChoices,
+    pub split_lines: bool,
+    pub review_column: bool,
+}
+
+pub fn convert(input: Input) -> (Outcome, Vec<RatingValue>) {
+    let mut reader = Reader {
+        matrix: input.matrix,
+        choices: input.choices,
+        split: input.split_lines,
+        build: Builder::default(),
+        layout: Layout::default(),
+        report: Report::default(),
+        ratings: BTreeMap::new(),
+        repeated_headings: 0,
+        long_causes: 0,
+        no_deviation: 0,
+        ranks_differ: Vec::new(),
+        ranks: Vec::new(),
+        rank_words: Vec::new(),
+    };
+    let mut context = Context::default();
+    for (table, plan) in input.tables.iter().zip(input.plans) {
+        if !input.document {
+            context = Context::default();
+        }
+        if !plan.include {
+            let title = format!("“{}” (not imported)", table.name);
+            for (at, row) in table.rows.iter().enumerate() {
+                // Headings above a later table still apply to it.
+                if input.document
+                    && let Some(found) = banner(row)
+                {
+                    context.apply(found);
+                }
+                if filled(row) > 0 {
+                    let words: Vec<&str> = row.iter().map(String::as_str).filter(|c| !c.trim().is_empty()).collect();
+                    reader.report.leave_out(&title, format!("row {}: {}", at + 1, words.join(" | ")));
+                }
+            }
+            continue;
+        }
+        let headings = headings(table, plan.header_row);
+        reader.note_columns(table, &headings, &plan.roles);
+        let start = plan.header_row.map_or(0, |at| at + 1);
+        // Above the headings are titles, and often the node's name.
+        for (at, row) in table.rows.iter().enumerate().take(start.saturating_sub(1)) {
+            match banner(row) {
+                Some(found) => context.apply(found),
+                None if filled(row) > 0 => {
+                    let words: Vec<&str> = row.iter().map(String::as_str).filter(|c| !c.trim().is_empty()).collect();
+                    let title = "Lines above the column headings";
+                    reader.report.leave_out(title, format!("{}, row {}: {}", table.name, at + 1, words.join(" | ")));
+                }
+                None => {}
+            }
+        }
+        let fallback = if input.document || input.tables.len() == 1 { input.stem } else { &table.name };
+        let heading_words: Vec<String> = plan
+            .header_row
+            .and_then(|at| table.rows.get(at))
+            .map(|r| r.iter().map(|c| match_key(c)).collect())
+            .unwrap_or_default();
+        for (at, cells) in table.rows.iter().enumerate().skip(start) {
+            if filled(cells) == 0 {
+                continue;
+            }
+            let place = format!("{}, row {}", table.name, at + 1);
+            if !heading_words.is_empty() && cells.iter().map(|c| match_key(c)).eq(heading_words.iter().cloned()) {
+                reader.repeated_headings += 1;
+                continue;
+            }
+            if let Some(found) = banner(cells) {
+                if found.contains(&Banner::Other) {
+                    reader.report.leave_out("Other details beside headings", format!("{place}: {}", cells.join(" ")));
+                }
+                context.apply(found);
+                continue;
+            }
+            let row = reader.sort(cells, &headings, &plan.roles, &place);
+            reader.data_row(&mut context, row, fallback, &place);
+        }
+    }
+    reader.finish(input.setup, input.review_column)
+}
+
+impl Reader<'_> {
+    /// Sets up the columns in the order, and with the headings, of the file.
+    fn note_columns(&mut self, table: &Table, headings: &[String], roles: &[Role]) {
+        for (heading, role) in headings.iter().zip(roles) {
+            let meaning = match role {
+                Role::Cause => Some("cause"),
+                Role::Consequence => Some("consequence"),
+                Role::Safeguards => Some("safeguards"),
+                Role::Recommendations => Some("recommendations"),
+                _ => None,
+            };
+            if let Some(id) = meaning {
+                self.layout.builtin(id, heading);
+            }
+            let stage = match role {
+                Role::SeverityBefore | Role::LikelihoodBefore if self.matrix.stages.len() > 1 => {
+                    self.matrix.stages.first()
+                }
+                Role::Severity | Role::Likelihood => self.matrix.stages.get(1).or(self.matrix.stages.first()),
+                _ => None,
+            };
+            if let Some(stage) = stage {
+                let id = format!("risk:{}", stage.id);
+                self.layout.builtin(&id, &stage.name);
+            }
+            // A column of the team's own keeps its place even if its first rows are empty.
+            if *role == Role::Keep && !heading.starts_with("Column ") {
+                self.layout.own(heading, "");
+            }
+            let became =
+                serde_json::to_value(role).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
+            self.report.notes.push(format!("{}: column “{heading}” read as {became}", table.name));
+        }
+    }
+
+    fn finish(mut self, base: &HazopSetup, review_column: bool) -> (Outcome, Vec<RatingValue>) {
+        let report = &mut self.report;
+        if self.repeated_headings > 0 {
+            report.notes.push(format!("{} repeated rows of column headings were passed over.", self.repeated_headings));
+        }
+        if self.long_causes > 0 {
+            report.warn(match self.long_causes {
+                1 => "1 cause box held several lines. It was kept as one cause: split it if it holds more than one."
+                    .to_owned(),
+                n => format!(
+                    "{n} cause boxes held several lines. Each was kept as one cause: split any that are separate."
+                ),
+            });
+        }
+        if self.no_deviation > 0 {
+            report.warn(format!(
+                "Rows with no deviation are under “Not stated” ({}).",
+                crate::report::number(self.no_deviation, "row")
+            ));
+        }
+        // A rank the matrix gives by itself need not be kept twice.
+        let mut kept = Vec::new();
+        for (scenario, heading, words, confirmed) in std::mem::take(&mut self.ranks) {
+            if !confirmed && !kept.contains(&heading) {
+                kept.push(heading.clone());
+            }
+            self.rank_words.push((scenario, heading, words));
+        }
+        for (scenario, heading, words) in std::mem::take(&mut self.rank_words) {
+            if kept.contains(&heading) {
+                let column = self.layout.own(&heading, &words);
+                self.build.value(&scenario, &format!("col.{column}"), &words);
+            }
+        }
+        let report = &mut self.report;
+        if !self.ranks_differ.is_empty() {
+            report.warn(match self.ranks_differ.len() {
+                1 => "1 risk rank in the file differs from this study's matrix. The file's ranks are kept beside it."
+                    .to_owned(),
+                n => format!(
+                    "{n} risk ranks in the file differ from this study's matrix. The file's ranks are kept beside them."
+                ),
+            });
+            report.notes.append(&mut self.ranks_differ);
+        }
+        let unmatched = self.ratings.values().filter(|r| r.level.is_empty()).count();
+        if unmatched > 0 {
+            report.warn(match unmatched {
+                1 => "1 rating value matches no level of the matrix. It is kept as words, not as a rating.".to_owned(),
+                n => format!("{n} rating values match no level of the matrix. They are kept as words, not as ratings."),
+            });
+        }
+        for rating in self.ratings.values() {
+            report.notes.push(format!(
+                "{} “{}” ({} times): {}",
+                rating.axis,
+                rating.value,
+                rating.count,
+                if rating.level.is_empty() { "kept as words".to_owned() } else { format!("level {}", rating.level) }
+            ));
+        }
+        let setup = hazop_setup(base, &self.layout, review_column);
+        let records = self.build.records;
+        report.counts = crate::count(&records);
+        let imported = Imported { matrix: None, hazop: Some(setup), lopa: None, records };
+        (Outcome { imported, report: self.report }, self.ratings.into_values().collect())
+    }
+}
+
+/// The team's columns (from the standard setup or a template), laid out as the file
+/// had them.
+fn hazop_setup(base: &HazopSetup, layout: &Layout, review_column: bool) -> HazopSetup {
+    let mut left: Vec<Column> = base.columns.clone();
+    let mut columns: Vec<Column> = Vec::new();
+    for wanted in &layout.columns {
+        let found = left.iter().position(|c| {
+            c.id == wanted.id
+                || (c.kind == ColumnType::Text && !c.builtin && match_key(&c.name) == match_key(&wanted.name))
+        });
+        let column = match found {
+            Some(at) => {
+                let mut column = left.remove(at);
+                column.hidden = false;
+                if column.builtin {
+                    column.name.clone_from(&wanted.name);
+                }
+                column
+            }
+            None if wanted.id.starts_with("risk:") => Column {
+                id: wanted.id.clone(),
+                name: wanted.name.clone(),
+                kind: ColumnType::Risk,
+                width: Width::Narrow,
+                ..Column::default()
+            },
+            None => {
+                let width = if wanted.longest <= 12 { Width::Narrow } else { Width::Normal };
+                Column { id: wanted.id.clone(), name: wanted.name.clone(), width, ..Column::default() }
+            }
+        };
+        columns.push(column);
+    }
+    // Built-in columns the file did not have go back where they usually stand.
+    let order = hazwright_core::BUILTIN_COLUMNS;
+    for (i, id) in order.iter().enumerate() {
+        if let Some(at) = left.iter().position(|c| c.id == *id) {
+            let after = order[..i].iter().rev().find_map(|before| columns.iter().position(|c| c.id == *before));
+            columns.insert(after.map_or(0, |at| at + 1), left.remove(at));
+        }
+    }
+    columns.append(&mut left);
+    if review_column {
+        columns.push(review(&columns));
+    }
+    distinct_names(&mut columns);
+    HazopSetup { columns, ..base.clone() }
+}
+
+/// For going through an old study: is each cause still right?
+pub(crate) fn review(columns: &[Column]) -> Column {
+    let taken = columns.iter().any(|c| match_key(&c.name) == "review");
+    let choice = |id: &str, name: &str| Choice { id: id.into(), name: name.into() };
+    Column {
+        id: "review".into(),
+        name: if taken { "Update review".into() } else { "Review".into() },
+        kind: ColumnType::List,
+        choices: vec![
+            choice("valid", "Still valid"),
+            choice("changed", "Changed"),
+            choice("gone", "No longer applies"),
+            choice("new", "New"),
+        ],
+        ..Column::default()
+    }
+}
+
+/// Two columns may not share a name, so a second one is numbered.
+pub(crate) fn distinct_names(columns: &mut [Column]) {
+    let mut seen: Vec<String> = Vec::new();
+    for column in columns.iter_mut().filter(|c| c.kind != ColumnType::Risk) {
+        let mut name = column.name.clone();
+        let mut n = 2;
+        while seen.contains(&match_key(&name)) {
+            name = format!("{} ({n})", column.name);
+            n += 1;
+        }
+        seen.push(match_key(&name));
+        column.name = name;
+    }
+}

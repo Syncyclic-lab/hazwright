@@ -10,5 +10,12 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 hazwright-core = { path = "../crates/hazwright-core" }
+hazwright-import = { path = "../crates/hazwright-import" }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
+# Already part of Tauri. Reads the file name sent with a report.
+percent-encoding = "2"
+
+# Already part of Tauri on Windows. Named here to ask for the Mica backdrop.
+[target.'cfg(windows)'.dependencies]
+window-vibrancy = "0.8"
