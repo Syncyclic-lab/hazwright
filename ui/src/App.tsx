@@ -4,12 +4,13 @@ import { Menu } from './Menu';
 import { recorded, NOTHING } from './lookback';
 import { useDensity } from './density';
 import { StatusBar } from './StatusBar';
-import { Button, Dialog, Message } from './ui';
+import { Button, Message } from './ui';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, room, type Action } from './api';
 import { Commands, type Command } from './Commands';
 import { Lopa } from './LopaScreen';
 import { formatNumber, summarize } from './lopa';
+import { lopaPills } from './row';
 import { setupOf } from './hazop';
 import {
   applyPatch,
@@ -19,7 +20,6 @@ import {
   type Draft,
   type Entries,
   type Entry,
-  sameWording,
   type Opened,
   type Patch,
   type RoomData,
@@ -41,13 +41,13 @@ const KEY_HELP = [
   ['Down, then Enter', 'Reuse wording'],
   ['Ctrl+Z, Ctrl+Y', 'Undo, redo'],
   ['Ctrl+D', 'Copy cause'],
+  ['Ctrl+E', 'Shared words: all rows or one'],
   ['Ctrl+Shift+D', 'Row spacing'],
   ['Ctrl+Shift+P', 'Freeze Room view'],
   ['Ctrl+K', 'Any command'],
 ];
 
 type Study = { path: string; title: string; entries: Entries; undo: string | null; redo: string | null };
-type Rewording = { link: Entry; text: string; causes: string[] };
 /** Words that could not be saved, kept until they are, or until the person discards them. */
 type Unsaved = { action: Action; words: string; reason: string };
 
@@ -61,14 +61,12 @@ export function App() {
   const [nodeId, setNodeId] = useState('');
   const [deviationId, setDeviationId] = useState('');
   const [restored, setRestored] = useState<Draft | null>(null);
-  const [rewording, setRewording] = useState<Rewording | null>(null);
   const [commandsOpen, setCommandsOpen] = useState(false);
   /** The Study setup tab to start on, when a command names one. */
   const [setupTab, setSetupTab] = useState<string>();
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
   const [unsaved, setUnsaved] = useState<Unsaved[]>([]);
-  const [revision, setRevision] = useState(0);
   const [density, switchDensity] = useDensity();
   const [roomOpen, setRoomOpen] = useState(false);
   const [roomFrozen, setRoomFrozen] = useState(false);
@@ -249,9 +247,11 @@ export function App() {
     });
   };
 
-  /** A LOPA sheet that starts from a HAZOP cause, so nothing is typed twice. */
+  /** The cause's LOPA sheet. A new one starts from the cause, so nothing is typed twice. */
   const lopaFrom = (cause: string) => {
+    const existing = study && lopaPills(summarize(study.entries, index)).get(cause)?.sheet;
     goView('lopa');
+    if (existing) return setSheetId(existing);
     send({ do: 'addLopa', from: cause }, (patch) => {
       const added = created(patch, 'lopa');
       if (added) setSheetId(added.id);
@@ -311,7 +311,7 @@ export function App() {
   const openFile = (path: string) => {
     stayOpen.current = false;
     flush();
-    if (stayOpen.current) return; // a question about shared wording came up: answer it first
+    if (stayOpen.current) return; // a save failed: keep the study and the words on screen
     run(async () => show(await api.open(path)));
   };
 
@@ -406,24 +406,23 @@ export function App() {
     lopa: lopaFrom,
     copy: (id) => {
       flush();
-      send({ do: 'copyScenario', id });
+      send({ do: 'copyScenario', id }, (patch) => {
+        const added = created(patch, 'scenario');
+        if (added) focusNext.current = `${added.id}:text`;
+      });
     },
     move: (id, by) => {
-      flush();
-      send({ do: 'move', id, by });
+      const { cell } = flush();
+      // The cursor stays with the work, so the same button can be pressed again.
+      send({ do: 'move', id, by }, () => (focusNext.current = cell ?? `${id}:text`));
     },
     remove: (id) => {
       flush();
       send({ do: 'delete', id });
     },
     addItem: (scenario, kind, text) => send({ do: 'addItem', scenario, kind, text }),
-    editItem: (link, item, text, causes) => {
-      // A shared wording needs a decision. An unshared one, a removal here, or a change of
-      // capitals or spacing (which is still the same entry) does not.
-      if (causes.length > 1 && text.trim() && !sameWording(text, item.text)) {
-        stayOpen.current = true;
-        setRewording({ link, text, causes });
-      } else if (text !== item.text) send({ do: 'editItem', link: link.id, text, everywhere: true });
+    editItem: (link, item, text, everywhere) => {
+      if (text !== item.text) send({ do: 'editItem', link: link.id, text, everywhere });
     },
     draft: (cell, text) => {
       if (text === null) {
@@ -537,7 +536,7 @@ export function App() {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       // The rating box and dialogs have their own keys.
-      if (!study || rewording || document.querySelector('.picker, dialog[open]')) return;
+      if (!study || document.querySelector('.picker, dialog[open]')) return;
       const key = event.key.toLowerCase();
       const active = document.activeElement as HTMLElement | null;
       const run_ = (name: string) => {
@@ -583,19 +582,6 @@ export function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   });
-
-  const cancelRewording = () => {
-    setRewording(null);
-    setRevision((r) => r + 1); // redraw the cells, which puts the old wording back
-    draftCopy.cancel();
-    run(() => api.saveDraft(null));
-  };
-
-  const reword = (everywhere: boolean) => {
-    if (!rewording) return;
-    send({ do: 'editItem', link: rewording.link.id, text: rewording.text, everywhere });
-    setRewording(null);
-  };
 
   // ---- files dragged onto the window ----
   const dragging = useFileDrop((paths) => {
@@ -715,7 +701,6 @@ export function App() {
         />
       ) : view === 'lopa' ? (
         <Lopa
-          key={revision}
           entries={study.entries}
           index={index}
           sheetId={sheetId}
@@ -751,7 +736,6 @@ export function App() {
           />
           {deviation ? (
             <Sheet
-              key={revision}
               entries={study.entries}
               index={index}
               node={node}
@@ -790,23 +774,6 @@ export function App() {
         onFreeze={() => room.toggleFreeze()}
       />
       {dragging && <DropHint />}
-      {rewording && (
-        <Dialog
-          title={`This wording is used by ${rewording.causes.length} causes`}
-          primaryText="Change everywhere"
-          secondaryText="Change only here"
-          onPrimary={() => reword(true)}
-          onSecondary={() => reword(false)}
-          onClose={cancelRewording}
-        >
-          <p>New wording: “{rewording.text}”</p>
-          <ul className="affected">
-            {rewording.causes.map((cause, i) => (
-              <li key={i}>{cause}</li>
-            ))}
-          </ul>
-        </Dialog>
-      )}
     </div>
   );
 }

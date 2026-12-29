@@ -36,6 +36,7 @@ Lessons 1 to 3 need Rust only. Run `git switch main` to come back.
 23. [The projector view, rebuilt](23-projector-view.md)
 24. [A start screen that gets you into the meeting](24-start-screen.md)
 25. [Setup cards and a sorted command box](25-setup-cards-and-command-box.md)
+26. [Rows that give the words more room](26-hazop-rows.md)
 27. [Probabilities or reduction factors](27-probabilities-or-factors.md)
 
 ## Tools to install first (Windows 10 or 11)
