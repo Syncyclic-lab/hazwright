@@ -397,12 +397,6 @@ main.welcome {
   justify-content: center;
 }
 
-.affected {
-  margin-top: $spacing-04;
-  padding-left: $spacing-05;
-  list-style: disc;
-}
-
 // Room view: large, dark and readable from the far end of the table. It only
 // changes the variables, so every control inside it follows.
 .room {
@@ -788,20 +782,8 @@ table.sheet tbody td {
 table.sheet tbody td:first-child {
   border-left: 0;
 }
-table.sheet tbody td:not(.row-actions):hover {
+table.sheet tbody td:not(.row-head):hover {
   background: var(--hw-row-active);
-}
-table.sheet td.row-actions {
-  padding: $spacing-02 $spacing-03;
-  text-align: center;
-
-  // The number sits above its button, so neither is squeezed.
-  .menu,
-  .plain {
-    display: block;
-    width: fit-content;
-    margin: $spacing-02 auto 0;
-  }
 }
 select.choice-box {
   width: 100%;

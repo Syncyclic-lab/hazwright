@@ -1,0 +1,151 @@
+// The worksheet's rows: the number, ⋯ menu, LOPA pill and action bar, and the
+// choice shown on words that other causes share (lesson 26).
+
+table.sheet th {
+  z-index: 2; // above the strips of the rows that scroll under it
+}
+
+table.sheet td.row-head {
+  position: relative;
+  padding: 4px 2px;
+  text-align: center;
+
+  > span,
+  > .menu {
+    display: block;
+    width: fit-content;
+    margin: 0 auto 2px;
+  }
+  .menu > button {
+    min-width: 32px;
+    font-weight: 700;
+  }
+}
+// A strip along the foot of the row, wider than its cell. The first two columns
+// leave room for it.
+.row-strip {
+  position: absolute;
+  z-index: 1;
+  left: 4px;
+  bottom: 3px;
+  display: flex;
+  gap: 6px;
+  white-space: nowrap;
+  text-align: left;
+
+  button {
+    min-height: 24px;
+    padding: 0 6px;
+    font-size: 12px;
+  }
+}
+table.sheet td.under-strip {
+  padding-bottom: 30px;
+}
+.row-bar {
+  display: none;
+  gap: 2px;
+
+  button {
+    color: var(--hw-accent);
+  }
+  button.danger {
+    color: var(--hw-danger);
+  }
+  button:disabled {
+    color: var(--hw-ink-disabled);
+  }
+}
+// Shown on the row being worked on, and on the one under the pointer.
+table.sheet tr[data-scenario]:is(:hover, :focus-within) .row-bar {
+  display: flex;
+}
+
+// Words, and a tint that agrees with them, so colour is never the only sign.
+.row-strip .lopa-pill {
+  border-radius: 999px;
+  font-weight: 600;
+
+  &.none {
+    color: var(--hw-accent);
+    font-weight: 400;
+  }
+  &.met {
+    border-color: var(--hw-success);
+    background: var(--hw-success-tint);
+    color: var(--hw-success);
+  }
+  &.short {
+    border-color: var(--hw-danger);
+    background: var(--hw-danger-tint);
+    color: var(--hw-danger);
+  }
+  &.incomplete {
+    border-color: var(--hw-warn);
+    background: var(--hw-warn-tint);
+    color: var(--hw-warn);
+  }
+}
+
+// ---- Words that other causes use too ----
+.cell.is-shared textarea:focus {
+  outline-color: var(--hw-shared);
+}
+.item:focus-within .shared {
+  color: var(--hw-shared);
+  font-weight: 600;
+}
+// Above the box, over the row before, so that nothing on the sheet moves.
+.scope {
+  position: absolute;
+  z-index: 3;
+  bottom: 100%;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--hw-shared);
+  border-radius: var(--hw-radius);
+  background: var(--hw-surface);
+  box-shadow: 0 4px 10px rgb(0 0 0 / 14%);
+  white-space: nowrap;
+
+  button {
+    min-height: 22px;
+    padding: 0 8px;
+    border-color: transparent;
+    font-size: 12px;
+  }
+  button[aria-pressed='true'] {
+    border-color: var(--hw-shared);
+    background: var(--hw-warn-tint);
+    font-weight: 600;
+  }
+  kbd {
+    padding: 0 4px;
+    font: inherit;
+    font-size: 11px;
+    color: var(--hw-ink-2);
+  }
+}
+table.sheet td:last-child .scope {
+  left: auto;
+  right: 0;
+}
+
+.menu kbd {
+  float: right;
+  margin-left: 24px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--hw-ink-2);
+}
+.menu.context {
+  position: fixed;
+  z-index: 8;
+
+  ul {
+    position: static;
+  }
+}
