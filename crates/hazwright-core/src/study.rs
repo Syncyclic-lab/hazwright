@@ -163,7 +163,7 @@ impl Study {
     }
 
     /// Every write outside `step` goes through here, so that it is stamped.
-    fn write(&self, work: impl FnOnce() -> Result<()>) -> Result<()> {
+    pub(crate) fn write(&self, work: impl FnOnce() -> Result<()>) -> Result<()> {
         self.tidy_if_long();
         let transaction = self.db.unchecked_transaction()?;
         work()?;

@@ -4,12 +4,16 @@
 //! It is plain JSON, one entry for each part of the program:
 //! `{"hazwright":"setup","sections":{"matrix":{...},"hazop":{...}}}`.
 
+use std::path::Path;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::actions::Action;
 use crate::error::{Error, Result};
 use crate::hazop::{self, HazopEdit};
 use crate::history::Step;
+use crate::leftover;
 use crate::lopa::{self, LopaEdit};
 use crate::matrix::{self, MatrixEdit};
 use crate::study::Study;
@@ -33,6 +37,27 @@ impl Study {
             sections.insert(name, serde_json::from_str(&json)?);
         }
         Ok(serde_json::to_string_pretty(&SetupFile { hazwright: "setup".into(), sections })?)
+    }
+
+    /// A new study that starts from the text of a setup file. The setup is how the study
+    /// begins, not a change made to it, so Undo does not take it away. If the setup is
+    /// no good, no study is left behind.
+    pub fn create_with_setup(path: &Path, title: &str, setup: &str) -> Result<Study> {
+        let mut study = Study::create(path, title)?;
+        let loaded = study.apply(Action::UseSetup { json: setup.into() }).and_then(|_| {
+            study.write(|| {
+                study.db.execute("DELETE FROM history", [])?;
+                Ok(())
+            })
+        });
+        if let Err(error) = loaded {
+            drop(study); // close the file before removing it
+            let _ = std::fs::remove_file(path);
+            let _ = std::fs::remove_file(leftover::side_file(path));
+            return Err(error);
+        }
+        let _ = study.tidy();
+        Ok(study)
     }
 }
 

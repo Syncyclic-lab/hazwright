@@ -58,7 +58,8 @@ export const api: (typeof windows)['api'] = {
   },
   create: async (_path, title) => changed(read<Opened>(engine.create_study(title))),
   // There are no files to choose from here, so "open" always means the sample study.
-  open: async () => changed(createSample()),
+  // Picking a file loads the sample afresh; the start screen's list goes back to what is here.
+  open: async (path) => (path === 'sample.hazw' ? changed(createSample()) : read<Opened>(engine.load())),
   apply: async (action) => changed(apply(action)),
   undo: async () => changed(read<Patch>(engine.undo())),
   redo: async () => changed(read<Patch>(engine.redo())),
@@ -91,6 +92,9 @@ export const api: (typeof windows)['api'] = {
     throw 'Setup files work only in the Windows program.';
   },
   backdrop: async () => false,
+  missingFiles: async () => [],
+  version: async () => '',
+  onFileDrop: async () => () => {}, // a phone has no files to drag in
   pickFile: async () => {
     const answer = await ask('Load the sample study again? It replaces the study kept on this phone.');
     return answer === null ? null : 'sample.hazw';

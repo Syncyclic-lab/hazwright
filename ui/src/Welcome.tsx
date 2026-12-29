@@ -1,19 +1,174 @@
-import { Button } from './ui';
+// The start screen: carry on with a recent study, or start a new one.
+import { useEffect, useState } from 'react';
+import { api } from './api';
+import {
+  addTemplate,
+  CHANGED,
+  fileName,
+  folderOf,
+  forget,
+  health,
+  recentStudies,
+  removeTemplate,
+  size,
+  templates,
+} from './recent';
+import { Button, Message } from './ui';
+import './start.scss';
 
-export function Welcome({ onNew, onOpen, error }: { onNew: () => void; onOpen: () => void; error: string }) {
+type Props = {
+  /** With a setup file, the new study starts from it. */
+  onNew: (template?: string) => void;
+  onOpen: () => void;
+  onOpenFile: (path: string) => void;
+  error: string;
+  onCloseError: () => void;
+};
+
+const read = () => ({ studies: recentStudies(), setups: templates() });
+
+export function Welcome({ onNew, onOpen, onOpenFile, error, onCloseError }: Props) {
+  const [{ studies, setups }, setLists] = useState(read);
+  const [missing, setMissing] = useState<string[]>([]);
+  const [version, setVersion] = useState('');
+  const [failed, setFailed] = useState('');
+
+  useEffect(() => {
+    const redraw = () => setLists(read());
+    window.addEventListener(CHANGED, redraw);
+    return () => window.removeEventListener(CHANGED, redraw);
+  }, []);
+
+  // Ask which files have gone, so the list can say so before anyone clicks.
+  useEffect(() => {
+    const paths = [...studies, ...setups].map((item) => item.path);
+    api.missingFiles(paths).then(setMissing, () => {}); // without an answer, nothing is marked
+  }, [studies, setups]);
+
+  useEffect(() => void api.version().then(setVersion, () => {}), []);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase();
+      if (!event.ctrlKey || (key !== 'n' && key !== 'o')) return;
+      event.preventDefault();
+      if (key === 'n') onNew();
+      else onOpen();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  const pickTemplate = async () => {
+    try {
+      setFailed('');
+      const path = await api.pickSetupFile();
+      if (path) addTemplate(path);
+    } catch (reason) {
+      setFailed(String(reason));
+    }
+  };
+
   return (
-    <main className="welcome">
-      <h1>Hazwright</h1>
-      <p>Record a HAZOP on this computer. Every change is saved as you make it.</p>
-      <div className="buttons">
-        <Button kind="primary" onClick={onNew}>
-          New study
-        </Button>
-        <Button kind="secondary" onClick={onOpen}>
-          Open a study
-        </Button>
-      </div>
-      {error && <p role="alert">{error}</p>}
-    </main>
+    <div className="start">
+      <header>
+        <h1>Hazwright</h1>
+        <p>Drag a study file onto this window to open it</p>
+      </header>
+      {error && <Message kind="error" text={error} onClose={onCloseError} />}
+      {failed && <Message kind="error" text={failed} onClose={() => setFailed('')} />}
+      <main>
+        <section className="card" aria-labelledby="recent-title">
+          <h2 id="recent-title">Recent studies</h2>
+          {studies.length === 0 && <p className="empty">Studies you open on this computer are listed here.</p>}
+          <ul>
+            {studies.map((study, i) => {
+              const badge = health(study);
+              return (
+                <li key={study.path}>
+                  {/* The last study has the cursor, so Enter carries on where you left off. */}
+                  <button type="button" className="study" autoFocus={i === 0} onClick={() => onOpenFile(study.path)}>
+                    <span className="words">
+                      <strong>{fileName(study.path)}</strong>
+                      <small title={study.path}>
+                        {size(study)} · {folderOf(study.path)}
+                      </small>
+                    </span>
+                    {study.typing && <span className="badge info">Unfinished typing</span>}
+                    {missing.includes(study.path) ? (
+                      <span className="badge quiet">Not found</span>
+                    ) : (
+                      <span className={`badge ${badge.tone}`}>{badge.label}</span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    className="remove"
+                    aria-label={`Remove ${fileName(study.path)} from this list`}
+                    title="Remove from this list. The file is not deleted."
+                    onClick={() => forget(study.path)}
+                  >
+                    ×
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+
+        <section className="card" aria-labelledby="new-title">
+          <h2 id="new-title">Start a study</h2>
+          <div className="buttons">
+            <Button kind="primary" title="Ctrl+N" onClick={() => onNew()}>
+              New study
+            </Button>
+            <Button title="Ctrl+O" onClick={onOpen}>
+              Open a study
+            </Button>
+          </div>
+
+          <h2>Templates</h2>
+          {setups.length === 0 && (
+            <p className="empty">
+              A template is a setup file: your risk matrix, columns and node types. Setups you save in Study setup are
+              listed here.
+            </p>
+          )}
+          <ul>
+            {setups.map(({ path }) => {
+              const name = fileName(path).replace(/\.hazsetup$/i, '');
+              return (
+                <li key={path}>
+                  <span className="words">
+                    <strong>{name}</strong>
+                    <small title={path}>{folderOf(path)}</small>
+                  </span>
+                  {missing.includes(path) && <span className="badge quiet">Not found</span>}
+                  <Button aria-label={`Use ${name}`} onClick={() => onNew(path)}>
+                    Use
+                  </Button>
+                  <button
+                    type="button"
+                    className="remove"
+                    aria-label={`Remove ${name} from this list`}
+                    title="Remove from this list. The file is not deleted."
+                    onClick={() => removeTemplate(path)}
+                  >
+                    ×
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          <Button kind="subtle" className="add" onClick={pickTemplate}>
+            Add a setup file…
+          </Button>
+        </section>
+      </main>
+      <footer className="statusbar">
+        <span className="saved">Works offline. Studies stay on your own drives.</span>
+        {version && <span className="version">Hazwright {version}</span>}
+      </footer>
+    </div>
   );
 }
