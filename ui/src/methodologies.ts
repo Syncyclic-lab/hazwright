@@ -21,7 +21,9 @@ export type StudyMode =
   | 'pid-pha'
   | 'checklists-only'
   | 'bowtie-only'
-  | 'risk-assessment';
+  | 'risk-assessment'
+  | 'whatif-checklist'
+  | 'dha';
 
 export type AppModule =
   | 'hazop'
@@ -91,6 +93,20 @@ export const STUDY_MODES: StudyModeInfo[] = [
     label: 'Risk Assessment (Non-HAZOP)',
     shortLabel: 'Risk Assessment',
     description: 'TRA / JSA, What-If, FMEA, SWIFT, or custom risk assessment methods without HAZOP or LOPA.',
+    defaultView: 'methodologies',
+  },
+  {
+    id: 'whatif-checklist',
+    label: 'What-If / Checklist',
+    shortLabel: 'What-If / Checklist',
+    description: 'Combined What-If brainstorming and structured safety checklist analysis with risk ranking and recommendations.',
+    defaultView: 'methodologies',
+  },
+  {
+    id: 'dha',
+    label: 'Dust Hazard Analysis (DHA — NFPA 652/660)',
+    shortLabel: 'DHA (NFPA 652/660)',
+    description: 'NFPA 652 / NFPA 660 combustible dust hazard analysis covering the dust explosion pentagon, ignition controls, venting, isolation, and housekeeping.',
     defaultView: 'methodologies',
   },
 ];
@@ -170,6 +186,14 @@ export function enabledModules(mode: StudyMode = 'hazop-lopa'): EnabledModules {
       defaultView = 'methodologies';
       flags = { ...base, methodologies: true };
       break;
+    case 'whatif-checklist':
+      defaultView = 'methodologies';
+      flags = { ...base, methodologies: true, checklists: true };
+      break;
+    case 'dha':
+      defaultView = 'methodologies';
+      flags = { ...base, methodologies: true, checklists: true, pid: true };
+      break;
     case 'hazop-lopa':
     default:
       defaultView = 'hazop';
@@ -210,7 +234,7 @@ export function isModuleEnabled(mode: StudyMode, module: AppModule): boolean {
 
 // ---- Non-HAZOP Methodology Schema & Data ----
 
-export type MethodCode = 'tra' | 'what-if' | 'fmea' | 'swift' | 'custom';
+export type MethodCode = 'tra' | 'what-if' | 'whatif-checklist' | 'dha' | 'fmea' | 'swift' | 'custom';
 
 export type MethodColumnType = 'text' | 'list' | 'number' | 'risk' | 'controls' | 'actions' | 'rpn';
 
@@ -227,6 +251,8 @@ export const METHOD_COLUMN_TYPE_LABELS: Record<MethodColumnType, string> = {
 export const METHOD_CODE_LABELS: Record<MethodCode, string> = {
   tra: 'TRA / JSA',
   'what-if': 'What-If',
+  'whatif-checklist': 'What-If / Checklist',
+  dha: 'DHA (NFPA 652/660)',
   fmea: 'FMEA',
   swift: 'SWIFT',
   custom: 'Custom',
@@ -256,6 +282,7 @@ export type MethodologySchema = {
   itemLabel: string;
   columns: MethodColumn[];
   useRpn?: boolean;
+  starterRows?: Record<string, string>[];
 };
 
 export type AssessmentRow = {
@@ -290,7 +317,7 @@ export type MethodologiesData = {
   assessments: RiskAssessment[];
 };
 
-// ---- 4 Built-in Standard Methodologies ----
+// ---- Built-in Standard Methodologies ----
 
 export const STANDARD_METHODOLOGIES: MethodologySchema[] = [
   {
@@ -325,6 +352,162 @@ export const STANDARD_METHODOLOGIES: MethodologySchema[] = [
       { id: 'safeguards', name: 'Existing Safeguards', type: 'controls', width: 'wide' },
       { id: 'residual-risk', name: 'Residual Risk', type: 'risk', width: 'narrow', stageId: 'after' },
       { id: 'recommendations', name: 'Recommendations', type: 'actions', width: 'wide' },
+    ],
+  },
+  {
+    id: 'std:whatif-checklist',
+    name: 'What-If / Checklist',
+    code: 'whatif-checklist',
+    description: 'Combined What-If brainstorming and structured safety checklist across process upsets, equipment, instrumentation, human factors, utilities, and emergency response.',
+    groupLabel: 'Process Area',
+    itemLabel: 'What-If / Checklist Item',
+    columns: [
+      {
+        id: 'category',
+        name: 'Checklist Category',
+        type: 'list',
+        width: 'normal',
+        required: true,
+        choices: [
+          { id: 'wc-process', name: 'Process Upsets / What-If' },
+          { id: 'wc-equipment', name: 'Equipment / Mechanical Failure' },
+          { id: 'wc-controls', name: 'Instrumentation & Controls' },
+          { id: 'wc-human', name: 'Human Factors / Operating Procedures' },
+          { id: 'wc-utilities', name: 'Utilities / Loss of Containment' },
+          { id: 'wc-fire', name: 'Fire / Explosion / Emergency Response' },
+        ],
+      },
+      { id: 'question', name: 'What-If Question / Checklist Prompt', type: 'text', width: 'wide', required: true },
+      { id: 'consequence', name: 'Potential Consequence', type: 'text', width: 'wide' },
+      { id: 'initial-risk', name: 'Initial Risk', type: 'risk', width: 'narrow', stageId: 'before' },
+      { id: 'safeguards', name: 'Existing Safeguards', type: 'controls', width: 'wide' },
+      { id: 'residual-risk', name: 'Residual Risk', type: 'risk', width: 'narrow', stageId: 'after' },
+      { id: 'recommendations', name: 'Recommendations', type: 'actions', width: 'wide' },
+      { id: 'owner', name: 'Action Owner', type: 'text', width: 'narrow' },
+    ],
+    starterRows: [
+      {
+        category: 'wc-process',
+        question: 'What if feed flow stops, reverses, or exceeds design temperature/pressure?',
+        consequence: 'Process upset, off-spec product, or overpressure of downstream vessel.',
+        safeguards: 'Low-flow alarm and high-pressure relief valve (PSV).',
+        recommendations: 'Verify relief sizing for blocked-outlet and reverse-flow cases.',
+      },
+      {
+        category: 'wc-equipment',
+        question: 'What if rotating equipment seal, hose, or piping gasket fails during transfer?',
+        consequence: 'Loss of containment with potential operator exposure or spill.',
+        safeguards: 'Preventive maintenance inspection schedule and secondary containment.',
+        recommendations: 'Confirm mechanical integrity inspection interval and seal flush alarms.',
+      },
+      {
+        category: 'wc-controls',
+        question: 'What if a critical control valve fails open/closed or primary sensor drifts?',
+        consequence: 'Uncontrolled level, temperature, or pressure excursion.',
+        safeguards: 'Independent high/low alarm and fail-safe actuator position.',
+        recommendations: 'Verify fail-safe valve position matches hazard scenario and test interlocks.',
+      },
+      {
+        category: 'wc-human',
+        question: 'What if an operator opens the wrong valve or skips a critical procedure step?',
+        consequence: 'Misdirected flow, unintended mixing, or incomplete LOTO isolation.',
+        safeguards: 'Written SOPs, valve tagging, and two-person verification for critical steps.',
+        recommendations: 'Audit valve labels and incorporate checklist sign-off in batch sheet.',
+      },
+      {
+        category: 'wc-utilities',
+        question: 'What if electrical power, instrument air, cooling water, or nitrogen inerting fails?',
+        consequence: 'Loss of cooling or inerting blanket leading to runaway or flammable atmosphere.',
+        safeguards: 'Fail-safe valve action on air loss and backup utility header.',
+        recommendations: 'Confirm safe-state behavior on total utility outage during annual drill.',
+      },
+      {
+        category: 'wc-fire',
+        question: 'What if a flammable release encounters an ignition source or fire protection fails?',
+        consequence: 'Pool fire, vapor cloud ignition, or escalation to adjacent equipment.',
+        safeguards: 'Hazardous area classification, grounding, and deluge/sprinkler coverage.',
+        recommendations: 'Verify firewater isolation, egress clearance, and emergency shutdown access.',
+      },
+    ],
+  },
+  {
+    id: 'std:dha',
+    name: 'Dust Hazard Analysis (DHA — NFPA 652/660)',
+    code: 'dha',
+    description: 'NFPA 652 / NFPA 660 combustible dust hazard analysis evaluating the dust explosion pentagon across process units, ignition sources, venting, suppression, isolation, and housekeeping.',
+    groupLabel: 'Building / Process Area',
+    itemLabel: 'DHA Scenario',
+    columns: [
+      { id: 'process-unit', name: 'Process Unit / Equipment', type: 'text', width: 'normal', required: true },
+      { id: 'dust-properties', name: 'Dust Material / Kst / MIE', type: 'text', width: 'normal' },
+      {
+        id: 'pentagon-category',
+        name: 'NFPA 652/660 Focus Area',
+        type: 'list',
+        width: 'normal',
+        required: true,
+        choices: [
+          { id: 'dha-accumulation', name: 'Combustible Dust Accumulation / Fugitive Dust' },
+          { id: 'dha-ignition', name: 'Ignition Sources (Electrostatic / Spark / Hot Surface / Smoldering)' },
+          { id: 'dha-baghouse', name: 'Dust Collector / Baghouse Deflagration' },
+          { id: 'dha-silo-elevator', name: 'Silo / Hopper / Bin / Bucket Elevator Explosion' },
+          { id: 'dha-isolation', name: 'Deflagration Propagation & Isolation' },
+          { id: 'dha-housekeeping', name: 'Housekeeping & Cleaning Failure' },
+          { id: 'dha-grounding', name: 'Bonding / Grounding & Electrical Area Classification' },
+        ],
+      },
+      { id: 'scenario', name: 'Hazard / Dust Pentagon Scenario', type: 'text', width: 'wide', required: true },
+      { id: 'safeguards', name: 'Existing Safeguards / Venting / Suppression / Isolation', type: 'controls', width: 'wide' },
+      { id: 'housekeeping-ignition', name: 'Housekeeping / Ignition Control', type: 'controls', width: 'wide' },
+      { id: 'risk', name: 'Risk', type: 'risk', width: 'narrow', stageId: 'after' },
+      { id: 'recommendations', name: 'Recommendations', type: 'actions', width: 'wide' },
+    ],
+    starterRows: [
+      {
+        'process-unit': 'Dust Collector / Baghouse (DC-101)',
+        'dust-properties': 'Combustible dust (verify Kst, Pmax, MIE, MEC via ASTM testing)',
+        'pentagon-category': 'dha-baghouse',
+        scenario: 'Explosible dust cloud in dirty-air plenum ignited by spark, smoldering ember, or electrostatic discharge during pulse-jet cleaning.',
+        safeguards: 'NFPA 68 deflagration vent discharging to safe outdoor area; differential pressure monitoring.',
+        'housekeeping-ignition': 'Grounded conductive filter cages; inlet spark detection; no hot work without permit.',
+        recommendations: 'Verify NFPA 68 vent sizing against current Kst/Pmax and confirm inlet/outlet deflagration isolation.',
+      },
+      {
+        'process-unit': 'Bulk Storage Silo & Bucket Elevator',
+        'dust-properties': 'Bulk powder / grain / polymer dust (St-1/St-2)',
+        'pentagon-category': 'dha-silo-elevator',
+        scenario: 'Dust cloud during pneumatic filling or bucket elevator belt slip / hot bearing igniting confined cloud.',
+        safeguards: 'Roof explosion vent on silo; belt alignment, zero-speed, and bearing temperature switches on elevator.',
+        'housekeeping-ignition': 'Periodic bearing lubrication & thermal inspection; magnetic separator upstream of elevator.',
+        recommendations: 'Confirm elevator leg/head venting or suppression per NFPA 61/652/660 and test speed/alignment interlocks.',
+      },
+      {
+        'process-unit': 'Interconnected Ductwork & Rotary Airlocks',
+        'dust-properties': 'Conveyed combustible dust',
+        'pentagon-category': 'dha-isolation',
+        scenario: 'Primary deflagration in dust collector or grinder propagates through ductwork to upstream process room or downstream hopper.',
+        safeguards: 'Passive flap isolation valve on inlet duct; NFPA-compliant rotary airlock at collector discharge.',
+        'housekeeping-ignition': 'Annual inspection of flap valve latch/seal and rotary airlock vane-to-housing clearance.',
+        recommendations: 'Verify rotary airlock rotor tip clearance meets NFPA 69 flame-quenching limits and document annual PM.',
+      },
+      {
+        'process-unit': 'Packaging / Grinding Room & Overhead Surfaces',
+        'dust-properties': 'Fugitive process dust',
+        'pentagon-category': 'dha-accumulation',
+        scenario: 'Fugitive dust accumulates above 1/32 in (0.8 mm) on floors/rafters and is dispersed into a secondary dust explosion.',
+        safeguards: 'Local exhaust ventilation (LEV) at bag-dump and transfer points.',
+        'housekeeping-ignition': 'Written NFPA 652/660 housekeeping schedule; Class II rated conductive vacuum; compressed-air blowdown prohibited.',
+        recommendations: 'Establish overhead beam inspection cadence and confirm Class II Division 2 electrical classification.',
+      },
+      {
+        'process-unit': 'FIBC / Drum Unloading & Flexible Hoses',
+        'dust-properties': 'Low-MIE powder (<30 mJ)',
+        'pentagon-category': 'dha-grounding',
+        scenario: 'Electrostatic discharge from ungrounded conductive hopper, non-conductive hose, or Type A/B FIBC ignites dust cloud.',
+        safeguards: 'Ground verification interlock clamp on FIBC unloading frame.',
+        'housekeeping-ignition': 'Use Type C grounded or Type D FIBCs; periodic ground resistance testing (<10 ohms metal).',
+        recommendations: 'Verify static-dissipative flexible connectors and audit bonding/grounding continuity records.',
+      },
     ],
   },
   {
@@ -417,6 +600,7 @@ function cloneSchemaKeepCode(schema: MethodologySchema): MethodologySchema {
       ...c,
       choices: c.choices ? c.choices.map((ch) => ({ ...ch })) : undefined,
     })),
+    ...(schema.starterRows ? { starterRows: schema.starterRows.map((row) => ({ ...row })) } : {}),
   };
 }
 
@@ -556,11 +740,20 @@ export function newGroup(name: string, description = '', withStarterRow = true):
 export function newAssessmentFromSchema(schema: MethodologySchema, title?: string): RiskAssessment {
   const now = todayIsoDate();
   const cloned = cloneSchemaKeepCode(schema);
+  const initialGroup =
+    cloned.starterRows && cloned.starterRows.length > 0
+      ? {
+          id: newId(),
+          name: `${cloned.groupLabel} 1`,
+          description: '',
+          rows: cloned.starterRows.map((cells) => newRow(cells)),
+        }
+      : newGroup(`${cloned.groupLabel} 1`);
   return {
     id: newId(),
     title: title?.trim() || cloned.name,
     schema: cloned,
-    groups: [newGroup(`${cloned.groupLabel} 1`)],
+    groups: [initialGroup],
     createdAt: now,
     updatedAt: now,
   };
@@ -592,16 +785,42 @@ export function createCustomSchema(name = 'Custom Risk Assessment'): Methodology
 
 /** Clones any schema (standard or custom) into a new editable custom schema with fresh IDs. */
 export function cloneSchema(schema: MethodologySchema, newName?: string): MethodologySchema {
+  const colIdMap = new Map<string, string>();
+  const choiceIdMaps = new Map<string, Map<string, string>>();
+  const columns = schema.columns.map((c) => {
+    const nextColId = newId();
+    colIdMap.set(c.id, nextColId);
+    const choiceMap = new Map<string, string>();
+    const choices = c.choices
+      ? c.choices.map((ch) => {
+          const nextChId = newId();
+          choiceMap.set(ch.id, nextChId);
+          return { id: nextChId, name: ch.name };
+        })
+      : undefined;
+    if (choices) choiceIdMaps.set(c.id, choiceMap);
+    return {
+      ...c,
+      id: nextColId,
+      choices,
+    };
+  });
+  const starterRows = schema.starterRows?.map((row) => {
+    const remapped: Record<string, string> = {};
+    for (const [oldColId, val] of Object.entries(row)) {
+      const nextColId = colIdMap.get(oldColId) ?? oldColId;
+      const choiceMap = choiceIdMaps.get(oldColId);
+      remapped[nextColId] = choiceMap?.get(val) ?? val;
+    }
+    return remapped;
+  });
   return {
     ...schema,
     id: newId(),
     name: newName?.trim() || `${schema.name} (Custom)`,
     code: 'custom',
-    columns: schema.columns.map((c) => ({
-      ...c,
-      id: newId(),
-      choices: c.choices ? c.choices.map((ch) => ({ id: newId(), name: ch.name })) : undefined,
-    })),
+    columns,
+    ...(starterRows ? { starterRows } : {}),
   };
 }
 
@@ -681,7 +900,7 @@ export type HazmethodTemplate = {
 
 const VALID_COLUMN_TYPES = new Set<MethodColumnType>(['text', 'list', 'number', 'risk', 'controls', 'actions', 'rpn']);
 const VALID_WIDTHS = new Set<Width>(['narrow', 'normal', 'wide']);
-const VALID_CODES = new Set<MethodCode>(['tra', 'what-if', 'fmea', 'swift', 'custom']);
+const VALID_CODES = new Set<MethodCode>(['tra', 'what-if', 'whatif-checklist', 'dha', 'fmea', 'swift', 'custom']);
 const VALID_RPN_FACTORS = new Set<RpnFactor>(['severity', 'occurrence', 'detection']);
 
 export function exportMethodTemplate(schema: MethodologySchema): string {
@@ -766,6 +985,19 @@ export function parseMethodTemplate(raw: string): ParseTemplateResult {
     });
   }
 
+  const starterRows: Record<string, string>[] | undefined = Array.isArray(candidate.starterRows)
+    ? candidate.starterRows
+        .filter((row): row is Record<string, unknown> => Boolean(row && typeof row === 'object'))
+        .map((row) => {
+          const clean: Record<string, string> = {};
+          for (const [k, v] of Object.entries(row)) {
+            if (typeof v === 'string') clean[k] = v;
+          }
+          return clean;
+        })
+        .filter((row) => Object.keys(row).length > 0)
+    : undefined;
+
   const code: MethodCode = VALID_CODES.has(candidate.code as MethodCode) ? (candidate.code as MethodCode) : 'custom';
   const schema: MethodologySchema = {
     id: typeof candidate.id === 'string' && candidate.id.trim() ? candidate.id.trim() : newId(),
@@ -776,6 +1008,7 @@ export function parseMethodTemplate(raw: string): ParseTemplateResult {
     itemLabel: typeof candidate.itemLabel === 'string' && candidate.itemLabel.trim() ? candidate.itemLabel.trim() : 'Item',
     columns,
     useRpn: Boolean(candidate.useRpn) || columns.some((c) => c.type === 'rpn'),
+    ...(starterRows && starterRows.length > 0 ? { starterRows } : {}),
   };
 
   return { ok: true, schema };

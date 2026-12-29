@@ -85,7 +85,7 @@ function makeEntries(data?: MethodologiesData): Entries {
 }
 
 describe('StudyMode & enabledModules', () => {
-  it('defines all 7 study modes with valid default views', () => {
+  it('defines all 9 study modes with valid default views', () => {
     const expected: StudyMode[] = [
       'hazop-lopa',
       'hazop-only',
@@ -94,6 +94,8 @@ describe('StudyMode & enabledModules', () => {
       'checklists-only',
       'bowtie-only',
       'risk-assessment',
+      'whatif-checklist',
+      'dha',
     ];
     expect(STUDY_MODES.map((m) => m.id)).toEqual(expected);
     for (const mode of expected) {
@@ -129,9 +131,35 @@ describe('StudyMode & enabledModules', () => {
     expect(mod.lopa).toBe(false);
   });
 
+  it('whatif-checklist opens to methodologies with checklists enabled and hides HAZOP & LOPA', () => {
+    const mod = enabledModules('whatif-checklist');
+    expect(mod.defaultView).toBe('methodologies');
+    expect(mod.methodologies).toBe(true);
+    expect(mod.checklists).toBe(true);
+    expect(mod.hazop).toBe(false);
+    expect(mod.lopa).toBe(false);
+    expect(mod.views).toContain('methodologies');
+    expect(mod.views).not.toContain('hazop');
+    expect(mod.views).not.toContain('lopa');
+  });
+
+  it('dha opens to methodologies with checklists and P&ID enabled and hides HAZOP & LOPA', () => {
+    const mod = enabledModules('dha');
+    expect(mod.defaultView).toBe('methodologies');
+    expect(mod.methodologies).toBe(true);
+    expect(mod.checklists).toBe(true);
+    expect(mod.pid).toBe(true);
+    expect(mod.hazop).toBe(false);
+    expect(mod.lopa).toBe(false);
+    expect(mod.views).toContain('methodologies');
+    expect(mod.views).toContain('pid');
+  });
+
   it('reads studyMode from entries with safe fallback', () => {
     expect(studyModeOf(makeEntries())).toBe('hazop-lopa');
     expect(studyModeOf(makeEntries({ studyMode: 'lopa-only', assessments: [] }))).toBe('lopa-only');
+    expect(studyModeOf(makeEntries({ studyMode: 'whatif-checklist', assessments: [] }))).toBe('whatif-checklist');
+    expect(studyModeOf(makeEntries({ studyMode: 'dha', assessments: [] }))).toBe('dha');
 
     const corrupt: Entries = new Map([
       [
@@ -153,8 +181,15 @@ describe('StudyMode & enabledModules', () => {
 });
 
 describe('STANDARD_METHODOLOGIES', () => {
-  it('provides TRA/JSA, What-If, FMEA, and SWIFT schemas', () => {
-    expect(STANDARD_METHODOLOGIES.map((m) => m.code)).toEqual(['tra', 'what-if', 'fmea', 'swift']);
+  it('provides TRA/JSA, What-If, What-If/Checklist, DHA, FMEA, and SWIFT schemas', () => {
+    expect(STANDARD_METHODOLOGIES.map((m) => m.code)).toEqual([
+      'tra',
+      'what-if',
+      'whatif-checklist',
+      'dha',
+      'fmea',
+      'swift',
+    ]);
 
     const tra = standardMethodology('tra');
     expect(tra.groupLabel).toBe('Task');
@@ -173,6 +208,32 @@ describe('STANDARD_METHODOLOGIES', () => {
     expect(whatIf.groupLabel).toBe('Area');
     expect(whatIf.columns.some((c) => c.id === 'question')).toBe(true);
 
+    const whatIfChecklist = standardMethodology('whatif-checklist');
+    expect(whatIfChecklist.name).toBe('What-If / Checklist');
+    expect(whatIfChecklist.groupLabel).toBe('Process Area');
+    const wcCatCol = whatIfChecklist.columns.find((c) => c.id === 'category');
+    expect(wcCatCol?.type).toBe('list');
+    expect(wcCatCol?.choices).toHaveLength(6);
+    expect(whatIfChecklist.starterRows?.length).toBeGreaterThanOrEqual(6);
+
+    const dha = standardMethodology('dha');
+    expect(dha.name).toBe('Dust Hazard Analysis (DHA — NFPA 652/660)');
+    expect(dha.groupLabel).toBe('Building / Process Area');
+    expect(dha.columns.map((c) => c.id)).toEqual([
+      'process-unit',
+      'dust-properties',
+      'pentagon-category',
+      'scenario',
+      'safeguards',
+      'housekeeping-ignition',
+      'risk',
+      'recommendations',
+    ]);
+    const dhaCatCol = dha.columns.find((c) => c.id === 'pentagon-category');
+    expect(dhaCatCol?.type).toBe('list');
+    expect(dhaCatCol?.choices).toHaveLength(7);
+    expect(dha.starterRows?.length).toBeGreaterThanOrEqual(5);
+
     const fmea = standardMethodology('fmea');
     expect(fmea.useRpn).toBe(true);
     expect(fmea.columns.some((c) => c.type === 'rpn')).toBe(true);
@@ -185,6 +246,30 @@ describe('STANDARD_METHODOLOGIES', () => {
     expect(promptCol?.choices?.length).toBeGreaterThanOrEqual(5);
   });
 
+  it('populates starter rows when creating What-If / Checklist and DHA assessments', () => {
+    const wcAssessment = newAssessmentFromStandard('whatif-checklist');
+    expect(wcAssessment.groups).toHaveLength(1);
+    expect(wcAssessment.groups[0]!.rows.length).toBeGreaterThanOrEqual(6);
+    expect(wcAssessment.groups[0]!.rows[0]!.cells.category).toBe('wc-process');
+    expect(wcAssessment.groups[0]!.rows[0]!.cells.question).toContain('What if');
+
+    const dhaAssessment = newAssessmentFromStandard('dha', 'Mill Building DHA');
+    expect(dhaAssessment.title).toBe('Mill Building DHA');
+    expect(dhaAssessment.groups).toHaveLength(1);
+    expect(dhaAssessment.groups[0]!.rows.length).toBeGreaterThanOrEqual(5);
+    expect(dhaAssessment.groups[0]!.rows[0]!.cells['process-unit']).toContain('Baghouse');
+    expect(dhaAssessment.groups[0]!.rows[0]!.cells['pentagon-category']).toBe('dha-baghouse');
+
+    // Round-trip DHA template preserves code and starter rows
+    const exported = exportMethodTemplate(standardMethodology('dha'));
+    const parsed = parseMethodTemplate(exported);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.schema.code).toBe('dha');
+      expect(parsed.schema.starterRows?.length).toBe(standardMethodology('dha').starterRows?.length);
+    }
+  });
+
   it('returns deep clones from standardMethodology', () => {
     const a = standardMethodology('swift');
     a.columns[0]!.name = 'Mutated';
@@ -192,6 +277,11 @@ describe('STANDARD_METHODOLOGIES', () => {
     const b = standardMethodology('swift');
     expect(b.columns[0]!.name).toBe('Guideword / Prompt');
     expect(b.columns[0]!.choices![0]!.name).not.toBe('Changed');
+
+    const d1 = standardMethodology('dha');
+    d1.starterRows![0]!['process-unit'] = 'Mutated';
+    const d2 = standardMethodology('dha');
+    expect(d2.starterRows![0]!['process-unit']).not.toBe('Mutated');
   });
 });
 

@@ -27,3 +27,28 @@ test('each method offers a blank template, last', () => {
   expect(HAZOP_METHODS.at(-1)?.id).toBe('blank');
   expect(LOPA_METHODS.at(-1)?.id).toBe('blank');
 });
+
+test('includes What-If / Checklist and DHA (NFPA 652/660) templates', () => {
+  const ids = HAZOP_METHODS.map((m) => m.id);
+  expect(ids).toContain('whatif-checklist');
+  expect(ids).toContain('dha');
+
+  const whatIfChecklist = HAZOP_METHODS.find((m) => m.id === 'whatif-checklist');
+  expect(whatIfChecklist?.name).toContain('What-If / Checklist');
+
+  const dha = HAZOP_METHODS.find((m) => m.id === 'dha');
+  expect(dha?.name).toContain('DHA');
+  expect(dha?.name).toContain('NFPA 652/660');
+
+  expect(startFrom('', 'whatif-checklist', 'harm', 'probability')).toEqual({
+    hazop: 'whatif-checklist',
+    lopa: 'harm',
+    numbers: 'probability',
+  });
+  expect(startFrom('', 'dha', 'blank', 'factor')).toEqual({
+    hazop: 'dha',
+    lopa: 'blank',
+    numbers: 'factor',
+  });
+});
+

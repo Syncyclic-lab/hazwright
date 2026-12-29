@@ -20,6 +20,16 @@ export const HAZOP_METHODS: Method[] = [
     name: 'Procedure HAZOP',
     about: 'Start-up, shutdown and batch steps. Two guidewords for most steps, seven for critical ones.',
   },
+  {
+    id: 'whatif-checklist',
+    name: 'What-If / Checklist',
+    about: 'Structured What-If questions paired with checklist categories across process upsets, equipment, controls, human factors, utilities, and emergency response.',
+  },
+  {
+    id: 'dha',
+    name: 'Dust Hazard Analysis (DHA — NFPA 652/660)',
+    about: 'NFPA 652/660 combustible dust evaluation covering the dust explosion pentagon, baghouses, silos, bucket elevators, isolation, housekeeping, and grounding.',
+  },
   { id: 'blank', name: 'Blank', about: 'The four basic columns. You add node types, words and columns.' },
 ];
 

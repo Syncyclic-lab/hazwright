@@ -1,0 +1,758 @@
+// Styles for SessionStampBar, DailyWrapUp modal, and PsiDrawer slide-over.
+// Strictly uses Hazwright --hw-* tokens from theme.scss and spacing steps from spacing.scss.
+@use './spacing' as *;
+
+// ---- Session Stamp Bar (single-row compact strip) ----
+.session-stamp-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: $spacing-03;
+  min-height: 36px;
+  padding: $spacing-01 $spacing-05;
+  background: var(--hw-surface-2);
+  border-bottom: 1px solid var(--hw-stroke);
+  font-size: 13px;
+}
+
+.session-stamp-left,
+.session-stamp-actions {
+  display: flex;
+  align-items: center;
+  gap: $spacing-02;
+  min-width: 0;
+}
+
+.session-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: $spacing-02;
+  min-height: 26px;
+  padding: 2px $spacing-03;
+  border-radius: 999px;
+  border: 1px solid var(--hw-stroke);
+  background: var(--hw-surface);
+  color: var(--hw-ink);
+  font-size: 12px;
+  white-space: nowrap;
+
+  &.active {
+    border-color: var(--hw-success);
+    background: var(--hw-success-tint);
+    color: var(--hw-success);
+  }
+  &.idle {
+    color: var(--hw-ink-2);
+  }
+}
+
+.session-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--hw-success);
+  flex: none;
+}
+
+.session-osha-warn {
+  min-height: 24px;
+  padding: 2px $spacing-03;
+  border-radius: 999px;
+  border: 1px solid var(--hw-warn);
+  background: var(--hw-warn-tint);
+  color: var(--hw-warn);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.session-start-btn {
+  min-height: 26px;
+  padding: 0 $spacing-03;
+  font-size: 12px;
+}
+
+.session-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: $spacing-02;
+  min-height: 26px;
+  padding: 0 $spacing-03;
+  font-size: 12px;
+
+  &.has-psi {
+    color: var(--hw-warn);
+    font-weight: 600;
+  }
+}
+
+.session-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--hw-selected);
+  color: var(--hw-accent);
+  font-size: 11px;
+  font-weight: 600;
+
+  &.warn {
+    background: var(--hw-warn-tint);
+    color: var(--hw-warn);
+  }
+}
+
+// ---- Session Attendance & Qualification Popover ----
+.session-popover {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: $spacing-05;
+  z-index: 40;
+  width: min(580px, calc(100vw - 32px));
+  max-height: 75vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--hw-radius-lg);
+  background: var(--hw-surface);
+  box-shadow: var(--hw-shadow-flyout);
+  overflow: hidden;
+}
+
+.session-popover-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: $spacing-03;
+  padding: $spacing-04 $spacing-04 $spacing-03;
+  border-bottom: 1px solid var(--hw-stroke);
+  background: var(--hw-surface-2);
+
+  h3 {
+    font-size: 14px;
+    font-weight: 600;
+  }
+}
+
+.session-popover-sub {
+  font-size: 12px;
+  color: var(--hw-ink-2);
+  margin-top: 2px;
+}
+
+.session-popover-body,
+.session-create-form {
+  padding: $spacing-04;
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-03;
+  overflow-y: auto;
+}
+
+.session-create-form label {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-01;
+  font-size: 12px;
+  color: var(--hw-ink-2);
+}
+
+.session-form-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: $spacing-03;
+}
+
+.session-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: $spacing-02;
+}
+
+.session-hint {
+  font-size: 12px;
+  color: var(--hw-ink-2);
+}
+
+.session-switcher {
+  display: flex;
+  align-items: center;
+  gap: $spacing-02;
+
+  select {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+.session-osha-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: $spacing-02;
+  padding: $spacing-02 $spacing-03;
+  border-radius: var(--hw-radius);
+  background: var(--hw-surface-2);
+  border: 1px solid var(--hw-stroke);
+  font-size: 12px;
+}
+
+.session-osha-label {
+  color: var(--hw-ink-2);
+}
+
+.osha-chip {
+  padding: 1px $spacing-02;
+  border-radius: var(--hw-radius);
+  font-weight: 600;
+  font-size: 11px;
+
+  &.ok {
+    background: var(--hw-success-tint);
+    color: var(--hw-success);
+  }
+  &.missing {
+    background: var(--hw-warn-tint);
+    color: var(--hw-warn);
+  }
+}
+
+.session-attendee-list {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-02;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.session-attendee-row {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: $spacing-02;
+  padding: $spacing-02 $spacing-03;
+  border: 1px solid var(--hw-stroke);
+  border-radius: var(--hw-radius);
+  background: var(--hw-surface);
+}
+
+.session-attendee-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.session-attendee-meta {
+  font-size: 12px;
+  color: var(--hw-ink-2);
+}
+
+.session-qual-input {
+  min-height: 24px;
+  font-size: 12px;
+  padding: 2px $spacing-02;
+}
+
+.session-add-attendee {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-02;
+  padding-top: $spacing-03;
+  border-top: 1px solid var(--hw-stroke);
+}
+
+.session-add-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: $spacing-02;
+}
+
+.session-add-foot {
+  display: flex;
+  align-items: center;
+  gap: $spacing-02;
+
+  input {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+.session-empty {
+  padding: $spacing-04;
+  text-align: center;
+  color: var(--hw-ink-2);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: $spacing-02;
+}
+
+// ---- 4:30 PM Daily Wrap-Up Modal ----
+.daily-wrapup-dialog {
+  width: min(860px, 94vw);
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.wrapup-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: $spacing-03;
+  padding: $spacing-04 $spacing-05;
+  border-bottom: 1px solid var(--hw-stroke);
+  background: var(--hw-surface-2);
+
+  h2 {
+    font-size: 18px;
+  }
+}
+
+.wrapup-subtitle {
+  font-size: 12px;
+  color: var(--hw-ink-2);
+  margin-top: 2px;
+}
+
+.wrapup-head-controls {
+  display: flex;
+  align-items: center;
+  gap: $spacing-02;
+}
+
+.wrapup-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: $spacing-02;
+  padding: $spacing-03 $spacing-05;
+  border-bottom: 1px solid var(--hw-stroke);
+  background: var(--hw-surface);
+}
+
+.wrapup-tabs {
+  display: inline-flex;
+  gap: $spacing-01;
+  padding: $spacing-01;
+  border-radius: var(--hw-radius);
+  background: var(--hw-surface-2);
+  border: 1px solid var(--hw-stroke);
+
+  button {
+    min-height: 26px;
+    padding: 0 $spacing-03;
+    border-color: transparent;
+    background: transparent;
+    font-size: 12px;
+
+    &.active {
+      background: var(--hw-surface);
+      border-color: var(--hw-stroke);
+      font-weight: 600;
+      color: var(--hw-accent);
+    }
+  }
+}
+
+.wrapup-export-btns {
+  display: flex;
+  align-items: center;
+  gap: $spacing-02;
+}
+
+.wrapup-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: $spacing-04 $spacing-05;
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-04;
+}
+
+.wrapup-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: $spacing-03;
+}
+
+.wrapup-kpi {
+  padding: $spacing-03;
+  border-radius: var(--hw-radius);
+  border: 1px solid var(--hw-stroke);
+  background: var(--hw-surface-2);
+
+  strong {
+    display: block;
+    font-size: 22px;
+    line-height: 1.2;
+  }
+  span {
+    font-size: 12px;
+    color: var(--hw-ink-2);
+  }
+  &.danger {
+    border-color: var(--hw-danger);
+    background: var(--hw-danger-tint);
+    strong,
+    span {
+      color: var(--hw-danger);
+    }
+  }
+  &.warn {
+    border-color: var(--hw-warn);
+    background: var(--hw-warn-tint);
+    strong,
+    span {
+      color: var(--hw-warn);
+    }
+  }
+}
+
+.wrapup-alert {
+  padding: $spacing-03 $spacing-04;
+  border-radius: var(--hw-radius);
+  border: 1px solid var(--hw-warn);
+  background: var(--hw-warn-tint);
+  color: var(--hw-warn);
+  font-size: 13px;
+
+  ul {
+    margin-top: $spacing-02;
+    padding-left: $spacing-05;
+    list-style: disc;
+  }
+}
+
+.wrapup-section {
+  h3 {
+    font-size: 13px;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--hw-ink-2);
+    margin-bottom: $spacing-02;
+  }
+}
+
+.wrapup-empty,
+.wrapup-muted {
+  font-size: 12px;
+  color: var(--hw-ink-2);
+}
+
+.wrapup-table {
+  width: 100%;
+  font-size: 13px;
+
+  th,
+  td {
+    border: 1px solid var(--hw-stroke);
+    padding: $spacing-02 $spacing-03;
+    text-align: left;
+    vertical-align: top;
+  }
+  th {
+    background: var(--hw-surface-2);
+    font-weight: 600;
+  }
+}
+
+.wrapup-link-btn {
+  border: 0;
+  padding: 0;
+  min-height: 0;
+  background: transparent;
+  color: var(--hw-accent);
+  font-weight: 600;
+  text-align: left;
+
+  &:hover {
+    text-decoration: underline;
+    background: transparent;
+  }
+}
+
+.wrapup-risk-badge {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: var(--hw-radius);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.wrapup-list {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-02;
+  padding-left: $spacing-05;
+  list-style: disc;
+  font-size: 13px;
+}
+
+.wrapup-pre {
+  margin: 0;
+  padding: $spacing-04;
+  border: 1px solid var(--hw-stroke);
+  border-radius: var(--hw-radius);
+  background: var(--hw-surface-2);
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.wrapup-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: $spacing-03 $spacing-05;
+  border-top: 1px solid var(--hw-stroke);
+  background: var(--hw-surface-2);
+}
+
+// ---- Global Parking Lot & PSI Gap Drawer (non-blocking right slide-over) ----
+.psi-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 50;
+  width: min(420px, 92vw);
+  display: flex;
+  flex-direction: column;
+  background: var(--hw-surface);
+  border-left: 1px solid var(--hw-stroke);
+  box-shadow: -8px 0 24px rgb(0 0 0 / 14%);
+}
+
+.psi-drawer-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: $spacing-03;
+  padding: $spacing-04;
+  border-bottom: 1px solid var(--hw-stroke);
+  background: var(--hw-surface-2);
+
+  h2 {
+    font-size: 15px;
+    font-weight: 600;
+  }
+}
+
+.psi-drawer-shortcut {
+  font-size: 11px;
+  color: var(--hw-ink-2);
+}
+
+.psi-quick-add {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-02;
+  padding: $spacing-03 $spacing-04;
+  border-bottom: 1px solid var(--hw-stroke);
+  background: var(--hw-surface);
+
+  textarea {
+    resize: vertical;
+  }
+}
+
+.psi-cat-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: $spacing-01;
+}
+
+.psi-cat-pill {
+  min-height: 24px;
+  padding: 2px $spacing-02;
+  font-size: 11px;
+  border-radius: 999px;
+  border: 1px solid var(--hw-stroke);
+  background: var(--hw-surface-2);
+  color: var(--hw-ink-2);
+
+  &.selected {
+    border-color: var(--hw-accent);
+    background: var(--hw-selected);
+    color: var(--hw-accent);
+    font-weight: 600;
+  }
+  &.cat-psi-gap.selected {
+    border-color: var(--hw-danger);
+    background: var(--hw-danger-tint);
+    color: var(--hw-danger);
+  }
+}
+
+.psi-add-row {
+  display: grid;
+  grid-template-columns: 1fr 110px auto;
+  gap: $spacing-02;
+}
+
+.psi-filters {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-02;
+  padding: $spacing-02 $spacing-04;
+  border-bottom: 1px solid var(--hw-stroke);
+  background: var(--hw-surface-2);
+}
+
+.psi-filter-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: $spacing-01;
+
+  button {
+    min-height: 24px;
+    padding: 2px $spacing-02;
+    font-size: 11px;
+    border-color: transparent;
+    background: transparent;
+    color: var(--hw-ink-2);
+
+    &.active {
+      border-color: var(--hw-stroke);
+      background: var(--hw-surface);
+      color: var(--hw-ink);
+      font-weight: 600;
+    }
+  }
+}
+
+.psi-status-toggle {
+  display: inline-flex;
+  gap: $spacing-01;
+  align-self: flex-start;
+
+  button {
+    min-height: 22px;
+    padding: 0 $spacing-02;
+    font-size: 11px;
+    border-color: transparent;
+    background: transparent;
+    color: var(--hw-ink-2);
+
+    &.active {
+      color: var(--hw-accent);
+      font-weight: 600;
+      text-decoration: underline;
+    }
+  }
+}
+
+.psi-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: $spacing-03 $spacing-04;
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-02;
+}
+
+.psi-empty {
+  text-align: center;
+  color: var(--hw-ink-2);
+  font-size: 13px;
+  padding: $spacing-06 0;
+}
+
+.psi-item {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-01;
+  padding: $spacing-03;
+  border: 1px solid var(--hw-stroke);
+  border-radius: var(--hw-radius);
+  background: var(--hw-surface);
+
+  &.resolved {
+    opacity: 0.72;
+    background: var(--hw-surface-2);
+
+    .psi-item-title {
+      text-decoration: line-through;
+    }
+  }
+}
+
+.psi-item-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: $spacing-02;
+  font-size: 11px;
+}
+
+.psi-badge {
+  padding: 1px 6px;
+  border-radius: var(--hw-radius);
+  font-weight: 600;
+
+  &.cat-psi-gap {
+    background: var(--hw-danger-tint);
+    color: var(--hw-danger);
+  }
+  &.cat-off-topic {
+    background: var(--hw-surface-2);
+    color: var(--hw-ink-2);
+  }
+  &.cat-assumption {
+    background: var(--hw-warn-tint);
+    color: var(--hw-warn);
+  }
+  &.cat-redline {
+    background: var(--hw-selected);
+    color: var(--hw-accent);
+  }
+}
+
+.psi-owner {
+  color: var(--hw-ink-2);
+}
+
+.psi-node-chip {
+  padding: 1px 6px;
+  min-height: 0;
+  border-radius: var(--hw-radius);
+  border: 1px solid var(--hw-stroke);
+  background: var(--hw-surface-2);
+  color: var(--hw-accent);
+  font-size: 11px;
+}
+
+.psi-item-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--hw-ink);
+}
+
+.psi-item-detail {
+  font-size: 12px;
+  color: var(--hw-ink-2);
+  white-space: pre-wrap;
+}
+
+.psi-item-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: $spacing-01;
+  margin-top: $spacing-01;
+
+  .btn {
+    min-height: 24px;
+    padding: 0 $spacing-02;
+    font-size: 11px;
+  }
+}
