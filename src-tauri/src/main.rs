@@ -46,14 +46,28 @@ fn start(current: State<Current>) -> Answer<Option<Opened>> {
         return current.with(|study| study.load()).map(Some);
     }
     match std::env::args_os().nth(1) {
-        Some(path) => current.switch(|| Study::open(Path::new(&path))).map(Some),
+        // A full path, so the start screen can find this study again later.
+        Some(path) => {
+            let path = std::path::absolute(&path).unwrap_or_else(|_| path.into());
+            current.switch(|| Study::open(&path)).map(Some)
+        }
         None => Ok(None),
     }
 }
 
 #[tauri::command]
-fn create_study(current: State<Current>, path: PathBuf, title: String) -> Answer<Opened> {
-    current.switch(|| Study::create(&path, &title))
+fn create_study(current: State<Current>, path: PathBuf, title: String, setup: Option<String>) -> Answer<Opened> {
+    current.switch(|| match &setup {
+        Some(setup) => Study::create_with_setup(&path, &title, setup),
+        None => Study::create(&path, &title),
+    })
+}
+
+/// Which of these files cannot be found now, such as one on a memory stick that was
+/// taken out. It is `async` so that a slow network drive does not freeze the window.
+#[tauri::command]
+async fn missing_files(paths: Vec<String>) -> Vec<String> {
+    paths.into_iter().filter(|path| !Path::new(path).is_file()).collect()
 }
 
 #[tauri::command]
@@ -193,7 +207,8 @@ fn main() {
             export_matrix,
             import_matrix,
             open_room,
-            backdrop
+            backdrop,
+            missing_files
         ])
         .on_window_event(|window, event| {
             // Closing the main window ends the program, so the projector window goes too.

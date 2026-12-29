@@ -1,12 +1,15 @@
 // The only file that talks to the Rust side. Everything else calls these functions.
 import type { History } from './lookback';
+import { getVersion } from '@tauri-apps/api/app';
 import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import type { LopaEdit } from './lopa';
 import type { HazopEdit } from './hazop';
 import type { ItemKind, Opened, Patch, RoomData } from './model';
 import type { MatrixEdit } from './risk';
+import { addTemplate, hasWords, noteOpened, noteTyping } from './recent';
 
 export type Action =
   | { do: 'addNode'; name: string; intent: string; deviations: string[] }
@@ -31,14 +34,26 @@ const filters = [{ name: 'Hazwright study', extensions: ['hazw'] }];
 const setupFilters = [{ name: 'Hazwright setup', extensions: ['hazsetup'] }];
 const matrixFilters = [{ name: 'Hazwright risk matrix', extensions: ['hazmatrix'] }];
 
+// The start screen marks a study that holds typing which was never finished.
+const opened = (study: Opened) => {
+  noteOpened(study.path, hasWords(study.draft));
+  return study;
+};
+
 export const api = {
-  start: () => invoke<Opened | null>('start'),
-  create: (path: string, title: string) => invoke<Opened>('create_study', { path, title }),
-  open: (path: string) => invoke<Opened>('open_study', { path }),
-  apply: (action: Action) => invoke<Patch>('apply', { action }),
+  start: () => invoke<Opened | null>('start').then((study) => study && opened(study)),
+  /** `setup` is the text of a setup file to start from. */
+  create: (path: string, title: string, setup: string | null = null) =>
+    invoke<Opened>('create_study', { path, title, setup }).then(opened),
+  open: (path: string) => invoke<Opened>('open_study', { path }).then(opened),
+  apply: (action: Action) =>
+    invoke<Patch>('apply', { action }).then((patch) => {
+      noteTyping(false); // saving clears the safety copy
+      return patch;
+    }),
   undo: () => invoke<Patch>('undo'),
   redo: () => invoke<Patch>('redo'),
-  saveDraft: (draft: string | null) => invoke<void>('save_draft', { draft }),
+  saveDraft: (draft: string | null) => invoke<void>('save_draft', { draft }).then(() => noteTyping(hasWords(draft))),
   saveCopy: (path: string) => invoke<void>('save_copy', { path }),
   openRoom: () => invoke<void>('open_room'),
   exportMatrix: (path: string) => invoke<void>('export_matrix', { path }),
@@ -48,12 +63,25 @@ export const api = {
   pickNewFile: (suggested: string) => save({ filters, defaultPath: suggested }),
   pickFile: () => open({ filters, multiple: false }),
   /** Writes the study's settings, and none of its words, to a setup file. */
-  saveSetup: (path: string) => invoke<void>('save_setup', { path }),
+  /** A saved setup also joins the templates on the start screen. */
+  saveSetup: (path: string) => invoke<void>('save_setup', { path }).then(() => addTemplate(path)),
   readSetup: (path: string) => invoke<string>('read_setup', { path }),
   pickNewSetupFile: () => save({ filters: setupFilters, defaultPath: 'Our setup.hazsetup' }),
   pickSetupFile: () => open({ filters: setupFilters, multiple: false }),
   /** Asks Windows for the Mica backdrop. False where there is none, such as Windows 10. */
   backdrop: () => invoke<boolean>('backdrop'),
+  missingFiles: (paths: string[]) => invoke<string[]>('missing_files', { paths }),
+  version: () => getVersion(),
+  /** Files dragged from Windows onto this window. `over` says whether one is above it now. */
+  onFileDrop: (over: (is: boolean) => void, dropped: (paths: string[]) => void) =>
+    getCurrentWebview().onDragDropEvent(({ payload }) => {
+      if (payload.type === 'enter') over(payload.paths.length > 0);
+      if (payload.type === 'leave') over(false);
+      if (payload.type === 'drop') {
+        over(false);
+        if (payload.paths.length) dropped(payload.paths);
+      }
+    }),
 };
 
 // The two windows talk through events.

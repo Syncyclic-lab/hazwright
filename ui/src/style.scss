@@ -355,15 +355,6 @@ table {
     gap: $spacing-03;
   }
 }
-// Before a study is open there is no .app around it, so it fills the window itself.
-main.welcome {
-  min-height: 100%;
-  width: 100%;
-  margin: 0;
-  align-content: center;
-  justify-content: center;
-}
-
 .affected {
   margin-top: $spacing-04;
   padding-left: $spacing-05;

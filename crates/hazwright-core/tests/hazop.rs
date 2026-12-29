@@ -113,3 +113,18 @@ fn a_locked_matrix_refuses_the_whole_setup_file() {
     assert!(to.apply(Action::UseSetup { json: file }).is_err());
     assert_eq!(setup(&to), HazopSetup::default(), "no part is loaded without the rest");
 }
+
+#[test]
+fn a_new_study_can_start_from_a_setup_file() {
+    let (folder, from, _cause) = filled();
+    let file = from.setup_file().unwrap();
+
+    let path = folder.path().join("from template.hazw");
+    let made = Study::create_with_setup(&path, "From template", &file).unwrap();
+    assert_eq!(setup(&made), setup(&from));
+    assert_eq!(made.load().unwrap().undo, None, "the template is where the study begins");
+
+    let refused = folder.path().join("refused.hazw");
+    assert!(Study::create_with_setup(&refused, "No", "{}").is_err());
+    assert!(!refused.exists(), "a bad template leaves no study behind");
+}

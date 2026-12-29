@@ -497,6 +497,34 @@ try {
   await pause();
   assert.equal(await notice(), '', 'the notice goes once it is saved');
   assert.equal((await values()).filter((v) => v === 'FAILSAVE pump trips').length, 1);
+
+  // The start screen lists what has been open here, and takes you back in one click.
+  const click2 = (xpath) => driver.findElement(By.xpath(xpath)).click();
+  const listed = () =>
+    driver.executeScript(() => [...document.querySelectorAll('.start .study strong')].map((s) => s.textContent));
+  const open = () => driver.executeScript(() => document.querySelector('header.bar span').title.split(/[\\/]/).pop());
+  await click2('//header//button[starts-with(normalize-space(), "File")]');
+  await click2('//button[@role="menuitem"][normalize-space()="Start screen"]');
+  await driver.wait(until.elementLocated(By.css('.start')), 5000);
+  assert.equal((await listed())[0], 'failing.hazw', 'the study just closed is at the top');
+  assert.ok((await listed()).includes('steady.hazw'));
+  await shot('start');
+  await click2('//button[contains(@class, "study")][.//strong[text()="steady.hazw"]]');
+  await driver.wait(until.elementLocated(By.css('tbody textarea')), 10000);
+  assert.equal(await open(), 'steady.hazw');
+
+  // Dragging a study onto the window opens it. A test cannot drag a real file, so it
+  // sends the message Windows would cause.
+  await driver.executeScript(
+    (path) =>
+      window.__TAURI_INTERNALS__.invoke('plugin:event|emit_to', {
+        target: { kind: 'AnyLabel', label: 'main' },
+        event: 'tauri://drag-drop',
+        payload: { paths: [path], position: { x: 10, y: 10 } },
+      }),
+    study,
+  );
+  await driver.wait(async () => (await open()) === 'test.hazw', 10000, 'the dropped study opens');
   console.log('App test passed');
 } finally {
   await driver?.quit().catch(() => {});

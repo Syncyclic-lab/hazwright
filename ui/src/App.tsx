@@ -31,6 +31,8 @@ import { Setup, TABS } from './Setup';
 import { Sheet, type Edits } from './Sheet';
 import { StudyTree } from './StudyTree';
 import { Welcome } from './Welcome';
+import { DropHint, useFileDrop } from './drop';
+import { addTemplate, remember, sortDropped, tally } from './recent';
 
 /** The keys a scribe needs most. Ctrl+K lists everything else. */
 const KEY_HELP = [
@@ -80,6 +82,8 @@ export function App() {
   const queue = useRef(Promise.resolve());
   const focusNext = useRef<string | null>(null);
   const typing = useRef<{ scenario: string | null; text: string }>({ scenario: null, text: '' });
+  /** Set when something needs an answer before the study may be closed. */
+  const stayOpen = useRef(false);
   const roomData = useRef<RoomData | null>(null);
 
   const run = useCallback((work: () => Promise<void>) => {
@@ -109,6 +113,7 @@ export function App() {
         } catch (reason) {
           const words = typedText(action);
           if (words === null) throw reason;
+          stayOpen.current = true;
           setUnsaved((list) => [...stillUnsaved(list), { action, words, reason: String(reason) }]);
           return;
         }
@@ -129,6 +134,7 @@ export function App() {
       draft = null; // a damaged safety copy must never stop the study from opening
     }
     const where = draft ? entries.get(draft.deviation) : undefined;
+    setError(''); // an earlier attempt to open something may have failed
     setStudy({ path: opened.path, title: opened.title, entries, undo: opened.undo, redo: opened.redo });
     setNodeId(where?.parent ?? '');
     setDeviationId(where?.id ?? '');
@@ -162,6 +168,11 @@ export function App() {
       focusNext.current = null;
     }
   });
+
+  // Keeps this study at the top of the start screen's list, with its latest counts.
+  useEffect(() => {
+    if (study) remember(study.path, tally(study.entries, index));
+  }, [study?.path, index]);
 
   // ---- the projector window ----
   const publishRoom = useCallback(() => {
@@ -297,6 +308,13 @@ export function App() {
     if (scenario) send(action(scenario), () => (focusNext.current = cell));
   };
 
+  const openFile = (path: string) => {
+    stayOpen.current = false;
+    flush();
+    if (stayOpen.current) return; // a question about shared wording came up: answer it first
+    run(async () => show(await api.open(path)));
+  };
+
   const openStudy = () => {
     flush();
     run(async () => {
@@ -305,19 +323,39 @@ export function App() {
     });
   };
 
-  const newStudy = () => {
+  /** Back to the start screen. The study is already saved; words that are not keep it on screen. */
+  const closeStudy = () => {
+    if (unsaved.length) return; // the "Not saved" notice is on screen
+    stayOpen.current = false;
+    flush();
+    if (stayOpen.current) return;
+    run(async () => {
+      if (stayOpen.current) return;
+      setNote('');
+      setError('');
+      setStudy(null);
+    });
+  };
+
+  /** `template` is a setup file to start from. */
+  const newStudy = (template?: string) => {
     flush();
     run(async () => {
+      // Read first, so that a template which has gone does not cost a file name.
+      const template_ = template ? await api.readSetup(template) : null;
       const path = await api.pickNewFile('New study.hazw');
       if (!path) return;
       const title = path
         .split(/[\\/]/)
         .pop()!
         .replace(/\.hazw$/i, '');
-      const opened = await api.create(path, title);
+      const opened = await api.create(path, title, template_);
       show(opened);
       setView('hazop');
-      receive(await api.apply({ do: 'addNode', name: 'Node 1', intent: '', deviations: DEFAULT_DEVIATIONS }));
+      // A template's first node type decides which deviations the first node gets.
+      const type = template ? setupOf(toEntries(opened.records)).nodeTypes[0] : undefined;
+      const deviations = type?.deviations ?? DEFAULT_DEVIATIONS;
+      receive(await api.apply({ do: 'addNode', name: 'Node 1', intent: '', deviations }));
     });
   };
 
@@ -382,8 +420,10 @@ export function App() {
     editItem: (link, item, text, causes) => {
       // A shared wording needs a decision. An unshared one, a removal here, or a change of
       // capitals or spacing (which is still the same entry) does not.
-      if (causes.length > 1 && text.trim() && !sameWording(text, item.text)) setRewording({ link, text, causes });
-      else if (text !== item.text) send({ do: 'editItem', link: link.id, text, everywhere: true });
+      if (causes.length > 1 && text.trim() && !sameWording(text, item.text)) {
+        stayOpen.current = true;
+        setRewording({ link, text, causes });
+      } else if (text !== item.text) send({ do: 'editItem', link: link.id, text, everywhere: true });
     },
     draft: (cell, text) => {
       if (text === null) {
@@ -488,7 +528,8 @@ export function App() {
           run: saveCopy,
         },
         { group: 'File', name: 'Open a study', run: openStudy },
-        { group: 'File', name: 'New study', run: newStudy },
+        { group: 'File', name: 'New study', run: () => newStudy() },
+        { group: 'File', name: 'Go to start screen', run: closeStudy },
       ]
     : [];
 
@@ -556,7 +597,29 @@ export function App() {
     setRewording(null);
   };
 
-  if (!study) return <Welcome onNew={newStudy} onOpen={openStudy} error={error} />;
+  // ---- files dragged onto the window ----
+  const dragging = useFileDrop((paths) => {
+    if (document.querySelector('dialog[open]')) return; // answer the question first
+    const { file, setups } = sortDropped(paths);
+    if (file) openFile(file);
+    else if (!study && setups.length) setups.forEach(addTemplate);
+    else if (setups.length) setError('To load a setup into this study, use Study setup.');
+    else setError('That is not a Hazwright study. Drop a .hazw file.');
+  });
+
+  if (!study)
+    return (
+      <>
+        <Welcome
+          onNew={newStudy}
+          onOpen={openStudy}
+          onOpenFile={openFile}
+          error={error}
+          onCloseError={() => setError('')}
+        />
+        {dragging && <DropHint />}
+      </>
+    );
 
   // The status bar's two tallies.
   const started = deviations.filter((d) => index.childrenOf(d.id).length > 0).length;
@@ -576,9 +639,10 @@ export function App() {
         <Menu
           label="File"
           items={[
-            { name: 'New study', run: newStudy },
+            { name: 'New study', run: () => newStudy() },
             { name: 'Open a study', run: openStudy },
             { name: 'Save a copy', run: saveCopy },
+            { name: 'Start screen', run: closeStudy },
           ]}
         />
         <span className="group spacer">
@@ -725,6 +789,7 @@ export function App() {
         frozen={roomFrozen}
         onFreeze={() => room.toggleFreeze()}
       />
+      {dragging && <DropHint />}
       {rewording && (
         <Dialog
           title={`This wording is used by ${rewording.causes.length} causes`}

@@ -1,5 +1,6 @@
 # Lessons
 
+Each lesson matches one commit, whose message starts with `Lesson 1:` to `Lesson 24:`.
 Each lesson matches one commit, whose message starts with `Lesson 1:` to `Lesson 22:`.
 Each lesson matches one commit, whose message starts with `Lesson 1:` to `Lesson 25:`.
 Each lesson matches one commit, whose message starts with `Lesson 1:` to `Lesson 21:`.
@@ -35,9 +36,10 @@ Lessons 1 to 3 need Rust only. Run `git switch main` to come back.
 20. [Pick severity and frequency, read the risk](20-severity-and-frequency.md)
 21. [One tree to move around, and a header that stays](21-study-tree.md)
 22. [The LOPA sum, always in view](22-lopa-workbench.md)
+23. [The projector view, rebuilt](23-projector-view.md)
+24. [A start screen that gets you into the meeting](24-start-screen.md)
 25. [Setup cards and a sorted command box](25-setup-cards-and-command-box.md)
 
-23. [The projector view, rebuilt](23-projector-view.md)
 
 ## Tools to install first (Windows 10 or 11)
 
