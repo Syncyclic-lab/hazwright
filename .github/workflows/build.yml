@@ -69,7 +69,7 @@ jobs:
           key: cargo-linux-app-${{ hashFiles('Cargo.lock', 'crates/**/Cargo.toml', 'src-tauri/Cargo.toml') }}
           restore-keys: |
             cargo-linux-app-
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev xvfb webkit2gtk-driver poppler-utils
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev xvfb webkit2gtk-driver poppler-utils xdotool
       - run: command -v tauri-driver || cargo install tauri-driver --locked
       - run: npm ci
       - run: cargo fmt --all -- --check
