@@ -179,10 +179,14 @@ pub fn create(
     let study = Study::create_imported(target, title, setup, &done.outcome.imported).map_err(|e| e.to_string())?;
     let name = source.file_name().unwrap_or_default().to_string_lossy();
     let path = free_name(target);
-    if let Err(error) = std::fs::write(&path, report.as_text(&name, done.format)) {
-        // The study is whole without it, so keep the study and say what happened.
-        report.warn(format!("The import report could not be written: {error}"));
-    }
+    let wrote_report = match std::fs::write(&path, report.as_text(&name, done.format)) {
+        Ok(()) => true,
+        Err(error) => {
+            // The study is whole without it, so keep the study and say what happened.
+            report.warn(format!("The import report could not be written: {error}"));
+            false
+        }
+    };
     let mut opened = study.load().map_err(|error| error.to_string())?;
     let c = &report.counts;
     let mut notice = format!(
@@ -191,9 +195,11 @@ pub fn create(
         report::number(c.deviations, "deviation"),
         report::number(c.nodes, "node")
     );
-    if !report.left_out.is_empty() || !report.warnings.is_empty() {
+    if wrote_report && (!report.left_out.is_empty() || !report.warnings.is_empty()) {
         let report_name = path.file_name().unwrap_or_default().to_string_lossy();
         notice.push_str(&format!(" “{report_name}”, beside the study, lists what to look at."));
+    } else if !wrote_report {
+        notice.push_str(" The import report could not be written beside the study.");
     }
     opened.notice = Some(notice);
     Ok(Created { study, opened, report: path })
@@ -280,7 +286,15 @@ fn rows(imported: &Imported, matrix: &Matrix) -> Vec<PreviewRow> {
                 }
                 for column in columns {
                     if let Some(value) = scenario.values.get(&hazwright_core::value_key(&column.id)) {
-                        row.other.push(format!("{}: {value}", column.name));
+                        let shown = match column.kind {
+                            hazwright_core::ColumnType::List => column
+                                .choices
+                                .iter()
+                                .find(|choice| choice.id == *value)
+                                .map_or(value.as_str(), |choice| choice.name.as_str()),
+                            _ => value.as_str(),
+                        };
+                        row.other.push(format!("{}: {shown}", column.name));
                     }
                 }
                 rows.push(row);
@@ -288,4 +302,42 @@ fn rows(imported: &Imported, matrix: &Matrix) -> Vec<PreviewRow> {
         }
     }
     rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hazwright_core::{Choice, Column, ColumnType, HazopSetup};
+
+    #[test]
+    fn preview_rows_show_list_choice_names_not_ids() {
+        let matrix = Matrix::default();
+        let column = Column {
+            id: "review".into(),
+            name: "Review".into(),
+            kind: ColumnType::List,
+            choices: vec![
+                Choice { id: "valid".into(), name: "Still valid".into() },
+                Choice { id: "changed".into(), name: "Changed".into() },
+            ],
+            ..Column::default()
+        };
+        let node = Record::new(Kind::Node, None, "Node 1");
+        let dev = Record::new(Kind::Deviation, Some(&node.id), "No flow");
+        let mut scenario = Record::new(Kind::Scenario, Some(&dev.id), "Pump trips");
+        scenario.values.insert(hazwright_core::value_key("review"), "valid".into());
+
+        let mut scenario_unknown = Record::new(Kind::Scenario, Some(&dev.id), "Valve shuts");
+        scenario_unknown.values.insert(hazwright_core::value_key("review"), "legacy".into());
+
+        let imported = Imported {
+            records: vec![node, dev, scenario, scenario_unknown],
+            hazop: Some(HazopSetup { columns: vec![column], ..HazopSetup::default() }),
+            ..Imported::default()
+        };
+
+        let preview_rows = rows(&imported, &matrix);
+        assert_eq!(preview_rows[0].other, ["Review: Still valid"]);
+        assert_eq!(preview_rows[1].other, ["Review: legacy"]);
+    }
 }

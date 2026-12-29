@@ -213,3 +213,182 @@ fn a_rank_the_matrix_already_gives_is_not_kept_twice() {
     assert!(!agrees.rows[0].other.iter().any(|o| o.contains("as written")), "{:?}", agrees.rows[0].other);
     assert!(!agrees.report.warnings.iter().any(|w| w.contains("risk rank")));
 }
+
+/// Minimal stored (uncompressed) zip builder so tests can craft .docx/.xlsx fixtures.
+fn store_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    fn crc32(data: &[u8]) -> u32 {
+        let mut crc = 0xFFFF_FFFFu32;
+        for &byte in data {
+            crc ^= byte as u32;
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+            }
+        }
+        !crc
+    }
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for (name, data) in entries {
+        let offset = out.len() as u32;
+        let name_bytes = name.as_bytes();
+        let len = data.len() as u32;
+        let crc = crc32(data);
+        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // store
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(name_bytes);
+        out.extend_from_slice(data);
+
+        central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&crc.to_le_bytes());
+        central.extend_from_slice(&len.to_le_bytes());
+        central.extend_from_slice(&len.to_le_bytes());
+        central.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u32.to_le_bytes());
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(name_bytes);
+    }
+    let cd_offset = out.len() as u32;
+    let cd_size = central.len() as u32;
+    out.extend_from_slice(&central);
+    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    out.extend_from_slice(&cd_size.to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
+
+#[test]
+fn crafted_spreadsheet_xml_is_safely_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let header = r#"<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="Bomb"><Table>"#;
+    let footer = "</Table></Worksheet></Workbook>";
+
+    // Huge row index + MergeDown that used to allocate 110k rows × 1000 Strings.
+    let merge_bomb = format!(
+        r#"{header}<Row ss:Index="100000"><Cell ss:Index="1000" ss:MergeDown="10000"><Data>x</Data></Cell></Row>{footer}"#
+    );
+    let path = dir.path().join("merge-bomb.xml");
+    std::fs::write(&path, merge_bomb).unwrap();
+    let err = preview(&path, None, None).unwrap_err();
+    assert!(err.contains("too many rows or columns"), "{err}");
+
+    // Single cell at column 1000 merged down 5000 rows exceeds the total cell budget (2M).
+    let cell_bomb = format!(
+        r#"{header}<Row ss:Index="1"><Cell ss:Index="1000" ss:MergeDown="5000"><Data>x</Data></Cell></Row>{footer}"#
+    );
+    let path = dir.path().join("cell-bomb.xml");
+    std::fs::write(&path, cell_bomb).unwrap();
+    let err = preview(&path, None, None).unwrap_err();
+    assert!(err.contains("too many rows or columns"), "{err}");
+
+    // Row index past MOST_ROWS with data is refused cleanly without allocating rows.
+    let row_bomb = format!(r#"{header}<Row ss:Index="500000"><Cell><Data>x</Data></Cell></Row>{footer}"#);
+    let path = dir.path().join("row-bomb.xml");
+    std::fs::write(&path, row_bomb).unwrap();
+    let err = preview(&path, None, None).unwrap_err();
+    assert!(err.contains("too many rows or columns"), "{err}");
+}
+
+#[test]
+fn nested_word_table_does_not_steal_outer_paragraphs() {
+    let dir = tempfile::tempdir().unwrap();
+    let xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:r><w:t>Node: Reactor R-101</w:t></w:r></w:p>
+    <w:tbl>
+      <w:tr>
+        <w:tc><w:p><w:r><w:t>Deviation</w:t></w:r></w:p></w:tc>
+        <w:tc>
+          <w:tbl>
+            <w:tr>
+              <w:tc><w:p><w:r><w:t>Inner A</w:t></w:r></w:p></w:tc>
+              <w:tc><w:p><w:r><w:t>Inner B</w:t></w:r></w:p></w:tc>
+            </w:tr>
+          </w:tbl>
+        </w:tc>
+      </w:tr>
+    </w:tbl>
+  </w:body>
+</w:document>"#;
+    let docx = store_zip(&[("word/document.xml", xml.as_bytes())]);
+    let path = dir.path().join("nested.docx");
+    std::fs::write(&path, docx).unwrap();
+
+    let source = hazwright_import::read(&path).unwrap();
+    let hazwright_import::Source::Tables { tables, .. } = source else { panic!("expected tables") };
+    assert_eq!(tables.len(), 2);
+    // Inner table must NOT have stolen the outer heading paragraph.
+    let inner = tables.iter().find(|t| t.rows.iter().any(|r| r.iter().any(|c| c == "Inner A"))).unwrap();
+    assert!(
+        !inner.rows.iter().flatten().any(|c| c.contains("Reactor R-101")),
+        "inner table stole outer paragraph: {:?}",
+        inner.rows
+    );
+    // Outer table MUST still have the heading paragraph.
+    let outer = tables.iter().find(|t| t.rows.iter().any(|r| r.iter().any(|c| c == "Deviation"))).unwrap();
+    assert!(
+        outer.rows.iter().flatten().any(|c| c.contains("Reactor R-101")),
+        "outer table lost its heading paragraph: {:?}",
+        outer.rows
+    );
+}
+
+#[test]
+fn delimiter_detection_works_for_csv_tsv_and_semicolon() {
+    let dir = tempfile::tempdir().unwrap();
+    let cases = [
+        ("comma.csv", "Node,Deviation,Cause\nPump,No flow,Trip\n"),
+        ("semi.csv", "Node;Deviation;Cause\nPump;No flow;Trip\n"),
+        ("tab.tsv", "Node\tDeviation\tCause\nPump\tNo flow\tTrip\n"),
+    ];
+    for (name, body) in cases {
+        let path = dir.path().join(name);
+        std::fs::write(&path, body).unwrap();
+        let p = preview(&path, None, None).unwrap();
+        assert_eq!(p.rows.len(), 1, "{name}");
+        assert_eq!(p.rows[0].node, "Pump", "{name}");
+        assert_eq!(p.rows[0].deviation, "No flow", "{name}");
+        assert_eq!(p.rows[0].cause, "Trip", "{name}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_report_write_does_not_claim_report_exists() {
+    let dir = tempfile::tempdir().unwrap();
+    let csv = dir.path().join("simple.csv");
+    std::fs::write(&csv, "Node,Deviation,Cause,Extra\nPump,No flow,Trip,note\n").unwrap();
+    let target = dir.path().join("Study.hazw");
+    let report_path = dir.path().join("Study import report.txt");
+    // Point at a missing directory so `path.exists()` is false and `fs::write` fails.
+    std::os::unix::fs::symlink("/no-such-hazwright-dir/report.txt", &report_path).unwrap();
+
+    let done = create(&csv, None, None, &target, "Study").unwrap();
+    let notice = done.opened.notice.unwrap_or_default();
+    assert!(!notice.contains("lists what to look at"), "misleading notice: {notice}");
+    assert!(notice.contains("could not be written"), "expected failure notice: {notice}");
+}

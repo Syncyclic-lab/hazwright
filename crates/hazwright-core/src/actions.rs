@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
+use crate::governance::{self, GovernanceEdit};
 use crate::hazop::{self, HazopEdit};
 use crate::history::{Patch, Step};
 use crate::lopa::{self, LopaEdit};
@@ -9,6 +10,11 @@ use crate::model::{Kind, Record, Values, clean, match_key};
 use crate::report::{self, ReportEdit};
 use crate::study::Study;
 use crate::template;
+
+/// Maximum number of inner actions allowed in one `Action::Batch`.
+const MAX_BATCH_ACTIONS: usize = 2000;
+/// Maximum length (in Unicode scalar values) of a batch undo label.
+const MAX_BATCH_LABEL_CHARS: usize = 80;
 
 /// Which text column of a record to change. See the table on `Record`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,6 +92,10 @@ pub enum Action {
     Hazop {
         edit: HazopEdit,
     },
+    /// One change to workshop governance (parking lot, team, sessions, drawings, checklists).
+    Governance {
+        edit: GovernanceEdit,
+    },
     /// Takes every setting from a setup file saved from another study.
     UseSetup {
         json: String,
@@ -111,6 +121,19 @@ pub enum Action {
         id: String,
         by: i64,
     },
+    /// Applies multiple actions atomically as one undoable step.
+    Batch {
+        label: String,
+        actions: Vec<Action>,
+    },
+}
+
+fn batch_label(label: &str) -> String {
+    let cleaned = clean(label);
+    if cleaned.is_empty() {
+        return "batch edit".into();
+    }
+    cleaned.chars().take(MAX_BATCH_LABEL_CHARS).collect()
 }
 
 impl Action {
@@ -132,6 +155,7 @@ impl Action {
             Action::Lopa { .. } => "change LOPA setup",
             Action::Hazop { .. } => "change HAZOP setup",
             Action::Report { .. } => "change report",
+            Action::Governance { .. } => "change governance",
             Action::UseSetup { .. } => "load setup file",
             Action::AddItem { kind: Kind::Safeguard, .. } => "add safeguard",
             Action::AddItem { .. } => "add recommendation",
@@ -139,117 +163,143 @@ impl Action {
             Action::EditItem { .. } => "reword here",
             Action::Delete { .. } => "delete",
             Action::Move { .. } => "move",
+            Action::Batch { .. } => "batch edit",
         }
     }
 }
 
 impl Study {
     pub fn apply(&mut self, action: Action) -> Result<Patch> {
-        let label = action.label();
-        self.step(label, |step| match action {
-            Action::AddNode { name, intent, deviations } => {
-                let mut node = Record::new(Kind::Node, None, &clean(&name));
-                node.detail = clean(&intent);
-                node.position = next_position(&step.list("kind", "node")?);
-                let id = node.id.clone();
-                step.put(node)?;
-                for (position, name) in deviations.iter().enumerate() {
-                    let mut deviation = Record::new(Kind::Deviation, Some(&id), &clean(name));
-                    deviation.position = position as i64;
-                    step.put(deviation)?;
+        match action {
+            Action::Batch { label, actions } => {
+                if actions.len() > MAX_BATCH_ACTIONS {
+                    return Err(Error::Rule("A batch can contain at most 2,000 actions."));
                 }
-                Ok(())
+                if actions.iter().any(|inner| matches!(inner, Action::Batch { .. })) {
+                    return Err(Error::Rule("A batch cannot contain another batch."));
+                }
+                let label = batch_label(&label);
+                self.step(&label, |step| {
+                    for inner in actions {
+                        apply_in_step(step, inner)?;
+                    }
+                    Ok(())
+                })
             }
-            Action::AddDeviation { node, name } => {
-                expect(step, &node, Kind::Node)?;
-                let deviation = Record::new(Kind::Deviation, Some(&node), &clean(&name));
-                insert(step, deviation, None)
+            other => {
+                let label = other.label();
+                self.step(label, |step| apply_in_step(step, other))
             }
-            Action::AddScenario { deviation, after, cause } => {
-                expect(step, &deviation, Kind::Deviation)?;
-                let scenario = Record::new(Kind::Scenario, Some(&deviation), &clean(&cause));
-                insert(step, scenario, after.as_deref())
+        }
+    }
+}
+
+fn apply_in_step(step: &mut Step, action: Action) -> Result<()> {
+    match action {
+        Action::AddNode { name, intent, deviations } => {
+            let mut node = Record::new(Kind::Node, None, &clean(&name));
+            node.detail = clean(&intent);
+            node.position = next_position(&step.list("kind", "node")?);
+            let id = node.id.clone();
+            step.put(node)?;
+            for (position, name) in deviations.iter().enumerate() {
+                let mut deviation = Record::new(Kind::Deviation, Some(&id), &clean(name));
+                deviation.position = position as i64;
+                step.put(deviation)?;
             }
-            Action::CopyScenario { id } => {
-                let source = expect(step, &id, Kind::Scenario)?;
-                let copy = Record { id: Record::new(Kind::Scenario, None, "").id, ..source };
-                let copy_id = copy.id.clone();
-                insert(step, copy, Some(&id))?;
-                for link in step.list("parent", &id)? {
-                    let new_id = Record::new(Kind::Link, None, "").id;
-                    step.put(Record { id: new_id, parent: Some(copy_id.clone()), ..link })?;
-                }
-                Ok(())
+            Ok(())
+        }
+        Action::AddDeviation { node, name } => {
+            expect(step, &node, Kind::Node)?;
+            let deviation = Record::new(Kind::Deviation, Some(&node), &clean(&name));
+            insert(step, deviation, None)
+        }
+        Action::AddScenario { deviation, after, cause } => {
+            expect(step, &deviation, Kind::Deviation)?;
+            let scenario = Record::new(Kind::Scenario, Some(&deviation), &clean(&cause));
+            insert(step, scenario, after.as_deref())
+        }
+        Action::CopyScenario { id } => {
+            let source = expect(step, &id, Kind::Scenario)?;
+            let copy = Record { id: Record::new(Kind::Scenario, None, "").id, ..source };
+            let copy_id = copy.id.clone();
+            insert(step, copy, Some(&id))?;
+            for link in step.list("parent", &id)? {
+                let new_id = Record::new(Kind::Link, None, "").id;
+                step.put(Record { id: new_id, parent: Some(copy_id.clone()), ..link })?;
             }
-            Action::SetText { id, field, value } => {
-                let mut record = step.get(&id)?;
-                if record.kind.is_item() || matches!(record.kind, Kind::Link | Kind::Setup) {
-                    return Err(Error::WrongKind); // use EditItem, which handles sharing
-                }
-                match field {
-                    Field::Text => record.text = clean(&value),
-                    Field::Detail => record.detail = clean(&value),
-                }
-                step.put(record)
+            Ok(())
+        }
+        Action::SetText { id, field, value } => {
+            let mut record = step.get(&id)?;
+            if record.kind.is_item() || matches!(record.kind, Kind::Link | Kind::Setup) {
+                return Err(Error::WrongKind); // use EditItem, which handles sharing
             }
-            Action::SetValues { id, values } => {
-                let mut record = step.get(&id)?;
-                if record.kind == Kind::Setup {
-                    return Err(Error::WrongKind); // settings have their own actions
-                }
-                for (key, value) in values {
-                    match clean(&value) {
-                        value if value.is_empty() => record.values.remove(&key),
-                        value => record.values.insert(key, value),
-                    };
-                }
-                step.put(record)
+            match field {
+                Field::Text => record.text = clean(&value),
+                Field::Detail => record.detail = clean(&value),
             }
-            Action::Matrix { edit } => matrix::apply(step, edit),
-            Action::AddLopa { from } => lopa::add_sheet(step, from.as_deref()),
-            Action::CopyLopa { id } => lopa::copy_sheet(step, &id),
-            Action::AddLopaRow { lopa, kind, name, values } => lopa::add_row(step, &lopa, kind, &name, values),
-            Action::Lopa { edit } => lopa::apply(step, edit),
-            Action::Hazop { edit } => hazop::apply(step, edit),
-            Action::Report { edit } => report::apply(step, edit),
-            Action::UseSetup { json } => template::apply(step, &json),
-            Action::AddItem { scenario, kind, text } => {
-                expect(step, &scenario, Kind::Scenario)?;
-                if !kind.is_item() {
-                    return Err(Error::WrongKind);
-                }
-                if clean(&text).is_empty() {
-                    return Ok(());
-                }
-                let item = find_or_add_item(step, kind, &text)?;
-                if is_linked(step, &scenario, &item)? {
-                    return Ok(());
-                }
-                let mut link = Record::new(Kind::Link, Some(&scenario), "");
-                link.item = Some(item);
-                insert(step, link, None)
+            step.put(record)
+        }
+        Action::SetValues { id, values } => {
+            let mut record = step.get(&id)?;
+            if record.kind == Kind::Setup {
+                return Err(Error::WrongKind); // settings have their own actions
             }
-            Action::EditItem { link, text, everywhere } => edit_item(step, &link, &text, everywhere),
-            Action::Delete { id } => {
-                let kind = step.get(&id)?.kind;
-                if kind == Kind::Setup {
-                    return Err(Error::WrongKind);
-                }
-                if kind.is_item() {
-                    return Err(Error::WrongKind); // items go when their last link goes
-                }
-                delete(step, &id)
+            for (key, value) in values {
+                match clean(&value) {
+                    value if value.is_empty() => record.values.remove(&key),
+                    value => record.values.insert(key, value),
+                };
             }
-            Action::Move { id, by } => {
-                let record = step.get(&id)?;
-                let mut group = siblings(step, &record)?;
-                let from = group.iter().position(|r| r.id == id).ok_or(Error::MissingRecord)?;
-                let to = (from as i64 + by).clamp(0, group.len() as i64 - 1) as usize;
-                let moved = group.remove(from);
-                group.insert(to, moved);
-                renumber(step, group)
+            step.put(record)
+        }
+        Action::Matrix { edit } => matrix::apply(step, edit),
+        Action::AddLopa { from } => lopa::add_sheet(step, from.as_deref()),
+        Action::CopyLopa { id } => lopa::copy_sheet(step, &id),
+        Action::AddLopaRow { lopa, kind, name, values } => lopa::add_row(step, &lopa, kind, &name, values),
+        Action::Lopa { edit } => lopa::apply(step, edit),
+        Action::Hazop { edit } => hazop::apply(step, edit),
+        Action::Report { edit } => report::apply(step, edit),
+        Action::Governance { edit } => governance::apply(step, edit),
+        Action::UseSetup { json } => template::apply(step, &json),
+        Action::AddItem { scenario, kind, text } => {
+            expect(step, &scenario, Kind::Scenario)?;
+            if !kind.is_item() {
+                return Err(Error::WrongKind);
             }
-        })
+            if clean(&text).is_empty() {
+                return Ok(());
+            }
+            let item = find_or_add_item(step, kind, &text)?;
+            if is_linked(step, &scenario, &item)? {
+                return Ok(());
+            }
+            let mut link = Record::new(Kind::Link, Some(&scenario), "");
+            link.item = Some(item);
+            insert(step, link, None)
+        }
+        Action::EditItem { link, text, everywhere } => edit_item(step, &link, &text, everywhere),
+        Action::Delete { id } => {
+            let kind = step.get(&id)?.kind;
+            if kind == Kind::Setup {
+                return Err(Error::WrongKind);
+            }
+            if kind.is_item() {
+                return Err(Error::WrongKind); // items go when their last link goes
+            }
+            delete(step, &id)
+        }
+        Action::Move { id, by } => {
+            let record = step.get(&id)?;
+            let mut group = siblings(step, &record)?;
+            let from = group.iter().position(|r| r.id == id).ok_or(Error::MissingRecord)?;
+            let to = (from as i64 + by).clamp(0, group.len() as i64 - 1) as usize;
+            let moved = group.remove(from);
+            group.insert(to, moved);
+            renumber(step, group)
+        }
+        Action::Batch { .. } => Err(Error::Rule("A batch cannot contain another batch.")),
     }
 }
 
@@ -309,8 +359,9 @@ fn drop_if_unused(step: &mut Step, item: &str) -> Result<()> {
 }
 
 fn find_item(step: &Step, kind: Kind, text: &str) -> Result<Option<String>> {
-    let key = match_key(text);
-    Ok(step.list("kind", kind.as_str())?.into_iter().find(|item| match_key(&item.text) == key).map(|item| item.id))
+    let cleaned = clean(text);
+    let key = cleaned.to_lowercase();
+    step.find_item_id(kind.as_str(), &cleaned, &key)
 }
 
 fn find_or_add_item(step: &mut Step, kind: Kind, text: &str) -> Result<String> {
@@ -345,6 +396,7 @@ fn edit_item(step: &mut Step, link_id: &str, text: &str, everywhere: bool) -> Re
     if everywhere && match_id.is_none() {
         return step.put(Record { text: clean(text), ..old });
     }
+    let merging = match_id.is_some();
     // Otherwise point the link, or all links, at a different item.
     let links = if everywhere { step.list("item", &old_id)? } else { vec![link] };
     let new_id = match match_id {
@@ -366,5 +418,22 @@ fn edit_item(step: &mut Step, link_id: &str, text: &str, everywhere: bool) -> Re
             step.put(Record { item: Some(new_id.clone()), ..link })?;
         }
     }
-    drop_if_unused(step, &old_id)
+    if step.list("item", &old_id)?.is_empty() {
+        if merging && !old.values.is_empty() {
+            // Preserve non-conflicting metadata when merging an item that is being removed.
+            let mut target = step.get(&new_id)?;
+            let mut changed = false;
+            for (key, value) in old.values {
+                if let std::collections::btree_map::Entry::Vacant(slot) = target.values.entry(key) {
+                    slot.insert(value);
+                    changed = true;
+                }
+            }
+            if changed {
+                step.put(target)?;
+            }
+        }
+        return step.remove(&old_id);
+    }
+    Ok(())
 }

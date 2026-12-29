@@ -179,8 +179,13 @@ pub fn check_setup(setup: &mut HazopSetup) -> Result<()> {
         return Err(Error::Rule("A node box cannot be a risk rating."));
     }
     let mut names = HashSet::new();
+    let mut ids = HashSet::new();
     for node_type in &mut setup.node_types {
+        node_type.id = clean(&node_type.id);
         node_type.name = clean(&node_type.name);
+        if node_type.id.is_empty() || !ids.insert(node_type.id.clone()) {
+            return Err(Error::Rule("Give every node type its own id."));
+        }
         if node_type.name.is_empty() || !names.insert(match_key(&node_type.name)) {
             return Err(Error::Rule("Give every node type its own name."));
         }

@@ -46,12 +46,21 @@ export function wrap(text: string, width: number, size: number, style: Style, me
         continue;
       }
       if (line) lines.push(line);
-      // A word wider than the whole line, such as a long tag, is cut.
-      while (measure(word, size, style) > width && word.length > 1) {
-        let cut = word.length - 1;
-        while (cut > 1 && measure(word.slice(0, cut), size, style) > width) cut--;
-        lines.push(word.slice(0, cut));
-        word = word.slice(cut);
+      // A word wider than the whole line, such as a long tag, is cut on code-point boundaries.
+      if (measure(word, size, style) > width) {
+        let chars = Array.from(word);
+        while (chars.length > 1 && measure(chars.join(''), size, style) > width) {
+          let lo = 1;
+          let hi = chars.length - 1;
+          while (lo < hi) {
+            const mid = (lo + hi + 1) >> 1;
+            if (measure(chars.slice(0, mid).join(''), size, style) <= width) lo = mid;
+            else hi = mid - 1;
+          }
+          lines.push(chars.slice(0, lo).join(''));
+          chars = chars.slice(lo);
+        }
+        word = chars.join('');
       }
       line = word;
     }
@@ -284,24 +293,30 @@ function reserveContents(pages: Pages, count: number): number[] {
 }
 
 function writeContents(pages: Pages, at: number[], title: string, entries: Entry[]) {
+  if (!at.length) return;
   const { sheet, measure } = pages;
   const right = sheet.width - sheet.margins.right;
   let page = 0;
   let y = sheet.margins.top;
-  const items = () => pages.pages[at[page]!]!.items;
-  items().push({ kind: 'text', x: pages.left, y: y + 15, text: title, size: 15, style: 'bold', color: sheet.accent });
+  const items = () => pages.pages[at[page]!]?.items;
+  const first = items();
+  if (!first) return;
+  first.push({ kind: 'text', x: pages.left, y: y + 15, text: title, size: 15, style: 'bold', color: sheet.accent });
   y += TOC_LINE * 2;
   for (const entry of entries) {
     if (y + TOC_LINE > pages.bottom) {
+      if (page + 1 >= at.length) break;
       page++;
       y = sheet.margins.top;
     }
+    const target = items();
+    if (!target) break;
     const x = pages.left + (entry.level === 2 ? 16 : 0);
     const style: Style = entry.level === 1 ? 'bold' : 'regular';
     const number = String(entry.page);
     const [text = ''] = wrap(entry.text, right - x - 40, 10, style, measure);
-    items().push({ kind: 'text', x, y: y + 10, text, size: 10, style, color: INK });
-    items().push({
+    target.push({ kind: 'text', x, y: y + 10, text, size: 10, style, color: INK });
+    target.push({
       kind: 'text',
       x: right - measure(number, 10, 'regular'),
       y: y + 10,
@@ -310,7 +325,7 @@ function writeContents(pages: Pages, at: number[], title: string, entries: Entry
       style: 'regular',
       color: INK,
     });
-    items().push({ kind: 'rect', x, y: y + TOC_LINE - 2.5, w: right - x, h: 0.5, fill: BAND });
+    target.push({ kind: 'rect', x, y: y + TOC_LINE - 2.5, w: right - x, h: 0.5, fill: BAND });
     y += TOC_LINE;
   }
 }
@@ -319,22 +334,29 @@ function writeContents(pages: Pages, at: number[], title: string, entries: Entry
 function frame(pages: Pages) {
   const { sheet, measure } = pages;
   const right = sheet.width - sheet.margins.right;
-  const headerY = Math.max(16, sheet.margins.top - 9);
-  const footerY = Math.min(sheet.height - 8, sheet.height - sheet.margins.bottom + 16);
+  const showHeader = sheet.margins.top >= 18;
+  const showFooter = sheet.margins.bottom >= 18;
+  const headerY = Math.max(9, sheet.margins.top - 9);
+  const footerY = Math.min(sheet.height - 6, sheet.height - sheet.margins.bottom + 16);
   const one = (text: string, width: number) => wrap(text, width, 8, 'regular', measure)[0] ?? '';
   pages.pages.forEach((page, i) => {
     if (page.cover) return;
     const put = (x: number, y: number, text: string) =>
       text && page.items.push({ kind: 'text', x, y, text, size: 8, style: 'regular', color: MUTED });
-    put(pages.left, headerY, one(sheet.header, pages.width - 100));
-    put(pages.left, footerY, one(sheet.footer, pages.width - 100));
-    if (sheet.pageNumbers) {
-      const number = `Page ${i + 1} of ${pages.pages.length}`;
-      put(right - measure(number, 8, 'regular'), footerY, number);
+    if (showHeader) put(pages.left, headerY, one(sheet.header, pages.width - 100));
+    if (showFooter) {
+      put(pages.left, footerY, one(sheet.footer, pages.width - 100));
+      if (sheet.pageNumbers) {
+        const number = `Page ${i + 1} of ${pages.pages.length}`;
+        put(right - measure(number, 8, 'regular'), footerY, number);
+      }
     }
-    if (sheet.logo) {
-      const size = fitInside(sheet.logo, 90, Math.min(22, sheet.margins.top - 8));
-      page.items.push({ kind: 'logo', x: right - size.w, y: Math.max(4, headerY - size.h + 3), ...size });
+    if (sheet.logo && showHeader) {
+      const maxH = Math.min(22, Math.max(0, sheet.margins.top - 8));
+      if (maxH >= 8) {
+        const size = fitInside(sheet.logo, 90, maxH);
+        page.items.push({ kind: 'logo', x: right - size.w, y: Math.max(4, headerY - size.h + 3), ...size });
+      }
     }
   });
 }

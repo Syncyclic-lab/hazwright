@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -18,6 +23,16 @@ jobs:
           node-version: 22
           cache: npm
       - run: rustup toolchain install stable --profile minimal
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: cargo-win-${{ hashFiles('Cargo.lock', 'crates/**/Cargo.toml', 'src-tauri/Cargo.toml') }}
+          restore-keys: |
+            cargo-win-
       - run: npm ci
       - run: npm test
       - name: Show save times in the optimised build
@@ -41,8 +56,19 @@ jobs:
           node-version: 22
           cache: npm
       - run: rustup toolchain install stable --profile minimal
-      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev xvfb webkit2gtk-driver poppler-utils
-      - run: cargo install tauri-driver --locked
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            ~/.cargo/bin/tauri-driver
+            target/
+          key: cargo-linux-app-${{ hashFiles('Cargo.lock', 'crates/**/Cargo.toml', 'src-tauri/Cargo.toml') }}
+          restore-keys: |
+            cargo-linux-app-
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev xvfb webkit2gtk-driver poppler-utils
+      - run: command -v tauri-driver || cargo install tauri-driver --locked
       - run: npm ci
       - run: npm run tauri build -- --no-bundle
       - run: xvfb-run -a -s "-screen 0 1400x900x24" npm run test:app

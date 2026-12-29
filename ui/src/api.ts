@@ -6,6 +6,7 @@ import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import type { LopaEdit } from './lopa';
+import type { GovernanceEdit } from './governance';
 import type { HazopEdit } from './hazop';
 import { IMPORT_FILES, type ImportPlan, type Preview } from './import';
 import type { ItemKind, Opened, Patch, RoomData } from './model';
@@ -27,6 +28,8 @@ export type Action =
   | { do: 'lopa'; edit: LopaEdit }
   | { do: 'hazop'; edit: HazopEdit }
   | { do: 'report'; edit: ReportEdit }
+  | { do: 'governance'; edit: GovernanceEdit }
+  | { do: 'batch'; label: string; actions: Action[] }
   | { do: 'useSetup'; json: string }
   | { do: 'addItem'; scenario: string; kind: ItemKind; text: string }
   | { do: 'editItem'; link: string; text: string; everywhere: boolean }
@@ -64,6 +67,10 @@ export const api = {
   /** The bytes go as they are; the file name travels beside them. */
   savePdf: (path: string, bytes: Uint8Array) =>
     invoke<void>('save_pdf', bytes, { headers: { path: encodeURIComponent(path) } }),
+  pickExportFile: (suggested: string, label: string, extension: string) =>
+    save({ filters: [{ name: label, extensions: [extension] }], defaultPath: suggested }),
+  saveBytes: (path: string, bytes: Uint8Array) =>
+    invoke<void>('save_bytes', bytes, { headers: { path: encodeURIComponent(path) } }),
   exportMatrix: (path: string) => invoke<void>('export_matrix', { path }),
   importMatrix: (path: string) => invoke<Patch>('import_matrix', { path }),
   pickNewMatrixFile: (suggested: string) => save({ filters: matrixFilters, defaultPath: suggested }),

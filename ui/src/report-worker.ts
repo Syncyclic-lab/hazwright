@@ -14,15 +14,31 @@ let fonts: Promise<Fonts> | undefined;
 
 self.onmessage = async ({ data }: MessageEvent<Ask>) => {
   try {
-    fonts ??= Promise.all([fetched(regular), fetched(bold), fetched(italic)]).then(([regular, bold, italic]) => ({
-      regular: regular!,
-      bold: bold!,
-      italic: italic!,
-    }));
-    const made = await makeReport(data.entries, data.title, data.today, await fonts);
-    self.postMessage({ id: data.id, ...made } satisfies Answer);
+    let loadedFonts: Fonts;
+    try {
+      fonts ??= Promise.all([fetched(regular), fetched(bold), fetched(italic)]).then(([regular, bold, italic]) => ({
+        regular: regular!,
+        bold: bold!,
+        italic: italic!,
+      }));
+      loadedFonts = await fonts;
+    } catch (error) {
+      fonts = undefined;
+      throw error;
+    }
+    const made = await makeReport(data.entries, data.title, data.today, loadedFonts);
+    const answer: Answer = { id: data.id, ...made };
+    const transferable: Transferable[] =
+      made.bytes.buffer instanceof ArrayBuffer &&
+      made.bytes.byteOffset === 0 &&
+      made.bytes.byteLength === made.bytes.buffer.byteLength
+        ? [made.bytes.buffer]
+        : [];
+    (self as unknown as { postMessage: (message: Answer, transfer: Transferable[]) => void }).postMessage(
+      answer,
+      transferable,
+    );
   } catch (error) {
-    fonts = undefined;
     self.postMessage({ id: data.id, error: String(error) } satisfies Answer);
   }
 };

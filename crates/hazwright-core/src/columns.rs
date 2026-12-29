@@ -128,11 +128,25 @@ pub fn value_key(column: &str) -> String {
     format!("col.{column}")
 }
 
+fn needs_drop(old: &[Column], new: &[Column]) -> bool {
+    old.iter().any(|was| match new.iter().find(|now| now.id == was.id) {
+        None => true,
+        Some(now) => {
+            was.kind != now.kind
+                || (now.kind == ColumnType::List
+                    && was.choices.iter().any(|choice| !now.choices.iter().any(|c| c.id == choice.id)))
+        }
+    })
+}
+
 /// Removes what was typed under columns that no longer have a place for it, from
 /// every record of `kind`. It is part of the same step as the change to the
 /// columns, so Undo brings both back, and a copy sent to someone never carries
 /// words that the screen no longer shows.
 pub(crate) fn drop_values(step: &mut Step, kind: &str, old: &[Column], new: &[Column]) -> Result<()> {
+    if !needs_drop(old, new) {
+        return Ok(());
+    }
     for record in step.list("kind", kind)? {
         let mut values = record.values.clone();
         values.retain(|key, value| key.strip_prefix("col.").is_none_or(|column| keeps_value(old, new, column, value)));

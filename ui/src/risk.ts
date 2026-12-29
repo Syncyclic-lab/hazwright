@@ -72,7 +72,15 @@ export function matrixOf(entries: Entries): Matrix {
   const entry = entries.get(MATRIX_ID);
   if (!entry) return EMPTY;
   let matrix = read.get(entry);
-  if (!matrix) read.set(entry, (matrix = JSON.parse(entry.detail) as Matrix));
+  if (!matrix) {
+    try {
+      const parsed = JSON.parse(entry.detail) as Partial<Matrix>;
+      matrix = parsed && typeof parsed === 'object' ? { ...EMPTY, ...parsed } : EMPTY;
+    } catch {
+      matrix = EMPTY;
+    }
+    read.set(entry, matrix);
+  }
   return matrix;
 }
 

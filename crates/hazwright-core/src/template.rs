@@ -11,6 +11,7 @@ use serde_json::{Map, Value};
 
 use crate::actions::Action;
 use crate::error::{Error, Result};
+use crate::governance;
 use crate::hazop::{self, HazopEdit};
 use crate::history::Step;
 use crate::leftover;
@@ -40,8 +41,8 @@ impl Study {
         let rows = query.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
         for row in rows {
             let (name, json) = row?;
-            // The client's name and the like belong to this study, not to the next one.
-            if name == report::DETAILS {
+            // Cover details and workshop governance belong to this study, not to the next one.
+            if name == report::DETAILS || name == governance::NAME {
                 continue;
             }
             sections.insert(name, serde_json::from_str(&json)?);

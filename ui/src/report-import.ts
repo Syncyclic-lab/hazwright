@@ -1,7 +1,7 @@
 // Takes a Word or PDF file a company already uses and makes it the start of the
 // report. A Word file gives words and structure; a PDF gives paper to print on.
 // Both are read here, on this computer.
-import { unzipSync, strFromU8 } from 'fflate';
+import { Unzip, UnzipInflate, strFromU8 } from 'fflate';
 import { PDFDocument } from 'pdf-lib';
 import type { Picture, ReportSetup, Section, SectionKind } from './report';
 
@@ -117,18 +117,69 @@ type Found = { title: string; lines: string[]; kind: SectionKind };
 
 type Parts = { read: (name: string) => Document | null; bytes: (name: string) => Uint8Array | undefined };
 
+const MAX_DOCX_INPUT_BYTES = 25_000_000;
+const MAX_DOCX_PART_BYTES = 20_000_000;
+const MAX_DOCX_TOTAL_BYTES = 25_000_000;
+const MAX_DOCX_ENTRIES = 500;
+
 function open(file: Uint8Array, readXml: ReadXml): Parts {
   const wrong = 'That file is not a Word document. Save an older .doc file as .docx first.';
-  let files: Record<string, Uint8Array>;
+  const tooLarge = 'That Word document is too large to read safely.';
+  if (file.byteLength > MAX_DOCX_INPUT_BYTES) throw new Error(tooLarge);
+
+  const files: Record<string, Uint8Array> = {};
+  let totalBytes = 0;
+  let seenEntries = 0;
+  let overflow = false;
+  let failed = false;
+
   try {
-    // Only the parts that are read are unpacked, and none that would be enormous.
-    files = unzipSync(file, {
-      filter: (f) => /^word\/(.*\.xml|.*\.rels|media\/.*)$/.test(f.name) && f.originalSize < 20_000_000,
+    const unzipper = new Unzip((entry) => {
+      if (overflow || failed) return;
+      if (!/^word\/(.*\.xml|.*\.rels|media\/.*)$/.test(entry.name)) return;
+      if (++seenEntries > MAX_DOCX_ENTRIES) {
+        overflow = true;
+        return;
+      }
+      if ((entry.originalSize ?? 0) > MAX_DOCX_PART_BYTES) {
+        overflow = true;
+        return;
+      }
+      const chunks: Uint8Array[] = [];
+      let entryBytes = 0;
+      entry.ondata = (err, chunk, final) => {
+        if (overflow || failed) return;
+        if (err) {
+          failed = true;
+          return;
+        }
+        entryBytes += chunk.byteLength;
+        totalBytes += chunk.byteLength;
+        if (entryBytes > MAX_DOCX_PART_BYTES || totalBytes > MAX_DOCX_TOTAL_BYTES) {
+          overflow = true;
+          chunks.length = 0;
+          return;
+        }
+        if (chunk.byteLength) chunks.push(chunk);
+        if (final) {
+          const merged = new Uint8Array(entryBytes);
+          let offset = 0;
+          for (const part of chunks) {
+            merged.set(part, offset);
+            offset += part.byteLength;
+          }
+          files[entry.name] = merged;
+        }
+      };
+      entry.start();
     });
+    unzipper.register(UnzipInflate);
+    unzipper.push(file, true);
   } catch {
     throw new Error(wrong);
   }
-  if (!files['word/document.xml']) throw new Error(wrong);
+  if (overflow) throw new Error(tooLarge);
+  if (failed || !files['word/document.xml']) throw new Error(wrong);
   return {
     read: (name) => (files[name] ? readXml(strFromU8(files[name])) : null),
     bytes: (name) => files[name],
@@ -161,8 +212,12 @@ function pictureIn(parts: Parts, part: string, nodes: Element[], notes: Set<stri
   return undefined;
 }
 
-const millimetres = (twips: string, fallback: number) =>
-  twips ? Math.round(Math.min(80, Math.max(5, (Math.abs(Number(twips)) / 1440) * 25.4))) : fallback;
+const millimetres = (twips: string, fallback: number) => {
+  if (!twips) return fallback;
+  const parsed = Math.abs(Number(twips));
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.round(Math.min(80, Math.max(5, (parsed / 1440) * 25.4)));
+};
 
 export function fromWord(file: Uint8Array, current: ReportSetup, readXml: ReadXml = browserXml): Imported {
   const parts = open(file, readXml);
@@ -323,12 +378,17 @@ export function fromWord(file: Uint8Array, current: ReportSetup, readXml: ReadXm
 export async function fromPdf(file: Uint8Array, name: string, current: ReportSetup): Promise<Imported> {
   if (file.length > 5_000_000) throw new Error('That PDF is over 5 MB. Use a smaller one as the letterhead.');
   let pdf: PDFDocument;
+  let width: number;
+  let height: number;
+  let count: number;
   try {
     pdf = await PDFDocument.load(file);
+    count = pdf.getPageCount();
+    if (count === 0) throw new Error('empty');
+    ({ width, height } = pdf.getPage(0).getSize());
   } catch {
     throw new Error('That PDF could not be read. If it has a password, save a copy without one.');
   }
-  const { width, height } = pdf.getPage(0).getSize();
   const setup: ReportSetup = {
     ...current,
     letterhead: 'letterhead',
@@ -341,7 +401,6 @@ export async function fromPdf(file: Uint8Array, name: string, current: ReportSet
       bottom: Math.max(current.margins.bottom, 25),
     },
   };
-  const count = pdf.getPageCount();
   return {
     setup,
     pictures: { letterhead: { name, mime: 'application/pdf', data: toBase64(file) } },

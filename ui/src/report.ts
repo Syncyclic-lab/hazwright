@@ -80,15 +80,26 @@ export const EMPTY: ReportSetup = {
   letterhead: '',
 };
 
-const parsed = <T>(entry: Entry | undefined, fallback: T): T =>
-  entry ? ({ ...fallback, ...JSON.parse(entry.detail) } as T) : fallback;
+function parsed<T>(entry: Entry | undefined, fallback: T): T {
+  if (!entry) return fallback;
+  try {
+    return { ...fallback, ...(JSON.parse(entry.detail) as Partial<T>) };
+  } catch {
+    return fallback;
+  }
+}
 
 export const reportOf = (entries: Entries): ReportSetup => parsed(entries.get(REPORT_ID), EMPTY);
 export const detailsOf = (entries: Entries): Record<string, string> => parsed(entries.get(DETAILS_ID), {});
 
 export function pictureOf(entries: Entries, id: string): Picture | undefined {
   const entry = entries.get(id);
-  return entry ? (JSON.parse(entry.detail) as Picture) : undefined;
+  if (!entry) return undefined;
+  try {
+    return JSON.parse(entry.detail) as Picture;
+  } catch {
+    return undefined;
+  }
 }
 
 /** What is asked about the cover of this study. Any of them can be left blank. */

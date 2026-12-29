@@ -1,12 +1,15 @@
 // The Scribe sheet: the node's header on top, one row per cause under it.
 // Which columns there are, and in what order, comes from the team's HAZOP setup.
-import { useMemo, useState, type MouseEvent } from 'react';
+import { useEffect, useMemo, useState, type ClipboardEvent, type MouseEvent } from 'react';
+import type { Action } from './api';
+import { planBulkCopy, planBulkDelete, planBulkMove, planBulkReview, selectRange, toggleSelect } from './bulk';
 import { Cell } from './Cell';
 import { shares, type Column, type Width } from './columns';
 import { boxAfterCause, layout, ownText, stageOf, valueKey, type HazopSetup } from './hazop';
 import { ContextMenu, Menu, type MenuItem } from './Menu';
 import { NodeBanner } from './NodeBanner';
 import { frequencyWords, setupOf, summarize, targetFor } from './lopa';
+import { isMultiCellPaste, planCausePaste, type CausePastePlan } from './paste';
 import { RiskCell } from './RiskCell';
 import {
   causesUsing,
@@ -21,6 +24,7 @@ import {
 import type { Matrix } from './risk';
 import { lopaPills, NO_LOPA } from './row';
 import { RowHead } from './RowHead';
+import { Button, Dialog } from './ui';
 import './hazop-rows.scss';
 
 export type Edits = {
@@ -36,6 +40,8 @@ export type Edits = {
   lopa: (cause: string) => void;
   move: (id: string, by: number) => void;
   remove: (id: string) => void;
+  batch: (label: string, actions: Action[]) => void;
+  pasteCauses: (plan: CausePastePlan) => void;
   draft: (cell: string, text: string | null) => void;
   typing: (scenario: string | null, text: string) => void;
 };
@@ -74,6 +80,52 @@ export function Sheet(props: Props) {
   const underStrip = (i: number) => (i < 2 ? 'under-strip' : '');
   const pills = useMemo(() => lopaPills(summarize(entries, index)), [entries, index]);
   const [rightClick, setRightClick] = useState<{ x: number; y: number; cause: string } | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [anchorRow, setAnchorRow] = useState<string | null>(null);
+  const [pastePlan, setPastePlan] = useState<CausePastePlan | null>(null);
+  const causeIds = useMemo(() => causes.map((c) => c.id), [causes]);
+  const selectedIds = useMemo(() => causeIds.filter((id) => selected.has(id)), [causeIds, selected]);
+  const reviewCol = all.find((c) => c.id === 'review' && c.type === 'list');
+  const allSelected = causes.length > 0 && selectedIds.length === causes.length;
+
+  useEffect(() => {
+    setSelected(new Set());
+    setAnchorRow(null);
+    setPastePlan(null);
+  }, [deviation.id]);
+
+  const toggleRow = (id: string, shiftKey: boolean) => {
+    if (shiftKey && anchorRow) {
+      setSelected((prev) => selectRange(prev, causeIds, anchorRow, id, false));
+    } else {
+      setSelected((prev) => toggleSelect(prev, id));
+      setAnchorRow(id);
+    }
+  };
+
+  const handlePaste = (event: ClipboardEvent<HTMLDivElement>) => {
+    const text = event.clipboardData?.getData('text/plain') ?? '';
+    if (!isMultiCellPaste(text)) return;
+    event.preventDefault();
+    const cellAttr = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-cell]')?.dataset.cell ?? '';
+    let startColumnId = 'cause';
+    if (cellAttr.endsWith(':detail')) startColumnId = 'consequence';
+    else if (cellAttr.startsWith('add:safeguard:')) startColumnId = 'safeguards';
+    else if (cellAttr.startsWith('add:recommendation:')) startColumnId = 'recommendations';
+    else if (cellAttr.includes(':col:')) startColumnId = cellAttr.slice(cellAttr.indexOf(':col:') + 5);
+    const plan = planCausePaste(text, {
+      deviationId: deviation.id,
+      columns,
+      startColumnId,
+      matrix,
+    });
+    if (plan.rows.length > 0) setPastePlan(plan);
+  };
+
+  const clearSelection = () => {
+    setSelected(new Set());
+    setAnchorRow(null);
+  };
   const words = columns.filter((c) => c.type !== 'risk');
   const wordShares = shares(words);
   const widthOf = (c: Column) => (c.type === 'risk' ? RATING_WIDTHS[c.width] : `${wordShares[words.indexOf(c)]}%`);
@@ -206,7 +258,8 @@ export function Sheet(props: Props) {
         return items(scenario, 'recommendation');
       default:
         if (column.type === 'risk') {
-          const stage = matrix.stages.find((st) => st.id === stageOf(column))!;
+          const stage = matrix.stages.find((st) => st.id === stageOf(column));
+          if (!stage) return null;
           return (
             <RiskCell
               matrix={matrix}
@@ -254,10 +307,13 @@ export function Sheet(props: Props) {
 
   const addBox = `add:cause:${deviation.id}`;
   const addCause = () => {
-    const typed = document.querySelector<HTMLElement>(`[data-cell="${CSS.escape(addBox)}"]`);
-    // Leaving a box with words in it adds them. An empty box adds a blank row.
-    if (typed?.dataset.dirty) typed.blur();
-    else edits.addCause(deviation.id, null, '');
+    const typed = document.querySelector<HTMLTextAreaElement>(`[data-cell="${CSS.escape(addBox)}"]`);
+    // Leaving a focused box with words in it adds them. An unfocused recovered draft commits directly.
+    if (typed?.dataset.dirty) {
+      if (document.activeElement === typed) typed.blur();
+      else if (typed.value.trim()) edits.addCause(deviation.id, null, typed.value.trim());
+      else edits.addCause(deviation.id, null, '');
+    } else edits.addCause(deviation.id, null, '');
   };
 
   const nodeFields = setup.nodeFields.filter((field) => !field.hidden);
@@ -293,9 +349,77 @@ export function Sheet(props: Props) {
         preview={preview}
         mustOpen={folds.includes(restored?.cell ?? '')}
       />
-      <div className="sheet-scroll">
-        <table className="sheet" style={{ minWidth: tableWidth }}>
+      {selectedIds.length > 0 && (
+        <div className="bulk-bar" role="toolbar" aria-label="Bulk actions for selected causes">
+          <strong>{selectedIds.length} selected</strong>
+          <Button kind="subtle" onClick={clearSelection}>
+            Clear
+          </Button>
+          {reviewCol && (
+            <select
+              aria-label="Set review status for selected causes"
+              value=""
+              onChange={(e) => {
+                if (!e.target.value) return;
+                const actions = planBulkReview(entries, selectedIds, reviewCol.id, e.target.value, {
+                  orderedIds: causeIds,
+                });
+                if (actions.length) edits.batch('bulk review status', actions);
+              }}
+            >
+              <option value="">Set {reviewCol.name}…</option>
+              {reviewCol.choices.map((choice) => (
+                <option key={choice.id} value={choice.id}>
+                  {choice.name}
+                </option>
+              ))}
+            </select>
+          )}
+          <Button
+            kind="subtle"
+            onClick={() => {
+              const actions = planBulkCopy(causeIds, selectedIds);
+              if (actions.length) edits.batch('copy selected causes', actions);
+              clearSelection();
+            }}
+          >
+            Copy
+          </Button>
+          <Button
+            kind="subtle"
+            onClick={() => {
+              const actions = planBulkMove(causeIds, selectedIds, -1);
+              if (actions.length) edits.batch('move selected causes up', actions);
+            }}
+          >
+            Move up
+          </Button>
+          <Button
+            kind="subtle"
+            onClick={() => {
+              const actions = planBulkMove(causeIds, selectedIds, 1);
+              if (actions.length) edits.batch('move selected causes down', actions);
+            }}
+          >
+            Move down
+          </Button>
+          <Button
+            kind="subtle"
+            className="bulk-danger"
+            onClick={() => {
+              const actions = planBulkDelete(causeIds, selectedIds);
+              if (actions.length) edits.batch('delete selected causes', actions);
+              clearSelection();
+            }}
+          >
+            Delete
+          </Button>
+        </div>
+      )}
+      <div className="sheet-scroll" onPaste={handlePaste}>
+        <table className="sheet" style={{ minWidth: tableWidth + 28 }}>
           <colgroup>
+            <col style={{ width: 28 }} />
             <col style={{ width: HEAD_WIDTH }} />
             {columns.map((column) => (
               <col key={column.id} style={{ width: widthOf(column) }} />
@@ -303,6 +427,15 @@ export function Sheet(props: Props) {
           </colgroup>
           <thead>
             <tr>
+              <th className="row-select">
+                <input
+                  type="checkbox"
+                  aria-label="Select all causes"
+                  checked={allSelected}
+                  disabled={!causes.length}
+                  onChange={() => setSelected(allSelected ? new Set() : new Set(causeIds))}
+                />
+              </th>
               <th>No.</th>
               {columns.map((column) => (
                 <th key={column.id}>{column.name}</th>
@@ -312,8 +445,22 @@ export function Sheet(props: Props) {
           <tbody>
             {causes.map((s, row) => {
               const [, , up, down, remove] = rowItems(s);
+              const isSelected = selected.has(s.id);
               return (
-                <tr key={s.id} data-scenario={s.id} onContextMenu={(e) => openRowMenu(e, s.id)}>
+                <tr
+                  key={s.id}
+                  data-scenario={s.id}
+                  className={isSelected ? 'is-selected' : undefined}
+                  onContextMenu={(e) => openRowMenu(e, s.id)}
+                >
+                  <td className="row-select">
+                    <input
+                      type="checkbox"
+                      aria-label={`Select cause ${row + 1}`}
+                      checked={isSelected}
+                      onChange={(e) => toggleRow(s.id, (e.nativeEvent as globalThis.MouseEvent).shiftKey)}
+                    />
+                  </td>
                   <RowHead
                     number={row + 1}
                     pill={pills.get(s.id) ?? NO_LOPA}
@@ -340,6 +487,7 @@ export function Sheet(props: Props) {
               );
             })}
             <tr>
+              <td className="row-select" />
               <td className="row-head">
                 <div className="row-strip">
                   {/* Holding the mouse down keeps the cursor in the box, so its words are not saved twice. */}
@@ -379,6 +527,64 @@ export function Sheet(props: Props) {
           items={rowItems(causes.find((c) => c.id === rightClick.cause)!)}
           onClose={() => setRightClick(null)}
         />
+      )}
+      {pastePlan && (
+        <Dialog
+          title={`Paste ${pastePlan.rows.length} ${pastePlan.rows.length === 1 ? 'cause' : 'causes'}?`}
+          primaryText={`Paste ${pastePlan.rows.length}`}
+          secondaryText="Cancel"
+          onPrimary={() => {
+            const plan = pastePlan;
+            setPastePlan(null);
+            edits.pasteCauses(plan);
+          }}
+          onSecondary={() => setPastePlan(null)}
+          onClose={() => setPastePlan(null)}
+        >
+          <div className="paste-preview">
+            <p>
+              Columns detected:{' '}
+              {pastePlan.mappedColumns
+                .filter((c) => c.kind !== 'skip')
+                .map((c) => c.columnName)
+                .join(', ') || 'Cause'}
+              {pastePlan.hasHeader ? ' (header row skipped)' : ''}
+            </p>
+            {pastePlan.truncated && (
+              <p className="paste-warn">
+                Clipboard exceeded the paste safety limit; only the first {pastePlan.rows.length} rows will be pasted.
+              </p>
+            )}
+            {pastePlan.warnings.length > 0 && (
+              <ul className="paste-warn">
+                {pastePlan.warnings.slice(0, 5).map((w, i) => (
+                  <li key={i}>{w}</li>
+                ))}
+              </ul>
+            )}
+            <table className="paste-sample">
+              <thead>
+                <tr>
+                  <th>Cause</th>
+                  <th>Consequence</th>
+                  <th>Safeguards</th>
+                  <th>Recommendations</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pastePlan.rows.slice(0, 5).map((r, i) => (
+                  <tr key={i}>
+                    <td>{r.cause || '—'}</td>
+                    <td>{r.consequence || '—'}</td>
+                    <td>{r.safeguards.length || '—'}</td>
+                    <td>{r.recommendations.length || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {pastePlan.rows.length > 5 && <p className="hint">…and {pastePlan.rows.length - 5} more rows.</p>}
+          </div>
+        </Dialog>
       )}
     </main>
   );

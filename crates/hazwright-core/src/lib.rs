@@ -10,11 +10,13 @@
 //! 7. `matrix`   - the team's own risk matrix
 //! 8. `lopa`     - LOPA sheets, and how the team does LOPA
 //! 9. `report`   - how the team lays out its PDF report
-//! 10. `import`  - starting a study from another program's work
+//! 10. `governance` - parking lot, team, sessions, drawings, and compliance checklists
+//! 11. `import`  - starting a study from another program's work
 
 mod actions;
 mod columns;
 mod error;
+mod governance;
 mod hazop;
 mod history;
 mod import;
@@ -33,6 +35,11 @@ mod template;
 pub use actions::{Action, Field};
 pub use columns::{Choice, Column, ColumnType, Width, check_columns, keeps_value, value_key};
 pub use error::{Error, Result};
+pub use governance::{
+    Checklist, ChecklistQuestion, ChecklistQuestionPatch, ChecklistStatus, Drawing, DrawingPatch, GovernanceData,
+    GovernanceEdit, ParkingCategory, ParkingItem, ParkingItemPatch, ParkingStatus, Session, SessionPatch, TeamMember,
+    TeamMemberPatch,
+};
 pub use hazop::{BUILTIN_COLUMNS, HazopEdit, HazopSetup, NodeType, check_setup};
 pub use history::{Change, Patch};
 pub use import::Imported;

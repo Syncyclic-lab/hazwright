@@ -217,7 +217,7 @@ pub enum LopaEdit {
 }
 
 fn new_id() -> String {
-    uuid::Uuid::new_v4().to_string()[..8].to_owned()
+    uuid::Uuid::new_v4().simple().to_string()[..16].to_owned()
 }
 
 /// Reads "0.01", "1e-2" or "1/100". Empty means "no value".
@@ -263,12 +263,40 @@ impl LopaSetup {
     /// The rules a whole set of settings keeps, such as one read from a file.
     fn check(&mut self) -> Result<()> {
         let fine = |value: f64, most: f64| value.is_finite() && value > 0.0 && value <= most;
-        let rows = |list: &[LibraryRow], most| list.iter().all(|row| row.value.is_none_or(|v| fine(v, most)));
-        if !rows(&self.events, f64::MAX) || !self.targets.values().all(|v| fine(*v, f64::MAX)) {
+        let check_rows = |list: &mut [LibraryRow], most: f64, message: &'static str| -> Result<()> {
+            let mut ids = HashSet::new();
+            for row in list {
+                row.id = clean(&row.id);
+                row.name = named(&row.name)?;
+                if row.id.is_empty() || !ids.insert(row.id.clone()) {
+                    return Err(Error::Rule("Two library rows share an id."));
+                }
+                if row.value.is_some_and(|v| !fine(v, most)) {
+                    return Err(Error::Rule(message));
+                }
+            }
+            Ok(())
+        };
+        check_rows(&mut self.events, f64::MAX, FREQUENCY)?;
+        check_rows(&mut self.layers, 1.0, CHANCE)?;
+        check_rows(&mut self.modifiers, 1.0, CHANCE)?;
+        if !self.targets.values().all(|v| fine(*v, f64::MAX)) {
             return Err(Error::Rule(FREQUENCY));
         }
-        if !rows(&self.layers, 1.0) || !rows(&self.modifiers, 1.0) {
-            return Err(Error::Rule(CHANCE));
+        if self.checks.len() > 8 {
+            return Err(Error::Rule("A layer can have at most 8 checks."));
+        }
+        let mut check_ids = HashSet::new();
+        let mut check_names = HashSet::new();
+        for check in &mut self.checks {
+            check.id = clean(&check.id);
+            check.name = named(&check.name)?;
+            if check.id.is_empty() || !check_ids.insert(check.id.clone()) {
+                return Err(Error::Rule("Two checks share an id."));
+            }
+            if !check_names.insert(match_key(&check.name)) {
+                return Err(Error::Rule("Two checks have the same name. Rename one."));
+            }
         }
         check_columns(&mut self.columns, &[])?;
         if self.columns.iter().any(|c| c.kind == ColumnType::Risk) {

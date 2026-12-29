@@ -70,20 +70,27 @@ impl Study {
             std::io::ErrorKind::AlreadyExists => Error::AlreadyExists,
             _ => Error::File(error),
         })?;
-        let study = Study::connect(path)?;
-        study.use_write_ahead_log()?;
-        study.db.execute_batch(&format!(
-            "BEGIN; {TABLES}
-             PRAGMA application_id = {APPLICATION_ID};
-             PRAGMA user_version = {FILE_VERSION};
-             COMMIT;"
-        ))?;
-        study.write(|| {
-            study.set_info("title", title)?;
-            setup::seed(&study.db)
-        })?;
-        let _ = study.tidy();
-        Ok(study)
+        let made = (|| {
+            let study = Study::connect(path)?;
+            study.use_write_ahead_log()?;
+            study.db.execute_batch(&format!(
+                "BEGIN; {TABLES}
+                 PRAGMA application_id = {APPLICATION_ID};
+                 PRAGMA user_version = {FILE_VERSION};
+                 COMMIT;"
+            ))?;
+            study.write(|| {
+                study.set_info("title", title)?;
+                setup::seed(&study.db)
+            })?;
+            let _ = study.tidy();
+            Ok(study)
+        })();
+        if made.is_err() {
+            let _ = std::fs::remove_file(path);
+            let _ = std::fs::remove_file(leftover::side_file(path));
+        }
+        made
     }
 
     pub fn open(path: &Path) -> Result<Study> {

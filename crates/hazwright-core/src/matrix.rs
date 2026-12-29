@@ -223,7 +223,14 @@ impl Study {
             return Err(Error::AlreadyExists);
         }
         let file = MatrixFile { hazwright_risk_matrix: 1, matrix: self.matrix()? };
-        std::fs::write(path, serde_json::to_string_pretty(&file)?)?;
+        let bytes = serde_json::to_string_pretty(&file)?;
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let working = path.with_file_name(format!("{name}.{}.part", uuid::Uuid::new_v4()));
+        let written = std::fs::write(&working, bytes).and_then(|()| std::fs::rename(&working, path));
+        if written.is_err() {
+            let _ = std::fs::remove_file(&working);
+        }
+        written?;
         Ok(())
     }
 
@@ -240,13 +247,42 @@ pub(crate) fn apply(step: &mut Step, edit: MatrixEdit) -> Result<()> {
     if matrix.locked && !matches!(edit, MatrixEdit::SetLocked { .. }) {
         return Err(Error::MatrixLocked);
     }
+    let removed = match &edit {
+        MatrixEdit::RemoveName { list, id } => Some((*list, id.clone())),
+        _ => None,
+    };
     matrix.change(edit)?;
     matrix.check()?;
+    if let Some((list, id)) = removed {
+        drop_name_values(step, list, &id)?;
+    }
     setup::write(step, NAME, &matrix)
 }
 
+fn drop_name_values(step: &mut Step, list: List, id: &str) -> Result<()> {
+    let prefix = match list {
+        List::Stages => format!("risk.{id}."),
+        List::Categories => String::new(),
+    };
+    let suffix = match list {
+        List::Stages => String::new(),
+        List::Categories => format!(".s.{id}"),
+    };
+    for scenario in step.list("kind", "scenario")? {
+        let mut values = scenario.values.clone();
+        values.retain(|key, _| match list {
+            List::Stages => !key.starts_with(&prefix),
+            List::Categories => !(key.starts_with("risk.") && key.ends_with(&suffix)),
+        });
+        if values != scenario.values {
+            step.put(crate::model::Record { values, ..scenario })?;
+        }
+    }
+    Ok(())
+}
+
 fn new_id() -> String {
-    uuid::Uuid::new_v4().to_string()[..8].to_owned()
+    uuid::Uuid::new_v4().simple().to_string()[..16].to_owned()
 }
 
 fn index<T>(list: &[T], id: &str, id_of: impl Fn(&T) -> &str) -> Result<usize> {

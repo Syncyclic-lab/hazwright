@@ -1,6 +1,6 @@
 // "Study setup": every choice a team can make about a study, in one place,
 // opened from the header. Each part of the program adds one tab.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Action } from './api';
 import { HazopTab } from './HazopTab';
 import { lopaTab } from './LopaSetup';
@@ -40,6 +40,9 @@ type Props = SetupProps & {
 
 export function Setup({ first = TABS[0]!.id, undo, onUndo, ...props }: Props) {
   const [open, setOpen] = useState(first);
+  useEffect(() => {
+    if (first) setOpen(first);
+  }, [first]);
   const { Tab, name, about, id } = TABS.find((t) => t.id === open) ?? TABS[0]!;
   return (
     <div className="body">

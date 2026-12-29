@@ -27,8 +27,25 @@ pub fn decode(bytes: &[u8]) -> Decoded {
 
 pub fn read(decoded: Decoded, stem: &str) -> Result<Source, String> {
     let text = &decoded.text;
+    // Inspect only the first 20 records from a bounded prefix instead of parsing the whole file 4 times.
+    let mut sample_end = text.len().min(256 * 1024);
+    while !text.is_char_boundary(sample_end) {
+        sample_end -= 1;
+    }
+    let sample = &text[..sample_end];
     // The separator is whichever makes the most columns in the first lines.
-    let columns = |d: u8| parse(text, d).map_or(0, |rows| rows.iter().take(20).map(Vec::len).sum::<usize>());
+    let columns = |d: u8| {
+        csv::ReaderBuilder::new()
+            .delimiter(d)
+            .has_headers(false)
+            .flexible(true)
+            .from_reader(sample.as_bytes())
+            .records()
+            .take(20)
+            .filter_map(Result::ok)
+            .map(|record| record.len())
+            .sum::<usize>()
+    };
     // A tie goes to the tab, then the semicolon.
     let delimiter = (*b",;\t").into_iter().max_by_key(|&d| columns(d)).unwrap_or(b',');
     let rows = parse(text, delimiter)?;

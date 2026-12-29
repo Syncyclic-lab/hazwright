@@ -77,9 +77,46 @@ async fn missing_files(paths: Vec<String>) -> Vec<String> {
     paths.into_iter().filter(|path| !Path::new(path).is_file()).collect()
 }
 
+/// Largest setup file read from disk (15 MB accommodates base64 logo and letterhead).
+const LARGEST_SETUP: u64 = 15_000_000;
+
+fn normalize_path(path: &Path) -> String {
+    let resolved =
+        std::fs::canonicalize(path).or_else(|_| std::path::absolute(path)).unwrap_or_else(|_| path.to_path_buf());
+    let text = resolved.to_string_lossy().replace('\\', "/");
+    let text = text.strip_prefix("//?/").unwrap_or(&text).to_owned();
+    if cfg!(windows) { text.to_lowercase() } else { text }
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    normalize_path(a) == normalize_path(b)
+}
+
+/// Writes bytes atomically via a sibling `.part` temp file and rename.
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+    let temp = path.with_file_name(format!("{name}.{}.{seq}.part", std::process::id()));
+    let result = std::fs::write(&temp, bytes).and_then(|()| std::fs::rename(&temp, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    result
+}
+
+fn request_path(request: &tauri::ipc::Request) -> Option<PathBuf> {
+    let raw = request.headers().get("path").and_then(|value| value.to_str().ok())?;
+    if raw.is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(percent_encoding::percent_decode_str(raw).decode_utf8_lossy().into_owned()))
+}
+
 #[tauri::command]
 fn open_study(current: State<Current>, path: PathBuf) -> Answer<Opened> {
-    if current.lock().as_ref().is_some_and(|study| study.path() == path) {
+    if current.lock().as_ref().is_some_and(|study| same_path(study.path(), &path)) {
         return current.with(|study| study.load());
     }
     current.switch(|| Study::open(&path))
@@ -128,6 +165,26 @@ fn save_copy(current: State<Current>, path: PathBuf) -> Answer<()> {
     current.with(|study| study.save_copy(&path))
 }
 
+/// Writes binary output (PDF report, Excel workbook, or Word document) atomically.
+/// The screen hands raw bytes over with the destination path percent-encoded in the `path` header.
+#[tauri::command]
+fn save_bytes(request: tauri::ipc::Request) -> Answer<()> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("The file could not be read.".into());
+    };
+    let path = request_path(&request).ok_or("Choose a file name first.")?;
+    let allowed = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ["pdf", "xlsx", "docx"].iter().any(|ok| ext.eq_ignore_ascii_case(ok)));
+    if !allowed {
+        return Err("Give the file a name ending in .pdf, .xlsx, or .docx.".into());
+    }
+    write_atomic(&path, bytes).map_err(|error| {
+        format!("The file could not be written. If it is open in another program, close it and try again. ({error})")
+    })
+}
+
 /// Writes the finished report. The screen builds the PDF and hands its bytes over as
 /// they are, with the file name in a header, so that a long report is not turned into
 /// text on the way. Only `.pdf` names are written to.
@@ -136,12 +193,11 @@ fn save_pdf(request: tauri::ipc::Request) -> Answer<()> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
         return Err("The report could not be read.".into());
     };
-    let path = request.headers().get("path").and_then(|value| value.to_str().ok()).unwrap_or_default();
-    let path = PathBuf::from(percent_encoding::percent_decode_str(path).decode_utf8_lossy().into_owned());
+    let path = request_path(&request).ok_or("Give the report a name ending in .pdf.")?;
     if !path.extension().is_some_and(|end| end.eq_ignore_ascii_case("pdf")) {
         return Err("Give the report a name ending in .pdf.".into());
     }
-    std::fs::write(path, bytes).map_err(|error| {
+    write_atomic(&path, bytes).map_err(|error| {
         format!("The PDF could not be written. If it is open in another program, close it and try again. ({error})")
     })
 }
@@ -150,14 +206,23 @@ fn save_pdf(request: tauri::ipc::Request) -> Answer<()> {
 #[tauri::command]
 fn save_setup(current: State<Current>, path: PathBuf) -> Answer<()> {
     let text = current.with(|study| study.setup_file())?;
-    std::fs::write(path, text).map_err(|error| format!("The setup file could not be written: {error}"))
+    write_atomic(&path, text.as_bytes()).map_err(|error| format!("The setup file could not be written: {error}"))
 }
 
 /// Reads a setup file. The study checks it when the screen sends it back as an action,
 /// so loading one can be undone like any other change.
 #[tauri::command]
 fn read_setup(path: PathBuf) -> Answer<String> {
-    std::fs::read_to_string(path).map_err(|error| format!("The setup file could not be read: {error}"))
+    use std::io::Read;
+    let file = std::fs::File::open(path).map_err(|error| format!("The setup file could not be read: {error}"))?;
+    let mut bytes = Vec::new();
+    file.take(LARGEST_SETUP + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("The setup file could not be read: {error}"))?;
+    if bytes.len() as u64 > LARGEST_SETUP {
+        return Err("The setup file is too large (over 15 MB).".into());
+    }
+    String::from_utf8(bytes).map_err(|error| format!("The setup file could not be read: {error}"))
 }
 
 #[tauri::command]
@@ -176,22 +241,32 @@ fn import_matrix(app: AppHandle, current: State<Current>, path: PathBuf) -> Answ
 /// `async`, as are the commands below, so that a big file does not freeze the window.
 #[tauri::command]
 async fn import_preview(source: PathBuf, plan: Option<Plan>, setup: Option<String>) -> Answer<Preview> {
-    hazwright_import::preview(&source, plan, setup.as_deref())
+    tauri::async_runtime::spawn_blocking(move || hazwright_import::preview(&source, plan, setup.as_deref()))
+        .await
+        .map_err(|error| format!("The import could not finish: {error}"))?
 }
 
 /// Makes a new study from another program's file and opens it.
 #[tauri::command]
 async fn import_create(
-    current: State<'_, Current>,
+    app: AppHandle,
     source: PathBuf,
     plan: Option<Plan>,
     setup: Option<String>,
     path: PathBuf,
     title: String,
 ) -> Answer<Opened> {
-    let made = hazwright_import::create(&source, plan, setup.as_deref(), &path, &title)?;
-    *current.lock() = Some(made.study);
-    Ok(made.opened)
+    tauri::async_runtime::spawn_blocking(move || {
+        let current = app.state::<Current>();
+        if current.lock().as_ref().is_some_and(|study| same_path(study.path(), &path)) {
+            return Err("Close this study before replacing it, or choose another file name.".into());
+        }
+        let made = hazwright_import::create(&source, plan, setup.as_deref(), &path, &title)?;
+        *current.lock() = Some(made.study);
+        Ok(made.opened)
+    })
+    .await
+    .map_err(|error| format!("The import could not finish: {error}"))?
 }
 
 /// Gives the window Windows 11's "Mica" backdrop: a faint tint of the desktop behind
@@ -249,6 +324,7 @@ fn main() {
             redo,
             save_draft,
             save_copy,
+            save_bytes,
             save_pdf,
             save_setup,
             read_setup,

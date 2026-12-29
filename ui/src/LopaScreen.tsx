@@ -1,7 +1,7 @@
 // The LOPA screen: the study's sheets on the left, and on the right one sheet laid
 // out in the order of the sum. The sum and its answer are pinned at the top, so the
 // whole room watches the gap change as layers are ticked (docs/lessons/22).
-import type { FocusEvent } from 'react';
+import { useMemo, type FocusEvent } from 'react';
 import type { Action } from './api';
 import { Cell } from './Cell';
 import { valueKey } from './hazop';
@@ -59,13 +59,13 @@ const numberOf = (at: number) => `LOPA-${String(at + 1).padStart(2, '0')}`;
 export function Lopa(props: Props) {
   const { entries, index, send } = props;
   const setup = setupOf(entries);
-  const sheets = summarize(entries, index);
+  const sheets = useMemo(() => summarize(entries, index), [entries, index]);
   const at = Math.max(
     0,
     sheets.findIndex((s) => s.sheet.id === props.sheetId),
   );
   const current = sheets[at];
-  const started = new Set(sheets.map((s) => s.sheet.values[KEY.from]));
+  const started = useMemo(() => new Set(sheets.map((s) => s.sheet.values[KEY.from])), [sheets]);
   const met = sheets.filter((s) => s.verdict.state === 'met').length;
 
   const add = (from: string | null) =>
@@ -76,13 +76,17 @@ export function Lopa(props: Props) {
       props.focus(`${added.id}:${from ? KEY.frequency : 'text'}`);
     });
 
-  const causes = index.nodes.flatMap((node) =>
-    index.childrenOf(node.id).flatMap((deviation) =>
-      index.childrenOf(deviation.id).map((cause) => ({
-        id: cause.id,
-        label: `${node.text} › ${deviation.text}: ${cause.text || '(no cause written)'}`,
-      })),
-    ),
+  const causes = useMemo(
+    () =>
+      index.nodes.flatMap((node) =>
+        index.childrenOf(node.id).flatMap((deviation) =>
+          index.childrenOf(deviation.id).map((cause) => ({
+            id: cause.id,
+            label: `${node.text} › ${deviation.text}: ${cause.text || '(no cause written)'}`,
+          })),
+        ),
+      ),
+    [index],
   );
 
   return (
@@ -436,15 +440,17 @@ function SheetView(props: SheetProps) {
             </span>
             <Button
               onClick={() =>
-                missing.forEach((item) =>
-                  send({
-                    do: 'addLopaRow',
+                send({
+                  do: 'batch',
+                  label: 'list safeguards',
+                  actions: missing.map((item) => ({
+                    do: 'addLopaRow' as const,
                     lopa: sheet.id,
-                    kind: 'layer',
+                    kind: 'layer' as const,
                     name: item.text,
                     values: { [KEY.from]: item.id },
-                  }),
-                )
+                  })),
+                })
               }
             >
               List them

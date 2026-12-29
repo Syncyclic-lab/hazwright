@@ -2,14 +2,15 @@
 // Runs like tests/app.mjs: node tests/lopa-app.mjs
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Builder, By, Key, until } from 'selenium-webdriver';
 
 const exe = resolve(process.argv[2] ?? 'target/release/hazwright');
 const shots = process.env.SHOTS ?? '';
-const study = join(mkdtempSync(join(tmpdir(), 'hazwright-')), 'test.hazw');
+const folder = mkdtempSync(join(tmpdir(), 'hazwright-'));
+const study = join(folder, 'test.hazw');
 execFileSync('cargo', ['run', '-q', '-p', 'hazwright-core', '--example', 'sample', '--', study]);
 
 const driverProcess = spawn(join(homedir(), '.cargo/bin/tauri-driver'), [], { stdio: 'ignore' });
@@ -182,23 +183,26 @@ try {
 
   // Everything is still there after closing the program.
   await driver.quit();
-  execFileSync('pkill', ['-9', '-x', 'hazwright']);
-} catch (error) {
-  if (!String(error.message).includes('pkill')) {
-    await shot('lopa-failed');
-    if (driver) console.log(await page().catch(() => ''));
-    driverProcess.kill(); // or the next run would find the port taken
-    throw error;
+  driver = undefined;
+  if (process.platform === 'linux') {
+    try {
+      execFileSync('pkill', ['-9', '-x', 'hazwright']);
+    } catch {
+      // Already exited cleanly.
+    }
   }
-}
-try {
   await new Promise((r) => setTimeout(r, 1000));
   await start();
   await click('LOPA');
   assert.equal(await answer(), 'Target met');
   assert.equal(await (await box('Action owner')).getAttribute('value'), 'Sam');
   console.log('LOPA app test passed');
+} catch (error) {
+  await shot('lopa-failed').catch(() => {});
+  if (driver) console.log(await page().catch(() => ''));
+  throw error;
 } finally {
   await driver?.quit().catch(() => {});
   driverProcess.kill();
+  rmSync(folder, { recursive: true, force: true });
 }

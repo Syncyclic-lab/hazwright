@@ -1,0 +1,632 @@
+import { describe, expect, it } from 'vitest';
+import type { HazopSetup } from './hazop';
+import { KEY as LOPA_KEY, type LopaSetup } from './lopa';
+import { buildIndex, toEntries, type Entry } from './model';
+import {
+  auditStudy,
+  DEVIATION_STATUS_KEY,
+  deviationOverviews,
+  deviationStatusOf,
+  filterFindings,
+  healthLabel,
+  isDeviationResolved,
+  isOperatorOrAlarmLayer,
+  mentionsBpcs,
+  qualitySummaryText,
+} from './quality';
+import { likelihoodKey, severityKey, type Matrix } from './risk';
+
+const MATRIX: Matrix = {
+  severities: [
+    { id: 's1', code: '1', name: 'Minor', description: '', byCategory: {}, perYear: null },
+    { id: 's2', code: '2', name: 'Moderate', description: '', byCategory: {}, perYear: null },
+    { id: 's3', code: '3', name: 'Major', description: '', byCategory: {}, perYear: null },
+  ],
+  likelihoods: [
+    { id: 'l1', code: 'A', name: 'Rare', description: '', byCategory: {}, perYear: 1e-4 },
+    { id: 'l2', code: 'B', name: 'Possible', description: '', byCategory: {}, perYear: 1e-2 },
+    { id: 'l3', code: 'C', name: 'Frequent', description: '', byCategory: {}, perYear: 1e-1 },
+  ],
+  risks: [
+    { id: 'r1', name: 'Low', color: '#00ff00', action: '' },
+    { id: 'r2', name: 'Medium', color: '#ffff00', action: '' },
+    { id: 'r3', name: 'High', color: '#ff0000', action: '' },
+  ],
+  categories: [{ id: 'safety', name: 'Safety' }],
+  stages: [
+    { id: 'before', name: 'Before safeguards' },
+    { id: 'after', name: 'After safeguards' },
+  ],
+  cells: [
+    ['r1', 'r1', 'r2'], // l1
+    ['r1', 'r2', 'r3'], // l2
+    ['r2', 'r3', 'r3'], // l3
+  ],
+  severityOnRows: false,
+  locked: false,
+};
+
+const HAZOP: HazopSetup = {
+  columns: [
+    { id: 'cause', name: 'Cause', type: 'text', choices: [], width: 'normal', hidden: false, builtin: true },
+    { id: 'consequence', name: 'Consequence', type: 'text', choices: [], width: 'normal', hidden: false, builtin: true },
+    { id: 'safeguards', name: 'Safeguards', type: 'text', choices: [], width: 'normal', hidden: false, builtin: true },
+    {
+      id: 'recommendations',
+      name: 'Recommendations',
+      type: 'text',
+      choices: [],
+      width: 'normal',
+      hidden: false,
+      builtin: true,
+    },
+  ],
+  nodeFields: [],
+  nodeTypes: [],
+  guidewords: [],
+  parameters: [],
+};
+
+const REVIEW_COLUMN = {
+  id: 'review',
+  name: 'Review',
+  type: 'list' as const,
+  choices: [
+    { id: 'valid', name: 'Still valid' },
+    { id: 'changed', name: 'Changed' },
+  ],
+  width: 'narrow' as const,
+  hidden: false,
+  builtin: false,
+};
+
+const LOPA: LopaSetup = {
+  events: [],
+  layers: [],
+  modifiers: [],
+  checks: [{ id: 'indep', name: 'Independent' }],
+  requireChecks: true,
+  showModifiers: true,
+  numbers: 'probability',
+  names: { modifiers: 'Conditional modifiers', layers: 'Protection layers' },
+  targets: { s1: 1e-2, s2: 1e-3, s3: 1e-4 },
+  columns: [],
+};
+
+const entry = (id: string, kind: Entry['kind'], more: Partial<Entry> = {}): Entry => ({
+  id,
+  kind,
+  parent: null,
+  item: null,
+  position: 0,
+  text: id,
+  detail: '',
+  values: {},
+  ...more,
+});
+
+const setups = (hazop: HazopSetup = HAZOP, matrix: Matrix = MATRIX, lopa: LopaSetup = LOPA): Entry[] => [
+  entry('setup:matrix', 'setup', { detail: JSON.stringify(matrix) }),
+  entry('setup:hazop', 'setup', { detail: JSON.stringify(hazop) }),
+  entry('setup:lopa', 'setup', { detail: JSON.stringify(lopa) }),
+];
+
+const rated = (beforeL: string, beforeS: string, afterL: string, afterS: string): Record<string, string> => ({
+  [likelihoodKey('before')]: beforeL,
+  [severityKey('before', 'safety')]: beforeS,
+  [likelihoodKey('after')]: afterL,
+  [severityKey('after', 'safety')]: afterS,
+});
+
+const audit = (records: Entry[]) => {
+  const entries = toEntries(records);
+  return auditStudy(entries, buildIndex(entries));
+};
+
+describe('deviation status helpers', () => {
+  it('normalizes missing or unknown values to empty string', () => {
+    expect(deviationStatusOf({ values: {} })).toBe('');
+    expect(deviationStatusOf({ values: { [DEVIATION_STATUS_KEY]: 'bogus' } })).toBe('');
+    expect(deviationStatusOf({ values: { [DEVIATION_STATUS_KEY]: 'reviewed-none' } })).toBe('reviewed-none');
+    expect(deviationStatusOf({ values: { [DEVIATION_STATUS_KEY]: 'not-applicable' } })).toBe('not-applicable');
+    expect(isDeviationResolved({ values: {} })).toBe(false);
+    expect(isDeviationResolved({ values: { [DEVIATION_STATUS_KEY]: 'reviewed-none' } })).toBe(true);
+    expect(isDeviationResolved({ values: { [DEVIATION_STATUS_KEY]: 'not-applicable' } })).toBe(true);
+  });
+
+  it('lists deviations in study order with cause counts and status', () => {
+    const entries = toEntries([
+      ...setups(),
+      entry('n1', 'node', { text: 'Feed pump', position: 1 }),
+      entry('d1', 'deviation', { parent: 'n1', text: 'No flow', position: 1 }),
+      entry('d2', 'deviation', {
+        parent: 'n1',
+        text: 'Reverse flow',
+        position: 2,
+        values: { [DEVIATION_STATUS_KEY]: 'not-applicable' },
+      }),
+      entry('c1', 'scenario', { parent: 'd1', text: 'Suction valve shut', detail: 'Pump cavitates' }),
+    ]);
+    expect(deviationOverviews(buildIndex(entries))).toEqual([
+      { nodeId: 'n1', nodeName: 'Feed pump', deviationId: 'd1', deviationName: 'No flow', causeCount: 1, status: '' },
+      {
+        nodeId: 'n1',
+        nodeName: 'Feed pump',
+        deviationId: 'd2',
+        deviationName: 'Reverse flow',
+        causeCount: 0,
+        status: 'not-applicable',
+      },
+    ]);
+  });
+});
+
+describe('auditStudy baseline cases', () => {
+  it('returns clean result for an empty study', () => {
+    const result = audit(setups());
+    expect(result.findings).toEqual([]);
+    expect(result.counts).toEqual({
+      total: 0,
+      error: 0,
+      warning: 0,
+      info: 0,
+      byCategory: { hazop: 0, risk: 0, lopa: 0, revalidation: 0 },
+    });
+    expect(result.health.score).toBe(100);
+    expect(healthLabel(result.health.score, result.counts)).toBe('Healthy');
+    expect(qualitySummaryText(result.counts)).toBe('Quality: clean');
+  });
+
+  it('returns zero findings for a complete, compliant study', () => {
+    const result = audit([
+      ...setups({ ...HAZOP, columns: [...HAZOP.columns, REVIEW_COLUMN] }),
+      entry('n1', 'node', { text: 'Reactor' }),
+      entry('d1', 'deviation', { parent: 'n1', text: 'High pressure' }),
+      entry('d2', 'deviation', {
+        parent: 'n1',
+        text: 'Low temperature',
+        values: { [DEVIATION_STATUS_KEY]: 'reviewed-none' },
+      }),
+      entry('d3', 'deviation', {
+        parent: 'n1',
+        text: 'Reverse flow',
+        values: { [DEVIATION_STATUS_KEY]: 'not-applicable' },
+      }),
+      entry('sg1', 'safeguard', { text: 'PSV-101' }),
+      entry('rec1', 'recommendation', { text: 'Add independent pressure switch' }),
+      entry('c1', 'scenario', {
+        parent: 'd1',
+        text: 'Blocked outlet',
+        detail: 'Vessel overpressure',
+        values: { ...rated('l3', 's3', 'l1', 's3'), 'col.review': 'valid' },
+      }),
+      entry('lk-sg', 'link', { parent: 'c1', item: 'sg1' }),
+      entry('lk-rec', 'link', { parent: 'c1', item: 'rec1' }),
+      entry('lopa1', 'lopa', {
+        text: 'Blocked outlet LOPA',
+        values: { [LOPA_KEY.from]: 'c1', [LOPA_KEY.event]: 'Manual valve closed', [LOPA_KEY.frequency]: '0.01', [LOPA_KEY.severity]: 's3' },
+      }),
+      entry('lay1', 'layer', {
+        parent: 'lopa1',
+        text: 'PSV-101',
+        values: { [LOPA_KEY.from]: 'sg1', [LOPA_KEY.pfd]: '0.01', [LOPA_KEY.check('indep')]: 'yes' },
+      }),
+    ]);
+
+    expect(result.findings).toEqual([]);
+    expect(result.health).toMatchObject({
+      nodes: 1,
+      deviations: 3,
+      deviationsWithCauses: 1,
+      deviationsResolved: 2,
+      deviationsEmpty: 0,
+      causes: 1,
+      causesWithConsequence: 1,
+      causesFullyRated: 1,
+      lopaSheets: 1,
+      lopaMet: 1,
+      lopaShort: 0,
+      lopaIncomplete: 0,
+      score: 100,
+    });
+  });
+});
+
+describe('HAZOP, risk, and revalidation rules', () => {
+  it('flags untouched empty deviations and ignores resolved ones', () => {
+    const result = audit([
+      ...setups(),
+      entry('n1', 'node', { text: 'Separator' }),
+      entry('d-empty', 'deviation', { parent: 'n1', text: 'No flow' }),
+      entry('d-reviewed', 'deviation', {
+        parent: 'n1',
+        text: 'Less flow',
+        values: { [DEVIATION_STATUS_KEY]: 'reviewed-none' },
+      }),
+      entry('d-na', 'deviation', {
+        parent: 'n1',
+        text: 'Reverse flow',
+        values: { [DEVIATION_STATUS_KEY]: 'not-applicable' },
+      }),
+    ]);
+
+    expect(result.findings).toHaveLength(1);
+    expect(result.findings[0]).toMatchObject({
+      rule: 'empty-deviation',
+      severity: 'info',
+      category: 'hazop',
+      location: 'Separator · No flow',
+      target: { view: 'hazop', nodeId: 'n1', deviationId: 'd-empty' },
+    });
+  });
+
+  it('flags causes missing consequence and missing risk ratings with cell jump targets', () => {
+    const result = audit([
+      ...setups(),
+      entry('n1', 'node', { text: 'Column' }),
+      entry('d1', 'deviation', { parent: 'n1', text: 'High level' }),
+      entry('c1', 'scenario', {
+        parent: 'd1',
+        text: 'Level transmitter drift',
+        detail: '',
+        values: { [severityKey('before', 'safety')]: 's2' }, // missing likelihood for before; missing after completely
+      }),
+    ]);
+
+    const byRule = (rule: string) => result.findings.filter((f) => f.rule === rule);
+    expect(byRule('missing-consequence')).toHaveLength(1);
+    expect(byRule('missing-consequence')[0]).toMatchObject({
+      severity: 'warning',
+      category: 'hazop',
+      target: { view: 'hazop', nodeId: 'n1', deviationId: 'd1', scenarioId: 'c1', cell: 'c1:detail' },
+    });
+
+    const missingRisks = byRule('missing-risk');
+    expect(missingRisks).toHaveLength(2);
+    expect(missingRisks[0]?.detail).toContain('missing likelihood');
+    expect(missingRisks[0]?.target.cell).toBe('c1:col:risk:before');
+    expect(missingRisks[1]?.target.cell).toBe('c1:col:risk:after');
+  });
+
+  it('flags after-safeguards risk higher than before-safeguards risk as an error', () => {
+    const result = audit([
+      ...setups(),
+      entry('n1', 'node', { text: 'Tank' }),
+      entry('d1', 'deviation', { parent: 'n1', text: 'High pressure' }),
+      entry('rec1', 'recommendation', { text: 'Fix rating' }),
+      entry('c1', 'scenario', {
+        parent: 'd1',
+        text: 'Thermal expansion',
+        detail: 'Minor weep',
+        values: rated('l1', 's1', 'l2', 's2'), // Low -> Medium
+      }),
+      entry('lk-rec', 'link', { parent: 'c1', item: 'rec1' }),
+    ]);
+
+    const increased = result.findings.filter((f) => f.rule === 'risk-increased');
+    expect(increased).toHaveLength(1);
+    expect(increased[0]).toMatchObject({
+      severity: 'error',
+      category: 'risk',
+      target: { view: 'hazop', nodeId: 'n1', deviationId: 'd1', scenarioId: 'c1', cell: 'c1:col:risk:after' },
+    });
+  });
+
+  it('flags high/highest-rank causes with neither recommendation nor LOPA sheet', () => {
+    const customMatrix: Matrix = {
+      ...MATRIX,
+      risks: [
+        { id: 'r1', name: 'A', color: '#00ff00', action: '' },
+        { id: 'r2', name: 'B', color: '#ffff00', action: '' },
+        { id: 'r3', name: 'C', color: '#ff0000', action: '' }, // highest rank, custom name
+      ],
+    };
+
+    const result = audit([
+      ...setups(HAZOP, customMatrix),
+      entry('n1', 'node', { text: 'Reactor' }),
+      entry('d1', 'deviation', { parent: 'n1', text: 'Runaway' }),
+      entry('c-open', 'scenario', {
+        parent: 'd1',
+        text: 'Cooling loss',
+        detail: 'Rupture',
+        values: rated('l3', 's3', 'l2', 's3'), // r3 after
+      }),
+      entry('c-rec', 'scenario', {
+        parent: 'd1',
+        text: 'Catalyst overdose',
+        detail: 'Rupture',
+        values: rated('l3', 's3', 'l2', 's3'),
+      }),
+      entry('rec1', 'recommendation', { text: 'Add quench' }),
+      entry('lk-rec', 'link', { parent: 'c-rec', item: 'rec1' }),
+      entry('c-mitigated', 'scenario', {
+        parent: 'd1',
+        text: 'Agitator stop',
+        detail: 'Overheat',
+        values: rated('l3', 's3', 'l1', 's1'), // drops to A (Low) after safeguards
+      }),
+    ]);
+
+    const highFindings = result.findings.filter((f) => f.rule === 'high-risk-unmitigated');
+    expect(highFindings).toHaveLength(1);
+    expect(highFindings[0]).toMatchObject({
+      severity: 'error',
+      category: 'risk',
+      target: {
+        view: 'hazop',
+        nodeId: 'n1',
+        deviationId: 'd1',
+        scenarioId: 'c-open',
+        cell: 'add:recommendation:c-open',
+      },
+    });
+  });
+
+  it('flags unreviewed rows only when a review column exists', () => {
+    const baseRecords = [
+      entry('n1', 'node', { text: 'Header' }),
+      entry('d1', 'deviation', { parent: 'n1', text: 'Low pressure' }),
+      entry('c1', 'scenario', {
+        parent: 'd1',
+        text: 'Compressor trip',
+        detail: 'Loss of feed',
+        values: rated('l1', 's1', 'l1', 's1'),
+      }),
+      entry('c2', 'scenario', {
+        parent: 'd1',
+        text: 'Valve sticks',
+        detail: 'Low feed',
+        values: { ...rated('l1', 's1', 'l1', 's1'), 'col.review': 'valid' },
+      }),
+    ];
+
+    expect(audit([...setups(HAZOP), ...baseRecords]).findings.filter((f) => f.rule === 'unreviewed-row')).toEqual([]);
+
+    const withReview = audit([...setups({ ...HAZOP, columns: [...HAZOP.columns, REVIEW_COLUMN] }), ...baseRecords]);
+    const unreviewed = withReview.findings.filter((f) => f.rule === 'unreviewed-row');
+    expect(unreviewed).toHaveLength(1);
+    expect(unreviewed[0]).toMatchObject({
+      severity: 'warning',
+      category: 'revalidation',
+      target: { view: 'hazop', nodeId: 'n1', deviationId: 'd1', scenarioId: 'c1', cell: 'c1:col:review' },
+    });
+  });
+});
+
+describe('HAZOP-LOPA consistency and CCPS/IEC 61511 rules', () => {
+  it('flags unlisted safeguards added on the linked HAZOP cause', () => {
+    const result = audit([
+      ...setups(),
+      entry('n1', 'node', { text: 'Boiler' }),
+      entry('d1', 'deviation', { parent: 'n1', text: 'High pressure' }),
+      entry('sg1', 'safeguard', { text: 'PSV-1' }),
+      entry('sg2', 'safeguard', { text: 'High pressure cutout' }),
+      entry('c1', 'scenario', {
+        parent: 'd1',
+        text: 'Firing runaway',
+        detail: 'Overpressure',
+        values: rated('l2', 's3', 'l1', 's2'),
+      }),
+      entry('lk1', 'link', { parent: 'c1', item: 'sg1' }),
+      entry('lk2', 'link', { parent: 'c1', item: 'sg2' }),
+      entry('lopa1', 'lopa', {
+        text: 'Boiler overpressure',
+        values: { [LOPA_KEY.from]: 'c1', [LOPA_KEY.frequency]: '0.01', [LOPA_KEY.severity]: 's3', [LOPA_KEY.event]: 'Fuel valve sticks' },
+      }),
+      entry('lay1', 'layer', {
+        parent: 'lopa1',
+        text: 'PSV-1',
+        values: { [LOPA_KEY.from]: 'sg1', [LOPA_KEY.pfd]: '0.01', [LOPA_KEY.check('indep')]: 'yes' },
+      }),
+    ]);
+
+    const unlistedFindings = result.findings.filter((f) => f.rule === 'lopa-unlisted-safeguard');
+    expect(unlistedFindings).toHaveLength(1);
+    expect(unlistedFindings[0]).toMatchObject({
+      severity: 'warning',
+      category: 'lopa',
+      target: { view: 'lopa', sheetId: 'lopa1', nodeId: 'n1', deviationId: 'd1', scenarioId: 'c1' },
+    });
+    expect(unlistedFindings[0]?.detail).toContain('High pressure cutout');
+  });
+
+  it('flags severity mismatch between HAZOP cause and LOPA sheet', () => {
+    const result = audit([
+      ...setups(),
+      entry('n1', 'node', { text: 'Vessel' }),
+      entry('d1', 'deviation', { parent: 'n1', text: 'High pressure' }),
+      entry('c1', 'scenario', {
+        parent: 'd1',
+        text: 'Blocked vent',
+        detail: 'Rupture',
+        values: rated('l2', 's3', 'l1', 's2'),
+      }),
+      entry('lopa1', 'lopa', {
+        text: 'Blocked vent LOPA',
+        values: { [LOPA_KEY.from]: 'c1', [LOPA_KEY.frequency]: '0.001', [LOPA_KEY.severity]: 's2' },
+      }),
+    ]);
+
+    const mismatch = result.findings.filter((f) => f.rule === 'lopa-severity-mismatch');
+    expect(mismatch).toHaveLength(1);
+    expect(mismatch[0]).toMatchObject({
+      severity: 'error',
+      category: 'lopa',
+      target: { view: 'lopa', sheetId: 'lopa1', nodeId: 'n1', deviationId: 'd1', scenarioId: 'c1' },
+    });
+    expect(mismatch[0]?.detail).toContain('3 Major');
+    expect(mismatch[0]?.detail).toContain('2 Moderate');
+  });
+
+  it('flags short (error) and incomplete (warning) LOPA sheets lacking a recommendation', () => {
+    const records = [
+      ...setups(),
+      entry('n1', 'node', { text: 'Reactor' }),
+      entry('d1', 'deviation', { parent: 'n1', text: 'High temp' }),
+      entry('c-short', 'scenario', {
+        parent: 'd1',
+        text: 'Coolant loss',
+        detail: 'Overheat',
+        values: rated('l2', 's3', 'l1', 's2'),
+      }),
+      entry('c-inc', 'scenario', {
+        parent: 'd1',
+        text: 'Heater failure',
+        detail: 'Overheat',
+        values: rated('l2', 's3', 'l1', 's2'),
+      }),
+      entry('c-has-rec', 'scenario', {
+        parent: 'd1',
+        text: 'Fouling',
+        detail: 'Overheat',
+        values: rated('l2', 's3', 'l1', 's2'),
+      }),
+      entry('rec1', 'recommendation', { text: 'Add SIF' }),
+      entry('lk-rec', 'link', { parent: 'c-has-rec', item: 'rec1' }),
+      entry('lopa-short', 'lopa', {
+        text: 'Short sheet',
+        values: { [LOPA_KEY.from]: 'c-short', [LOPA_KEY.frequency]: '0.1', [LOPA_KEY.severity]: 's3' },
+      }),
+      entry('lopa-inc', 'lopa', {
+        text: 'Incomplete sheet',
+        values: { [LOPA_KEY.from]: 'c-inc', [LOPA_KEY.frequency]: '', [LOPA_KEY.severity]: 's3' },
+      }),
+      entry('lopa-ok', 'lopa', {
+        text: 'Short with rec',
+        values: { [LOPA_KEY.from]: 'c-has-rec', [LOPA_KEY.frequency]: '0.1', [LOPA_KEY.severity]: 's3' },
+      }),
+    ];
+
+    const noRec = audit(records).findings.filter((f) => f.rule === 'lopa-no-recommendation');
+    expect(noRec).toHaveLength(2);
+    expect(noRec.find((f) => f.target.sheetId === 'lopa-short')).toMatchObject({
+      severity: 'error',
+      target: { view: 'hazop', scenarioId: 'c-short', cell: 'add:recommendation:c-short' },
+    });
+    expect(noRec.find((f) => f.target.sheetId === 'lopa-inc')).toMatchObject({
+      severity: 'warning',
+      target: { view: 'hazop', scenarioId: 'c-inc', cell: 'add:recommendation:c-inc' },
+    });
+  });
+
+  it('detects BPCS double-counting (initiator+layer and >1 layer) without flagging SIS or uncounted layers', () => {
+    expect(mentionsBpcs('BPCS pressure loop fails')).toBe(true);
+    expect(mentionsBpcs('DCS control valve sticks open')).toBe(true);
+    expect(mentionsBpcs('Safety PLC high pressure trip')).toBe(false);
+    expect(mentionsBpcs('SIS-101 shutdown')).toBe(false);
+    expect(mentionsBpcs('Generic PLC trip')).toBe(true);
+
+    const result = audit([
+      ...setups(),
+      entry('lopa-both', 'lopa', {
+        text: 'BPCS bad sheet',
+        values: { [LOPA_KEY.event]: 'BPCS level controller fails', [LOPA_KEY.frequency]: '0.1', [LOPA_KEY.severity]: 's2' },
+      }),
+      entry('lay-b1', 'layer', {
+        parent: 'lopa-both',
+        text: 'LIC-101 control loop',
+        values: { [LOPA_KEY.pfd]: '0.1', [LOPA_KEY.check('indep')]: 'yes' },
+      }),
+      entry('lay-b2', 'layer', {
+        parent: 'lopa-both',
+        text: 'DCS flow control',
+        values: { [LOPA_KEY.pfd]: '0.1', [LOPA_KEY.check('indep')]: 'yes' },
+      }),
+      entry('lopa-clean', 'lopa', {
+        text: 'Independent sheet',
+        values: { [LOPA_KEY.event]: 'Pump seal rupture', [LOPA_KEY.frequency]: '0.01', [LOPA_KEY.severity]: 's2' },
+      }),
+      entry('lay-sis', 'layer', {
+        parent: 'lopa-clean',
+        text: 'Safety PLC trip (SIS-1)',
+        values: { [LOPA_KEY.pfd]: '0.01', [LOPA_KEY.check('indep')]: 'yes' },
+      }),
+      entry('lay-uncounted', 'layer', {
+        parent: 'lopa-clean',
+        text: 'BPCS backup loop',
+        values: { [LOPA_KEY.pfd]: '0.1' }, // missing indep check
+      }),
+      entry('lay-ok-bpcs', 'layer', {
+        parent: 'lopa-clean',
+        text: 'BPCS primary loop',
+        values: { [LOPA_KEY.pfd]: '0.1', [LOPA_KEY.check('indep')]: 'yes' },
+      }),
+    ]);
+
+    const bpcsFindings = result.findings.filter((f) => f.rule === 'lopa-bpcs-double-count');
+    expect(bpcsFindings).toHaveLength(2);
+    expect(bpcsFindings.every((f) => f.severity === 'error' && f.target.sheetId === 'lopa-both')).toBe(true);
+    expect(bpcsFindings.some((f) => f.id.includes(':ie:'))).toBe(true);
+    expect(bpcsFindings.some((f) => f.id.includes(':multi:'))).toBe(true);
+  });
+
+  it('flags aggressive operator/alarm PFD (< 0.1) only on counted operator/alarm layers', () => {
+    expect(isOperatorOrAlarmLayer('High level alarm with operator action')).toBe(true);
+    expect(isOperatorOrAlarmLayer('Operator manual shutdown')).toBe(true);
+    expect(isOperatorOrAlarmLayer('Relief valve PSV-202')).toBe(false);
+
+    const result = audit([
+      ...setups(),
+      entry('lopa1', 'lopa', {
+        text: 'Alarm audit',
+        values: { [LOPA_KEY.event]: 'Valve failure', [LOPA_KEY.frequency]: '0.1', [LOPA_KEY.severity]: 's3' },
+      }),
+      entry('lay-bad', 'layer', {
+        parent: 'lopa1',
+        text: 'Operator responds to PAH',
+        values: { [LOPA_KEY.pfd]: '0.01', [LOPA_KEY.check('indep')]: 'yes' },
+      }),
+      entry('lay-floor', 'layer', {
+        parent: 'lopa1',
+        text: 'High level alarm',
+        values: { [LOPA_KEY.pfd]: '1/10', [LOPA_KEY.check('indep')]: 'yes' },
+      }),
+      entry('lay-psv', 'layer', {
+        parent: 'lopa1',
+        text: 'PSV-101 relief valve',
+        values: { [LOPA_KEY.pfd]: '0.01', [LOPA_KEY.check('indep')]: 'yes' },
+      }),
+      entry('lay-uncounted', 'layer', {
+        parent: 'lopa1',
+        text: 'Operator manual action',
+        values: { [LOPA_KEY.pfd]: '0.001' }, // missing indep check
+      }),
+    ]);
+
+    const alarmFindings = result.findings.filter((f) => f.rule === 'lopa-aggressive-alarm-pfd');
+    expect(alarmFindings).toHaveLength(1);
+    expect(alarmFindings[0]).toMatchObject({
+      severity: 'warning',
+      category: 'lopa',
+      target: { view: 'lopa', sheetId: 'lopa1', cell: `lay-bad:${LOPA_KEY.pfd}` },
+    });
+  });
+});
+
+describe('sorting, summary text, and filtering', () => {
+  it('sorts errors before warnings before info and filters accurately', () => {
+    const result = audit([
+      ...setups(),
+      entry('n1', 'node', { text: 'Feed drum' }),
+      entry('d-empty', 'deviation', { parent: 'n1', text: 'Low level' }), // info
+      entry('d-high', 'deviation', { parent: 'n1', text: 'High pressure' }),
+      entry('c1', 'scenario', {
+        parent: 'd-high',
+        text: 'Blocked discharge',
+        detail: '', // warning: missing consequence
+        values: rated('l3', 's3', 'l2', 's3'), // error: high-risk-unmitigated
+      }),
+    ]);
+
+    expect(result.findings.map((f) => f.severity)).toEqual(['error', 'warning', 'info']);
+    expect(result.counts).toMatchObject({ total: 3, error: 1, warning: 1, info: 1 });
+    expect(qualitySummaryText(result.counts)).toBe('Quality: 1 error, 1 warning, 1 info');
+    expect(healthLabel(result.health.score, result.counts)).toBe('Action required');
+
+    expect(filterFindings(result.findings, { severity: 'warning' })).toHaveLength(1);
+    expect(filterFindings(result.findings, { category: 'risk' })).toHaveLength(1);
+    expect(filterFindings(result.findings, { query: 'discharge' })).toHaveLength(2);
+    expect(filterFindings(result.findings, { severity: 'error', query: 'nonexistent' })).toEqual([]);
+  });
+});

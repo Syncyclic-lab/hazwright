@@ -52,6 +52,30 @@ impl Step<'_> {
         Ok(query.query_map([value], read_record)?.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Looks up an item id by matching text without loading or deserializing full records.
+    /// Uses SQLite ASCII case-insensitive equality first, then falls back to exact `match_key`
+    /// comparison on `(id, text)` only so Unicode folding and extra whitespace still match.
+    pub fn find_item_id(&self, kind: &str, cleaned: &str, key: &str) -> Result<Option<String>> {
+        if let Some(id) = self
+            .db
+            .prepare_cached("SELECT id FROM record WHERE kind = ?1 AND text = ?2 COLLATE NOCASE ORDER BY position LIMIT 1")?
+            .query_row(params![kind, cleaned], |row| row.get(0))
+            .optional()?
+        {
+            return Ok(Some(id));
+        }
+        let mut query = self.db.prepare_cached("SELECT id, text FROM record WHERE kind = ?1 ORDER BY position")?;
+        let mut rows = query.query([kind])?;
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            let text: String = row.get(1)?;
+            if crate::model::match_key(&text) == key {
+                return Ok(Some(id));
+            }
+        }
+        Ok(None)
+    }
+
     pub fn put(&mut self, record: Record) -> Result<()> {
         let before = self.find(&record.id)?;
         if before.as_ref() != Some(&record) {

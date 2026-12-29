@@ -20,18 +20,35 @@ function Sheet({ pdf, number, ratio }: { pdf: PDFDocumentProxy; number: number; 
   useEffect(() => {
     if (!near) return;
     let stopped = false;
+    let renderTask: { cancel: () => void } | undefined;
+    let loadedPage: { cleanup: () => void } | undefined;
     void (async () => {
       const page = await pdf.getPage(number);
-      const width = holder.current!.clientWidth * window.devicePixelRatio;
+      loadedPage = page;
+      if (stopped || !holder.current) {
+        page.cleanup();
+        return;
+      }
+      const width = holder.current.clientWidth * window.devicePixelRatio;
       const viewport = page.getViewport({ scale: width / page.getViewport({ scale: 1 }).width });
       const canvas = document.createElement('canvas');
       canvas.width = Math.round(viewport.width);
       canvas.height = Math.round(viewport.height);
-      await page.render({ canvas, viewport }).promise;
+      const task = page.render({ canvas, viewport });
+      renderTask = task;
+      await task.promise;
       // The old drawing stays until the new one is ready, so nothing flickers.
-      if (!stopped) holder.current?.replaceChildren(canvas);
-    })().catch(() => {}); // the report changed while this page was being drawn
-    return () => void (stopped = true);
+      if (!stopped && holder.current) holder.current.replaceChildren(canvas);
+    })()
+      .catch(() => {}) // the report changed while this page was being drawn
+      .finally(() => {
+        if (stopped) loadedPage?.cleanup();
+      });
+    return () => {
+      stopped = true;
+      renderTask?.cancel();
+      loadedPage?.cleanup();
+    };
   }, [pdf, number, near]);
 
   return (

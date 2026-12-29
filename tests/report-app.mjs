@@ -5,7 +5,7 @@
 // one box and answers with a file name. Everything else is the real program.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { strToU8, zipSync } from 'fflate';
@@ -226,4 +226,5 @@ try {
 } finally {
   await driver?.quit().catch(() => {});
   driverProcess.kill();
+  rmSync(folder, { recursive: true, force: true });
 }

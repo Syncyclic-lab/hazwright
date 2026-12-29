@@ -171,6 +171,10 @@
   }
 
   /* Each cause becomes a card with its four boxes under one another. */
+  .body table.sheet {
+    width: auto;
+    min-width: 0 !important;
+  }
   .body table,
   .body tbody,
   .body tr,
@@ -186,28 +190,49 @@
     border: 1px solid #c6c6c6;
   }
   .body td {
+    height: auto;
+    min-height: 0;
     border-right: 0;
+  }
+  .body table.sheet tbody td {
+    border: 0;
+    border-bottom: 1px solid var(--hw-stroke);
+  }
+  .body table.sheet tbody td:last-child {
+    border-bottom: 0;
+  }
+  .body td[data-label]:empty {
+    display: none;
   }
   .body td[data-label]::before {
     content: attr(data-label);
     display: block;
-    padding: 4px 4px 0;
+    padding: 4px 8px 0;
     color: #525252;
     font-size: 12px;
   }
   /* On a card the number, the LOPA pill and the actions are one line at the top. */
-  .body td.row-head {
+  .body table.sheet td.row-head {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
+    padding: 6px 8px;
+    text-align: left;
+  }
+  .body table.sheet td.row-head > span,
+  .body table.sheet td.row-head > .menu {
+    display: inline-flex;
+    align-items: center;
+    margin: 0;
   }
   .body .row-strip {
     position: static;
     flex-wrap: wrap;
+    white-space: normal;
   }
-  .body td.under-strip {
-    padding-bottom: 2px;
+  .body table.sheet td.under-strip {
+    padding-bottom: 4px;
   }
 
   .room {

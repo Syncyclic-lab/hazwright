@@ -71,9 +71,22 @@ export const EMPTY_SETUP: LopaSetup = {
   columns: [],
 };
 
+const setupCache = new WeakMap<Entry, LopaSetup>();
+
 export function setupOf(entries: Entries): LopaSetup {
   const entry = entries.get(LOPA_ID);
-  return entry ? { ...EMPTY_SETUP, ...(JSON.parse(entry.detail) as Partial<LopaSetup>) } : EMPTY_SETUP;
+  if (!entry) return EMPTY_SETUP;
+  let setup = setupCache.get(entry);
+  if (!setup) {
+    try {
+      const parsed = JSON.parse(entry.detail) as Partial<LopaSetup>;
+      setup = parsed && typeof parsed === 'object' ? { ...EMPTY_SETUP, ...parsed } : EMPTY_SETUP;
+    } catch {
+      setup = EMPTY_SETUP;
+    }
+    setupCache.set(entry, setup);
+  }
+  return setup;
 }
 
 /**
@@ -112,7 +125,10 @@ export const asChance = (text: string): number | null => {
 
 /** 0.00012 reads as "1.2 × 10⁻⁴". Ordinary-sized numbers stay ordinary. */
 export function formatNumber(value: number): string {
-  if (value === 0 || (value >= 0.01 && value < 10000)) return String(Number(value.toPrecision(3)));
+  if (!Number.isFinite(value)) return '—';
+  if (value === 0) return '0';
+  const abs = Math.abs(value);
+  if (abs >= 0.01 && abs < 10000) return String(Number(value.toPrecision(3)));
   const [mantissa, exponent] = value.toExponential(1).split('e');
   const raised = [...String(Number(exponent))].map((c) => '⁻⁰¹²³⁴⁵⁶⁷⁸⁹'['-0123456789'.indexOf(c)]).join('');
   return `${mantissa.replace(/\.0$/, '')} × 10${raised}`;
@@ -183,13 +199,16 @@ const tidy = (value: number) => Number(value.toPrecision(12));
 
 /** 0.00001 reads as "1.00E-05": every frequency and PFD lines up digit under digit. */
 export function scientific(value: number): string {
+  if (!Number.isFinite(value)) return '—';
+  if (value === 0) return '0.00E+00';
   const [mantissa, exponent] = value.toExponential(2).split('e');
   const size = String(Math.abs(Number(exponent))).padStart(2, '0');
   return `${mantissa}E${Number(exponent) < 0 ? '-' : '+'}${size}`;
 }
 
 /** A gap reads best as a plain count: "10,000×", not a power of ten. */
-export const times = (factor: number): string => `${Number(factor.toPrecision(3)).toLocaleString('en-US')}×`;
+export const times = (factor: number): string =>
+  Number.isFinite(factor) ? `${Number(factor.toPrecision(3)).toLocaleString('en-US')}×` : '—';
 
 /** The IEC 61511 band a single safety function would need to close this gap alone. */
 export function silFor(factor: number): string {
@@ -280,10 +299,15 @@ export const sheetsOf = (entries: Entries): Entry[] =>
 export const rowsOf = (index: Index, sheet: string, kind: 'layer' | 'modifier'): Entry[] =>
   index.childrenOf(sheet).filter((e) => e.kind === kind);
 
+const isChecked = (raw: string | undefined) => {
+  const v = raw?.trim().toLowerCase();
+  return v === 'true' || v === '1' || v === 'yes';
+};
+
 export const layerInput = (layer: Entry, setup: LopaSetup): LayerInput => ({
   name: layer.text,
   pfd: layer.values[KEY.pfd] ?? '',
-  passed: setup.checks.filter((check) => layer.values[KEY.check(check.id)]).map((check) => check.id),
+  passed: setup.checks.filter((check) => isChecked(layer.values[KEY.check(check.id)])).map((check) => check.id),
 });
 
 export function inputOf(setup: LopaSetup, matrix: Matrix, index: Index, sheet: Entry): LopaInput {

@@ -25,9 +25,8 @@ export function Field({ label, value, onCommit, placeholder, disabled, className
 
   const commit = () => {
     const tidy = text.split(/\s+/).filter(Boolean).join(' ');
-    // Show the saved value until the study file accepts the new one.
-    setText(value);
     if (tidy !== value) onCommit(tidy);
+    else setText(value);
   };
 
   return (
@@ -45,6 +44,7 @@ export function Field({ label, value, onCommit, placeholder, disabled, className
         if (document.activeElement !== event.currentTarget) commit();
       }}
       onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing) return;
         if (event.key === 'Enter' && !event.ctrlKey) event.currentTarget.blur();
         else if (event.key === 'Escape') setText(value);
       }}

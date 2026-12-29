@@ -46,14 +46,18 @@ export async function makeReport(
   pdf.registerFontkit(fontkit);
   const embed = async (style: Style) => pdf.embedFont(files[style], { subset: true });
   const fonts = { regular: await embed('regular'), bold: await embed('bold'), italic: await embed('italic') };
-  const clean = drawable(fonts.regular);
+  const drawables: Record<Style, (text: string) => string> = {
+    regular: drawable(fonts.regular),
+    bold: drawable(fonts.bold),
+    italic: drawable(fonts.italic),
+  };
   // A line is measured word by word, and each word only once: the layout asks about
   // the same words over and over, and measuring is the slowest thing it does.
   const widths = new Map<string, number>();
   const wordWidth = (word: string, style: Style) => {
     const key = `${style} ${word}`;
     let width = widths.get(key);
-    if (width === undefined) widths.set(key, (width = fonts[style].widthOfTextAtSize(clean(word), 1)));
+    if (width === undefined) widths.set(key, (width = fonts[style].widthOfTextAtSize(drawables[style](word), 1)));
     return width;
   };
   const measure = (text: string, size: number, style: Style) => {
@@ -100,7 +104,7 @@ export async function makeReport(
     for (const item of page.items) {
       if (item.kind === 'text') {
         const { x, size } = item;
-        out.drawText(clean(item.text), {
+        out.drawText(drawables[item.style](item.text), {
           x,
           y: height - item.y,
           size,

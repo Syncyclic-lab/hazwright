@@ -53,6 +53,8 @@ type Study = {
   refs: Map<string, string>;
   /** `S3` or `R2` for each safeguard and recommendation, in the order they first appear. */
   items: Map<string, { ref: string; item: Entry; causes: string[] }>;
+  /** All LOPA sheets with their evaluated inputs and verdicts, computed once per build. */
+  sheets: ReturnType<typeof summarize>;
 };
 
 const cell = (text: string, more: Omit<Run, 'text'> = {}): Cell => ({ runs: text ? [{ text, ...more }] : [] });
@@ -88,7 +90,8 @@ export function read(entries: Entries, studyTitle: string, today: string): Study
     });
   }
   const words = wordsFor(details, studyTitle, today);
-  return { entries, index, report, matrix: matrixOf(entries), words, nodes, refs, items };
+  const sheets = summarize(entries, index);
+  return { entries, index, report, matrix: matrixOf(entries), words, nodes, refs, items, sheets };
 }
 
 // ---- the sections ----
@@ -185,11 +188,10 @@ function matrixBlocks(study: Study): Block[] {
 
 /** How many of everything, and how the causes fall across the ranks. */
 function summaryBlocks(study: Study): Block[] {
-  const { entries, index, matrix, nodes, refs, items } = study;
+  const { entries, index, matrix, nodes, refs, items, sheets } = study;
   const deviations = nodes.flatMap(({ node }) => index.childrenOf(node.id));
   const causes = [...refs.keys()].map((id) => entries.get(id)!);
   const count = (letter: string) => [...items.values()].filter((i) => i.ref.startsWith(letter)).length;
-  const sheets = summarize(entries, index);
   const facts: [string, number | string][] = [
     ['Nodes', nodes.length],
     ['Deviations', deviations.length],
@@ -251,7 +253,7 @@ function ratingCell(study: Study, cause: Entry, stage: string): Cell {
 /** The sheets started from each cause, as `LOPA 2: Meets target`. */
 function sheetNotes(study: Study): Map<string, string[]> {
   const notes = new Map<string, string[]>();
-  summarize(study.entries, study.index).forEach(({ sheet, verdict }, i) => {
+  study.sheets.forEach(({ sheet, verdict }, i) => {
     const from = sheet.values[KEY.from] ?? '';
     notes.set(from, [...(notes.get(from) ?? []), `LOPA ${i + 1}: ${shortAnswer(verdict)}`]);
   });
@@ -322,17 +324,23 @@ function hazopBlocks(study: Study): Block[] {
 /** How a LOPA number is written. Teams that work in risk reduction factors see 1 / PFD. */
 function lopaWords(setup: LopaSetup) {
   const factor = setup.numbers === 'factor';
-  const perYear = (value: number | null) =>
-    value === null ? '' : factor ? `1 in ${times(1 / value).slice(0, -1)} years` : `${scientific(value)} /yr`;
-  const credit = (pfd: number) => (factor ? times(1 / pfd).slice(0, -1) : scientific(pfd));
+  const perYear = (value: number | null) => {
+    if (value === null || !Number.isFinite(value)) return '';
+    if (!factor) return `${scientific(value)} /yr`;
+    return value > 0 ? `1 in ${times(1 / value).slice(0, -1)} years` : '';
+  };
+  const credit = (pfd: number) => {
+    if (!Number.isFinite(pfd)) return '';
+    if (!factor) return scientific(pfd);
+    return pfd > 0 ? times(1 / pfd).slice(0, -1) : '';
+  };
   return { factor, perYear, credit, column: factor ? 'Risk reduction factor' : 'PFD' };
 }
 
 function lopaBlocks(study: Study): Block[] {
-  const { entries, index, matrix, refs } = study;
+  const { entries, index, matrix, refs, sheets } = study;
   const setup = lopaOf(entries);
   const { factor, perYear, credit, column } = lopaWords(setup);
-  const sheets = summarize(entries, index);
   return sheets.flatMap(({ sheet, input, verdict }, i): Block[] => {
     const severity = matrix.severities.find((s) => s.id === sheet.values[KEY.severity]);
     const from = causeOf(entries, sheet);

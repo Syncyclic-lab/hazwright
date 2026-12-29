@@ -29,7 +29,15 @@ export function setupOf(entries: Entries): HazopSetup {
   const entry = entries.get(HAZOP_ID);
   if (!entry) return EMPTY;
   let setup = read.get(entry);
-  if (!setup) read.set(entry, (setup = JSON.parse(entry.detail) as HazopSetup));
+  if (!setup) {
+    try {
+      const parsed = JSON.parse(entry.detail) as Partial<HazopSetup>;
+      setup = parsed && typeof parsed === 'object' ? { ...EMPTY, ...parsed } : EMPTY;
+    } catch {
+      setup = EMPTY;
+    }
+    read.set(entry, setup);
+  }
   return setup;
 }
 

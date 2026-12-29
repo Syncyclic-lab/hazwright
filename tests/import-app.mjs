@@ -2,7 +2,7 @@
 // It types into the file boxes with xdotool, so this test runs on Linux only.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Builder, By, until } from 'selenium-webdriver';
@@ -108,4 +108,5 @@ try {
 } finally {
   await driver?.quit().catch(() => {});
   driverProcess.kill();
+  rmSync(folder, { recursive: true, force: true });
 }

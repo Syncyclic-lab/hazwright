@@ -9,7 +9,7 @@
     "ui:build": "tsc -p ui && vite build ui",
     "phone:build": "node web/build.mjs",
     "test": "vitest run --root ui",
-    "test:app": "node tests/app.mjs && node tests/report-app.mjs",
+    "test:app": "node tests/app.mjs && node tests/report-app.mjs && node tests/lopa-app.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

@@ -6,12 +6,15 @@ import { AddDeviation } from './AddDeviation';
 import type { HazopSetup } from './hazop';
 import { Menu } from './Menu';
 import type { Entry, Index } from './model';
-import { studyProgress, studyTree } from './tree';
+import { deviationStatusOf, isDeviationResolved, DEVIATION_STATUS_LABELS } from './quality';
+import { studyTree } from './tree';
 import './hazop-nav.scss';
 
 type Props = {
   index: Index;
   setup: HazopSetup;
+  /** Identifies the open study so expanded node IDs do not leak across studies. */
+  studyKey?: string;
   /** The node and deviation on the sheet. */
   node: Entry;
   deviationId: string;
@@ -21,20 +24,27 @@ type Props = {
   onAddDeviation: (node: string, name: string) => void;
 };
 
-/** Which nodes are open. Kept while the program runs, so a visit to LOPA does not close them. */
+/** Which nodes are open, scoped per study so IDs do not leak across closed studies. */
+let openStudyKey = '';
 const stillOpen = new Set<string>();
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 export function StudyTree(props: Props) {
-  const { index, setup, node, deviationId, onNode, onDeviation } = props;
+  const { index, setup, studyKey = '', node, deviationId, onNode, onDeviation } = props;
+  if (openStudyKey !== studyKey) {
+    openStudyKey = studyKey;
+    stillOpen.clear();
+  }
   const [filter, setFilter] = useState('');
   const [open, setOpen] = useState(() => new Set(stillOpen).add(node.id));
   const [adding, setAdding] = useState(false);
   const list = useRef<HTMLUListElement>(null);
   const filtering = filter.trim() !== '';
   const branches = studyTree(index, filter);
-  const progress = studyProgress(index);
+  const isDone = (d: Entry) => index.childrenOf(d.id).length > 0 || isDeviationResolved(d);
+  const allDeviations = index.nodes.flatMap((n) => index.childrenOf(n.id));
+  const progress = { started: allDeviations.filter(isDone).length, total: allDeviations.length };
 
   const setNode = (id: string, shown: boolean) =>
     setOpen((before) => {
@@ -45,9 +55,10 @@ export function StudyTree(props: Props) {
     });
 
   useEffect(() => {
+    openStudyKey = studyKey;
     stillOpen.clear();
     open.forEach((id) => stillOpen.add(id));
-  }, [open]);
+  }, [open, studyKey]);
 
   // Moving somewhere (by any route) opens that node and scrolls the tree to the place.
   useEffect(() => setNode(node.id, true), [node.id, deviationId]);
@@ -76,6 +87,7 @@ export function StudyTree(props: Props) {
   };
 
   const onFilterKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing) return;
     if (event.key === 'Escape') setFilter('');
     else if (event.key === 'ArrowDown') rows()[0]?.focus();
     else if (event.key === 'Enter' && !event.ctrlKey && filtering) {
@@ -94,8 +106,8 @@ export function StudyTree(props: Props) {
       <div className="tree-head">
         <h2>
           Study tree
-          <span title="Deviations with at least one cause">
-            {progress.started} of {progress.total} started
+          <span title="Deviations with at least one cause or marked resolved">
+            {progress.started} of {progress.total} done
           </span>
         </h2>
         <input
@@ -111,8 +123,9 @@ export function StudyTree(props: Props) {
       </div>
       <ul className="tree-list" ref={list} onKeyDown={onListKey}>
         {branches.map((branch) => {
-          const { number, started, total } = branch;
+          const { number, total } = branch;
           const id = branch.node.id;
+          const started = index.childrenOf(id).filter(isDone).length;
           const name = branch.node.text || '(unnamed node)';
           const shown = filtering || open.has(id);
           return (
@@ -130,7 +143,7 @@ export function StudyTree(props: Props) {
                   type="button"
                   className="tree-name"
                   aria-current={id === node.id || undefined}
-                  title={`${started} of ${plural(total, 'deviation')} started`}
+                  title={`${started} of ${plural(total, 'deviation')} started or resolved`}
                   onClick={() => {
                     setNode(id, true);
                     onNode(id);
@@ -149,17 +162,25 @@ export function StudyTree(props: Props) {
                 <ul>
                   {branch.deviations.map((d) => {
                     const causes = index.childrenOf(d.id).length;
+                    const resolved = !causes && isDeviationResolved(d);
+                    const statusLabel = DEVIATION_STATUS_LABELS[deviationStatusOf(d)];
                     return (
                       <li key={d.id}>
                         <button
                           type="button"
-                          className={causes ? 'tree-deviation started' : 'tree-deviation'}
+                          className={
+                            causes
+                              ? 'tree-deviation started'
+                              : resolved
+                                ? 'tree-deviation resolved'
+                                : 'tree-deviation'
+                          }
                           aria-current={d.id === deviationId || undefined}
-                          title={plural(causes, 'cause')}
+                          title={resolved ? statusLabel : plural(causes, 'cause')}
                           onClick={() => onDeviation(d.id, id)}
                         >
                           <span>{d.text || '(unnamed)'}</span>
-                          <span className="tree-count">{causes || ''}</span>
+                          <span className="tree-count">{causes || (resolved ? '✓' : '')}</span>
                         </button>
                       </li>
                     );

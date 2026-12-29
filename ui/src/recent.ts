@@ -90,8 +90,16 @@ function keep(key: string, list: unknown[]) {
   window.dispatchEvent(new Event(CHANGED));
 }
 
-export const recentStudies = () => parseList<Recent>(localStorage.getItem(RECENT));
-export const templates = () => parseList<Template>(localStorage.getItem(TEMPLATES));
+function readStored(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+export const recentStudies = () => parseList<Recent>(readStored(RECENT));
+export const templates = () => parseList<Template>(readStored(TEMPLATES));
 
 /** The study that is open, and whether it holds unfinished typing. */
 let current = { path: '', typing: false };

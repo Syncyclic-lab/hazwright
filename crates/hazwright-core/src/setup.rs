@@ -16,6 +16,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::error::{Error, Result};
+use crate::governance::{self, GovernanceData};
 use crate::hazop::{self, HazopSetup};
 use crate::history::Step;
 use crate::lopa::{self, LopaSetup};
@@ -35,7 +36,8 @@ pub(crate) fn seed(db: &Connection) -> Result<()> {
     add_if_missing(db, hazop::NAME, &HazopSetup::default())?;
     add_if_missing(db, lopa::NAME, &LopaSetup::default())?;
     add_if_missing(db, report::NAME, &ReportSetup::default())?;
-    add_if_missing(db, report::DETAILS, &std::collections::BTreeMap::<String, String>::new())
+    add_if_missing(db, report::DETAILS, &std::collections::BTreeMap::<String, String>::new())?;
+    add_if_missing(db, governance::NAME, &GovernanceData::default())
 }
 
 fn add_if_missing<T: Serialize>(db: &Connection, name: &str, settings: &T) -> Result<()> {

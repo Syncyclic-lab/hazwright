@@ -37,6 +37,20 @@ import { Import } from './ImportScreen';
 import { withNumbers, type StartFrom } from './standard';
 import { DropHint, useFileDrop } from './drop';
 import { addTemplate, remember, sortDropped, tally } from './recent';
+import { FindReplace } from './FindReplace';
+import { GovernanceScreen, QuickParkingLot } from './GovernanceScreen';
+import type { ParkingItem } from './governance';
+import type { CausePastePlan } from './paste';
+import {
+  auditStudy,
+  DEVIATION_STATUS_KEY,
+  isDeviationResolved,
+  qualitySummaryText,
+  type DeviationStatus,
+  type JumpTarget,
+} from './quality';
+import { QualityScreen } from './QualityScreen';
+import { RegistersScreen } from './RegistersScreen';
 
 /** The keys a scribe needs most. Ctrl+K lists everything else. */
 const KEY_HELP = [
@@ -46,6 +60,8 @@ const KEY_HELP = [
   ['Ctrl+Z, Ctrl+Y', 'Undo, redo'],
   ['Ctrl+D', 'Copy cause'],
   ['Ctrl+E', 'Shared words: all rows or one'],
+  ['Ctrl+F, Ctrl+H', 'Find, replace'],
+  ['Ctrl+Shift+N', 'Quick parking lot'],
   ['Ctrl+Shift+D', 'Row spacing'],
   ['Ctrl+Shift+P', 'Freeze Room view'],
   ['Ctrl+K', 'Any command'],
@@ -56,7 +72,7 @@ type Study = { path: string; title: string; entries: Entries; undo: string | nul
 type Unsaved = { action: Action; words: string; reason: string };
 
 /** Which screen is showing. */
-type View = 'hazop' | 'lopa' | 'report' | 'setup';
+type View = 'hazop' | 'lopa' | 'registers' | 'quality' | 'governance' | 'report' | 'setup';
 
 export function App() {
   const [study, setStudy] = useState<Study | null>(null);
@@ -66,6 +82,8 @@ export function App() {
   const [deviationId, setDeviationId] = useState('');
   const [restored, setRestored] = useState<Draft | null>(null);
   const [commandsOpen, setCommandsOpen] = useState(false);
+  const [findOpen, setFindOpen] = useState<'find' | 'replace' | null>(null);
+  const [quickParkingOpen, setQuickParkingOpen] = useState(false);
   /** True while the New study dialog asks what the study starts from. */
   const [choosing, setChoosing] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -79,6 +97,8 @@ export function App() {
   const [roomFrozen, setRoomFrozen] = useState(false);
 
   const index = useMemo(() => buildIndex(study?.entries ?? new Map()), [study?.entries]);
+  const sheets = useMemo(() => (study ? summarize(study.entries, index) : []), [study?.entries, index]);
+  const audit = useMemo(() => (study ? auditStudy(study.entries, index) : null), [study?.entries, index]);
   const node = index.nodes.find((n) => n.id === nodeId) ?? index.nodes[0];
   const deviations = node ? index.childrenOf(node.id) : [];
   const deviation = deviations.find((d) => d.id === deviationId) ?? deviations[0];
@@ -90,6 +110,7 @@ export function App() {
   /** Set when something needs an answer before the study may be closed. */
   const stayOpen = useRef(false);
   const roomData = useRef<RoomData | null>(null);
+  const soFarRef = useRef(NOTHING);
 
   const run = useCallback((work: () => Promise<void>) => {
     queue.current = queue.current.then(work).catch((reason) => setError(String(reason)));
@@ -146,6 +167,8 @@ export function App() {
     setRestored(where ? draft : null);
     setView(where?.kind === 'lopa' ? 'lopa' : 'hazop');
     setSheetId(where?.kind === 'lopa' ? where.id : '');
+    setFindOpen(null);
+    setQuickParkingOpen(false);
     const recovered =
       where && draft?.text ? `Recovered what you were typing: “${draft.text}”. Press Enter to keep it.` : '';
     setNote([opened.notice, recovered].filter(Boolean).join(' '));
@@ -188,19 +211,20 @@ export function App() {
     if (!study || !node || !deviation) return;
     roomData.current = discussing(study.entries, index, study.title, node, deviation, typing.current.scenario);
     publishRoom();
-  });
+  }, [study, index, node, deviation, publishRoom]);
 
   const soFar = useMemo(() => (study ? recorded(study.entries, index) : NOTHING), [study?.entries, index]);
+  soFarRef.current = soFar;
   useEffect(() => void room.showHistory(soFar), [soFar]);
 
   useEffect(() => {
     const listening = room.onReady(() => {
       setRoomOpen(true);
-      room.showHistory(soFar);
+      room.showHistory(soFarRef.current);
       publishRoom();
     });
     return () => void listening.then((stop) => stop());
-  }, [publishRoom, soFar]);
+  }, [publishRoom]);
 
   useEffect(() => {
     const listening = Promise.all([
@@ -256,12 +280,81 @@ export function App() {
 
   /** The cause's LOPA sheet. A new one starts from the cause, so nothing is typed twice. */
   const lopaFrom = (cause: string) => {
-    const existing = study && lopaPills(summarize(study.entries, index)).get(cause)?.sheet;
+    const existing = lopaPills(sheets).get(cause)?.sheet;
     goView('lopa');
     if (existing) return setSheetId(existing);
     send({ do: 'addLopa', from: cause }, (patch) => {
       const added = created(patch, 'lopa');
       if (added) setSheetId(added.id);
+    });
+  };
+
+  const handleJump = (target: JumpTarget) => {
+    flush();
+    setRestored(null);
+    if (target.view === 'lopa') {
+      setView('lopa');
+      if (target.sheetId) setSheetId(target.sheetId);
+      focusNext.current = target.cell ?? null;
+      return;
+    }
+    setView('hazop');
+    if (target.nodeId) setNodeId(target.nodeId);
+    if (target.deviationId) setDeviationId(target.deviationId);
+    typing.current = { scenario: target.scenarioId ?? null, text: '' };
+    focusNext.current =
+      target.cell ??
+      (target.scenarioId
+        ? `${target.scenarioId}:text`
+        : target.deviationId
+          ? `add:cause:${target.deviationId}`
+          : target.nodeId
+            ? `${target.nodeId}:text`
+            : null);
+  };
+
+  const setDeviationStatus = (id: string, status: DeviationStatus) => {
+    send({ do: 'setValues', id, values: { [DEVIATION_STATUS_KEY]: status } });
+  };
+
+  const promoteToRecommendation = (item: ParkingItem, targetNodeId?: string) => {
+    const targetNode =
+      index.nodes.find((n) => n.id === (targetNodeId || item.nodeId)) ?? node ?? index.nodes[0];
+    if (!targetNode) {
+      setNote('Add a node and deviation before promoting a parking lot item.');
+      return;
+    }
+    const targetDevs = index.childrenOf(targetNode.id);
+    const dev = targetDevs.find((d) => d.id === item.deviationId) ?? targetDevs[0];
+    if (!dev) {
+      setNote(`Node “${targetNode.text || 'Unnamed node'}” has no deviations yet.`);
+      return;
+    }
+    const existingCause = targetDevs.flatMap((d) => index.childrenOf(d.id))[0];
+    const mark = (promotedItemId: string) =>
+      send({ do: 'governance', edit: { change: 'markPromoted', id: item.id, promotedItemId } });
+    if (existingCause) {
+      send({ do: 'addItem', scenario: existingCause.id, kind: 'recommendation', text: item.text }, (patch) => {
+        const added = created(patch, 'recommendation');
+        mark(added?.id ?? '');
+        setNote(`Promoted to recommendation on “${targetNode.text || 'Unnamed node'}”.`);
+      });
+      return;
+    }
+    run(async () => {
+      const sPatch = await api.apply({ do: 'addScenario', deviation: dev.id, after: null, cause: 'Parking lot follow-up' });
+      receive(sPatch);
+      const scenario = created(sPatch, 'scenario');
+      if (!scenario) return;
+      const iPatch = await api.apply({ do: 'addItem', scenario: scenario.id, kind: 'recommendation', text: item.text });
+      receive(iPatch);
+      const added = created(iPatch, 'recommendation');
+      const gPatch = await api.apply({
+        do: 'governance',
+        edit: { change: 'markPromoted', id: item.id, promotedItemId: added?.id ?? '' },
+      });
+      receive(gPatch);
+      setNote(`Promoted to recommendation on “${targetNode.text || 'Unnamed node'}”.`);
     });
   };
 
@@ -316,15 +409,23 @@ export function App() {
   };
 
   const openFile = (path: string) => {
+    if (unsaved.length) return;
     stayOpen.current = false;
     flush();
     if (stayOpen.current) return; // a save failed: keep the study and the words on screen
-    run(async () => show(await api.open(path)));
+    run(async () => {
+      if (stayOpen.current) return;
+      show(await api.open(path));
+    });
   };
 
   const openStudy = () => {
+    if (unsaved.length) return;
+    stayOpen.current = false;
     flush();
+    if (stayOpen.current) return;
     run(async () => {
+      if (stayOpen.current) return;
       const path = await api.pickFile();
       if (path) show(await api.open(path));
     });
@@ -346,7 +447,9 @@ export function App() {
 
   const importPha = () => {
     if (unsaved.length) return; // the "Not saved" notice is on screen
+    stayOpen.current = false;
     flush();
+    if (stayOpen.current) return;
     setImporting(true);
   };
 
@@ -358,14 +461,21 @@ export function App() {
 
   /** Every new study begins by choosing what it starts from. */
   const newStudy = () => {
+    if (unsaved.length) return;
+    stayOpen.current = false;
     flush();
+    if (stayOpen.current) return;
     setChoosing(true);
   };
 
   const createStudy = (from: StartFrom) => {
+    if (unsaved.length) return;
     setChoosing(false);
+    stayOpen.current = false;
     flush();
+    if (stayOpen.current) return;
     run(async () => {
+      if (stayOpen.current) return;
       // Read first, so that a template which has gone does not cost a file name.
       const setupText = 'file' in from ? await api.readSetup(from.file) : await api.standardSetup(from.hazop, from.lopa);
       const template = withNumbers(setupText, from.numbers);
@@ -446,6 +556,32 @@ export function App() {
       flush();
       send({ do: 'delete', id });
     },
+    batch: (label, actions) => {
+      if (!actions.length) return;
+      flush();
+      send({ do: 'batch', label, actions });
+    },
+    pasteCauses: (plan: CausePastePlan) => {
+      flush();
+      run(async () => {
+        const ids: string[] = [];
+        for (const row of plan.rows) {
+          const patch = await api.apply(row.createAction);
+          receive(patch);
+          const added = created(patch, 'scenario');
+          if (added) ids.push(added.id);
+        }
+        const followUps = ids.flatMap((id, i) => plan.buildFollowUpActions(i, id));
+        if (followUps.length) {
+          const patch = await api.apply({ do: 'batch', label: 'paste causes', actions: followUps });
+          receive(patch);
+        }
+        if (ids.length) {
+          setNote(`Pasted ${ids.length} ${ids.length === 1 ? 'cause' : 'causes'}.`);
+          focusNext.current = `${ids[0]}:text`;
+        }
+      });
+    },
     addItem: (scenario, kind, text) => send({ do: 'addItem', scenario, kind, text }),
     editItem: (link, item, text, everywhere) => {
       if (text !== item.text) send({ do: 'editItem', link: link.id, text, everywhere });
@@ -489,15 +625,32 @@ export function App() {
           { name: 'Delete this node', run: () => node && send({ do: 'delete', id: node.id }) },
         ]
       : [];
-  const sheets = study ? summarize(study.entries, index) : [];
   const commands: Command[] = study
     ? [
         { group: 'Go to', name: 'Go to HAZOP', run: () => goView('hazop') },
         { group: 'Go to', name: 'Go to LOPA', keys: 'Ctrl+L', run: () => goView('lopa') },
         {
           group: 'Go to',
+          name: 'Go to Registers',
+          keywords: 'recommendations safeguards ipl high risk scenarios',
+          run: () => goView('registers'),
+        },
+        {
+          group: 'Go to',
+          name: 'Go to Quality',
+          keywords: 'audit completeness issues checks review',
+          run: () => goView('quality'),
+        },
+        {
+          group: 'Go to',
+          name: 'Go to Governance',
+          keywords: 'parking lot team attendance drawings pid checklists osha',
+          run: () => goView('governance'),
+        },
+        {
+          group: 'Go to',
           name: 'Go to Report',
-          keywords: 'pdf export print word template',
+          keywords: 'pdf export print word excel template',
           run: () => goView('report'),
         },
         ...index.nodes.map((n): Command => ({
@@ -527,10 +680,40 @@ export function App() {
           })),
         ),
         ...worksheetCommands.map((c): Command => ({ ...c, group: 'Edit' })),
+        {
+          group: 'Edit',
+          name: 'Find in study',
+          keys: 'Ctrl+F',
+          keywords: 'search locate',
+          run: () => {
+            flush();
+            setFindOpen('find');
+          },
+        },
+        {
+          group: 'Edit',
+          name: 'Find and replace',
+          keys: 'Ctrl+H',
+          keywords: 'search substitute reword',
+          run: () => {
+            flush();
+            setFindOpen('replace');
+          },
+        },
         { group: 'Edit', name: 'Undo', keys: 'Ctrl+Z', run: () => history('undo') },
         { group: 'Edit', name: 'Redo', keys: 'Ctrl+Y', run: () => history('redo') },
         { group: 'Edit', name: 'New node', run: () => newNode() },
         { group: 'Edit', name: 'New LOPA sheet', run: newLopa },
+        {
+          group: 'Workshop and projector',
+          name: 'Quick parking lot',
+          keys: 'Ctrl+Shift+N',
+          keywords: 'note question follow up issue',
+          run: () => {
+            flush();
+            setQuickParkingOpen(true);
+          },
+        },
         { group: 'Workshop and projector', name: 'Open Room view', keywords: 'projector', run: openRoom },
         {
           group: 'Workshop and projector',
@@ -572,6 +755,9 @@ export function App() {
       if (!study || document.querySelector('.picker, dialog[open]')) return;
       const key = event.key.toLowerCase();
       const active = document.activeElement as HTMLElement | null;
+      const inTextInput = Boolean(
+        active && (active.matches('input, textarea') || active.isContentEditable),
+      );
       const run_ = (name: string) => {
         event.preventDefault();
         commands.find((c) => c.name === name)?.run();
@@ -581,6 +767,12 @@ export function App() {
         setCommandsOpen((open) => !open);
       } else if (commandsOpen) {
         return;
+      } else if (event.ctrlKey && !event.shiftKey && key === 'f') {
+        run_('Find in study');
+      } else if (event.ctrlKey && !event.shiftKey && key === 'h') {
+        run_('Find and replace');
+      } else if (event.ctrlKey && event.shiftKey && key === 'n') {
+        run_('Quick parking lot');
       } else if (event.ctrlKey && event.shiftKey && key === 'd') {
         event.preventDefault();
         switchDensity(); // before Ctrl+D, and on every screen
@@ -591,17 +783,17 @@ export function App() {
       } else if (event.ctrlKey && event.shiftKey && key === 'p') {
         event.preventDefault(); // otherwise Windows offers to print
         room.toggleFreeze();
-      } else if (view !== 'hazop' && !(event.ctrlKey && (key === 'z' || key === 'y'))) {
-        return; // away from the worksheet, only Undo and Redo keep their keys
+      } else if (event.ctrlKey && (key === 'z' || key === 'y')) {
+        // Inside any text input/textarea/contenteditable, let native undo/redo work first.
+        if (inTextInput) return;
+        run_(key === 'y' || event.shiftKey ? 'Redo' : 'Undo');
+      } else if (view !== 'hazop') {
+        return; // away from the worksheet, only global shortcuts above keep their keys
       } else if (event.ctrlKey && key === 'enter') {
         event.preventDefault();
         const typedNewCause = active?.dataset.dirty && active.dataset.cell?.startsWith('add:cause:');
         const { scenario } = flush(); // leaving the cell already adds a typed cause
         if (deviation && !typedNewCause) newCause(deviation.id, scenario, '');
-      } else if (event.ctrlKey && (key === 'z' || key === 'y')) {
-        // While a cell has unsaved typing, Ctrl+Z undoes the typing, as in any text box.
-        if (active?.dataset.dirty) return;
-        run_(key === 'y' || event.shiftKey ? 'Redo' : 'Undo');
       } else if (event.ctrlKey && key === 'd') run_('Copy cause');
       else if (event.ctrlKey && event.shiftKey && key === 'delete') run_('Delete cause');
       else if (event.altKey && key === 'arrowup') run_('Move cause up');
@@ -647,15 +839,28 @@ export function App() {
       </>
     );
 
-  // The status bar's two tallies.
-  const started = deviations.filter((d) => index.childrenOf(d.id).length > 0).length;
+  // The status bar's tallies.
+  const started = deviations.filter((d) => index.childrenOf(d.id).length > 0 || isDeviationResolved(d)).length;
   const causeTotal = deviations.reduce((sum, d) => sum + index.childrenOf(d.id).length, 0);
   const progress =
     view === 'hazop' && node
-      ? `${node.text || 'Unnamed node'}: ${started} of ${deviations.length} deviations started, ${causeTotal} ${causeTotal === 1 ? 'cause' : 'causes'}`
+      ? `${node.text || 'Unnamed node'}: ${started} of ${deviations.length} deviations done, ${causeTotal} ${causeTotal === 1 ? 'cause' : 'causes'}`
       : '';
   const met = sheets.filter((s) => s.verdict.state === 'met').length;
   const lopaTally = sheets.length ? `LOPA: ${met} of ${sheets.length} meet target` : '';
+  const qualityBadge = audit
+    ? {
+        label:
+          audit.counts.error || audit.counts.warning
+            ? qualitySummaryText(audit.counts)
+            : `Quality: ${audit.health.score}`,
+        tone: (audit.counts.error > 0 ? 'error' : audit.counts.warning > 0 ? 'warn' : 'ok') as
+          | 'error'
+          | 'warn'
+          | 'ok',
+        onOpen: () => goView('quality'),
+      }
+    : undefined;
 
   return (
     <div className="app">
@@ -687,6 +892,15 @@ export function App() {
           </Button>
           <Button kind="subtle" aria-current={view === 'lopa' || undefined} onClick={() => goView('lopa')}>
             LOPA
+          </Button>
+          <Button kind="subtle" aria-current={view === 'registers' || undefined} onClick={() => goView('registers')}>
+            Registers
+          </Button>
+          <Button kind="subtle" aria-current={view === 'quality' || undefined} onClick={() => goView('quality')}>
+            Quality
+          </Button>
+          <Button kind="subtle" aria-current={view === 'governance' || undefined} onClick={() => goView('governance')}>
+            Governance
           </Button>
           <Button kind="subtle" aria-current={view === 'report' || undefined} onClick={() => goView('report')}>
             Report
@@ -745,7 +959,39 @@ export function App() {
           onUndo={() => history('undo')}
         />
       ) : view === 'report' ? (
-        <ReportScreen entries={study.entries} title={study.title} send={send} onExportStudy={saveCopy} />
+        <ReportScreen
+          entries={study.entries}
+          title={study.title}
+          send={send}
+          onExportStudy={saveCopy}
+          onOpenQuality={() => goView('quality')}
+        />
+      ) : view === 'registers' ? (
+        <RegistersScreen
+          entries={study.entries}
+          onJump={handleJump}
+          onEditItem={(link, text, everywhere) => send({ do: 'editItem', link, text, everywhere })}
+          onSend={(action) => send(action)}
+          undo={study.undo}
+          onUndo={() => history('undo')}
+        />
+      ) : view === 'quality' ? (
+        <QualityScreen
+          entries={study.entries}
+          index={index}
+          audit={audit ?? undefined}
+          onJump={handleJump}
+          onSetDeviationStatus={setDeviationStatus}
+        />
+      ) : view === 'governance' ? (
+        <GovernanceScreen
+          entries={study.entries}
+          onEdit={(edit) => send({ do: 'governance', edit })}
+          onPromoteToRecommendation={promoteToRecommendation}
+          onJumpToNode={(nId, dId) => (dId ? goDeviation(dId, nId) : goNode(nId))}
+          undo={study.undo}
+          onUndo={() => history('undo')}
+        />
       ) : view === 'lopa' ? (
         <Lopa
           entries={study.entries}
@@ -772,6 +1018,7 @@ export function App() {
         <div className="body">
           <StudyTree
             key={study.path}
+            studyKey={study.path}
             index={index}
             setup={setup}
             node={node}
@@ -810,10 +1057,35 @@ export function App() {
         </div>
       )}
       {commandsOpen && <Commands commands={commands} onClose={() => setCommandsOpen(false)} />}
+      {findOpen && (
+        <FindReplace
+          entries={study.entries}
+          initialMode={findOpen}
+          onJump={(target) => {
+            setFindOpen(null);
+            handleJump(target);
+          }}
+          onSend={(action) => send(action)}
+          onSendAll={(actions) => {
+            if (actions.length) send({ do: 'batch', label: 'replace all', actions });
+          }}
+          onClose={() => setFindOpen(null)}
+        />
+      )}
+      {quickParkingOpen && (
+        <QuickParkingLot
+          entries={study.entries}
+          defaultNodeId={node?.id ?? ''}
+          defaultDeviationId={deviation?.id ?? ''}
+          onAdd={(item) => send({ do: 'governance', edit: { change: 'addParkingItem', item } })}
+          onClose={() => setQuickParkingOpen(false)}
+        />
+      )}
       <StatusBar
         save={unsaved.length ? 'unsaved' : error ? 'error' : 'saved'}
         progress={progress}
         lopa={lopaTally}
+        quality={qualityBadge}
         density={density}
         onDensity={switchDensity}
         roomOpen={roomOpen}

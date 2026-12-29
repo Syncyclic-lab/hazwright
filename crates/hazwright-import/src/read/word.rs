@@ -18,13 +18,17 @@ pub fn read(bytes: Vec<u8>) -> Result<Source, String> {
         notes.push("The document has comments. They are not imported.".to_owned());
     }
     notes.push("Page headers, footers, footnotes, pictures and list numbers are not read from Word files.".into());
-    let mut xml = String::new();
+    let mut xml_bytes = Vec::new();
     archive
         .by_name("word/document.xml")
         .map_err(|_| damaged())?
-        .take(LARGEST_XML)
-        .read_to_string(&mut xml)
+        .take(LARGEST_XML + 1)
+        .read_to_end(&mut xml_bytes)
         .map_err(|_| damaged())?;
+    if xml_bytes.len() as u64 > LARGEST_XML {
+        return Err("The Word document unpacks to more than 100 MB, which is too large to import safely.".into());
+    }
+    let xml = String::from_utf8(xml_bytes).map_err(|_| damaged())?;
     if xml.contains("<w:ins ") || xml.contains("<w:del ") {
         notes.push(
             "The document has tracked changes. They were read as if accepted: added words in, deleted words out."
@@ -119,7 +123,7 @@ fn tables(xml: &str) -> Result<Vec<Table>, quick_xml::Error> {
                 }
                 "tbl" => {
                     if let Some(table) = open.pop() {
-                        let mut rows = std::mem::take(&mut before);
+                        let mut rows = if open.is_empty() { std::mem::take(&mut before) } else { Vec::new() };
                         rows.extend(table.rows);
                         done.push(Table { name: format!("Table {}", done.len() + 1), rows });
                     }

@@ -86,11 +86,14 @@ export function Import({ onDone, onCancel }: Props) {
   };
 
   const create = async () => {
-    if (!preview) return;
+    if (!preview || busy) return;
+    setBusy(true);
     try {
       const path = await api.pickNewFile(suggestedName(source));
-      if (!path) return;
-      setBusy(true);
+      if (!path) {
+        setBusy(false);
+        return;
+      }
       const title = path
         .split(/[\\/]/)
         .pop()!
@@ -110,11 +113,11 @@ export function Import({ onDone, onCancel }: Props) {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !asking && !document.querySelector('dialog[open]')) onCancel();
+      if (event.key === 'Escape' && !asking && !busy && !document.querySelector('dialog[open]')) onCancel();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  });
+  }, [asking, busy, onCancel]);
 
   const table = preview?.tables[at];
   const chosen = preview?.plan.tables[at];
@@ -379,8 +382,8 @@ export function Import({ onDone, onCancel }: Props) {
                         <td>{row.consequence}</td>
                         {[row.safeguards, row.recommendations, row.other].map((list, j) => (
                           <td key={j}>
-                            {list.map((words) => (
-                              <div key={words}>{words}</div>
+                            {list.map((words, k) => (
+                              <div key={`${k}:${words}`}>{words}</div>
                             ))}
                           </td>
                         ))}

@@ -1,0 +1,756 @@
+// Workshop Governance Pack: Parking Lot, Team & Attendance, Drawings / P&IDs, Checklists.
+// Matches Hazwright's Windows 11 / Fluent 2 aesthetic using only --hw-* theme tokens.
+@use './spacing' as *;
+
+.gov-screen {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  background: var(--hw-surface-2);
+  color: var(--hw-ink);
+}
+
+.gov-nav {
+  flex: none;
+  width: 228px;
+  padding: $spacing-05 $spacing-03;
+  border-right: 1px solid var(--hw-stroke);
+  background: var(--hw-shell);
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-01;
+
+  h2 {
+    padding: 0 $spacing-03 $spacing-03;
+    font-size: 13px;
+    color: var(--hw-ink-2);
+  }
+}
+
+.gov-tab {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: $spacing-02;
+  width: 100%;
+  min-height: 36px;
+  padding: $spacing-02 $spacing-03;
+  border: 1px solid transparent;
+  border-radius: var(--hw-radius);
+  background: transparent;
+  text-align: left;
+  font-size: 14px;
+  color: var(--hw-ink);
+
+  &:hover:not([aria-selected='true']) {
+    background: var(--hw-hover);
+  }
+
+  &[aria-selected='true'] {
+    background: var(--hw-selected);
+    color: var(--hw-accent);
+    font-weight: 600;
+  }
+}
+
+.gov-tab-badge {
+  flex: none;
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  background: var(--hw-surface);
+  color: var(--hw-ink-2);
+  border: 1px solid var(--hw-stroke);
+
+  &.is-open {
+    background: var(--hw-warn-tint);
+    color: var(--hw-warn);
+    border-color: var(--hw-warn);
+  }
+}
+
+.gov-page {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: $spacing-06 $spacing-05 $spacing-09;
+}
+
+.gov-inner {
+  max-width: 1180px;
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-05;
+}
+
+.gov-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: $spacing-04;
+
+  > div {
+    flex: 1 1 280px;
+    min-width: 0;
+  }
+
+  h1 {
+    font-size: 24px;
+    line-height: 1.25;
+  }
+
+  p {
+    margin-top: $spacing-01;
+    color: var(--hw-ink-2);
+  }
+}
+
+// ---- Cards & sections ----
+.gov-card {
+  border: 1px solid var(--hw-stroke);
+  border-radius: var(--hw-radius-lg);
+  background: var(--hw-surface);
+  padding: $spacing-04 $spacing-05;
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-04;
+}
+
+.gov-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: $spacing-03;
+
+  h2 {
+    font-size: 15px;
+  }
+
+  small {
+    color: var(--hw-ink-2);
+    font-size: 12px;
+  }
+}
+
+// ---- Summary strip ----
+.gov-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: $spacing-03;
+}
+
+.gov-stat {
+  flex: 1 1 120px;
+  min-width: 110px;
+  padding: $spacing-03 $spacing-04;
+  border: 1px solid var(--hw-stroke);
+  border-radius: var(--hw-radius);
+  background: var(--hw-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+
+  strong {
+    font-size: 20px;
+    line-height: 1.2;
+  }
+
+  span {
+    font-size: 12px;
+    color: var(--hw-ink-2);
+  }
+
+  &.is-warn strong {
+    color: var(--hw-warn);
+  }
+
+  &.is-danger strong {
+    color: var(--hw-danger);
+  }
+
+  &.is-success strong {
+    color: var(--hw-success);
+  }
+
+  &.is-accent strong {
+    color: var(--hw-accent);
+  }
+}
+
+// ---- Inline forms & filters ----
+.gov-form-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: $spacing-03;
+}
+
+.gov-field {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-01;
+  min-width: 0;
+
+  > label,
+  > span {
+    font-size: 12px;
+    color: var(--hw-ink-2);
+    font-weight: 500;
+  }
+
+  &.grow {
+    flex: 1 1 240px;
+  }
+
+  &.sm {
+    flex: 0 1 130px;
+  }
+
+  &.md {
+    flex: 0 1 180px;
+  }
+
+  input,
+  select,
+  textarea {
+    width: 100%;
+  }
+}
+
+.gov-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $spacing-03;
+
+  input[type='search'] {
+    flex: 1 1 220px;
+    max-width: 340px;
+  }
+}
+
+// ---- Pills / badges ----
+.gov-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid var(--hw-stroke);
+  background: var(--hw-surface-2);
+  color: var(--hw-ink-2);
+  white-space: nowrap;
+
+  &.status-open {
+    background: var(--hw-warn-tint);
+    border-color: var(--hw-warn);
+    color: var(--hw-warn);
+  }
+
+  &.status-resolved {
+    background: var(--hw-success-tint);
+    border-color: var(--hw-success);
+    color: var(--hw-success);
+  }
+
+  &.status-promoted {
+    background: var(--hw-selected);
+    border-color: var(--hw-accent);
+    color: var(--hw-accent);
+  }
+
+  &.cat-action {
+    background: var(--hw-danger-tint);
+    border-color: var(--hw-danger);
+    color: var(--hw-danger);
+  }
+
+  &.cat-data-needed {
+    background: var(--hw-warn-tint);
+    border-color: var(--hw-warn);
+    color: var(--hw-warn);
+  }
+}
+
+.gov-node-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 2px 8px;
+  border: 1px solid var(--hw-stroke);
+  border-radius: var(--hw-radius);
+  background: var(--hw-row-active);
+  color: var(--hw-accent);
+  font-size: 12px;
+
+  &:hover:not(:disabled) {
+    background: var(--hw-selected);
+  }
+}
+
+// ---- Parking lot list ----
+.gov-parking-list {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-03;
+}
+
+.gov-parking-item {
+  border: 1px solid var(--hw-stroke);
+  border-radius: var(--hw-radius-lg);
+  background: var(--hw-surface);
+  padding: $spacing-04;
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-03;
+
+  &.is-promoted {
+    background: var(--hw-surface-2);
+  }
+
+  &.is-resolved {
+    border-left: 3px solid var(--hw-success);
+  }
+
+  &.is-open {
+    border-left: 3px solid var(--hw-warn);
+  }
+}
+
+.gov-parking-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: $spacing-03;
+}
+
+.gov-parking-text {
+  flex: 1 1 320px;
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-02;
+
+  p {
+    font-size: 14px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+}
+
+.gov-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $spacing-02;
+  font-size: 12px;
+  color: var(--hw-ink-2);
+}
+
+.gov-parking-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $spacing-02;
+}
+
+.gov-parking-edit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: $spacing-03;
+  padding-top: $spacing-03;
+  border-top: 1px solid var(--hw-stroke);
+}
+
+// ---- Tables (Attendance matrix, Roster, Sessions, Drawings) ----
+.gov-table-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--hw-stroke);
+  border-radius: var(--hw-radius);
+}
+
+.gov-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+
+  th,
+  td {
+    padding: $spacing-02 $spacing-03;
+    border-bottom: 1px solid var(--hw-stroke);
+    text-align: left;
+    vertical-align: middle;
+  }
+
+  thead th {
+    background: var(--hw-surface-2);
+    font-weight: 600;
+    color: var(--hw-ink);
+    white-space: nowrap;
+  }
+
+  tbody tr:last-child td {
+    border-bottom: 0;
+  }
+
+  tfoot td,
+  tfoot th {
+    background: var(--hw-surface-2);
+    font-weight: 600;
+    border-top: 1px solid var(--hw-stroke);
+    border-bottom: 0;
+  }
+
+  td input,
+  td select {
+    width: 100%;
+    min-width: 90px;
+  }
+
+  .narrow {
+    width: 1%;
+    white-space: nowrap;
+  }
+}
+
+.gov-matrix {
+  th.sticky-col,
+  td.sticky-col {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--hw-surface);
+    min-width: 180px;
+    border-right: 1px solid var(--hw-stroke);
+  }
+
+  thead th.sticky-col,
+  tfoot th.sticky-col {
+    background: var(--hw-surface-2);
+  }
+
+  .session-col {
+    text-align: center;
+    min-width: 112px;
+
+    small {
+      display: block;
+      font-weight: 400;
+      font-size: 11px;
+      color: var(--hw-ink-2);
+    }
+  }
+
+  td.check-cell {
+    text-align: center;
+    padding: 0;
+
+    label {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 36px;
+      cursor: pointer;
+
+      &:hover {
+        background: var(--hw-hover);
+      }
+    }
+
+    input[type='checkbox'] {
+      width: 16px;
+      height: 16px;
+      margin: 0;
+      cursor: pointer;
+    }
+  }
+
+  .member-sub {
+    display: block;
+    font-size: 12px;
+    color: var(--hw-ink-2);
+  }
+
+  td.total-col,
+  th.total-col {
+    text-align: center;
+    white-space: nowrap;
+  }
+}
+
+// ---- Drawings / node chips ----
+.gov-node-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: $spacing-02;
+}
+
+.gov-node-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid var(--hw-stroke);
+  border-radius: var(--hw-radius);
+  background: var(--hw-surface);
+  font-size: 12px;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--hw-hover);
+  }
+
+  &.is-linked {
+    border-color: var(--hw-accent);
+    background: var(--hw-row-active);
+    color: var(--hw-ink);
+  }
+}
+
+.gov-coverage-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: $spacing-02;
+}
+
+.gov-coverage-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: $spacing-02 $spacing-03;
+  border: 1px solid var(--hw-stroke);
+  border-radius: var(--hw-radius);
+  background: var(--hw-surface-2);
+  font-size: 12px;
+
+  &.is-missing {
+    background: var(--hw-warn-tint);
+    border-color: var(--hw-warn);
+  }
+
+  strong {
+    font-size: 13px;
+    color: var(--hw-ink);
+  }
+
+  span {
+    color: var(--hw-ink-2);
+  }
+}
+
+// ---- Checklists ----
+.gov-checklist-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: $spacing-02;
+}
+
+.gov-checklist-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: $spacing-02 $spacing-04;
+  border: 1px solid var(--hw-stroke);
+  border-radius: var(--hw-radius-lg);
+  background: var(--hw-surface);
+  text-align: left;
+
+  small {
+    font-size: 12px;
+    color: var(--hw-ink-2);
+  }
+
+  &[aria-pressed='true'] {
+    border-color: var(--hw-accent);
+    background: var(--hw-selected);
+
+    strong {
+      color: var(--hw-accent);
+    }
+  }
+}
+
+.gov-progress-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--hw-stroke);
+  overflow: hidden;
+}
+
+.gov-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--hw-accent);
+  transition: width 160ms ease;
+
+  &.is-complete {
+    background: var(--hw-success);
+  }
+}
+
+.gov-question-list {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-03;
+}
+
+.gov-question {
+  border: 1px solid var(--hw-stroke);
+  border-radius: var(--hw-radius-lg);
+  background: var(--hw-surface);
+  padding: $spacing-04;
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-03;
+
+  &.status-no {
+    border-left: 3px solid var(--hw-danger);
+  }
+
+  &.status-yes {
+    border-left: 3px solid var(--hw-success);
+  }
+
+  &.status-na {
+    border-left: 3px solid var(--hw-stroke-strong);
+  }
+}
+
+.gov-question-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: $spacing-03;
+
+  p {
+    flex: 1 1 320px;
+    font-weight: 500;
+    line-height: 1.4;
+  }
+}
+
+.gov-status-group {
+  display: inline-flex;
+  border: 1px solid var(--hw-stroke);
+  border-radius: var(--hw-radius);
+  overflow: hidden;
+  flex: none;
+
+  button {
+    min-height: 28px;
+    padding: 0 10px;
+    border: 0;
+    border-right: 1px solid var(--hw-stroke);
+    border-radius: 0;
+    background: var(--hw-surface);
+    font-size: 12px;
+    color: var(--hw-ink-2);
+
+    &:last-child {
+      border-right: 0;
+    }
+
+    &[aria-pressed='true'] {
+      font-weight: 600;
+    }
+
+    &.val-yes[aria-pressed='true'] {
+      background: var(--hw-success-tint);
+      color: var(--hw-success);
+    }
+
+    &.val-no[aria-pressed='true'] {
+      background: var(--hw-danger-tint);
+      color: var(--hw-danger);
+    }
+
+    &.val-na[aria-pressed='true'] {
+      background: var(--hw-selected);
+      color: var(--hw-accent);
+    }
+
+    &.val-unanswered[aria-pressed='true'] {
+      background: var(--hw-surface-2);
+      color: var(--hw-ink);
+    }
+  }
+}
+
+.gov-question-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: $spacing-03;
+
+  textarea {
+    resize: vertical;
+    min-height: 52px;
+  }
+}
+
+// ---- Empty state & QuickParkingLot dialog ----
+.gov-empty {
+  padding: $spacing-06 $spacing-04;
+  border: 1px dashed var(--hw-stroke-strong);
+  border-radius: var(--hw-radius-lg);
+  background: var(--hw-surface);
+  text-align: center;
+  color: var(--hw-ink-2);
+}
+
+.gov-quick-form {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-03;
+
+  textarea {
+    width: 100%;
+    resize: vertical;
+    min-height: 76px;
+  }
+}
+
+.gov-quick-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: $spacing-03;
+}
+
+.gov-muted {
+  color: var(--hw-ink-2);
+  font-size: 12px;
+}
+
+@media (max-width: 820px) {
+  .gov-screen {
+    flex-direction: column;
+  }
+
+  .gov-nav {
+    width: 100%;
+    border-right: 0;
+    border-bottom: 1px solid var(--hw-stroke);
+    flex-direction: row;
+    flex-wrap: wrap;
+    padding: $spacing-02 $spacing-03;
+
+    h2 {
+      display: none;
+    }
+  }
+
+  .gov-tab {
+    width: auto;
+    flex: 1 1 auto;
+  }
+}

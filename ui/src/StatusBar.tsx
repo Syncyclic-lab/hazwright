@@ -9,6 +9,8 @@ type Props = {
   progress: string;
   /** How many LOPA sheets meet their target, when there are sheets. */
   lopa: string;
+  /** Study quality summary text and counts, when available. */
+  quality?: { label: string; tone: 'error' | 'warn' | 'ok'; onOpen: () => void };
   density: Density;
   onDensity: () => void;
   roomOpen: boolean;
@@ -23,7 +25,7 @@ const SAVE_WORDS = {
   error: 'Check the message above',
 };
 
-export function StatusBar({ save, progress, lopa, density, onDensity, roomOpen, frozen, onFreeze }: Props) {
+export function StatusBar({ save, progress, lopa, quality, density, onDensity, roomOpen, frozen, onFreeze }: Props) {
   return (
     <footer className="statusbar">
       <span className={save === 'saved' ? 'saved' : 'saved bad'} role="status">
@@ -31,6 +33,16 @@ export function StatusBar({ save, progress, lopa, density, onDensity, roomOpen, 
       </span>
       {progress && <span className="progress">{progress}</span>}
       {lopa && <span>{lopa}</span>}
+      {quality && (
+        <button
+          type="button"
+          className={`quality-badge ${quality.tone}`}
+          title="Open study quality checker"
+          onClick={quality.onOpen}
+        >
+          {quality.label}
+        </button>
+      )}
       <span className={`room-state${roomOpen ? ' on' : ''}${frozen ? ' frozen' : ''}`}>
         Room view {frozen ? 'frozen' : roomOpen ? 'open' : 'closed'}
       </span>

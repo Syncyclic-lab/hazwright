@@ -37,10 +37,21 @@ export function Cell(props: Props) {
   const [focused, setFocused] = useState(false);
   // Changing only this row is the careful choice, so it is where every edit starts.
   const [everywhere, setEverywhere] = useState(false);
+  const [sharedTitle, setSharedTitle] = useState<string | undefined>(undefined);
   const box = useRef<HTMLTextAreaElement>(null);
   const saved = useRef(props.value);
   const dirty = text !== props.value;
   const list = focused && dirty && props.suggestions ? props.suggestions(text) : [];
+
+  useEffect(() => {
+    setSharedTitle(undefined);
+  }, [props.cell, props.shared?.count]);
+
+  const loadSharedTitle = () => {
+    if (props.shared && sharedTitle === undefined) {
+      setSharedTitle(`Used by: ${props.shared.causes().join('; ')}`);
+    }
+  };
 
   // Follow changes made elsewhere (undo, rewording), but never overwrite typing.
   useEffect(() => {
@@ -107,7 +118,9 @@ export function Cell(props: Props) {
               key={String(all)}
               tabIndex={-1}
               aria-pressed={everywhere === all}
-              title={all ? `Used by: ${props.shared!.causes().join('; ')}` : 'The other causes keep the old words'}
+              title={all ? (sharedTitle ?? `Used by ${props.shared!.count} causes`) : 'The other causes keep the old words'}
+              onMouseEnter={all ? loadSharedTitle : undefined}
+              onFocus={all ? loadSharedTitle : undefined}
               onMouseDown={(event) => event.preventDefault()} // the cursor stays in the box
               onClick={() => setEverywhere(all)}
             >

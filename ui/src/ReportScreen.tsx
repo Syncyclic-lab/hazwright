@@ -4,8 +4,11 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import { api, type Action } from './api';
 import { DragHandle } from './DragHandle';
+import { makeDocx } from './export-docx';
+import { makeWorkbook } from './export-xlsx';
 import { Field } from './Field';
 import { buildIndex, type Entries } from './model';
+import { auditStudy, qualitySummaryText } from './quality';
 import { reportColumns } from './report-content';
 import { fromPdf, fromWord, toBase64 } from './report-import';
 import { sizeOf } from './report-pdf';
@@ -32,6 +35,7 @@ type Props = {
   title: string;
   send: (action: Action) => void;
   onExportStudy: () => void;
+  onOpenQuality?: () => void;
 };
 
 type Made = { bytes: Uint8Array; pages: number };
@@ -84,7 +88,6 @@ function Lines({ label, value, onCommit }: { label: string; value: string; onCom
       onChange={(event) => setText(event.target.value)}
       onBlur={(event) => {
         if (document.activeElement === event.currentTarget) return; // only the window lost focus
-        setText(value);
         if (text.trim() !== value) onCommit(text.trim());
       }}
       onKeyDown={(event) => event.key === 'Escape' && setText(value)}
@@ -129,18 +132,31 @@ const MARGINS: { option: ReportOption; side: keyof Margins; label: string }[] = 
   { option: 'marginRight', side: 'right', label: 'Right' },
 ];
 
-export function ReportScreen({ entries, title, send, onExportStudy }: Props) {
+const safeBaseName = (name: string) => name.replace(/[<>:"/\\|?*]/g, ' ').trim() || 'study';
+
+function inferImageMime(file: File): string {
+  if (file.type === 'image/png' || file.type === 'image/jpeg') return file.type;
+  if (/\.png$/i.test(file.name)) return 'image/png';
+  if (/\.jpe?g$/i.test(file.name)) return 'image/jpeg';
+  return file.type;
+}
+
+export function ReportScreen({ entries, title, send, onExportStudy, onOpenQuality }: Props) {
   const report = reportOf(entries);
   const details = detailsOf(entries);
   const edit = (change: ReportEdit) => send({ do: 'report', edit: change });
   const set = (option: ReportOption, value: string) => edit({ change: 'set', option, value });
   const build = useBuilder();
 
+  const index = useMemo(() => buildIndex(entries), [entries]);
+  const quality = useMemo(() => auditStudy(entries, index), [entries, index]);
+
   // The newest study, for work that finishes after the person has made more changes.
   const latest = useRef(entries);
   latest.current = entries;
 
   const [made, setMade] = useState<Made>();
+  const [madeFor, setMadeFor] = useState<Entries>();
   const [drawing, setDrawing] = useState(true);
   const [said, setSaid] = useState('');
   const [problem, setProblem] = useState('');
@@ -155,6 +171,7 @@ export function ReportScreen({ entries, title, send, onExportStudy }: Props) {
         (next) => {
           if (stale) return;
           setMade(next);
+          setMadeFor(entries);
           setDrawing(false);
           setProblem('');
         },
@@ -184,17 +201,50 @@ export function ReportScreen({ entries, title, send, onExportStudy }: Props) {
     attempt(async () => {
       setSaid('');
       const name = detailsOf(latest.current).title || title;
-      const path = await api.pickReportFile(`${name.replace(/[<>:"/\\|?*]/g, ' ').trim()} report.pdf`);
+      const path = await api.pickReportFile(`${safeBaseName(name)} report.pdf`);
       if (!path) return;
-      setSaid('Building the PDF…');
-      const { bytes, pages } = await build(latest.current, title);
-      await api.savePdf(path, bytes);
-      setSaid(`Saved ${pages} ${pages === 1 ? 'page' : 'pages'} to ${path}.`);
+      const current = latest.current;
+      let built: Made;
+      if (!drawing && made && madeFor === current) {
+        built = made;
+      } else {
+        setSaid('Building the PDF…');
+        built = await build(current, title);
+      }
+      await api.savePdf(path, built.bytes);
+      setSaid(`Saved ${built.pages} ${built.pages === 1 ? 'page' : 'pages'} to ${path}.`);
+    }).finally(() => setSaid((s) => (s.startsWith('Building') ? '' : s)));
+
+  const exportXlsx = () =>
+    attempt(async () => {
+      setSaid('');
+      const current = latest.current;
+      const name = detailsOf(current).title || title;
+      const path = await api.pickExportFile(`${safeBaseName(name)}.xlsx`, 'Excel workbook', 'xlsx');
+      if (!path) return;
+      setSaid('Building the workbook…');
+      const bytes = makeWorkbook(current, title, today());
+      await api.saveBytes(path, bytes);
+      setSaid(`Saved Excel workbook to ${path}.`);
+    }).finally(() => setSaid((s) => (s.startsWith('Building') ? '' : s)));
+
+  const exportDocx = () =>
+    attempt(async () => {
+      setSaid('');
+      const current = latest.current;
+      const name = detailsOf(current).title || title;
+      const path = await api.pickExportFile(`${safeBaseName(name)} report.docx`, 'Word document', 'docx');
+      if (!path) return;
+      setSaid('Building the Word document…');
+      const bytes = makeDocx(current, title, today());
+      await api.saveBytes(path, bytes);
+      setSaid(`Saved Word document to ${path}.`);
     }).finally(() => setSaid((s) => (s.startsWith('Building') ? '' : s)));
 
   const takeTemplate = (file: File) =>
     attempt(async () => {
       setImported([]);
+      if (file.size > 25_000_000) throw new Error('That template is over 25 MB. Use a smaller file.');
       const bytes = new Uint8Array(await file.arrayBuffer());
       const pdf = /\.pdf$/i.test(file.name);
       const current = reportOf(latest.current);
@@ -206,11 +256,16 @@ export function ReportScreen({ entries, title, send, onExportStudy }: Props) {
   const takeLogo = (file: File) =>
     attempt(async () => {
       if (file.size > 5_000_000) throw new Error('That picture is over 5 MB. Use a smaller one.');
+      const mime = inferImageMime(file);
+      if (mime !== 'image/png' && mime !== 'image/jpeg') {
+        throw new Error('Only PNG and JPEG logos can be used.');
+      }
       const data = toBase64(new Uint8Array(await file.arrayBuffer()));
-      edit({ change: 'picture', slot: 'logo', picture: { name: file.name, mime: file.type, data } });
+      edit({ change: 'picture', slot: 'logo', picture: { name: file.name, mime, data } });
     });
 
   const size = sizeOf(report);
+  const issueCount = quality.counts.error + quality.counts.warning;
 
   return (
     <div className="report">
@@ -219,6 +274,8 @@ export function ReportScreen({ entries, title, send, onExportStudy }: Props) {
           <Button kind="primary" onClick={exportPdf}>
             Export PDF
           </Button>
+          <Button onClick={exportXlsx}>Export Excel (.xlsx)</Button>
+          <Button onClick={exportDocx}>Export Word (.docx)</Button>
           <Button onClick={onExportStudy} title="One file holding the whole study, to open in Hazwright on any PC">
             Export study file
           </Button>
@@ -227,6 +284,18 @@ export function ReportScreen({ entries, title, send, onExportStudy }: Props) {
             <p role="alert" className="report-problem">
               {problem}
             </p>
+          )}
+          {issueCount > 0 && (
+            <div className="report-notes" role="status">
+              <p>
+                <strong>Quality check:</strong> {qualitySummaryText(quality.counts)}
+              </p>
+              {onOpenQuality && (
+                <Button kind="subtle" onClick={onOpenQuality}>
+                  Review quality checks
+                </Button>
+              )}
+            </div>
           )}
         </div>
 

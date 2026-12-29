@@ -67,13 +67,31 @@ export const api: (typeof windows)['api'] = {
   saveCopy: async () => {},
   openRoom: async () => setState({ roomOpen: true }),
   pickReportFile: async (suggested) => suggested,
+  pickExportFile: async (suggested) => suggested,
   // A browser downloads it.
   savePdf: async (name, bytes) => {
     const link = document.createElement('a');
-    link.href = URL.createObjectURL(new Blob([bytes.slice()], { type: 'application/pdf' }));
+    const url = URL.createObjectURL(new Blob([bytes.slice()], { type: 'application/pdf' }));
+    link.href = url;
     link.download = name;
     link.click();
-    URL.revokeObjectURL(link.href);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  },
+  saveBytes: async (name, bytes) => {
+    const lower = name.toLowerCase();
+    const type = lower.endsWith('.xlsx')
+      ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      : lower.endsWith('.docx')
+        ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+        : lower.endsWith('.pdf')
+          ? 'application/pdf'
+          : 'application/octet-stream';
+    const link = document.createElement('a');
+    const url = URL.createObjectURL(new Blob([bytes.slice()], { type }));
+    link.href = url;
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   },
   exportMatrix: async () => {},
   importMatrix: async () => {

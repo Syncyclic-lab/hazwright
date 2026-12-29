@@ -80,12 +80,31 @@ fn beside(path: &Path, suffix: &str) -> PathBuf {
     name.into()
 }
 
+/// Builds a SQLite `file:` URI with `immutable=1` that works on both Unix and Windows paths.
+fn sqlite_file_uri(path: &Path) -> Option<String> {
+    let raw = path.to_str()?;
+    let normalized = if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+        format!("//{rest}")
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        rest.to_owned()
+    } else {
+        raw.to_owned()
+    }
+    .replace('\\', "/");
+    let escaped = normalized.replace('%', "%25").replace('?', "%3F").replace('#', "%23");
+    if escaped.starts_with('/') {
+        Some(format!("file:{escaped}?immutable=1"))
+    } else {
+        Some(format!("file:///{escaped}?immutable=1"))
+    }
+}
+
 /// Reads the study file as if there were no side file.
 fn stamp_in_file_alone(path: &Path) -> Option<String> {
     // "immutable" tells SQLite to read the file as it is and look for nothing beside it.
-    let escaped = path.to_str()?.replace('%', "%25").replace('?', "%3F").replace('#', "%23");
+    let uri = sqlite_file_uri(path)?;
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI;
-    let db = Connection::open_with_flags(format!("file:{escaped}?immutable=1"), flags).ok()?;
+    let db = Connection::open_with_flags(uri, flags).ok()?;
     let id: i32 = db.pragma_query_value(None, "application_id", |row| row.get(0)).ok()?;
     if id != APPLICATION_ID {
         return None;
@@ -101,7 +120,8 @@ fn belongs(path: &Path, file_stamp: &str) -> Result<bool> {
         db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
         db.busy_timeout(Duration::from_millis(500))?;
         db.pragma_update(None, "locking_mode", "EXCLUSIVE")?;
-        Ok(stamp(&db)? == file_stamp || value(&db, "tidied")?.split(' ').any(|held| held == file_stamp))
+        Ok(stamp(&db)? == file_stamp
+            || value(&db, "tidied")?.split(' ').filter(|held| !held.is_empty()).any(|held| held == file_stamp))
     };
     use ErrorCode::*;
     read().or_else(|error| match error.sqlite_error_code() {
@@ -112,4 +132,30 @@ fn belongs(path: &Path, file_stamp: &str) -> Result<bool> {
         // Anything else means that together they do not make a sound study.
         _ => Ok(false),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sqlite_file_uri;
+    use std::path::Path;
+
+    #[test]
+    fn sqlite_uri_handles_unix_and_windows_paths() {
+        assert_eq!(
+            sqlite_file_uri(Path::new("/tmp/a%b?c#d.hazw")).as_deref(),
+            Some("file:/tmp/a%25b%3Fc%23d.hazw?immutable=1")
+        );
+        assert_eq!(
+            sqlite_file_uri(Path::new(r"C:\Users\me\study.hazw")).as_deref(),
+            Some("file:///C:/Users/me/study.hazw?immutable=1")
+        );
+        assert_eq!(
+            sqlite_file_uri(Path::new(r"\\?\C:\Users\me\study.hazw")).as_deref(),
+            Some("file:///C:/Users/me/study.hazw?immutable=1")
+        );
+        assert_eq!(
+            sqlite_file_uri(Path::new(r"\\?\UNC\server\share\study.hazw")).as_deref(),
+            Some("file://server/share/study.hazw?immutable=1")
+        );
+    }
 }

@@ -267,6 +267,48 @@ fn margin(value: &str) -> Result<f64> {
     }
 }
 
+fn b64_val(byte: u8) -> Option<u8> {
+    match byte {
+        b'A'..=b'Z' => Some(byte - b'A'),
+        b'a'..=b'z' => Some(byte - b'a' + 26),
+        b'0'..=b'9' => Some(byte - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    }
+}
+
+/// Decodes up to the first 12 bytes of a valid base64 string for magic-byte sniffing.
+fn decode_b64_prefix(data: &str) -> Option<Vec<u8>> {
+    let bytes = data.as_bytes();
+    if bytes.is_empty() || !bytes.len().is_multiple_of(4) {
+        return None;
+    }
+    let pad_start = bytes.iter().position(|&b| b == b'=').unwrap_or(bytes.len());
+    let pad_len = bytes.len() - pad_start;
+    if pad_len > 2 || !bytes[pad_start..].iter().all(|&b| b == b'=') {
+        return None;
+    }
+    if !bytes[..pad_start].iter().all(|&b| b64_val(b).is_some()) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(12);
+    for chunk in bytes.as_chunks::<4>().0.iter().take(4) {
+        let a = b64_val(chunk[0])?;
+        let b = b64_val(chunk[1])?;
+        out.push((a << 2) | (b >> 4));
+        if chunk[2] != b'=' {
+            let c = b64_val(chunk[2])?;
+            out.push((b << 4) | (c >> 2));
+            if chunk[3] != b'=' {
+                let d = b64_val(chunk[3])?;
+                out.push((c << 6) | d);
+            }
+        }
+    }
+    Some(out)
+}
+
 fn check_picture(slot: Slot, picture: &Picture) -> Result<()> {
     let (kinds, wrong): (&[&str], _) = match slot {
         Slot::Logo => (&["image/png", "image/jpeg"], "A logo is a PNG or JPEG picture."),
@@ -278,9 +320,17 @@ fn check_picture(slot: Slot, picture: &Picture) -> Result<()> {
     if picture.data.len() > LARGEST_PICTURE {
         return Err(Error::Rule("That file is too large. Use one under 5 MB."));
     }
-    let base64 = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/' | b'=');
-    if picture.data.is_empty() || !picture.data.bytes().all(base64) {
+    let Some(header) = decode_b64_prefix(&picture.data) else {
         return Err(Error::Rule("That file could not be read."));
+    };
+    let magic_ok = match picture.mime.as_str() {
+        "image/png" => header.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "image/jpeg" => header.starts_with(b"\xff\xd8\xff"),
+        "application/pdf" => header.starts_with(b"%PDF-"),
+        _ => false,
+    };
+    if !magic_ok {
+        return Err(Error::Rule(wrong));
     }
     Ok(())
 }
@@ -379,7 +429,7 @@ impl ReportSetup {
 }
 
 fn new_id() -> String {
-    uuid::Uuid::new_v4().to_string()[..8].to_owned()
+    uuid::Uuid::new_v4().simple().to_string()[..16].to_owned()
 }
 
 fn put_picture(step: &mut Step, slot: Slot, picture: &Picture) -> Result<String> {
@@ -429,10 +479,14 @@ pub(crate) fn apply(step: &mut Step, edit: ReportEdit) -> Result<()> {
             let mut new = *new;
             new.check()?;
             for (slot, id) in [(Slot::Logo, &mut new.logo), (Slot::Letterhead, &mut new.letterhead)] {
+                let current = match slot {
+                    Slot::Logo => layout.logo.as_str(),
+                    Slot::Letterhead => layout.letterhead.as_str(),
+                };
                 *id = match pictures.get(id.as_str()) {
                     Some(picture) => put_picture(step, slot, picture)?,
-                    // It may name one this study already holds. Otherwise there is none.
-                    None if *id == layout.logo || *id == layout.letterhead => id.clone(),
+                    // It may name one this study already holds for this slot. Otherwise there is none.
+                    None if !id.is_empty() && *id == current => id.clone(),
                     None => String::new(),
                 };
             }

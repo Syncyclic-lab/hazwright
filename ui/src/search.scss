@@ -1,0 +1,287 @@
+// Styling for the Find & Replace dialog. Uses --hw-* tokens from theme.scss only.
+
+.dialog:has(.find-replace) {
+  width: min(760px, 94vw);
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+
+  .dialog-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+}
+
+.find-replace {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  flex: 1;
+}
+
+.fr-mode-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-bottom: 1px solid var(--hw-stroke);
+  padding-bottom: 6px;
+}
+
+.fr-tab {
+  border-color: transparent;
+  background: transparent;
+  font-weight: 500;
+  color: var(--hw-ink-2);
+  padding: 0 12px;
+
+  &:hover:not(:disabled) {
+    background: var(--hw-hover);
+    color: var(--hw-ink);
+  }
+  &.active {
+    background: var(--hw-selected);
+    color: var(--hw-accent);
+    border-color: transparent;
+  }
+}
+
+.fr-count {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--hw-ink-2);
+}
+
+.fr-inputs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fr-field {
+  display: grid;
+  grid-template-columns: 64px 1fr;
+  align-items: center;
+  gap: 8px;
+
+  span {
+    font-size: 13px;
+    color: var(--hw-ink-2);
+  }
+  input {
+    width: 100%;
+  }
+}
+
+.fr-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.fr-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--hw-ink);
+  cursor: pointer;
+}
+
+.fr-select-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--hw-ink-2);
+
+  select {
+    max-width: 190px;
+  }
+}
+
+.fr-nav-btns {
+  margin-left: auto;
+  display: flex;
+  gap: 2px;
+}
+
+.fr-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.fr-chip {
+  min-height: 24px;
+  padding: 0 9px;
+  font-size: 12px;
+  border-radius: 999px;
+  border: 1px solid var(--hw-stroke);
+  background: var(--hw-surface-2);
+  color: var(--hw-ink-2);
+
+  &:hover:not(:disabled) {
+    background: var(--hw-hover);
+    color: var(--hw-ink);
+  }
+  &.active {
+    background: var(--hw-selected);
+    border-color: var(--hw-accent);
+    color: var(--hw-accent);
+  }
+  &.clear {
+    border-style: dashed;
+  }
+}
+
+.fr-status {
+  padding: 6px 10px;
+  border-radius: var(--hw-radius);
+  border: 1px solid var(--hw-stroke);
+  background: var(--hw-row-active);
+  color: var(--hw-ink);
+  font-size: 13px;
+}
+
+.fr-warnings {
+  padding: 8px 12px;
+  border-radius: var(--hw-radius);
+  border: 1px solid var(--hw-warn);
+  background: var(--hw-warn-tint);
+  color: var(--hw-warn);
+  font-size: 13px;
+
+  ul {
+    margin-top: 4px;
+    padding-left: 18px;
+    list-style: disc;
+  }
+  &.confirm {
+    box-shadow: 0 0 0 2px var(--hw-warn-tint);
+  }
+}
+
+.fr-confirm-hint {
+  margin-top: 6px;
+}
+
+.fr-results {
+  flex: 1;
+  min-height: 180px;
+  max-height: 360px;
+  overflow-y: auto;
+  border: 1px solid var(--hw-stroke);
+  border-radius: var(--hw-radius);
+  background: var(--hw-surface);
+}
+
+.fr-empty {
+  padding: 20px;
+  color: var(--hw-ink-2);
+  font-size: 13px;
+}
+
+.fr-row {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--hw-stroke);
+  cursor: pointer;
+
+  &:last-child {
+    border-bottom: 0;
+  }
+  &:hover {
+    background: var(--hw-hover);
+  }
+  &.active {
+    background: var(--hw-row-active);
+    box-shadow: inset 3px 0 0 var(--hw-accent);
+  }
+}
+
+.fr-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 3px;
+  font-size: 12px;
+}
+
+.fr-kind {
+  font-weight: 600;
+  color: var(--hw-accent);
+}
+
+.fr-context {
+  color: var(--hw-ink-2);
+}
+
+.fr-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--hw-radius);
+  font-size: 11px;
+  font-weight: 500;
+
+  &.warn {
+    background: var(--hw-warn-tint);
+    color: var(--hw-warn);
+    border: 1px solid var(--hw-shared);
+  }
+  &.muted {
+    background: var(--hw-surface-2);
+    color: var(--hw-ink-2);
+    border: 1px solid var(--hw-stroke);
+  }
+}
+
+.fr-row-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 2px;
+
+  .btn {
+    min-height: 22px;
+    padding: 0 8px;
+    font-size: 12px;
+  }
+}
+
+.fr-snippet {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--hw-ink);
+  overflow-wrap: anywhere;
+
+  mark {
+    background: var(--hw-warn-tint);
+    color: var(--hw-ink);
+    border-radius: 2px;
+    padding: 0 2px;
+    font-weight: 600;
+  }
+}
+
+.fr-preview {
+  margin-top: 4px;
+  padding: 3px 6px;
+  border-radius: var(--hw-radius);
+  background: var(--hw-success-tint);
+  color: var(--hw-success);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+
+  span {
+    font-weight: 600;
+  }
+}
+
+.fr-hint {
+  font-size: 12px;
+  color: var(--hw-ink-2);
+}

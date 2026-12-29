@@ -112,6 +112,7 @@ function Flyout({ matrix, entry, stage, onRate, lopa, anchor, onClose }: FlyoutP
   const chosenSeverity = rating.severities[category.id];
   const chosenLikelihood = rating.likelihood;
   const lastKey = useRef<'severity' | 'likelihood'>('likelihood');
+  const codeBuffer = useRef<{ text: string; timer?: ReturnType<typeof setTimeout> }>({ text: '' });
   const box = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
@@ -122,7 +123,11 @@ function Flyout({ matrix, entry, stage, onRate, lopa, anchor, onClose }: FlyoutP
   // Take the cursor on opening, and give it back to the button on closing.
   useLayoutEffect(() => {
     box.current?.focus();
-    return () => anchor.focus();
+    const buf = codeBuffer.current;
+    return () => {
+      clearTimeout(buf.timer);
+      anchor.focus();
+    };
   }, [anchor]);
 
   const choose = (values: { severity?: Level; likelihood?: Level }) =>
@@ -138,12 +143,41 @@ function Flyout({ matrix, entry, stage, onRate, lopa, anchor, onClose }: FlyoutP
 
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (event.key === 'Escape') return onClose();
-    if (event.ctrlKey || event.altKey || event.metaKey) return;
-    const key = event.key.toLowerCase();
-    const asSeverity = matrix.severities.find((l) => l.code.toLowerCase() === key);
-    const asLikelihood = matrix.likelihoods.find((l) => l.code.toLowerCase() === key);
-    if (!asSeverity && !asLikelihood) return;
+    if (event.ctrlKey || event.altKey || event.metaKey || event.key.length !== 1) return;
+    const ch = event.key.toLowerCase();
+    const buf = codeBuffer.current;
+    clearTimeout(buf.timer);
+    const candidate = `${buf.text}${ch}`;
+    const hasExact = (code: string) =>
+      matrix.severities.some((l) => l.code.toLowerCase() === code) ||
+      matrix.likelihoods.some((l) => l.code.toLowerCase() === code);
+    const hasPrefix = (code: string) =>
+      matrix.severities.some((l) => l.code.toLowerCase().startsWith(code) && l.code.length > code.length) ||
+      matrix.likelihoods.some((l) => l.code.toLowerCase().startsWith(code) && l.code.length > code.length);
+    const typed = hasExact(candidate) || hasPrefix(candidate) ? candidate : ch;
+    const asSeverity = matrix.severities.find((l) => l.code.toLowerCase() === typed);
+    const asLikelihood = matrix.likelihoods.find((l) => l.code.toLowerCase() === typed);
+    if (!asSeverity && !asLikelihood) {
+      if (hasPrefix(typed)) {
+        event.preventDefault();
+        buf.text = typed;
+        buf.timer = setTimeout(() => {
+          buf.text = '';
+        }, 650);
+      } else {
+        buf.text = '';
+      }
+      return;
+    }
     event.preventDefault();
+    if (hasPrefix(typed)) {
+      buf.text = typed;
+      buf.timer = setTimeout(() => {
+        buf.text = '';
+      }, 650);
+    } else {
+      buf.text = '';
+    }
     // When both scales use the same codes, severity comes first and then frequency.
     const severityNext = asSeverity && (!asLikelihood || lastKey.current === 'likelihood');
     lastKey.current = severityNext ? 'severity' : 'likelihood';
