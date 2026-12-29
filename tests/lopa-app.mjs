@@ -46,6 +46,16 @@ const fill = async (element, text) => {
   await element.sendKeys(text, Key.TAB);
   await pause();
 };
+/** Types over what is in a box. (This driver's `clear` does not reach the screen's own copy of the text.) */
+const retype = async (element, text) => {
+  await driver.executeScript((e) => {
+    e.scrollIntoView({ block: 'center' });
+    e.focus();
+    e.select();
+  }, element);
+  await element.sendKeys(text, Key.TAB);
+  await pause();
+};
 const answer = () => driver.findElement(By.css('.answer .verdict')).getText();
 /** Is the answer still on screen? It is pinned, so it must be, however far the sheet has scrolled. */
 const pinned = () =>
@@ -141,6 +151,34 @@ try {
   await pause();
   await click('LOPA');
   await fill(await box('Action owner'), 'Sam');
+
+  // By reduction factor the same sheet reads upside down, with the same verdict.
+  await click('LOPA setup');
+  await pick('select[aria-label="How numbers are written"]', 'Reduction factors');
+  await shot('lopa-factor-setup');
+  await click('LOPA');
+  assert.equal(await answer(), 'Target met');
+  assert.equal(await (await box('Once in how many years')).getAttribute('value'), '10');
+  assert.match(await driver.findElement(By.css('.equation')).getText(), /1 in 10 years[\s\S]*1 in 100,000 years/);
+  await driver.executeScript(() => document.querySelector('.lopa').scrollTo(0, 0));
+  await shot('lopa-factor-met');
+  // A factor typed here is the same layer as a PFD of one over it.
+  const factor = async (at) => (await driver.findElements(By.css('main [aria-label="RRF"]')))[at];
+  assert.equal(await (await factor(0)).getAttribute('value'), '100');
+  await retype(await factor(0), '1');
+  // textContent, because this driver's getText leaves out clipped notes.
+  assert.match(await driver.executeScript(() => document.querySelector('.equation').textContent), /exactly on target/);
+  await retype(await factor(2), '1');
+  assert.match(await answer(), /Gap: 100× RRF needed/);
+  await driver.executeScript(() => document.querySelector('.lopa').scrollTo(0, 0));
+  await shot('lopa-factor-gap');
+  await retype(await factor(2), '100');
+  await retype(await factor(0), '100');
+  await click('LOPA setup');
+  await pick('select[aria-label="How numbers are written"]', 'Probabilities');
+  await click('LOPA');
+  assert.equal(await (await box('How often, per year')).getAttribute('value'), '0.1');
+  assert.equal(await (await driver.findElements(By.css('main [aria-label="PFD"]')))[0].getAttribute('value'), '1/100');
 
   // Everything is still there after closing the program.
   await driver.quit();
