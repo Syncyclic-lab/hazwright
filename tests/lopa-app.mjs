@@ -133,6 +133,8 @@ try {
 
   // The team's own box, set up once, shows on the sheet.
   await click('LOPA setup');
+  await driver.findElement(By.xpath('//summary[contains(., "Our own boxes on every sheet")]')).click();
+  await pause();
   await shot('lopa-setup');
   const name = await driver.findElement(By.css('[aria-label="New column name"]'));
   await name.sendKeys('Action owner', Key.ENTER);

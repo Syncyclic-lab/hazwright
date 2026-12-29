@@ -1,14 +1,17 @@
-// The Ctrl+K box: every action in the program, found by typing part of its name.
+// The Ctrl+K box: every action in the program, found by typing part of its name,
+// under headings, with the keys that do the same thing.
 import { useEffect, useRef, useState } from 'react';
+import { find, grouped, keycaps, type Command } from './command-list';
+import './commands.scss';
 
-export type Command = { name: string; keys?: string; run: () => void };
+export type { Command };
 
 export function Commands({ commands, onClose }: { commands: Command[]; onClose: () => void }) {
   const [query, setQuery] = useState('');
   const [choice, setChoice] = useState(0);
   const input = useRef<HTMLInputElement>(null);
-  const words = query.toLowerCase().split(/\s+/);
-  const found = commands.filter((c) => words.every((word) => c.name.toLowerCase().includes(word)));
+  const groups = grouped(find(commands, query));
+  const found = groups.flatMap((group) => group.commands); // the order on screen, for the arrow keys
 
   useEffect(() => input.current?.focus(), []);
   // The braces matter. Newer Windows and Chrome return a Promise from scrollIntoView,
@@ -22,13 +25,18 @@ export function Commands({ commands, onClose }: { commands: Command[]; onClose: 
     command?.run();
   };
 
+  let at = 0;
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="commands" role="dialog" aria-modal="true" aria-label="Command box">
         <input
           ref={input}
+          role="combobox"
           aria-label="Type a command"
-          placeholder="Type a command, such as “go to node” or “copy”"
+          aria-expanded="true"
+          aria-controls="command-list"
+          aria-activedescendant={found[choice] ? `command-${choice}` : undefined}
+          placeholder="Search commands, nodes or deviations"
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
@@ -36,7 +44,7 @@ export function Commands({ commands, onClose }: { commands: Command[]; onClose: 
           }}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return; // an input method is still using the keys
-            if (e.key === 'ArrowDown') setChoice(Math.min(choice + 1, found.length - 1));
+            if (e.key === 'ArrowDown') setChoice(Math.max(0, Math.min(choice + 1, found.length - 1)));
             else if (e.key === 'ArrowUp') setChoice(Math.max(choice - 1, 0));
             else if (e.key === 'Enter') run(found[choice]);
             else if (e.key === 'Escape') onClose();
@@ -44,15 +52,36 @@ export function Commands({ commands, onClose }: { commands: Command[]; onClose: 
             e.preventDefault();
           }}
         />
-        <ul role="listbox">
-          {found.map((command, i) => (
-            <li key={command.name} role="option" aria-selected={i === choice} onMouseDown={() => run(command)}>
-              <span>{command.name}</span>
-              <kbd>{command.keys}</kbd>
-            </li>
+        <div id="command-list" className="list" role="listbox">
+          {groups.map((group) => (
+            <div key={group.name} role="group" aria-label={group.name}>
+              <h2 aria-hidden="true">{group.name}</h2>
+              {group.commands.map((command) => {
+                const i = at++;
+                return (
+                  // Two nodes may share a name, so the place in the list is part of the key.
+                  <div
+                    key={`${i} ${command.name}`}
+                    id={`command-${i}`}
+                    role="option"
+                    aria-selected={i === choice}
+                    onMouseDown={() => run(command)}
+                  >
+                    <span className="name">{command.name}</span>
+                    {command.note && <span className={`note ${command.note.tone}`}>{command.note.text}</span>}
+                    <span className="keycaps">
+                      {keycaps(command.keys).map((key) => (
+                        <kbd key={key}>{key}</kbd>
+                      ))}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
           ))}
-          {!found.length && <li>No command matches.</li>}
-        </ul>
+          {!found.length && <p>No command matches.</p>}
+        </div>
+        <footer>↑ ↓ to move · Enter to run · Esc to close</footer>
       </div>
     </div>
   );

@@ -1,4 +1,4 @@
-// Where a person builds their own columns: add, rename, reorder, resize, hide, remove.
+// Where a person builds their own columns: add, rename, drag to reorder, resize, hide, remove.
 // It only hands back a new list. The tab that uses it decides how to save it.
 import { useState } from 'react';
 import {
@@ -11,6 +11,7 @@ import {
   type ColumnType,
   type Width,
 } from './columns';
+import { DragHandle } from './DragHandle';
 import { Button } from './ui';
 
 type Props = {
@@ -45,10 +46,16 @@ export function ColumnEditor({ columns, onChange, types = ['text', 'list'], alwa
 
   return (
     <div className="column-editor">
-      <ul>
+      <ul className="drag-list">
         {columns.map((column, i) => (
           <li key={column.id}>
-            <div className="row">
+            <div className="column-row">
+              <DragHandle
+                name={column.name}
+                index={i}
+                count={columns.length}
+                onMove={(from, to) => onChange(moved(columns, from, to - from))}
+              />
               <input
                 disabled={column.type === 'risk'}
                 // A new key after each save, so the box always shows what was stored.
@@ -81,12 +88,6 @@ export function ColumnEditor({ columns, onChange, types = ['text', 'list'], alwa
                 />
                 Shown
               </label>
-              <Button kind="subtle" disabled={i === 0} onClick={() => onChange(moved(columns, i, -1))}>
-                Move up
-              </Button>
-              <Button kind="subtle" disabled={i === columns.length - 1} onClick={() => onChange(moved(columns, i, 1))}>
-                Move down
-              </Button>
               {!column.builtin && column.type !== 'risk' && (
                 <Button kind="danger" onClick={() => setRemoving(column.id)}>
                   Remove
