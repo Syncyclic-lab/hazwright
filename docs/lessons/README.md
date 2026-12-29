@@ -1,6 +1,7 @@
 # Lessons
 
-Each lesson matches one commit, whose message starts with `Lesson 1:` to `Lesson 26:`.
+Each lesson matches one commit, whose message starts with `Lesson 1:` to `Lesson 30:`.
+Numbers 27 to 29 belong to work that joins separately.
 To put your folder in the state at the end of lesson 3:
 
 ```
@@ -37,6 +38,7 @@ Lessons 1 to 3 need Rust only. Run `git switch main` to come back.
 24. [A start screen that gets you into the meeting](24-start-screen.md)
 25. [Setup cards and a sorted command box](25-setup-cards-and-command-box.md)
 26. [Rows that give the words more room](26-hazop-rows.md)
+30. [A report builder](30-report-builder.md)
 
 ## Tools to install first (Windows 10 or 11)
 
