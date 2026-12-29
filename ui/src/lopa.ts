@@ -16,6 +16,12 @@ import { matrixOf, type Matrix, type Named } from './risk';
 /** A starting value the team can pick from, and change. */
 export type LibraryRow = { id: string; name: string; value: number | null };
 
+/**
+ * How the team writes its numbers. The study always holds events per year and
+ * probabilities, so switching changes what is typed and shown, never a verdict.
+ */
+export type Numbers = 'probability' | 'factor';
+
 /** Everything a team can change about its own LOPA. */
 export type LopaSetup = {
   events: LibraryRow[];
@@ -25,6 +31,7 @@ export type LopaSetup = {
   checks: Named[];
   requireChecks: boolean;
   showModifiers: boolean;
+  numbers: Numbers;
   /** What this team calls the parts of the sheet. */
   names: { modifiers: string; layers: string };
   /** Severity id to the highest acceptable events per year. */
@@ -44,6 +51,7 @@ export type LopaEdit =
   | { change: 'removeCheck'; id: string }
   | { change: 'setRequireChecks'; on: boolean }
   | { change: 'setShowModifiers'; on: boolean }
+  | { change: 'setNumbers'; numbers: Numbers }
   | { change: 'setName'; part: 'modifiers' | 'layers'; name: string }
   | { change: 'setTarget'; severity: string; value: string }
   | { change: 'setColumns'; columns: Column[] };
@@ -57,6 +65,7 @@ export const EMPTY_SETUP: LopaSetup = {
   checks: [],
   requireChecks: true,
   showModifiers: true,
+  numbers: 'probability',
   names: { modifiers: 'Conditional modifiers', layers: 'Protection layers' },
   targets: {},
   columns: [],
@@ -109,6 +118,39 @@ export function formatNumber(value: number): string {
   return `${mantissa.replace(/\.0$/, '')} × 10${raised}`;
 }
 
+// ---- the two ways of writing numbers ----
+
+/** A plain count with commas, "100,000", as factors and years are read aloud. */
+export const count = (value: number): string => value.toLocaleString('en-US', { maximumSignificantDigits: 3 });
+
+/**
+ * What a box shows for what the study holds. By factor, a PFD of 0.01 shows as 100
+ * and 0.1 events a year shows as 10 (years). Words that are not a number show as
+ * they are, so that they can be put right.
+ */
+export function shown(stored: string, numbers: Numbers): string {
+  if (numbers === 'probability') return stored;
+  const typed = /^1\/([^/]+)$/.exec(stored.trim())?.[1];
+  if (typed !== undefined && parseNumber(typed) !== null) return typed;
+  const value = parseNumber(stored);
+  return value === null || value === 0 ? stored : String(Number((1 / value).toPrecision(4)));
+}
+
+/** What the study holds for what was typed: the other half of `shown`. */
+export function kept(typed: string, numbers: Numbers): string {
+  const value = parseNumber(typed);
+  if (numbers === 'probability' || value === null || value === 0) return typed;
+  const [top, bottom] = typed.trim().split('/');
+  return bottom === undefined ? `1/${top}` : `${bottom.trim()}/${top.trim()}`;
+}
+
+/** "0.1 per year", or "1 in 10 years". */
+export function frequencyWords(perYear: number, numbers: Numbers): string {
+  if (numbers === 'probability') return `${formatNumber(perYear)} per year`;
+  const years = count(1 / perYear);
+  return `1 in ${years} ${years === '1' ? 'year' : 'years'}`;
+}
+
 export type LayerInput = { name: string; pfd: string; passed: string[] };
 export type ModifierInput = { name: string; chance: string };
 
@@ -121,7 +163,11 @@ export type LopaInput = {
 
 /** Why a layer is or is not counted. `null` means it is counted. */
 export function notCounted(layer: LayerInput, setup: LopaSetup): string | null {
-  if (asChance(layer.pfd) === null) return layer.pfd.trim() ? 'The PFD must be between 0 and 1' : 'No PFD yet';
+  if (asChance(layer.pfd) === null) {
+    const byFactor = setup.numbers === 'factor';
+    if (!layer.pfd.trim()) return byFactor ? 'No reduction factor yet' : 'No PFD yet';
+    return byFactor ? 'The reduction factor must be 1 or more' : 'The PFD must be between 0 and 1';
+  }
   if (!setup.requireChecks) return null;
   const missing = setup.checks.filter((check) => !layer.passed.includes(check.id));
   return missing.length ? `Not ticked: ${missing.map((check) => check.name).join(', ')}` : null;
@@ -155,8 +201,9 @@ export function silFor(factor: number): string {
 }
 
 /** What it takes to close a gap, using the IEC 61511 bands for a function used on demand. */
-export function needsFor(factor: number): string {
-  if (factor <= 10) return 'One more layer with a PFD of 0.1 or better (below SIL 1)';
+export function needsFor(factor: number, numbers: Numbers = 'probability'): string {
+  const enough = numbers === 'factor' ? 'a reduction factor of 10 or more' : 'a PFD of 0.1 or better';
+  if (factor <= 10) return `One more layer with ${enough} (below SIL 1)`;
   if (factor <= 100) return 'A SIL 1 function, or more layers';
   if (factor <= 1000) return 'A SIL 2 function, or more layers';
   if (factor <= 10000) return 'A SIL 3 function. Look for more layers or a safer design first';
@@ -174,7 +221,8 @@ export function sumOf(input: LopaInput, setup: LopaSetup) {
   for (const modifier of setup.showModifiers ? input.modifiers : []) {
     modifiers.total += 1;
     const chance = asChance(modifier.chance);
-    if (chance === null) warnings.push(`“${modifier.name}” has no chance between 0 and 1, so it is ignored`);
+    const wanted = setup.numbers === 'factor' ? 'reduction factor of 1 or more' : 'chance between 0 and 1';
+    if (chance === null) warnings.push(`“${modifier.name}” has no ${wanted}, so it is ignored`);
     else {
       modifiers.counted += 1;
       modifiers.product *= chance;
@@ -210,7 +258,7 @@ export function assess(input: LopaInput, setup: LopaSetup): Verdict {
   const factor = tidy(mitigated / input.target);
   return factor <= 1
     ? { state: 'met', mitigated, warnings }
-    : { state: 'short', mitigated, factor, needs: needsFor(factor), warnings };
+    : { state: 'short', mitigated, factor, needs: needsFor(factor, setup.numbers), warnings };
 }
 
 // ---- reading sheets out of the study ----

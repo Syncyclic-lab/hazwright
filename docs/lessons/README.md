@@ -37,6 +37,7 @@ Lessons 1 to 3 need Rust only. Run `git switch main` to come back.
 24. [A start screen that gets you into the meeting](24-start-screen.md)
 25. [Setup cards and a sorted command box](25-setup-cards-and-command-box.md)
 26. [Rows that give the words more room](26-hazop-rows.md)
+27. [Probabilities or reduction factors](27-probabilities-or-factors.md)
 28. [Standard templates, and a choice before every study](28-standard-templates.md)
 29. [Bring in an old PHA, to update it](29-import.md)
 

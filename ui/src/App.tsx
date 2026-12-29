@@ -33,7 +33,7 @@ import { StudyTree } from './StudyTree';
 import { Welcome } from './Welcome';
 import { NewStudy } from './NewStudy';
 import { Import } from './Import';
-import type { StartFrom } from './standard';
+import { withNumbers, type StartFrom } from './standard';
 import { DropHint, useFileDrop } from './drop';
 import { addTemplate, remember, sortDropped, tally } from './recent';
 
@@ -366,7 +366,8 @@ export function App() {
     flush();
     run(async () => {
       // Read first, so that a template which has gone does not cost a file name.
-      const template = 'file' in from ? await api.readSetup(from.file) : await api.standardSetup(from.hazop, from.lopa);
+      const setupText = 'file' in from ? await api.readSetup(from.file) : await api.standardSetup(from.hazop, from.lopa);
+      const template = withNumbers(setupText, from.numbers);
       const path = await api.pickNewFile('New study.hazw');
       if (!path) return;
       const title = path

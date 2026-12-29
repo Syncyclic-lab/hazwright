@@ -40,11 +40,14 @@ your own.
 ## 2. The choice (`standard.ts`, `NewStudy.tsx`)
 
 Every way of making a study (the button, Ctrl+N, the File menu, Ctrl+K) now opens one
-dialog. `startFrom` answers with nothing until a HAZOP and a LOPA template are both
-chosen, or one of your own setup files, and **Create study** stays off until then.
+dialog. `startFrom` answers with nothing until a HAZOP and a LOPA template (or one of
+your own setup files) and the way of writing LOPA numbers from lesson 27 are chosen, and
+**Create study** stays off until then. `withNumbers` puts that last choice into the setup
+text, so it is where the study begins and not a change that Undo can take back. One of
+your own templates starts the choice on what it already says.
 
 **Run it.** `npm test`, then `npm start`
 
 **You should see** the dialog after **New study**, with nothing chosen. Pick **Guideword
-HAZOP** and **Harm to people**, create the study, and the sheet has an **Action
+HAZOP**, **Harm to people** and **Probabilities**, create the study, and the sheet has an **Action
 allocated to** column.

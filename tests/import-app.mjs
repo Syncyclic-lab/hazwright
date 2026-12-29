@@ -44,6 +44,7 @@ const choose = async (file) => {
   await answer(file);
   await click('//input[@type="radio" and @value="equipment"]');
   await click('//input[@type="radio" and @value="harm"]');
+  await click('//input[@type="radio" and @value="factor"]'); // how to write LOPA numbers
   await click(button('Continue'));
   await find('//h2[normalize-space()="What will come in"]');
 };

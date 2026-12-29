@@ -34,7 +34,7 @@ pub use error::{Error, Result};
 pub use hazop::{BUILTIN_COLUMNS, HazopEdit, HazopSetup, NodeType, check_setup};
 pub use history::{Change, Patch};
 pub use import::Imported;
-pub use lopa::{Library, LibraryRow, LopaEdit, LopaNames, LopaSetup, Part, RowField};
+pub use lopa::{Library, LibraryRow, LopaEdit, LopaNames, LopaSetup, Numbers, Part, RowField};
 pub use matrix::{Axis, Level, LevelField, List, Matrix, MatrixEdit, Named, RiskField, RiskLevel, Template};
 pub use model::{Kind, Record, Values, clean, match_key};
 pub use standard::standard_setup;

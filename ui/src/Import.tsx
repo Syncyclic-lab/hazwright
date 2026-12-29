@@ -16,7 +16,7 @@ import {
 } from './import';
 import type { Opened } from './model';
 import { NewStudy } from './NewStudy';
-import type { StartFrom } from './standard';
+import { withNumbers, type StartFrom } from './standard';
 import { Button, Message } from './ui';
 import './import.scss';
 
@@ -75,7 +75,8 @@ export function Import({ onDone, onCancel }: Props) {
   const startWith = async (from: StartFrom) => {
     setAsking(false);
     try {
-      const text = 'file' in from ? await api.readSetup(from.file) : await api.standardSetup(from.hazop, from.lopa);
+      const chosen = 'file' in from ? await api.readSetup(from.file) : await api.standardSetup(from.hazop, from.lopa);
+      const text = withNumbers(chosen, from.numbers);
       setSetup(text);
       // Ratings are chosen against a matrix, so a new setup starts the guessing again.
       await read(source, null, text);

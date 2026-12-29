@@ -119,7 +119,8 @@ ever read.
 
 **Import an existing PHA** is on the start screen, in the File menu and in Ctrl+K. After
 the file, it asks the same question as a new study: what to start from. The template
-gives the risk matrix and LOPA settings that the file does not bring.
+gives the risk matrix and LOPA settings that the file does not bring, including how LOPA
+numbers are written (lesson 27).
 
 The review screen holds no study logic. Each choice changes the **plan** (`import.ts`),
 and the plan is sent back to Rust, which returns a new preview. Changing a column on one
