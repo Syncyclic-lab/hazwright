@@ -148,11 +148,34 @@ try {
   await pause();
   assert.equal((await ratings())[1], '4B Medium');
 
+
   // The Room view shows the ratings of the cause being discussed.
   await driver.switchTo().window(room);
   assert.match(await driver.findElement(By.css('.room .ratings')).getText(), /4D High[\s\S]*4B Medium/);
   await shot('room-rated');
   await driver.switchTo().window(main);
+
+  // Or pick severity and frequency in the row itself. Typing a code is enough.
+  const box = (name, row) =>
+    driver.executeScript(
+      (label, at) => document.querySelectorAll(`tbody [aria-label="${label}"]`)[at].focus(),
+      name,
+      row,
+    );
+  assert.equal((await ratings())[2], 'Matrix', 'the second cause is not rated yet');
+  await box('Before safeguards: severity', 1);
+  await type('4');
+  await pause();
+  assert.equal((await ratings())[2], 'Needs frequency');
+  await box('Before safeguards: frequency', 1);
+  await type('d');
+  await pause();
+  assert.equal((await ratings())[2], '4D High');
+  await shot('severity-frequency');
+  await chord(Key.CONTROL, 'z');
+  await chord(Key.CONTROL, 'z');
+  await pause();
+  assert.equal((await ratings())[2], 'Matrix');
 
   // The team's own matrix: rename a rank and add a level, and the worksheet follows.
   await click('//button[normalize-space()="Study setup"]');

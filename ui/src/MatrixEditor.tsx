@@ -50,7 +50,7 @@ export function MatrixEditor({ entries, send, files }: SetupProps) {
     setQuestion({
       heading,
       body:
-        'This replaces the severity levels, likelihood levels, risk ranks and grid. Undo brings them back.' +
+        'This replaces the severity levels, frequency levels, risk ranks and grid. Undo brings them back.' +
         (count ? ` ${causes(count)} rated; check those ratings afterwards.` : ''),
       edit,
       load: !edit,
@@ -228,7 +228,7 @@ export function MatrixEditor({ entries, send, files }: SetupProps) {
         </tbody>
       </table>
 
-      <h2>What each likelihood level means</h2>
+      <h2>What each frequency level means</h2>
       <table className="list">
         <thead>
           <tr>
@@ -300,6 +300,9 @@ function ColorBox({ label, value, disabled, onCommit }: ColorProps) {
 }
 type ColorProps = { label: string; value: string; disabled: boolean; onCommit: (value: string) => void };
 
+/** What the screen calls each scale. */
+const AXIS_NAME: Record<Axis, string> = { severity: 'severity', likelihood: 'frequency' };
+
 const setLevel = (axis: Axis, level: Level, field: LevelField, value: string): MatrixEdit => ({
   change: 'setLevel',
   axis,
@@ -328,13 +331,13 @@ function Grid({ matrix, change, remove }: PartProps) {
       <div>
         <Field
           className="code"
-          label={`Code of ${axis} level ${level.name}`}
+          label={`Code of ${AXIS_NAME[axis]} level ${level.name}`}
           disabled={off}
           value={level.code}
           onCommit={(value) => change(setLevel(axis, level, { name: 'code' }, value))}
         />
         <Field
-          label={`Name of ${axis} level ${level.code}`}
+          label={`Name of ${AXIS_NAME[axis]} level ${level.code}`}
           disabled={off}
           value={level.name}
           onCommit={(value) => change(setLevel(axis, level, { name: 'name' }, value))}
@@ -344,9 +347,9 @@ function Grid({ matrix, change, remove }: PartProps) {
         className="remove"
         disabled={off || levels(axis).length <= 2}
         onClick={() =>
-          remove({ change: 'removeLevel', axis, id: level.id }, `${axis} level ${level.name}`, (_, v) => v === level.id)
+          remove({ change: 'removeLevel', axis, id: level.id }, `${AXIS_NAME[axis]} level ${level.name}`, (_, v) => v === level.id)
         }
-        aria-label={`Remove ${axis} level ${level.name}`}
+        aria-label={`Remove ${AXIS_NAME[axis]} level ${level.name}`}
       >
         Remove
       </button>
@@ -360,7 +363,7 @@ function Grid({ matrix, change, remove }: PartProps) {
       disabled={off || levels(axis).length >= 10}
       onClick={() => change({ change: 'addLevel', axis })}
     >
-      Add {axis} level
+      Add {AXIS_NAME[axis]} level
     </Button>
   );
 
@@ -369,7 +372,7 @@ function Grid({ matrix, change, remove }: PartProps) {
       <div className="grid-scroll">
         <table className="grid">
           <caption>
-            {rowAxis === 'likelihood' ? 'Likelihood down, severity across' : 'Severity down, likelihood across'}
+            {rowAxis === 'likelihood' ? 'Frequency down, severity across' : 'Severity down, frequency across'}
           </caption>
           <thead>
             <tr>

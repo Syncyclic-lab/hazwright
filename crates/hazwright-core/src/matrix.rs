@@ -1,4 +1,4 @@
-//! The team's own risk matrix: how bad, how likely, and what each combination means.
+//! The team's own risk matrix: how bad, how often, and what each combination means.
 //!
 //! Every company draws this differently, so nothing is fixed: the number of
 //! levels, their codes and wording, the colours, the kinds of consequence and
@@ -9,7 +9,10 @@
 //!
 //! | name                          | value                                      |
 //! |-------------------------------|--------------------------------------------|
-//! | `risk.<stage>.l`              | id of a likelihood level                   |
+//! | `risk.<stage>.l`              | id of a frequency level                    |
+//!
+//! The screen says "frequency". The code says "likelihood", the older name, which
+//! study files already hold.
 //! | `risk.<stage>.s.<category>`   | id of a severity level, for that category  |
 
 use std::collections::{BTreeMap, HashSet};
@@ -75,7 +78,7 @@ pub struct Matrix {
     pub risks: Vec<RiskLevel>,
     /// Such as People and Environment.
     pub categories: Vec<Named>,
-    /// Such as "Before safeguards" and "With safeguards".
+    /// Such as "Before safeguards" and "After safeguards".
     pub stages: Vec<Named>,
     /// `cells[likelihood][severity]` is the id of a risk level.
     pub cells: Vec<Vec<String>>,
@@ -372,7 +375,7 @@ impl Matrix {
     pub fn check(&self) -> Result<()> {
         let rule = |ok: bool, sentence| if ok { Ok(()) } else { Err(Error::Rule(sentence)) };
         rule(LEVELS.contains(&self.severities.len()), "A matrix needs 2 to 10 severity levels.")?;
-        rule(LEVELS.contains(&self.likelihoods.len()), "A matrix needs 2 to 10 likelihood levels.")?;
+        rule(LEVELS.contains(&self.likelihoods.len()), "A matrix needs 2 to 10 frequency levels.")?;
         rule((2..=8).contains(&self.risks.len()), "A matrix needs 2 to 8 risk ranks.")?;
         rule((1..=8).contains(&self.categories.len()), "A matrix needs 1 to 8 consequence categories.")?;
         rule((1..=4).contains(&self.stages.len()), "Risk can be rated at 1 to 4 points.")?;
@@ -421,12 +424,12 @@ impl Matrix {
             action: action.into(),
         };
         let mut risks = vec![
-            risk("low", "Low", "#24a148", "No further action needed."),
-            risk("medium", "Medium", "#f1c21b", "Reduce if it is practical to do so."),
-            risk("high", "High", "#ff832b", "Action required, with an owner and a date."),
+            risk("low", "Low", "#dbeafe", "No further action needed."),
+            risk("medium", "Medium", "#fef3c7", "Reduce if it is practical to do so."),
+            risk("high", "High", "#fed7aa", "Action required, with an owner and a date."),
         ];
         if template != Template::Three {
-            risks.push(risk("extreme", "Extreme", "#da1e28", "Action required before operation continues."));
+            risks.push(risk("extreme", "Extreme", "#fecdd3", "Action required before operation continues."));
         }
         // How severity and likelihood steps add up to a rank, from the mildest corner.
         let ranks: &[usize] = match template {
@@ -461,8 +464,9 @@ impl Matrix {
                 })
                 .collect(),
             risks,
-            categories: vec![named("people", "People"), named("environment", "Environment"), named("assets", "Assets")],
-            stages: vec![named("before", "Before safeguards"), named("after", "With safeguards")],
+            // One severity per cause to begin with. A team adds Environment or Assets in setup.
+            categories: vec![named("people", "People")],
+            stages: vec![named("before", "Before safeguards"), named("after", "After safeguards")],
             cells,
             severity_on_rows: false,
             locked: false,
