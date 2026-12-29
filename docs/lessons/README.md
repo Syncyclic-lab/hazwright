@@ -1,5 +1,6 @@
 # Lessons
 
+Each lesson matches one commit, whose message starts with `Lesson 1:` to `Lesson 22:`.
 Each lesson matches one commit, whose message starts with `Lesson 1:` to `Lesson 21:`.
 To put your folder in the state at the end of lesson 3:
 
@@ -32,6 +33,7 @@ Lessons 1 to 3 need Rust only. Run `git switch main` to come back.
 19. [The Windows 11 look](19-windows-11-look.md)
 20. [Pick severity and frequency, read the risk](20-severity-and-frequency.md)
 21. [One tree to move around, and a header that stays](21-study-tree.md)
+22. [The LOPA sum, always in view](22-lopa-workbench.md)
 
 ## Tools to install first (Windows 10 or 11)
 

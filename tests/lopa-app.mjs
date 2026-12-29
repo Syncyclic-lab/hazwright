@@ -35,6 +35,8 @@ const click = async (name) => {
 };
 const pick = async (selector, text) => {
   const select = await driver.findElement(By.css(selector));
+  // This driver will not scroll to reach a list's options, so bring the list into view first.
+  await driver.executeScript((element) => element.scrollIntoView({ block: 'center' }), select);
   await select.findElement(By.xpath(`.//option[contains(., "${text}")]`)).click();
   await pause();
 };
@@ -44,7 +46,28 @@ const fill = async (element, text) => {
   await element.sendKeys(text, Key.TAB);
   await pause();
 };
-const answer = () => driver.findElement(By.css('.answer strong')).getText();
+const answer = () => driver.findElement(By.css('.answer .verdict')).getText();
+/** Is the answer still on screen? It is pinned, so it must be, however far the sheet has scrolled. */
+const pinned = () =>
+  driver.executeScript(() => {
+    const top = document.querySelector('.answer .verdict').getBoundingClientRect().top;
+    return top >= 0 && top < window.innerHeight / 3;
+  });
+/** Ticks every check on the last layer in the list. */
+const tickLast = async () => {
+  const count = await driver.executeScript(
+    () => [...document.querySelectorAll('.lopa tbody tr')].at(-1).querySelectorAll('input[type=checkbox]').length,
+  );
+  assert.equal(count, 4);
+  for (let i = 0; i < count; i++) {
+    await driver.executeScript(
+      (n) =>
+        [...document.querySelectorAll('.lopa tbody tr')].at(-1).querySelectorAll('input[type=checkbox]')[n].click(),
+      i,
+    );
+    await pause();
+  }
+};
 const page = () => driver.findElement(By.css('.app')).getText();
 
 try {
@@ -56,9 +79,10 @@ try {
   // Start from a cause: its words and safeguards come over, unticked.
   await pick('.lopa-new select', 'High level');
   assert.equal(await answer(), 'Not finished');
-  await pick('.fields select:not(.usual)', 'Catastrophic');
+  await pick('select.severity', 'Catastrophic');
   await fill(await box('How often, per year'), '0.1');
-  assert.match(await answer(), /Short/);
+  assert.match(await answer(), /Gap: .* RRF needed/);
+  assert.match(await driver.findElement(By.css('.equation')).getText(), /1\.00E-01 \/yr[\s\S]*1\.00E-05 \/yr/);
   const layers = await driver.findElements(By.css('[aria-label="Layer"]'));
   assert.ok(layers.length >= 1, 'the safeguards are listed');
   await shot('lopa-short');
@@ -67,10 +91,10 @@ try {
   const before = await answer();
   await fill((await driver.findElements(By.css('main [aria-label="PFD"]')))[0], '0.01');
   assert.equal(await answer(), before);
-  const ticks = await driver.findElements(By.css('tbody tr.uncounted:first-child .checks input'));
-  assert.equal(ticks.length, 4);
+  const ticks = () => driver.findElements(By.css('tbody tr:first-child td.check input'));
+  assert.equal((await ticks()).length, 4);
   for (let i = 0; i < 4; i++) {
-    await (await driver.findElements(By.css('.checks input')))[i].click();
+    await (await ticks())[i].click();
     await pause();
   }
   assert.notEqual(await answer(), before);
@@ -78,21 +102,34 @@ try {
   // Add usual layers until the target is met.
   for (const name of ['Relief valve', 'Dike or bund']) {
     await pick('select[aria-label="Add a layer"]', name);
-    const all = await driver.findElements(By.css('.checks'));
-    const inputs = await all[all.length - 1].findElements(By.css('input'));
-    for (let i = 0; i < inputs.length; i++) {
-      await driver.executeScript(
-        (n) => [...document.querySelectorAll('.checks')].at(-1).querySelectorAll('input')[n].click(),
-        i,
-      );
-      await pause();
-    }
+    await tickLast();
   }
-  await driver.executeScript(() => document.querySelector('.lopa').scrollTo(0, 0));
-  assert.equal(await answer(), 'Meets the target');
+  assert.equal(await answer(), 'Target met');
   await shot('lopa-met');
   await driver.executeScript(() => document.querySelector('.lopa').scrollTo(0, 9999));
+  assert.ok(await pinned(), 'the answer stays on screen');
   await shot('lopa-bottom');
+
+  // Going back up with the keyboard never leaves the cursor underneath the pinned sum.
+  await driver.executeScript(() => document.querySelector('[aria-label="What could happen"]').focus());
+  await pause();
+  assert.ok(
+    await driver.executeScript(
+      () =>
+        document.activeElement.getBoundingClientRect().top >=
+        document.querySelector('.lopa-pinned').getBoundingClientRect().bottom,
+    ),
+    'the box being typed in is in view',
+  );
+
+  // A row's actions are behind a button, and Undo brings a removed layer back.
+  const rows = () => driver.findElements(By.css('[aria-label="Layer"]'));
+  const count = (await rows()).length;
+  await driver.findElement(By.css('[aria-label="Actions for layer 1"]')).click();
+  await click('Remove (Undo brings it back)');
+  assert.equal((await rows()).length, count - 1);
+  await click('Undo');
+  assert.equal((await rows()).length, count);
 
   // The team's own box, set up once, shows on the sheet.
   await click('LOPA setup');
@@ -110,6 +147,7 @@ try {
   if (!String(error.message).includes('pkill')) {
     await shot('lopa-failed');
     if (driver) console.log(await page().catch(() => ''));
+    driverProcess.kill(); // or the next run would find the port taken
     throw error;
   }
 }
@@ -117,7 +155,7 @@ try {
   await new Promise((r) => setTimeout(r, 1000));
   await start();
   await click('LOPA');
-  assert.equal(await answer(), 'Meets the target');
+  assert.equal(await answer(), 'Target met');
   assert.equal(await (await box('Action owner')).getAttribute('value'), 'Sam');
   console.log('LOPA app test passed');
 } finally {

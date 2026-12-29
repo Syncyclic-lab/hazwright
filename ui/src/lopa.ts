@@ -135,6 +135,25 @@ export type Verdict =
 /** Rounds away the tiny errors of computer arithmetic, so 100 does not show as 100.00000000000001. */
 const tidy = (value: number) => Number(value.toPrecision(12));
 
+/** 0.00001 reads as "1.00E-05": every frequency and PFD lines up digit under digit. */
+export function scientific(value: number): string {
+  const [mantissa, exponent] = value.toExponential(2).split('e');
+  const size = String(Math.abs(Number(exponent))).padStart(2, '0');
+  return `${mantissa}E${Number(exponent) < 0 ? '-' : '+'}${size}`;
+}
+
+/** A gap reads best as a plain count: "10,000×", not a power of ten. */
+export const times = (factor: number): string => `${Number(factor.toPrecision(3)).toLocaleString('en-US')}×`;
+
+/** The IEC 61511 band a single safety function would need to close this gap alone. */
+export function silFor(factor: number): string {
+  if (factor <= 10) return 'below SIL 1';
+  if (factor <= 100) return 'SIL 1';
+  if (factor <= 1000) return 'SIL 2';
+  if (factor <= 10000) return 'SIL 3';
+  return 'beyond one function';
+}
+
 /** What it takes to close a gap, using the IEC 61511 bands for a function used on demand. */
 export function needsFor(factor: number): string {
   if (factor <= 10) return 'One more layer with a PFD of 0.1 or better (below SIL 1)';
@@ -144,9 +163,43 @@ export function needsFor(factor: number): string {
   return 'More than one safety function should carry. Change the design';
 }
 
-export function assess(input: LopaInput, setup: LopaSetup): Verdict {
+/**
+ * The sum term by term, as the screen shows it. A term with a missing or wrong
+ * number takes no credit, which errs on the safe side. `assess` reads its result
+ * from here, so the numbers on screen cannot disagree with the answer.
+ */
+export function sumOf(input: LopaInput, setup: LopaSetup) {
+  const warnings: string[] = [];
+  const modifiers = { counted: 0, total: 0, product: 1 };
+  for (const modifier of setup.showModifiers ? input.modifiers : []) {
+    modifiers.total += 1;
+    const chance = asChance(modifier.chance);
+    if (chance === null) warnings.push(`“${modifier.name}” has no chance between 0 and 1, so it is ignored`);
+    else {
+      modifiers.counted += 1;
+      modifiers.product *= chance;
+    }
+  }
+  const layers = { counted: 0, total: input.layers.length, product: 1 };
+  const seen = new Set<string>();
+  for (const layer of input.layers) {
+    if (notCounted(layer, setup)) continue;
+    const key = layer.name.trim().toLowerCase();
+    if (key && seen.has(key)) warnings.push(`“${layer.name}” is counted twice. Is it really two separate layers?`);
+    seen.add(key);
+    layers.counted += 1;
+    layers.product *= asChance(layer.pfd)!;
+  }
+  modifiers.product = tidy(modifiers.product);
+  layers.product = tidy(layers.product);
   const frequency = asFrequency(input.frequency);
-  if (frequency === null) {
+  const mitigated = frequency === null ? null : tidy(frequency * modifiers.product * layers.product);
+  return { frequency, modifiers, layers, mitigated, warnings };
+}
+
+export function assess(input: LopaInput, setup: LopaSetup): Verdict {
+  const { mitigated, warnings } = sumOf(input, setup);
+  if (mitigated === null) {
     const reason = input.frequency.trim()
       ? 'The initiating event frequency is not a number above zero'
       : 'Enter how often the initiating event happens';
@@ -154,23 +207,6 @@ export function assess(input: LopaInput, setup: LopaSetup): Verdict {
   }
   if (input.target === null) return { state: 'incomplete', reason: 'Choose how severe the consequence is' };
 
-  const warnings: string[] = [];
-  let mitigated = frequency;
-  for (const modifier of setup.showModifiers ? input.modifiers : []) {
-    const chance = asChance(modifier.chance);
-    // A missing or wrong chance takes no credit, which errs on the safe side.
-    if (chance === null) warnings.push(`“${modifier.name}” has no chance between 0 and 1, so it is ignored`);
-    else mitigated *= chance;
-  }
-  const seen = new Set<string>();
-  for (const layer of input.layers) {
-    if (notCounted(layer, setup)) continue;
-    const key = layer.name.trim().toLowerCase();
-    if (key && seen.has(key)) warnings.push(`“${layer.name}” is counted twice. Is it really two separate layers?`);
-    seen.add(key);
-    mitigated *= asChance(layer.pfd)!;
-  }
-  mitigated = tidy(mitigated);
   const factor = tidy(mitigated / input.target);
   return factor <= 1
     ? { state: 'met', mitigated, warnings }
@@ -219,8 +255,7 @@ export function inputOf(setup: LopaSetup, matrix: Matrix, index: Index, sheet: E
 export function shortAnswer(verdict: Verdict): string {
   if (verdict.state === 'incomplete') return 'Not finished';
   if (verdict.state === 'met') return 'Meets target';
-  // A gap reads best as a plain count: "Short by 10,000×", not a power of ten.
-  return `Short by ${Number(verdict.factor.toPrecision(3)).toLocaleString('en-US')}×`;
+  return `Short by ${times(verdict.factor)}`;
 }
 
 /** Every sheet with its answer, for the list at the side and for the projector. */
