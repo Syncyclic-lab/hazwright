@@ -57,7 +57,7 @@ $width: 1120px;
       letter-spacing: 0.04em;
     }
     ul + h2,
-    .buttons + h2 {
+    .hint + h2 {
       margin-top: $spacing-06;
     }
   }
@@ -66,6 +66,11 @@ $width: 1120px;
     display: flex;
     flex-wrap: wrap;
     gap: $spacing-03;
+  }
+  .hint {
+    margin-top: $spacing-03;
+    color: var(--hw-ink-2);
+    font-size: 12px;
   }
 
   li {

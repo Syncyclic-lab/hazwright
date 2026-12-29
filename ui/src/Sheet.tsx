@@ -6,7 +6,7 @@ import { shares, type Column, type Width } from './columns';
 import { boxAfterCause, layout, ownText, stageOf, valueKey, type HazopSetup } from './hazop';
 import { ContextMenu, Menu, type MenuItem } from './Menu';
 import { NodeBanner } from './NodeBanner';
-import { formatNumber, setupOf, summarize, targetFor } from './lopa';
+import { frequencyWords, setupOf, summarize, targetFor } from './lopa';
 import { RiskCell } from './RiskCell';
 import {
   causesUsing,
@@ -81,18 +81,20 @@ export function Sheet(props: Props) {
   // Wide enough for every column, and for the first two to hold the pill and actions.
   // Word columns share what the rating columns leave, so work back from that share.
   const fixed = HEAD_WIDTH + columns.reduce((sum, c) => sum + (c.type === 'risk' ? RATING_WIDTHS[c.width] : 0), 0);
-  const [foot, share] = columns.slice(0, 2).reduce(
-    ([px, percent], c) =>
-      c.type === 'risk' ? [px + RATING_WIDTHS[c.width], percent] : [px, percent! + wordShares[words.indexOf(c)]!],
-    [HEAD_WIDTH, 0],
-  );
+  const [foot, share] = columns
+    .slice(0, 2)
+    .reduce(
+      ([px, percent], c) =>
+        c.type === 'risk' ? [px + RATING_WIDTHS[c.width], percent] : [px, percent! + wordShares[words.indexOf(c)]!],
+      [HEAD_WIDTH, 0],
+    );
   const forStrip = share && foot! < STRIP_WIDTH ? fixed + ((STRIP_WIDTH - foot!) * 100) / share : 0;
   const tableWidth = Math.ceil(Math.max(forStrip, HEAD_WIDTH + columns.reduce((sum, c) => sum + narrowest(c), 0)));
   const lopaSetup = setupOf(entries);
   const severities = matrix.severities.map((level) => level.id);
   const lopaTarget = (severity: string) => {
     const target = targetFor(lopaSetup, severities, severity);
-    return target === null ? null : formatNumber(target);
+    return target === null ? null : frequencyWords(target, lopaSetup.numbers);
   };
   const count = (kind: ItemKind) =>
     new Set(causes.flatMap((c) => linkedItems(entries, index, c.id, kind).map((l) => l.item.id))).size;
@@ -292,10 +294,7 @@ export function Sheet(props: Props) {
         mustOpen={folds.includes(restored?.cell ?? '')}
       />
       <div className="sheet-scroll">
-        <table
-          className="sheet"
-          style={{ minWidth: tableWidth }}
-        >
+        <table className="sheet" style={{ minWidth: tableWidth }}>
           <colgroup>
             <col style={{ width: HEAD_WIDTH }} />
             {columns.map((column) => (

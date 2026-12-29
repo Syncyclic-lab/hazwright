@@ -25,6 +25,11 @@ struct SetupFile {
     sections: Map<String, Value>,
 }
 
+/// The text of a setup file holding these sections.
+pub(crate) fn file_text(sections: Map<String, Value>) -> Result<String> {
+    Ok(serde_json::to_string_pretty(&SetupFile { hazwright: "setup".into(), sections })?)
+}
+
 const NOT_A_SETUP: Error = Error::Rule("That file is not a Hazwright setup file.");
 
 impl Study {
@@ -41,7 +46,7 @@ impl Study {
             }
             sections.insert(name, serde_json::from_str(&json)?);
         }
-        Ok(serde_json::to_string_pretty(&SetupFile { hazwright: "setup".into(), sections })?)
+        file_text(sections)
     }
 
     /// A new study that starts from the text of a setup file. The setup is how the study

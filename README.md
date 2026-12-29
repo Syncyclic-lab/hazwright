@@ -13,8 +13,18 @@ The installer is not signed yet, so Windows will warn that the publisher is unkn
 ## Use it
 
 Hazwright opens on a start screen. Click a recent study to carry on with it, start a **New
-study** (or start from a **template**, which is a saved setup file), or drag a `.hazw` file
-onto the window. **File**, then **Start screen** brings you back.
+study**, or drag a `.hazw` file onto the window. **File**, then **Start screen** brings you
+back.
+
+A new study asks what to start from: a standard template or a blank one for HAZOP
+(equipment deviations, IEC 61882 guidewords, procedures) and for LOPA (harm to people, loss of
+containment, SIL determination), or one of your own setup files.
+
+**Updating an old study.** **Import an existing PHA** reads an Open-PHA study, or an export
+from another program in Excel, Word, CSV or HTML. You check how it was read before the new
+study is made, and anything left out is listed in a report beside it. Project files from
+PHA-Pro and PHAWorks and PDFs are not read: export from those programs first.
+[Lesson 29](docs/lessons/29-import.md) says which formats have been tried on real files.
 
 | Key                      | What it does                                 |
 | ------------------------ | -------------------------------------------- |

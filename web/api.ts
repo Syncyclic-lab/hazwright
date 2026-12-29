@@ -85,6 +85,15 @@ export const api: (typeof windows)['api'] = {
   pickMatrixFile: async () => {
     throw 'Matrix files work only in the Windows program.';
   },
+  pickImportFile: async () => {
+    throw 'Importing works only in the Windows program.';
+  },
+  importPreview: async () => {
+    throw 'Importing works only in the Windows program.';
+  },
+  importCreate: async () => {
+    throw 'Importing works only in the Windows program.';
+  },
   pickNewFile: async (suggested) => {
     if (suggested !== 'New study.hazw') {
       throw 'Saving a copy to a file works only in the Windows program.';
@@ -101,6 +110,7 @@ export const api: (typeof windows)['api'] = {
     throw 'Setup files work only in the Windows program.';
   },
   backdrop: async () => false,
+  standardSetup: async () => '', // the phone build always starts with the standard setup
   missingFiles: async () => [],
   version: async () => '',
   onFileDrop: async () => () => {}, // a phone has no files to drag in

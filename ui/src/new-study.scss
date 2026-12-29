@@ -1,0 +1,72 @@
+// The New study dialog: two columns of large choices.
+@use './spacing' as *;
+
+// The dialog is wider than usual, and its middle scrolls on a small window.
+.dialog:has(.new-study) {
+  width: min(760px, 94vw);
+
+  .dialog-body {
+    max-height: calc(90vh - 140px);
+    overflow: auto;
+  }
+}
+
+.new-study {
+  display: grid;
+  gap: $spacing-05;
+
+  .both {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: $spacing-05;
+    align-items: start;
+  }
+  fieldset {
+    display: grid;
+    gap: $spacing-03;
+    border: 0;
+  }
+  legend {
+    margin-bottom: $spacing-03;
+    color: var(--hw-ink-2);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .method {
+    display: flex;
+    gap: $spacing-03;
+    padding: $spacing-03 $spacing-04;
+    border: 1px solid var(--hw-stroke);
+    border-radius: var(--hw-radius-lg);
+    cursor: pointer;
+
+    input {
+      flex: none;
+      margin: 2px 0 0;
+    }
+    > span {
+      display: grid;
+      min-width: 0;
+    }
+    strong {
+      font-weight: 600;
+    }
+    small {
+      color: var(--hw-ink-2);
+      font-size: 12px;
+      overflow-wrap: anywhere;
+    }
+  }
+  .method:hover {
+    background: var(--hw-hover);
+  }
+  .method:has(input:checked) {
+    border-color: var(--hw-accent);
+    background: var(--hw-row-active);
+    box-shadow: inset 0 0 0 1px var(--hw-accent);
+  }
+  .note {
+    color: var(--hw-ink-2);
+    font-size: 12px;
+  }
+}

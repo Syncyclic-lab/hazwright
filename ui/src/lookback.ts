@@ -1,7 +1,16 @@
 // What the Room view looks back on: every deviation with something written under it,
 // in the columns the team chose, and every LOPA sheet with its answer.
 import { layout, ownText, setupOf, stageOf } from './hazop';
-import { KEY, asFrequency, formatNumber, notCounted, setupOf as lopaSetupOf, shortAnswer, summarize } from './lopa';
+import {
+  KEY,
+  asFrequency,
+  frequencyWords,
+  notCounted,
+  shown,
+  setupOf as lopaSetupOf,
+  shortAnswer,
+  summarize,
+} from './lopa';
 import type { Column } from './columns';
 import { linkedItems, type Entries, type Entry, type Index, type ItemKind } from './model';
 import { matrixOf, ratingOf, ratingText, type Matrix } from './risk';
@@ -59,12 +68,14 @@ export function recorded(entries: Entries, index: Index): History {
     return {
       id: sheet.id,
       title: sheet.text,
-      event: [sheet.values[KEY.event], frequency === null ? '' : `${formatNumber(frequency)} per year`]
+      event: [sheet.values[KEY.event], frequency === null ? '' : frequencyWords(frequency, setup.numbers)]
         .filter(Boolean)
         .join(', '),
-      layers: input.layers.filter((l) => !notCounted(l, setup)).map((l) => `${l.name} (PFD ${l.pfd})`),
-      result: verdict.state === 'incomplete' ? '' : `${formatNumber(verdict.mitigated)} per year`,
-      target: input.target === null ? '' : `${formatNumber(input.target)} per year`,
+      layers: input.layers
+        .filter((l) => !notCounted(l, setup))
+        .map((l) => `${l.name} (${setup.numbers === 'factor' ? 'RRF' : 'PFD'} ${shown(l.pfd, setup.numbers)})`),
+      result: verdict.state === 'incomplete' ? '' : frequencyWords(verdict.mitigated, setup.numbers),
+      target: input.target === null ? '' : frequencyWords(input.target, setup.numbers),
       answer: shortAnswer(verdict),
     };
   });

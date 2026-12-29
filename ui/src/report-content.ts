@@ -321,7 +321,7 @@ function hazopBlocks(study: Study): Block[] {
 
 /** How a LOPA number is written. Teams that work in risk reduction factors see 1 / PFD. */
 function lopaWords(setup: LopaSetup) {
-  const factor = (setup as LopaSetup & { numbers?: string }).numbers === 'factor';
+  const factor = setup.numbers === 'factor';
   const perYear = (value: number | null) =>
     value === null ? '' : factor ? `1 in ${times(1 / value).slice(0, -1)} years` : `${scientific(value)} /yr`;
   const credit = (pfd: number) => (factor ? times(1 / pfd).slice(0, -1) : scientific(pfd));

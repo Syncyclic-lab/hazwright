@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/hazwright-core", "src-tauri"]
+members = ["crates/hazwright-core", "crates/hazwright-import", "src-tauri"]
 
 [workspace.package]
 version = "0.1.0"

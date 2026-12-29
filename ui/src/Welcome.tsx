@@ -17,9 +17,12 @@ import { Button, Message } from './ui';
 import './start.scss';
 
 type Props = {
-  /** With a setup file, the new study starts from it. */
-  onNew: (template?: string) => void;
+  /** Asks what the new study should start from. */
+  onNew: () => void;
+  /** A setup file of the team's own is a choice already made. */
+  onUseTemplate: (path: string) => void;
   onOpen: () => void;
+  onImport: () => void;
   onOpenFile: (path: string) => void;
   error: string;
   onCloseError: () => void;
@@ -27,7 +30,7 @@ type Props = {
 
 const read = () => ({ studies: recentStudies(), setups: templates() });
 
-export function Welcome({ onNew, onOpen, onOpenFile, error, onCloseError }: Props) {
+export function Welcome({ onNew, onUseTemplate, onOpen, onImport, onOpenFile, error, onCloseError }: Props) {
   const [{ studies, setups }, setLists] = useState(read);
   const [missing, setMissing] = useState<string[]>([]);
   const [version, setVersion] = useState('');
@@ -50,7 +53,7 @@ export function Welcome({ onNew, onOpen, onOpenFile, error, onCloseError }: Prop
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const key = event.key.toLowerCase();
-      if (!event.ctrlKey || (key !== 'n' && key !== 'o')) return;
+      if (!event.ctrlKey || (key !== 'n' && key !== 'o') || document.querySelector('dialog[open]')) return;
       event.preventDefault();
       if (key === 'n') onNew();
       else onOpen();
@@ -127,11 +130,15 @@ export function Welcome({ onNew, onOpen, onOpenFile, error, onCloseError }: Prop
             </Button>
           </div>
 
-          <h2>Templates</h2>
+          <Button className="add" onClick={onImport}>
+            Import an existing PHA…
+          </Button>
+          <p className="hint">New study asks for a HAZOP and a LOPA template (standard or blank) and how to write LOPA numbers.</p>
+
+          <h2>Your templates</h2>
           {setups.length === 0 && (
             <p className="empty">
-              A template is a setup file: your risk matrix, columns and node types. Setups you save in Study setup are
-              listed here.
+              Save your setup in Study setup (risk matrix, columns, node types and LOPA rules) and it is listed here.
             </p>
           )}
           <ul>
@@ -144,7 +151,7 @@ export function Welcome({ onNew, onOpen, onOpenFile, error, onCloseError }: Prop
                     <small title={path}>{folderOf(path)}</small>
                   </span>
                   {missing.includes(path) && <span className="badge quiet">Not found</span>}
-                  <Button aria-label={`Use ${name}`} onClick={() => onNew(path)}>
+                  <Button aria-label={`Use ${name}`} onClick={() => onUseTemplate(path)}>
                     Use
                   </Button>
                   <button
