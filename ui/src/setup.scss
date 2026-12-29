@@ -1,0 +1,353 @@
+// Study setup, after Windows 11's Settings: a tinted page with white cards on it.
+@use './spacing' as *;
+
+$page-edge: $spacing-05;
+
+.body > main.setup-page {
+  padding: 0 $page-edge $spacing-09;
+  background: var(--hw-surface-2);
+}
+.setup-head,
+.setup-page .matrix,
+.setup-page .hazop-setup,
+.setup-page .lopa-setup,
+.setup-page .setup-file {
+  max-width: 1120px;
+}
+.setup-head {
+  display: flex;
+  align-items: flex-end;
+  gap: $spacing-05;
+  padding: $spacing-06 0 0;
+
+  > div {
+    flex: 1;
+    min-width: 0;
+  }
+  h1 {
+    font-size: 24px;
+  }
+  p {
+    color: var(--hw-ink-2);
+  }
+}
+
+// ---- Cards ----
+.setup-page .card-group {
+  h2.group-title {
+    margin: $spacing-06 0 $spacing-03;
+    font-size: 14px;
+  }
+}
+.setup-page .card {
+  margin-bottom: $spacing-02;
+  border: 1px solid var(--hw-stroke);
+  border-radius: var(--hw-radius-lg);
+  background: var(--hw-surface);
+}
+.setup-page .card-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $spacing-03 $spacing-05;
+  padding: $spacing-04 $spacing-05;
+}
+.card-text {
+  flex: 1 1 320px;
+  display: grid;
+
+  small {
+    font-size: 12px;
+    color: var(--hw-ink-2);
+  }
+}
+.card-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $spacing-03;
+}
+.setup-page summary.card-row {
+  cursor: pointer;
+  list-style: none;
+  flex-wrap: nowrap;
+  border-radius: var(--hw-radius-lg);
+
+  .card-text {
+    flex-basis: 0;
+  }
+  &::-webkit-details-marker {
+    display: none;
+  }
+  // The arrow that says the card opens.
+  &::after {
+    content: '';
+    flex: none;
+    width: 7px;
+    height: 7px;
+    border: solid var(--hw-ink-2);
+    border-width: 0 1.5px 1.5px 0;
+    transform: rotate(45deg);
+  }
+  &:hover {
+    background: var(--hw-hover);
+  }
+}
+.setup-page details.card[open] > summary.card-row::after {
+  transform: rotate(225deg);
+}
+.card-state {
+  max-width: 220px;
+  font-size: 12px;
+  color: var(--hw-ink-2);
+  text-align: right;
+}
+.setup-page .card-body {
+  padding: $spacing-04 $spacing-05 $spacing-05;
+  border-top: 1px solid var(--hw-stroke);
+
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: $spacing-03;
+  }
+  .add {
+    margin-top: $spacing-04;
+
+    input {
+      min-width: 280px;
+    }
+  }
+}
+.setup-page [role='status'] {
+  margin-top: $spacing-04;
+}
+
+// ---- Lists that can be reordered (DragHandle.tsx) ----
+.drag-list > li {
+  padding: $spacing-02 0;
+  border-bottom: 1px solid var(--hw-stroke);
+  border-top: 2px solid transparent;
+}
+.drag-list > li[data-dragging] {
+  opacity: 0.5;
+}
+// The blue line where the row will land.
+.drag-list > li[data-drop='before'] {
+  border-top-color: var(--hw-accent);
+}
+.drag-list > li[data-drop='after'] {
+  box-shadow: 0 2px 0 var(--hw-accent);
+}
+.drag-list:has([data-dragging]) {
+  user-select: none;
+}
+.menu.drag > button {
+  width: 28px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--hw-ink-2);
+  font-size: 16px;
+  cursor: grab;
+  touch-action: none; // a finger on the grip drags the row, not the page
+}
+.menu.drag > button:hover {
+  background: var(--hw-hover);
+}
+.drag-list > li[data-dragging] .menu.drag > button {
+  cursor: grabbing;
+}
+
+// The names, widths and ticks line up from one row to the next.
+.column-row {
+  display: grid;
+  grid-template-columns: 28px minmax(80px, 1fr) 64px 104px 68px 72px;
+  align-items: center;
+  gap: $spacing-03;
+
+  .type {
+    font-size: 12px;
+    color: var(--hw-ink-2);
+  }
+  .shown {
+    display: flex;
+    align-items: center;
+    gap: $spacing-02;
+  }
+}
+.column-editor .choices,
+.column-editor .confirm {
+  margin-left: 36px; // under the name, past the grip
+}
+.confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $spacing-03;
+  padding: $spacing-03;
+  border: 1px solid var(--hw-danger);
+  border-radius: var(--hw-radius);
+  background: var(--hw-danger-tint);
+}
+.choices {
+  display: grid;
+  gap: $spacing-02;
+  margin: $spacing-02 0;
+  color: var(--hw-ink-2);
+
+  textarea {
+    width: min(360px, 100%);
+    resize: vertical;
+  }
+}
+.node-types > li.node-type {
+  display: grid;
+  grid-template-columns: 28px minmax(120px, 280px) minmax(0, 1fr) auto;
+  align-items: start;
+  gap: $spacing-03;
+
+  summary {
+    cursor: pointer;
+    padding: $spacing-02 0;
+    color: var(--hw-ink-2);
+  }
+}
+.two {
+  display: flex;
+  flex-wrap: wrap;
+  gap: $spacing-05;
+}
+
+// ---- The risk matrix ----
+.matrix {
+  .check {
+    display: flex;
+    align-items: center;
+    gap: $spacing-02;
+  }
+  .adds {
+    display: flex;
+    flex-wrap: wrap;
+    gap: $spacing-03;
+    margin-top: $spacing-03;
+  }
+  .grid-scroll {
+    margin-top: $spacing-04;
+    overflow-x: auto;
+  }
+  table {
+    table-layout: auto;
+
+    th {
+      position: static;
+      text-align: left;
+      vertical-align: top;
+      padding: $spacing-02 $spacing-03;
+      background: none;
+    }
+    td {
+      padding: $spacing-02 $spacing-03;
+    }
+    td:first-child {
+      padding-left: $spacing-03;
+    }
+    th:first-child {
+      padding-left: 0;
+    }
+  }
+  .grid {
+    width: auto;
+
+    caption {
+      text-align: left;
+      padding-bottom: $spacing-02;
+      color: var(--hw-ink-2);
+    }
+    td {
+      min-width: $spacing-10;
+      border: 2px solid var(--hw-surface);
+      vertical-align: middle;
+    }
+    // Our own arrow: the system's would paint a grey box over the rank colour.
+    select {
+      appearance: none;
+      width: 100%;
+      min-height: $spacing-09;
+      border: 0;
+      border-radius: 0;
+      padding: 0 $spacing-06 0 $spacing-03;
+      background:
+        linear-gradient(45deg, transparent 50%, currentColor 50%) calc(100% - 13px) 50% / 5px 5px no-repeat,
+        linear-gradient(-45deg, transparent 50%, currentColor 50%) calc(100% - 8px) 50% / 5px 5px no-repeat;
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    select:disabled {
+      cursor: default;
+    }
+    select:focus-visible {
+      outline: 3px solid var(--hw-focus);
+    }
+    option {
+      background: #fff;
+      color: #000;
+    }
+  }
+  .level {
+    width: 128px;
+
+    > div {
+      display: flex;
+      gap: 2px;
+    }
+    .code {
+      flex: none;
+      width: $spacing-08;
+      text-align: center;
+      font-weight: 600;
+    }
+    .remove {
+      border: 0;
+      padding: $spacing-02 0;
+      background: none;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 400;
+      color: var(--hw-accent);
+      cursor: pointer;
+    }
+    .remove:disabled {
+      color: var(--hw-ink-disabled);
+      cursor: default;
+    }
+  }
+  .list {
+    width: 100%;
+    margin-bottom: $spacing-03;
+
+    th,
+    td {
+      border-bottom: 1px solid var(--hw-stroke);
+    }
+    .narrow {
+      width: 1%;
+      white-space: nowrap;
+    }
+    .wide {
+      width: 60%;
+    }
+    input[type='color'] {
+      width: $spacing-08;
+      height: $spacing-07;
+    }
+  }
+  .named {
+    display: flex;
+    gap: $spacing-03;
+    max-width: 480px;
+    margin-bottom: $spacing-02;
+  }
+}

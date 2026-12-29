@@ -210,24 +210,18 @@ nav .lopa-link {
 }
 
 .lopa-setup {
-  max-width: 880px;
-
-  > .hint {
-    padding: 0 $page-edge;
-  }
   input:not([type='checkbox']) {
     width: 100%;
   }
-  section > label {
+  .card-body > label:not(.tick) {
     display: grid;
     gap: $spacing-02;
     max-width: 360px;
     margin-bottom: $spacing-03;
   }
-  section > label.tick {
+  label.tick {
     display: flex;
     align-items: center;
     gap: $spacing-03;
-    max-width: none;
   }
 }

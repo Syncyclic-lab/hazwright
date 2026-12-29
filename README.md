@@ -19,6 +19,8 @@ The installer is not signed yet, so Windows will warn that the publisher is unkn
 | Ctrl+Enter               | New cause below this one                     |
 | Down, then Enter         | Reuse an earlier safeguard or recommendation |
 | Ctrl+D                   | Copy the cause                               |
+| Ctrl+L                   | Go to the LOPA sheets                        |
+| Ctrl+Shift+S             | Save a copy without the edit history         |
 | Ctrl+Shift+D             | Compact or comfortable rows                  |
 | Ctrl+Shift+Delete        | Delete the cause                             |
 | Alt+Up, Alt+Down         | Move the cause                               |
@@ -31,7 +33,7 @@ severity and likelihood codes, such as `4` then `C`. **Study setup** changes the
 itself: levels, names, colours, ranks, categories and rating columns. It can be saved to a
 `.hazmatrix` file and loaded into another study.
 
-**Your own worksheet.** **Study setup**, then **HAZOP**: rename, reorder, resize or hide
+**Your own worksheet.** **Study setup**, then **HAZOP**: rename, drag to reorder, resize or hide
 columns, add your own words and pick-list columns, add boxes to each node, and edit the
 node types, guidewords and parameters. **Save or load** puts the whole setup, without any of
 the study's words, in a `.hazsetup` file for the next study. On the sheet, every action has

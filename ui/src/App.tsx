@@ -9,7 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, room, type Action } from './api';
 import { Commands, type Command } from './Commands';
 import { Lopa } from './LopaScreen';
-import { sheetsOf, summarize } from './lopa';
+import { formatNumber, summarize } from './lopa';
 import { setupOf } from './hazop';
 import {
   applyPatch,
@@ -446,35 +446,61 @@ export function App() {
           { name: 'Delete this node', run: () => node && send({ do: 'delete', id: node.id }) },
         ]
       : [];
+  const sheets = study ? summarize(study.entries, index) : [];
   const commands: Command[] = study
     ? [
-        ...worksheetCommands,
-        { name: 'Undo', keys: 'Ctrl+Z', run: () => history('undo') },
-        { name: 'Redo', keys: 'Ctrl+Y', run: () => history('redo') },
-        { name: 'New node', run: () => newNode() },
-        { name: 'Go to HAZOP', run: () => goView('hazop') },
-        { name: 'Go to LOPA', run: () => goView('lopa') },
-        { name: 'New LOPA sheet', run: newLopa },
-        ...TABS.map((tab) => ({ name: `Study setup: ${tab.name}`, run: () => openSetup(tab.id) })),
-        ...sheetsOf(study.entries).map((sheet, i) => ({
-          name: `Go to LOPA sheet ${i + 1}: ${sheet.text}`,
-          run: () => {
+        { group: 'Go to', name: 'Go to HAZOP', run: () => goView('hazop') },
+        { group: 'Go to', name: 'Go to LOPA', keys: 'Ctrl+L', run: () => goView('lopa') },
+        ...index.nodes.map((n): Command => ({ group: 'Go to', name: `Go to node: ${n.text}`, run: () => goNode(n.id) })),
+        ...sheets.map(({ sheet, verdict }, i): Command => {
+          const note: Command['note'] =
+            verdict.state === 'met'
+              ? { text: 'Target met', tone: 'good' }
+              : verdict.state === 'short'
+                ? { text: `Gap ${formatNumber(verdict.factor)}×`, tone: 'bad' }
+                : { text: 'Not finished', tone: 'plain' };
+          const run = () => {
             goView('lopa');
             setSheetId(sheet.id);
-          },
-        })),
-        { name: 'Open Room view', run: openRoom },
-        { name: 'Switch row spacing: compact or comfortable', keys: 'Ctrl+Shift+D', run: switchDensity },
-        { name: 'Save a copy', run: saveCopy },
-        { name: 'Open a study', run: openStudy },
-        { name: 'New study', run: newStudy },
-        ...index.nodes.flatMap((n) => [
-          { name: `Go to node: ${n.text}`, run: () => goNode(n.id) },
-          ...index.childrenOf(n.id).map((d) => ({
+          };
+          return { group: 'Go to', name: `Go to LOPA sheet ${i + 1}: ${sheet.text}`, note, run };
+        }),
+        ...index.nodes.flatMap((n) =>
+          index.childrenOf(n.id).map((d): Command => ({
+            group: 'Go to',
             name: `Go to deviation: ${n.text}, ${d.text}`,
+            searchOnly: true,
             run: () => goDeviation(d.id, n.id),
           })),
-        ]),
+        ),
+        ...worksheetCommands.map((c): Command => ({ ...c, group: 'Edit' })),
+        { group: 'Edit', name: 'Undo', keys: 'Ctrl+Z', run: () => history('undo') },
+        { group: 'Edit', name: 'Redo', keys: 'Ctrl+Y', run: () => history('redo') },
+        { group: 'Edit', name: 'New node', run: () => newNode() },
+        { group: 'Edit', name: 'New LOPA sheet', run: newLopa },
+        { group: 'Workshop and projector', name: 'Open Room view', keywords: 'projector', run: openRoom },
+        {
+          group: 'Workshop and projector',
+          name: 'Switch row spacing: compact or comfortable',
+          keys: 'Ctrl+Shift+D',
+          keywords: 'density',
+          run: switchDensity,
+        },
+        ...TABS.map((tab): Command => ({
+          group: 'Study setup',
+          name: `Study setup: ${tab.name}`,
+          run: () => openSetup(tab.id),
+        })),
+        {
+          group: 'File',
+          name: 'Save a copy',
+          keys: 'Ctrl+Shift+S',
+          keywords: 'clean send without undo history',
+          note: { text: 'Leaves out undo history', tone: 'plain' },
+          run: saveCopy,
+        },
+        { group: 'File', name: 'Open a study', run: openStudy },
+        { group: 'File', name: 'New study', run: newStudy },
       ]
     : [];
 
@@ -497,6 +523,10 @@ export function App() {
       } else if (event.ctrlKey && event.shiftKey && key === 'd') {
         event.preventDefault();
         switchDensity(); // before Ctrl+D, and on every screen
+      } else if (event.ctrlKey && event.shiftKey && key === 's') {
+        run_('Save a copy');
+      } else if (event.ctrlKey && key === 'l') {
+        run_('Go to LOPA');
       } else if (view !== 'hazop' && !(event.ctrlKey && (key === 'z' || key === 'y'))) {
         return; // away from the worksheet, only Undo and Redo keep their keys
       } else if (event.ctrlKey && key === 'enter') {
@@ -544,7 +574,6 @@ export function App() {
     view === 'hazop' && node
       ? `${node.text || 'Unnamed node'}: ${started} of ${deviations.length} deviations started, ${causeTotal} ${causeTotal === 1 ? 'cause' : 'causes'}`
       : '';
-  const sheets = summarize(study.entries, index);
   const met = sheets.filter((s) => s.verdict.state === 'met').length;
   const lopaTally = sheets.length ? `LOPA: ${met} of ${sheets.length} meet target` : '';
 
@@ -621,7 +650,14 @@ export function App() {
         </div>
       ))}
       {view === 'setup' ? (
-        <Setup first={setupTab} entries={study.entries} send={send} files={files} />
+        <Setup
+          first={setupTab}
+          entries={study.entries}
+          send={send}
+          files={files}
+          undo={study.undo}
+          onUndo={() => history('undo')}
+        />
       ) : view === 'lopa' ? (
         <Lopa
           key={revision}

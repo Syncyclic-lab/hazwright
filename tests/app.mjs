@@ -230,6 +230,52 @@ try {
   await type('Open', Key.ENTER, 'Done', Key.TAB);
   await pause();
   await shot('hazop-setup');
+
+  // Columns move by dragging the grip, with the arrow keys, or from the grip's menu.
+  const columnNames = () =>
+    driver.executeScript(() =>
+      [...document.querySelector('.column-editor').querySelectorAll('.column-row > input')].map((i) => i.value),
+    );
+  const grip = (name) => driver.findElement(By.css(`[aria-label="Move ${name}"]`));
+  const firstOrder = await columnNames();
+  await driver.executeScript(() => document.querySelector('[aria-label="Move Cause"]').scrollIntoView());
+  await driver
+    .actions()
+    .move({ origin: await grip('Owner') })
+    .press()
+    .move({ origin: await grip('Cause'), y: -12 })
+    .release()
+    .perform();
+  await pause();
+  assert.equal((await columnNames())[0], 'Owner', 'dragged to the top');
+  assert.equal((await columnNames()).length, firstOrder.length);
+  await type(Key.ARROW_DOWN);
+  await pause();
+  assert.equal((await columnNames())[1], 'Owner', 'the grip keeps the cursor, so an arrow key moves it on');
+  await (await grip('Owner')).click();
+  await click('//button[@role="menuitem"][normalize-space()="Move up"]');
+  await pause();
+  assert.equal((await columnNames())[0], 'Owner');
+  // Undo is on the setup page too, and says what it takes back.
+  for (let i = 0; i < 3; i++) {
+    await click('//button[normalize-space()="Undo: change HAZOP setup"]');
+    await pause();
+  }
+  assert.deepEqual(await columnNames(), firstOrder);
+  // Node types move the same way. The first one is what "New node" uses.
+  const typeNames = () =>
+    driver.executeScript(() => [...document.querySelectorAll('[aria-label="Node type name"]')].map((i) => i.value));
+  await click('//summary[contains(., "Node types")]');
+  await driver.executeScript(() => document.querySelector('.node-types').scrollIntoView({ block: 'center' }));
+  await (await grip('Vessel or tank')).click();
+  await shot('node-types');
+  await click('//button[@role="menuitem"][normalize-space()="Move up"]');
+  await pause();
+  assert.equal((await typeNames())[0], 'Vessel or tank');
+  await click('//button[normalize-space()="Undo: change HAZOP setup"]');
+  await pause();
+  assert.equal((await typeNames())[0], 'General');
+  await driver.executeScript(() => document.querySelector('.setup-page').scrollTo(0, 0));
   await click('//header//button[normalize-space()="HAZOP"]');
   await pause();
   await driver.findElement(By.css('textarea[aria-label="Owner"]')).sendKeys('Sam', Key.ENTER);
@@ -282,6 +328,30 @@ try {
   await chord(Key.CONTROL, 'z');
   await pause();
   assert.equal(await has('Outlet valve LV-101 fails closed'), true, 'back on the first node');
+
+  // The other setup pages, and the command box with its headings and keys.
+  await click('//button[normalize-space()="Study setup"]');
+  await click('//nav//button[normalize-space()="LOPA"]');
+  await shot('setup-lopa');
+  await click('//nav//button[normalize-space()="Save or load"]');
+  await shot('setup-file');
+  await click('//nav//button[normalize-space()="Risk matrix"]');
+  await shot('setup-matrix');
+  await click('//header//button[normalize-space()="HAZOP"]');
+  await pause();
+  await chord(Key.CONTROL, 'k');
+  const headings = () =>
+    driver.executeScript(() => [...document.querySelectorAll('.commands h2')].map((h) => h.textContent));
+  assert.deepEqual(await headings(), ['Go to', 'Edit', 'Workshop and projector', 'Study setup', 'File']);
+  await shot('commands');
+  await type('copy');
+  await shot('commands-search');
+  await type(Key.ESCAPE);
+  await chord(Key.CONTROL, 'l');
+  await pause();
+  assert.equal(await driver.findElement(By.css('header .views [aria-current]')).getText(), 'LOPA', 'Ctrl+L');
+  await click('//header//button[normalize-space()="HAZOP"]');
+  await pause();
 
   // Kill the program while a cell is half typed: the text comes back.
   await driver.executeScript(() => document.querySelector('[aria-label="Add cause"]').focus());
