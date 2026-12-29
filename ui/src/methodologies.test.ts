@@ -497,4 +497,13 @@ describe('Filtering, stats, and CSV export', () => {
     expect(csv).toContain('"Loss of cooling\nOverheating"');
     expect(csv).toContain(',180,');
   });
+
+  it('preserves spaces during renameAssessment while rejecting all-whitespace titles (B1)', () => {
+    const a = newAssessmentFromStandard('what-if', 'Initial Title');
+    let data: MethodologiesData = { studyMode: 'risk-assessment', assessments: [a] };
+    data = applyMethodologyEdit(data, { change: 'renameAssessment', id: a.id, title: 'Boiler start up ' });
+    expect(data.assessments[0]!.title).toBe('Boiler start up ');
+    data = applyMethodologyEdit(data, { change: 'renameAssessment', id: a.id, title: '   ' });
+    expect(data.assessments[0]!.title).toBe('Boiler start up ');
+  });
 });

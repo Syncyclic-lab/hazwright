@@ -35,7 +35,7 @@ export const defaultLayerForKind = (k: MarkupKind): MarkupLayer =>
   k === 'node-highlight' ? 'nodes' : k === 'flow-arrow' ? 'flow' : k === 'tag' ? 'tags' : 'notes';
 
 export type NormalizedPoint = { x: number; y: number };
-export type PidDocument = { id: string; name: string; filePath?: string; pageCount: number; dataBase64?: string; sizeBytes?: number };
+export type PidDocument = { id: string; name: string; filePath?: string; assetId?: string; pageCount: number; dataBase64?: string; sizeBytes?: number };
 export type PidMarkup = {
   id: string; docId: string; page: number; kind: MarkupKind; nodeId?: string; color: string;
   linetype?: NodeLinetype; points: NormalizedPoint[]; text?: string; strokeWidth?: number; layer: MarkupLayer; visible?: boolean;
@@ -108,13 +108,25 @@ export function parsePidStudioJson(json: string): PidStudioData {
   } catch { return emptyPidStudio(); }
 }
 
-export const shouldInlinePdf = (sizeBytes: number, filePath?: string, maxBytes = MAX_INLINE_PDF_BYTES): boolean =>
-  !(filePath && filePath.trim()) && sizeBytes > 0 && sizeBytes <= maxBytes;
+/** Returns true if a file path points to a UNC share or network URI that must never be auto-read (R1). */
+export function isNetworkPath(filePath: string | undefined | null): boolean {
+  const p = (filePath ?? '').trim();
+  if (!p) return false;
+  return (
+    p.startsWith('\\\\') ||
+    p.startsWith('//') ||
+    /^\\\\\?\\UNC\\/i.test(p) ||
+    /^(smb|http|https|ftp):\/\//i.test(p)
+  );
+}
+
+export const shouldInlinePdf = (sizeBytes: number, filePath?: string, maxBytes = MAX_INLINE_PDF_BYTES, assetId?: string): boolean =>
+  !(assetId && assetId.trim()) && !(filePath && filePath.trim()) && sizeBytes > 0 && sizeBytes <= maxBytes;
 
 export const sanitizePidStudioForSave = (data: PidStudioData, maxBytes = MAX_INLINE_PDF_BYTES): PidStudioData => ({
   ...data,
   documents: data.documents.map((d) => {
-    if (!d.dataBase64 || shouldInlinePdf(d.sizeBytes ?? Math.floor((d.dataBase64.length * 3) / 4), d.filePath, maxBytes)) return d;
+    if (!d.dataBase64 || shouldInlinePdf(d.sizeBytes ?? Math.floor((d.dataBase64.length * 3) / 4), d.filePath, maxBytes, d.assetId)) return d;
     const { dataBase64: _, ...rest } = d;
     return rest;
   }),

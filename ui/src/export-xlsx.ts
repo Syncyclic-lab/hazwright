@@ -1,6 +1,9 @@
-// Pure offline OOXML (.xlsx) 5-sheet workbook generator using shared ooxml engine.
+// Pure offline OOXML (.xlsx) workbook generator using shared ooxml engine.
+import { BARRIER_TYPE_LABELS, EFFECTIVENESS_LABELS, bowtiesOf, type BowtieDiagram } from './bowtie';
+import { CHECKLISTS_ID, QUESTION_PRIORITY_LABELS, QUESTION_STATUS_LABELS, checklistsOf, type ChecklistQuestion, type ChecklistsData } from './checklists';
 import { ownText, setupOf as hazopOf, stageOf, type HazopSetup } from './hazop';
 import { asChance, causeOf, frequencyWords, KEY, layerInput, notCounted, rowsOf, scientific, setupOf as lopaOf, shortAnswer, silFor, sumOf, times, type LopaSetup } from './lopa';
+import { METHOD_CODE_LABELS, cellDisplayText, computeRpn, methodologiesOf, resolveRiskStage, type RiskAssessment } from './methodologies';
 import { linkedItems, type Entries, type Entry, type ItemKind } from './model';
 import { buildXlsx, cellRef, computeColWidths, normHex, sanitizeSheetName, SS_NS, XML_DECL, type XlsxCell, type XlsxCellValue, type XlsxSheet } from './ooxml';
 import { read, reportColumns } from './report-content';
@@ -186,6 +189,107 @@ function buildSafeguardsSheet(name: string, study: Study, causeNode: Map<string,
   return { name, rows, colWidths: computeColWidths(rows, [8, 42, 12, 22, 26], 60), freezeHeader: true, autoFilter: true, landscape: report.landscape, paper: report.paper };
 }
 
+function fmtChecklistAns(q: ChecklistQuestion): string {
+  const r = q.answer.trim(), l = r.toLowerCase();
+  if (q.type === 'yes-no-na' && (l === 'yes' || l === 'no' || l === 'na' || l === 'n/a')) return l === 'yes' ? 'Yes' : l === 'no' ? 'No' : 'N/A';
+  if (q.type === 'pass-fail' && (l === 'pass' || l === 'fail' || l === 'na' || l === 'n/a')) return l === 'pass' ? 'Pass' : l === 'fail' ? 'Fail' : 'N/A';
+  return r;
+}
+
+function buildChecklistsSheet(name: string, checklists: ChecklistsData['checklists'], study: Study): XlsxSheet {
+  const rows: XlsxCell[][] = [headRow(['Checklist', 'Standard', 'Section', 'Question', 'Answer', 'Status', 'Evidence', 'Notes', 'Priority', 'Recommendation'])];
+  let idx = 0;
+  for (const cl of checklists) {
+    if (!cl.questions.length) {
+      const bt = idx++ % 2 === 1 ? S.zebraText : S.text;
+      rows.push([xc(cl.title, bt), xc(cl.standard, bt), xc('', bt), xc('(no questions recorded)', S.muted), xc('', bt), xc('', bt), xc('', bt), xc('', bt), xc('', bt), xc('', bt)]);
+      continue;
+    }
+    for (const q of cl.questions) {
+      const bt = idx++ % 2 === 1 ? S.zebraText : S.text;
+      const stStyle = q.status === 'compliant' ? S.met : q.status === 'gap' ? S.short : S.muted;
+      rows.push([
+        xc(cl.title, bt), xc(cl.standard, bt), xc(q.section, bt), xc(q.prompt, bt), xc(fmtChecklistAns(q), bt),
+        xc(QUESTION_STATUS_LABELS[q.status], stStyle), xc(q.evidence, bt), xc(q.notes, bt),
+        xc(q.priority ? QUESTION_PRIORITY_LABELS[q.priority] : '', bt), xc(q.recommendationText ?? '', bt),
+      ]);
+    }
+  }
+  return { name, rows, colWidths: computeColWidths(rows, [24, 18, 18, 36, 12, 14, 24, 24, 12, 28], 56), freezeHeader: true, autoFilter: true, landscape: study.report.landscape, paper: study.report.paper };
+}
+
+function buildBowtiesSheet(name: string, diagrams: BowtieDiagram[], study: Study, styles: Styles): XlsxSheet {
+  const rows: XlsxCell[][] = [headRow(['Bowtie', 'Hazard', 'Top Event', 'Side', 'Threat / Consequence', 'Freq / Severity', 'Barrier', 'Barrier Type', 'Effectiveness', 'Owner', 'PFD', 'Degradation Factors & Controls'])];
+  let idx = 0;
+  for (const d of diagrams) {
+    const btName = d.name || 'Untitled Bowtie';
+    const haz = d.hazard.title || 'Process Hazard';
+    const top = d.topEvent.title || 'Top Event';
+    const addSide = (side: 'Threat' | 'Consequence', items: { title: string; meta: string; riskColor?: string; barriers: BowtieDiagram['threats'][number]['barriers'] }[]) => {
+      for (const it of items) {
+        if (!it.barriers.length) {
+          const bt = idx++ % 2 === 1 ? S.zebraText : S.text;
+          rows.push([
+            xc(btName, bt), xc(haz, bt), xc(top, bt), xc(side, bt), xc(it.title, bt),
+            xc(it.meta, it.riskColor && it.meta ? styles.riskStyle(it.riskColor) : bt),
+            xc('(none)', S.muted), xc('', bt), xc('', bt), xc('', bt), xc('', bt), xc('', bt),
+          ]);
+          continue;
+        }
+        for (const b of it.barriers) {
+          const bt = idx++ % 2 === 1 ? S.zebraText : S.text;
+          const deg = b.degradationFactors.map((df) => (df.controls.length ? `${df.factor} (Controls: ${df.controls.join('; ')})` : df.factor)).join('\n');
+          rows.push([
+            xc(btName, bt), xc(haz, bt), xc(top, bt), xc(side, bt), xc(it.title, bt),
+            xc(it.meta, it.riskColor && it.meta ? styles.riskStyle(it.riskColor) : bt),
+            xc(b.title || 'Barrier', bt), xc(BARRIER_TYPE_LABELS[b.barrierType], bt), xc(EFFECTIVENESS_LABELS[b.effectiveness], bt),
+            xc(b.owner, bt), xc(b.pfd ?? '', bt), xc(deg, bt),
+          ]);
+        }
+      }
+    };
+    addSide('Threat', d.threats.map((t) => ({ title: t.title, meta: t.frequency ?? '', barriers: t.barriers })));
+    addSide('Consequence', d.consequences.map((c) => ({ title: c.title, meta: c.severity ?? '', riskColor: c.riskColor, barriers: c.barriers })));
+    if (!d.threats.length && !d.consequences.length) {
+      const bt = idx++ % 2 === 1 ? S.zebraText : S.text;
+      rows.push([xc(btName, bt), xc(haz, bt), xc(top, bt), xc('', bt), xc('', bt), xc('', bt), xc('', bt), xc('', bt), xc('', bt), xc('', bt), xc('', bt), xc('', bt)]);
+    }
+  }
+  return { name, rows, colWidths: computeColWidths(rows, [24, 24, 24, 14, 26, 14, 26, 16, 14, 16, 12, 34], 56), freezeHeader: true, autoFilter: true, landscape: study.report.landscape, paper: study.report.paper };
+}
+
+function buildMethodologySheet(name: string, a: RiskAssessment, study: Study, styles: Styles): XlsxSheet {
+  const { matrix, report } = study, cols = a.schema.columns;
+  const rows: XlsxCell[][] = [headRow(['Assessment', 'Method', 'Group', ...cols.map((c) => c.name)])];
+  const methodLabel = METHOD_CODE_LABELS[a.schema.code] ?? a.schema.code;
+  let idx = 0;
+  for (const g of a.groups) {
+    if (!g.rows.length) {
+      const bt = idx++ % 2 === 1 ? S.zebraText : S.text;
+      rows.push([xc(a.title, bt), xc(methodLabel, bt), xc(g.name, bt), ...cols.map(() => xc('', bt))]);
+      continue;
+    }
+    for (const row of g.rows) {
+      const bt = idx++ % 2 === 1 ? S.zebraText : S.text;
+      const cells = cols.map((col): XlsxCell => {
+        if (col.type === 'risk') {
+          const r = ratingOf(matrix, { values: row.riskValues }, resolveRiskStage(matrix, col).id), { worst, likelihood } = r;
+          if (!worst || !likelihood) return xc('', bt);
+          const t = matrix.categories.length < 2 ? `${worst.severity.code}${likelihood.code} ${worst.risk.name}` : matrix.categories.flatMap((c) => { const s = r.severities[c.id], rk = s && rankAt(matrix, likelihood.id, s.id); return rk ? [`${c.name}: ${s.code}${likelihood.code} ${rk.name}`] : []; }).join('\n');
+          return xc(t, styles.riskStyle(worst.risk.color));
+        }
+        if (col.type === 'rpn') {
+          const rpn = computeRpn(a.schema, row);
+          return rpn === null ? xc('', bt) : xc(rpn, S.integer);
+        }
+        return xc(cellDisplayText(a.schema, col, row, matrix), bt);
+      });
+      rows.push([xc(a.title, bt), xc(methodLabel, bt), xc(g.name, bt), ...cells]);
+    }
+  }
+  return { name, rows, colWidths: computeColWidths(rows, [24, 16, 20, ...cols.map((c) => (c.width === 'wide' ? 32 : c.width === 'narrow' ? 14 : 22))], 56), freezeHeader: true, autoFilter: true, landscape: report.landscape, paper: report.paper };
+}
+
 export function makeWorkbook(entries: Entries, studyTitle: string, today: string): Uint8Array {
   const study = read(entries, studyTitle, today), hazop = hazopOf(entries), styles = createStyles(study.report.accent);
   const used = new Set<string>(), nm = (l: string) => sanitizeSheetName(l, used), causeNode = new Map<string, Entry>();
@@ -200,5 +304,15 @@ export function makeWorkbook(entries: Entries, studyTitle: string, today: string
     buildLopaSheet(nm('LOPA'), study, entries),
     buildSafeguardsSheet(nm('Safeguards'), study, causeNode),
   ];
+  if (entries.has(CHECKLISTS_ID)) {
+    const { checklists } = checklistsOf(entries);
+    if (checklists.length) sheets.push(buildChecklistsSheet(nm('Checklists'), checklists, study));
+  }
+  const { diagrams } = bowtiesOf(entries);
+  if (diagrams.length) sheets.push(buildBowtiesSheet(nm('Bowties'), diagrams, study, styles));
+  const { assessments } = methodologiesOf(entries);
+  for (const a of assessments) {
+    sheets.push(buildMethodologySheet(nm(a.title || METHOD_CODE_LABELS[a.schema.code] || 'Methodology'), a, study, styles));
+  }
   return buildXlsx(sheets, styles.toXml(), study.words.title || studyTitle);
 }

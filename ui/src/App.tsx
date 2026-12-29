@@ -1,7 +1,7 @@
 // Holds the screen's copy of the study, sends each action to Rust,
 // and applies the small patch that comes back.
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
-import { api, room, type Action } from './api';
+import { api, room, type Action, type ScenarioItemInput } from './api';
 import type { AiSuggestion, AiTaskId } from './ai';
 import type { BowtieDiagram } from './bowtie';
 import type { ChecklistQuestion } from './checklists';
@@ -9,7 +9,7 @@ import { newId } from './columns';
 import { Commands, type Command } from './Commands';
 import { useDensity } from './density';
 import { DropHint, useFileDrop } from './drop';
-import type { ParkingItem } from './governance';
+import { governanceOf, type ParkingCategory, type ParkingItem } from './governance';
 import { setupOf } from './hazop';
 import { NOTHING, recorded } from './lookback';
 import { formatNumber, KEY as LOPA_KEY, summarize } from './lopa';
@@ -29,7 +29,7 @@ import {
 import type { CreatePhaFromPinRequest, CreatePhaFromPinResult } from './PidStudioScreen';
 import { discussing } from './projector';
 import {
-  defaultModulesForMode, projectOf, serializeProjectConfig,
+  applyProjectEdit, defaultModulesForMode, projectOf, serializeProjectConfig,
   type LinkedFileKind, type ModuleKey, type ProjectConfig,
 } from './projects';
 import {
@@ -43,7 +43,9 @@ import { matrixOf } from './risk';
 import { lopaPills } from './row';
 import { latestEvery, replaces, typedText } from './saving';
 import {
-  getActiveSession, serializeSessionLog, sessionsOf, stampNodeInActiveSession, type SessionLogData,
+  ATTENDEE_DISCIPLINES, addParkingLotItem, formatLocalDate, getActiveSession, inferDiscipline,
+  serializeSessionLog, sessionsOf, stampNodeInActiveSession,
+  type AttendeeDiscipline, type ParkingLotCategory, type SessionAttendee, type SessionLogData, type WorkshopSession,
 } from './session-log';
 import { SessionStampBar } from './SessionStampBar';
 import { Setup, TABS } from './Setup';
@@ -60,6 +62,15 @@ type AuditResult = ReturnType<typeof auditStudy>;
 type SectionName = Extract<Action, { do: 'setSection' }>['section'];
 type Study = { path: string; title: string; entries: Entries; undo: string | null; redo: string | null; encrypted: boolean };
 type Unsaved = { action: Action; words: string; reason: string };
+type PromoteTarget = {
+  recText: string;
+  fallbackCause: string;
+  label: string;
+  nodeId: string;
+  deviationId: string;
+  causeId: string;
+  markPromoted: (id: string) => void;
+};
 type UnlockState = {
   kind: 'study' | 'baseline';
   path: string;
@@ -93,25 +104,35 @@ const LazyMethodologyScreen = lazy(async () => {
     import('./MethodologyScreen'), import('./methodologies'),
   ]);
   return {
-    default: ({ entries, onSave }: { entries: Entries; onSave: (json: string) => void }) => {
+    default: ({ entries, onUpdate }: { entries: Entries; onUpdate: (build: (cur: Entries) => string) => void }) => {
       const data = useMemo(() => methodologiesOf(entries), [entries]);
-      return <MethodologyScreen entries={entries} data={data} onEdit={(e) => onSave(JSON.stringify(applyMethodologyEdit(data, e)))} />;
+      return (
+        <MethodologyScreen
+          entries={entries} data={data}
+          onEdit={(e) => onUpdate((cur) => JSON.stringify(applyMethodologyEdit(methodologiesOf(cur), e)))}
+        />
+      );
     },
   };
 });
 
 const LazyChecklistsScreen = lazy(async () => {
-  const [{ ChecklistsScreen }, cl, gov] = await Promise.all([import('./ChecklistsScreen'), import('./checklists'), import('./governance')]);
+  const [{ ChecklistsScreen }, cl] = await Promise.all([import('./ChecklistsScreen'), import('./checklists')]);
   return {
     default: (p: {
-      entries: Entries; onSave: (json: string) => void; onJumpToNode: (id: string) => void; undo: string | null; onUndo: () => void;
+      entries: Entries; onUpdate: (build: (cur: Entries) => string) => void; onJumpToNode: (id: string) => void; undo: string | null; onUndo: () => void;
       onPromote: (q: ChecklistQuestion, nodeId: string | undefined, mark: (id: string) => void) => void;
     }) => {
       const data = useMemo(() => {
         const s = cl.checklistsOf(p.entries);
-        return s.checklists.length ? s : cl.migrateFromGovernance(gov.governanceOf(p.entries).checklists);
+        return s.checklists.length ? s : cl.migrateFromGovernance(governanceOf(p.entries).checklists);
       }, [p.entries]);
-      const edit = (e: Parameters<typeof cl.applyChecklistEdit>[1]) => p.onSave(JSON.stringify(cl.applyChecklistEdit(data, e)));
+      const edit = (e: Parameters<typeof cl.applyChecklistEdit>[1]) =>
+        p.onUpdate((cur) => {
+          const s = cl.checklistsOf(cur);
+          const base = s.checklists.length ? s : cl.migrateFromGovernance(governanceOf(cur).checklists);
+          return JSON.stringify(cl.applyChecklistEdit(base, e));
+        });
       return (
         <ChecklistsScreen
           entries={p.entries} data={data} onEdit={edit} onJumpToNode={p.onJumpToNode} undo={p.undo} onUndo={p.onUndo}
@@ -155,19 +176,19 @@ const LazyRevalidationScreen = lazy(async () => {
 });
 
 const LazyProjectsScreen = lazy(async () => {
-  const [{ ProjectsScreen }, bt, cl, gov, meth] = await Promise.all([
-    import('./ProjectsScreen'), import('./bowtie'), import('./checklists'), import('./governance'), import('./methodologies'),
+  const [{ ProjectsScreen }, bt, cl, meth] = await Promise.all([
+    import('./ProjectsScreen'), import('./bowtie'), import('./checklists'), import('./methodologies'),
   ]);
   return {
     default: (p: {
       config: ProjectConfig | null; entries: Entries; index: Index; baseCounts: Partial<Record<ModuleKey, number>>;
-      currentStudyPath: string; onSave: (json: string) => void; onOpenModule: (mod: ModuleKey) => void;
+      currentStudyPath: string; onUpdate: (build: (cur: Entries) => string) => void; onOpenModule: (mod: ModuleKey) => void;
       onOpenStudy: (path: string) => void; onCreateStudy: () => void;
       onPickLinkedFile: (kind: LinkedFileKind) => Promise<{ name: string; path: string } | null>;
     }) => {
       const moduleCounts = useMemo<Partial<Record<ModuleKey, number>>>(() => {
         const s = cl.checklistsOf(p.entries);
-        const c = s.checklists.length ? s : cl.migrateFromGovernance(gov.governanceOf(p.entries).checklists);
+        const c = s.checklists.length ? s : cl.migrateFromGovernance(governanceOf(p.entries).checklists);
         return {
           ...p.baseCounts, checklists: c.checklists.length,
           bowties: bt.bowtiesOf(p.entries).diagrams.length, methodologies: meth.methodologiesOf(p.entries).assessments.length,
@@ -176,7 +197,7 @@ const LazyProjectsScreen = lazy(async () => {
       return (
         <ProjectsScreen
           config={p.config} entries={p.entries} index={p.index} moduleCounts={moduleCounts} currentStudyPath={p.currentStudyPath}
-          onEditProject={(_e, next) => p.onSave(serializeProjectConfig(next))} onOpenModule={p.onOpenModule}
+          onEditProject={(e) => p.onUpdate((cur) => serializeProjectConfig(applyProjectEdit(projectOf(cur), e)))} onOpenModule={p.onOpenModule}
           onOpenStudy={p.onOpenStudy} onCreateStudy={p.onCreateStudy} onPickLinkedFile={p.onPickLinkedFile}
         />
       );
@@ -217,8 +238,14 @@ const HEADER_MODULES: { key?: ModuleKey; view: View; label: string }[] = [
 
 const EMPTY_MAP: Entries = new Map();
 const EMPTY_TAGS: TagCatalogEntry[] = [];
+const DEFAULT_GOV_CHECKLIST_IDS = new Set(['human-factors', 'facility-siting', 'previous-incidents']);
 const baseFileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 const created = (patch: Patch, kind: Entry['kind']) => patch.changes.find((c) => !c.before && c.after?.kind === kind)?.after;
+
+export function mapGovParkingCategory(cat: ParkingCategory): ParkingLotCategory {
+  if (cat === 'data-needed' || cat === 'action') return 'psi-gap';
+  return 'off-topic';
+}
 
 function sameTagCatalog(a: TagCatalogEntry[], b: TagCatalogEntry[]) {
   if (a.length !== b.length) return false;
@@ -240,9 +267,8 @@ function enclosingNodeId(entries: Entries, id: string | null | undefined): strin
   return null;
 }
 
-function resolveNodeIdForAction(entries: Entries, action: Action, patch: Patch): string | null {
+export function resolveNodeIdBeforeAction(entries: Entries, action: Action): string | null {
   switch (action.do) {
-    case 'addNode': return created(patch, 'node')?.id ?? null;
     case 'addDeviation': return action.node;
     case 'addScenario': return enclosingNodeId(entries, action.deviation);
     case 'addItem': return enclosingNodeId(entries, action.scenario);
@@ -251,12 +277,161 @@ function resolveNodeIdForAction(entries: Entries, action: Action, patch: Patch):
       return enclosingNodeId(entries, action.id);
     case 'batch':
       for (const sub of action.actions) {
-        const found = resolveNodeIdForAction(entries, sub, patch);
+        const found = resolveNodeIdBeforeAction(entries, sub);
         if (found) return found;
       }
       return null;
     default: return null;
   }
+}
+
+export function undoLabelForAction(action: Action): string {
+  switch (action.do) {
+    case 'addNode': return 'add node';
+    case 'addDeviation': return 'add deviation';
+    case 'addScenario': return 'add cause';
+    case 'copyScenario': return 'copy scenario';
+    case 'setText': return 'edit text';
+    case 'setValues':
+      return Object.keys(action.values).every((k) => k.startsWith('risk.')) ? 'rate risk' : 'edit value';
+    case 'matrix': return 'change risk matrix';
+    case 'addLopa': return 'add LOPA';
+    case 'copyLopa': return 'copy LOPA';
+    case 'addLopaRow': return action.kind === 'layer' ? 'add protection layer' : 'add modifier';
+    case 'lopa': return 'change LOPA setup';
+    case 'hazop': return 'change HAZOP setup';
+    case 'report': return 'change report';
+    case 'governance': return 'change governance';
+    case 'setSection': return `edit ${action.section}`;
+    case 'useSetup': return 'load setup file';
+    case 'addItem': return action.kind === 'safeguard' ? 'add safeguard' : 'add recommendation';
+    case 'editItem': return action.everywhere ? 'reword everywhere' : 'reword here';
+    case 'delete': return 'delete';
+    case 'move': return 'move';
+    case 'batch': return action.label || 'batch edit';
+  }
+}
+
+function actionTouchesSessions(action: Action): boolean {
+  if (action.do === 'setSection' && action.section === 'sessions') return true;
+  if (action.do === 'batch') return action.actions.some(actionTouchesSessions);
+  return false;
+}
+
+/** Bundles an active-session node stamp into the same undoable batch as the edit (B4). */
+export function withSessionStamp(entries: Entries, action: Action): Action {
+  if (actionTouchesSessions(action)) return action;
+  const currentSessions = sessionsOf(entries);
+  const activeSession = getActiveSession(currentSessions);
+  if (!activeSession) return action;
+  const stampedId = resolveNodeIdBeforeAction(entries, action);
+  if (!stampedId || activeSession.touchedNodeIds.includes(stampedId)) return action;
+  const stampAction: Action = {
+    do: 'setSection',
+    section: 'sessions',
+    json: serializeSessionLog(stampNodeInActiveSession(currentSessions, stampedId)),
+  };
+  if (action.do === 'batch') {
+    return { do: 'batch', label: action.label, actions: [...action.actions, stampAction] };
+  }
+  return { do: 'batch', label: undoLabelForAction(action), actions: [action, stampAction] };
+}
+
+/** Idempotently migrates legacy `setup:governance` parking lot, sessions, and checklists into unified stores (B5). */
+export async function buildLegacyGovernanceMigration(entries: Entries): Promise<Action[]> {
+  if (!entries.has('setup:governance')) return [];
+  const gov = governanceOf(entries);
+  const actions: Action[] = [];
+
+  const curSessions = sessionsOf(entries);
+  let nextSessions = curSessions;
+  let sessionsChanged = false;
+
+  const existingParkingIds = new Set(curSessions.parkingLot.map((p) => p.id));
+  const migratedParking = gov.parkingLot
+    .filter((item) => item.text.trim() && !existingParkingIds.has(item.id))
+    .map((item) => ({
+      id: item.id,
+      category: mapGovParkingCategory(item.category),
+      title: item.text.trim(),
+      detail: item.resolution?.trim() ?? '',
+      ...(item.nodeId ? { nodeId: item.nodeId } : {}),
+      owner: item.owner?.trim() ?? '',
+      resolved: item.status === 'resolved' || item.status === 'promoted',
+      createdAt: item.createdAt || new Date().toISOString(),
+    }));
+  if (migratedParking.length) {
+    nextSessions = { ...nextSessions, parkingLot: [...nextSessions.parkingLot, ...migratedParking] };
+    sessionsChanged = true;
+  }
+
+  const existingSessionIds = new Set(curSessions.sessions.map((s) => s.id));
+  const memberById = new Map(gov.members.map((m) => [m.id, m]));
+  const migratedSessions: WorkshopSession[] = gov.sessions
+    .filter((gs) => !existingSessionIds.has(gs.id))
+    .map((gs) => {
+      const attendees: SessionAttendee[] = gs.attendeeIds
+        .map((mid) => memberById.get(mid))
+        .filter((m): m is NonNullable<typeof m> => Boolean(m && m.name.trim()))
+        .map((m) => {
+          const disc = (ATTENDEE_DISCIPLINES as readonly string[]).includes(m.discipline)
+            ? (m.discipline as AttendeeDiscipline)
+            : inferDiscipline(`${m.discipline} ${m.role}`);
+          return {
+            id: m.id,
+            name: m.name.trim(),
+            role: m.role.trim(),
+            discipline: disc,
+            qualifications: '',
+            ...(m.company.trim() ? { company: m.company.trim() } : {}),
+          };
+        });
+      return {
+        id: gs.id,
+        label: gs.label.trim() || 'Workshop Session',
+        date: gs.date || formatLocalDate(),
+        startTime: '08:00',
+        ...(gs.notes.trim() ? { notes: gs.notes.trim() } : {}),
+        attendees,
+        touchedNodeIds: [],
+      };
+    });
+  if (migratedSessions.length) {
+    nextSessions = { ...nextSessions, sessions: [...nextSessions.sessions, ...migratedSessions] };
+    sessionsChanged = true;
+  }
+
+  if (sessionsChanged) {
+    actions.push({ do: 'setSection', section: 'sessions', json: serializeSessionLog(nextSessions) });
+  }
+
+  const hasGovChecklistData = (c: (typeof gov.checklists)[number]) =>
+    !DEFAULT_GOV_CHECKLIST_IDS.has(c.id) ||
+    c.questions.some((q) => q.status !== 'unanswered' || q.notes.trim() || q.recommendationText?.trim());
+
+  if (gov.checklists.some(hasGovChecklistData)) {
+    const cl = await import('./checklists');
+    if (!entries.has('setup:checklists')) {
+      const migrated = cl.migrateFromGovernance(gov.checklists);
+      if (migrated.checklists.length) {
+        actions.push({ do: 'setSection', section: 'checklists', json: JSON.stringify(migrated) });
+      }
+    } else {
+      const existing = cl.checklistsOf(entries);
+      const existingIds = new Set(existing.checklists.map((c) => c.id));
+      const missing = gov.checklists.filter((c) => !existingIds.has(c.id) && hasGovChecklistData(c));
+      if (missing.length) {
+        const migratedMissing = cl.migrateFromGovernance(missing).checklists;
+        actions.push({
+          do: 'setSection',
+          section: 'checklists',
+          json: JSON.stringify({ checklists: [...existing.checklists, ...migratedMissing] }),
+        });
+      }
+    }
+  }
+
+  return actions;
 }
 
 function primaryViewForMode(mode: StudyMode): View {
@@ -290,6 +465,7 @@ export function App() {
   const [importing, setImporting] = useState(false);
   const [unlock, setUnlock] = useState<UnlockState | null>(null);
   const [encCopy, setEncCopy] = useState<{ pass: string; confirm: string } | null>(null);
+  const [promote, setPromote] = useState<PromoteTarget | null>(null);
   const [setupTab, setSetupTab] = useState<string>();
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
@@ -349,8 +525,8 @@ export function App() {
   const typing = useRef<{ scenario: string | null; text: string }>({ scenario: null, text: '' });
   const stayOpen = useRef(false);
   const roomData = useRef<RoomData | null>(null);
+  const studyRef = useRef<Study | null>(null);
   const entriesRef = useRef<Entries>(EMPTY_MAP);
-  entriesRef.current = entries;
   const deviationRef = useRef(deviation);
   deviationRef.current = deviation;
 
@@ -362,12 +538,13 @@ export function App() {
 
   const receive = useCallback((patch: Patch) => {
     setError('');
-    setStudy((s) => {
-      if (!s) return s;
-      const nextEntries = applyPatch(s.entries, patch);
-      entriesRef.current = nextEntries;
-      return { ...s, entries: nextEntries, undo: patch.undo, redo: patch.redo };
-    });
+    const current = studyRef.current;
+    if (!current) return;
+    const nextEntries = applyPatch(current.entries, patch);
+    const nextStudy: Study = { ...current, entries: nextEntries, undo: patch.undo, redo: patch.redo };
+    studyRef.current = nextStudy;
+    entriesRef.current = nextEntries;
+    setStudy(nextStudy);
   }, []);
 
   const apply = useCallback(
@@ -379,40 +556,49 @@ export function App() {
     [receive],
   );
 
+  const applyInQueue = useCallback(
+    async (action: Action, after?: (patch: Patch) => void) => {
+      const stillUnsaved = (list: Unsaved[]) => list.filter((u) => !replaces(action, u.action));
+      const beforeEntries = studyRef.current?.entries ?? entriesRef.current;
+      const effectiveAction = withSessionStamp(beforeEntries, action);
+      let patch: Patch;
+      try {
+        patch = await api.apply(effectiveAction);
+      } catch (reason) {
+        const words = typedText(action);
+        if (words === null) throw reason;
+        stayOpen.current = true;
+        setUnsaved((list) => [...stillUnsaved(list), { action, words, reason: String(reason) }]);
+        return;
+      }
+      setUnsaved(stillUnsaved);
+      receive(patch);
+      after?.(patch);
+    },
+    [receive],
+  );
+
   const send = useCallback(
     (action: Action, after?: (patch: Patch) => void) => {
       setRestored(null);
       draftCopy.cancel();
-      run(async () => {
-        const stillUnsaved = (list: Unsaved[]) => list.filter((u) => !replaces(action, u.action));
-        const beforeEntries = entriesRef.current;
-        let patch: Patch;
-        try {
-          patch = await api.apply(action);
-        } catch (reason) {
-          const words = typedText(action);
-          if (words === null) throw reason;
-          stayOpen.current = true;
-          setUnsaved((list) => [...stillUnsaved(list), { action, words, reason: String(reason) }]);
-          return;
-        }
-        setUnsaved(stillUnsaved);
-        const afterEntries = applyPatch(beforeEntries, patch);
-        entriesRef.current = afterEntries;
-        receive(patch);
-        after?.(patch);
+      run(() => applyInQueue(action, after));
+    },
+    [applyInQueue, draftCopy, run],
+  );
 
-        const currentSessions = sessionsOf(afterEntries);
-        const activeSession = getActiveSession(currentSessions);
-        if (activeSession) {
-          const stampedId = resolveNodeIdForAction(afterEntries, action, patch) ?? resolveNodeIdForAction(beforeEntries, action, patch);
-          if (stampedId && !activeSession.touchedNodeIds.includes(stampedId)) {
-            await apply({ do: 'setSection', section: 'sessions', json: serializeSessionLog(stampNodeInActiveSession(currentSessions, stampedId)) });
-          }
-        }
+  const updateSection = useCallback(
+    (section: SectionName, buildJson: (curEntries: Entries) => string | null, after?: (patch: Patch) => void) => {
+      setRestored(null);
+      draftCopy.cancel();
+      run(async () => {
+        const curEntries = studyRef.current?.entries ?? entriesRef.current;
+        const json = buildJson(curEntries);
+        if (json === null) return;
+        await applyInQueue({ do: 'setSection', section, json }, after);
       });
     },
-    [apply, draftCopy, receive, run],
+    [applyInQueue, draftCopy, run],
   );
 
   const saveSection = useCallback((section: SectionName, json: string) => send({ do: 'setSection', section, json }), [send]);
@@ -428,11 +614,17 @@ export function App() {
     setPidPdfBytes(new Map());
     setReturnToPid(null);
     setPidInitialViewport(null);
+    setPromote(null);
   }, []);
 
   const show = useCallback(
     (opened: Opened) => {
       const map = toEntries(opened.records);
+      const nextStudy: Study = {
+        path: opened.path, title: opened.title, entries: map,
+        undo: opened.undo, redo: opened.redo, encrypted: Boolean(opened.encrypted),
+      };
+      studyRef.current = nextStudy;
       entriesRef.current = map;
       const idx = buildIndex(map);
       let draft: Draft | null = null;
@@ -445,10 +637,7 @@ export function App() {
       setError('');
       setTagCatalog(EMPTY_TAGS);
       setIdleAudit(null);
-      setStudy({
-        path: opened.path, title: opened.title, entries: map,
-        undo: opened.undo, redo: opened.redo, encrypted: Boolean(opened.encrypted),
-      });
+      setStudy(nextStudy);
       setNodeId(where?.parent ?? '');
       setDeviationId(where?.id ?? '');
       setRestored(where ? draft : null);
@@ -459,8 +648,19 @@ export function App() {
       setNote([opened.notice, recovered].filter(Boolean).join(' '));
       const firstDev = idx.nodes[0] ? idx.childrenOf(idx.nodes[0].id)[0] : undefined;
       focusNext.current = where && draft ? draft.cell : firstDev ? `add:cause:${firstDev.id}` : null;
+
+      if (map.has('setup:governance')) {
+        const openedPath = opened.path;
+        run(async () => {
+          if (studyRef.current?.path !== openedPath) return;
+          const migrationActions = await buildLegacyGovernanceMigration(studyRef.current.entries);
+          if (!migrationActions.length || studyRef.current?.path !== openedPath) return;
+          if (migrationActions.length === 1) await apply(migrationActions[0]!);
+          else await apply({ do: 'batch', label: 'migrate legacy governance data', actions: migrationActions });
+        });
+      }
     },
-    [resetTransient],
+    [apply, resetTransient, run],
   );
 
   useEffect(() => {
@@ -604,27 +804,55 @@ export function App() {
   const promoteTextToNode = (
     recText: string, fallbackCause: string, label: string, targetNodeId: string | undefined, preferredDevId: string | undefined, markPromoted: (id: string) => void,
   ) => {
-    if (!recText) return;
+    const trimmed = recText.trim();
+    if (!trimmed) return;
     const targetNode = index.nodes.find((n) => n.id === targetNodeId) ?? node ?? index.nodes[0];
     if (!targetNode) return setNote(`Add a node and deviation before promoting a ${label}.`);
     const targetDevs = index.childrenOf(targetNode.id);
-    const dev = (preferredDevId ? targetDevs.find((d) => d.id === preferredDevId) : undefined) ?? targetDevs[0];
-    if (!dev) return setNote(`Node “${targetNode.text || 'Unnamed node'}” has no deviations yet.`);
-    const existingCause = targetDevs.flatMap((d) => index.childrenOf(d.id))[0];
-    const doneNote = `Promoted to recommendation on “${targetNode.text || 'Unnamed node'}”.`;
-    if (existingCause) {
-      return send({ do: 'addItem', scenario: existingCause.id, kind: 'recommendation', text: recText }, (patch) => {
-        markPromoted(created(patch, 'recommendation')?.id ?? '');
+    if (!targetDevs.length) return setNote(`Node “${targetNode.text || 'Unnamed node'}” has no deviations yet.`);
+    const dev =
+      (preferredDevId ? targetDevs.find((d) => d.id === preferredDevId) : undefined) ??
+      (targetNode.id === node?.id && deviation ? deviation : undefined) ??
+      targetDevs[0]!;
+    const devCauses = index.childrenOf(dev.id);
+    setPromote({
+      recText: trimmed,
+      fallbackCause,
+      label,
+      nodeId: targetNode.id,
+      deviationId: dev.id,
+      causeId: devCauses[0]?.id ?? '__new__',
+      markPromoted,
+    });
+  };
+
+  const confirmPromote = () => {
+    if (!promote) return;
+    const target = promote;
+    setPromote(null);
+    const curEntries = studyRef.current?.entries ?? entriesRef.current;
+    const targetNode = curEntries.get(target.nodeId);
+    const doneNote = `Promoted to recommendation on “${targetNode?.text || 'Unnamed node'}”.`;
+    if (target.causeId && target.causeId !== '__new__' && curEntries.has(target.causeId)) {
+      send({ do: 'addItem', scenario: target.causeId, kind: 'recommendation', text: target.recText }, (patch) => {
+        target.markPromoted(created(patch, 'recommendation')?.id ?? '');
         setNote(doneNote);
       });
+      return;
     }
-    run(async () => {
-      const scenario = created(await apply({ do: 'addScenario', deviation: dev.id, after: null, cause: fallbackCause }), 'scenario');
-      if (!scenario) return;
-      const iPatch = await apply({ do: 'addItem', scenario: scenario.id, kind: 'recommendation', text: recText });
-      markPromoted(created(iPatch, 'recommendation')?.id ?? '');
-      setNote(doneNote);
-    });
+    send(
+      {
+        do: 'addScenario',
+        deviation: target.deviationId,
+        after: null,
+        cause: target.fallbackCause,
+        items: [{ kind: 'recommendation', text: target.recText }],
+      },
+      (patch) => {
+        target.markPromoted(created(patch, 'recommendation')?.id ?? '');
+        setNote(doneNote);
+      },
+    );
   };
 
   const promoteToRecommendation = (item: ParkingItem, targetNodeId?: string) =>
@@ -705,7 +933,10 @@ export function App() {
   const openFile = (path: string) => whenClean(() => run(() => openPath(path)));
   const openStudy = () => whenClean(() => run(async () => { const p = await api.pickFile(); if (p) await openPath(p); }));
   const closeStudy = () => whenClean(() => run(async () => {
-    if (study) remember(study.path, tally(study.entries, index));
+    const cur = studyRef.current;
+    if (cur) remember(cur.path, tally(cur.entries, buildIndex(cur.entries)));
+    studyRef.current = null;
+    entriesRef.current = EMPTY_MAP;
     setNote(''); setError(''); resetTransient(); setStudy(null);
   }));
   const importPha = () => whenClean(() => setImporting(true));
@@ -732,16 +963,19 @@ export function App() {
 
   // ---- v2 module handlers ----
   const handlePidEdit = useCallback(
-    (edit: PidEdit) => entriesRef.current.size && saveSection('pid', JSON.stringify(sanitizePidStudioForSave(applyPidEdit(pidStudioOf(entriesRef.current), edit)))),
-    [saveSection],
+    (edit: PidEdit) =>
+      updateSection('pid', (curEntries) =>
+        curEntries.size ? JSON.stringify(sanitizePidStudioForSave(applyPidEdit(pidStudioOf(curEntries), edit))) : null,
+      ),
+    [updateSection],
   );
   const handlePdfLoaded = useCallback((docId: string, bytes: Uint8Array) => setPidPdfBytes((prev) => new Map(prev).set(docId, bytes)), []);
 
   const handleCreatePhaFromPin = (req: CreatePhaFromPinRequest): Promise<CreatePhaFromPinResult | null> => {
-    if (!study) return Promise.resolve(null);
+    if (!studyRef.current) return Promise.resolve(null);
     return new Promise((resolve) => run(async () => {
       try {
-        const curEntries = entriesRef.current, curIndex = buildIndex(curEntries), curPid = pidStudioOf(curEntries);
+        const curEntries = studyRef.current?.entries ?? entriesRef.current, curIndex = buildIndex(curEntries), curPid = pidStudioOf(curEntries);
         let targetNodeId = req.nodeId && curIndex.nodes.some((n) => n.id === req.nodeId) ? req.nodeId : '';
         let firstCreatedDevId = '';
         if (!targetNodeId) {
@@ -755,18 +989,31 @@ export function App() {
           } else targetNodeId = node?.id ?? curIndex.nodes[0]!.id;
         }
 
-        let targetDevId = req.deviationId && curEntries.get(req.deviationId)?.parent === targetNodeId ? req.deviationId : '';
+        let targetDevId = req.deviationId && (studyRef.current?.entries ?? entriesRef.current).get(req.deviationId)?.parent === targetNodeId ? req.deviationId : '';
         if (!targetDevId) {
           const devName = req.newDeviationName?.trim();
+          const latestEntries = studyRef.current?.entries ?? entriesRef.current;
+          const latestIndex = buildIndex(latestEntries);
           if (devName) targetDevId = created(await apply({ do: 'addDeviation', node: targetNodeId, name: devName }), 'deviation')?.id ?? '';
-          else targetDevId = curIndex.childrenOf(targetNodeId)[0]?.id ?? firstCreatedDevId ?? '';
+          else targetDevId = latestIndex.childrenOf(targetNodeId)[0]?.id ?? firstCreatedDevId ?? '';
           if (!targetDevId) targetDevId = created(await apply({ do: 'addDeviation', node: targetNodeId, name: 'General' }), 'deviation')?.id ?? '';
           if (!targetDevId) return resolve(null);
         }
 
-        const addedScenario = created(await apply({ do: 'addScenario', deviation: targetDevId, after: null, cause: req.pinMode === 'cause' ? req.text : '' }), 'scenario');
+        const latestEntries = studyRef.current?.entries ?? entriesRef.current;
+        const addedScenario = created(
+          await apply(
+            withSessionStamp(latestEntries, {
+              do: 'addScenario',
+              deviation: targetDevId,
+              after: null,
+              cause: req.pinMode === 'cause' ? req.text : '',
+              ...(req.pinMode === 'consequence' ? { consequence: req.text } : {}),
+            }),
+          ),
+          'scenario',
+        );
         if (!addedScenario) return resolve(null);
-        if (req.pinMode === 'consequence') await apply({ do: 'setText', id: addedScenario.id, field: 'detail', value: req.text });
         setNodeId(targetNodeId);
         setDeviationId(targetDevId);
         resolve({ nodeId: targetNodeId, deviationId: targetDevId, scenarioId: addedScenario.id, label: nextPinLabel(curPid.pins, req.pinMode) });
@@ -798,22 +1045,30 @@ export function App() {
   };
 
   const handleApplyAiSuggestion = (suggestion: AiSuggestion, _taskId: AiTaskId): Promise<void> => {
-    if (!study) return Promise.resolve();
+    if (!studyRef.current) return Promise.resolve();
     return new Promise((resolve) => run(async () => {
       try {
-        const curEntries = entriesRef.current, curIndex = buildIndex(curEntries), f = suggestion.fields;
+        const curStudy = studyRef.current;
+        if (!curStudy) return;
+        const curEntries = curStudy.entries, curIndex = buildIndex(curEntries), f = suggestion.fields;
         if (suggestion.kind === 'hazop-scenario') {
           const targetDev = deviation ?? (node ? curIndex.childrenOf(node.id)[0] : undefined);
           if (!targetDev) return setNote('Open or add a node with a deviation to apply HAZOP suggestions.');
-          const added = created(await apply({ do: 'addScenario', deviation: targetDev.id, after: null, cause: f.cause || suggestion.title || suggestion.body }), 'scenario');
-          if (!added) return;
           const split = (raw?: string) => (raw ? raw.split(/\r?\n|;/).map((s) => s.trim()).filter(Boolean) : []);
-          const followUps: Action[] = [
-            ...(f.consequence ? [{ do: 'setText' as const, id: added.id, field: 'detail' as const, value: f.consequence }] : []),
-            ...split(f.safeguards).map((text) => ({ do: 'addItem' as const, scenario: added.id, kind: 'safeguard' as const, text })),
-            ...split(f.recommendations).map((text) => ({ do: 'addItem' as const, scenario: added.id, kind: 'recommendation' as const, text })),
+          const items: ScenarioItemInput[] = [
+            ...split(f.safeguards).map((text) => ({ kind: 'safeguard' as const, text })),
+            ...split(f.recommendations).map((text) => ({ kind: 'recommendation' as const, text })),
           ];
-          if (followUps.length) await apply({ do: 'batch', label: 'apply AI HAZOP suggestion', actions: followUps });
+          const addAction: Action = {
+            do: 'addScenario',
+            deviation: targetDev.id,
+            after: null,
+            cause: f.cause || suggestion.title || suggestion.body,
+            ...(f.consequence ? { consequence: f.consequence } : {}),
+            ...(items.length ? { items } : {}),
+          };
+          const batched = withSessionStamp(curEntries, { do: 'batch', label: 'apply AI HAZOP suggestion', actions: [addAction] });
+          await apply(batched);
           return setNote(`Added AI-suggested scenario to “${targetDev.text || 'Deviation'}”.`);
         }
 
@@ -832,9 +1087,10 @@ export function App() {
         }
 
         if (suggestion.kind === 'checklist-item') {
-          const [clMod, govMod] = await Promise.all([import('./checklists'), import('./governance')]);
-          const stored = clMod.checklistsOf(curEntries);
-          const cur = stored.checklists.length ? stored : clMod.migrateFromGovernance(govMod.governanceOf(curEntries).checklists);
+          const clMod = await import('./checklists');
+          const latestEntries = studyRef.current?.entries ?? curEntries;
+          const stored = clMod.checklistsOf(latestEntries);
+          const cur = stored.checklists.length ? stored : clMod.migrateFromGovernance(governanceOf(latestEntries).checklists);
           const target = cur.checklists[0] ?? clMod.createChecklistFromTemplate('blank', { title: 'AI Suggested Checklist' });
           const base = cur.checklists.length ? cur : clMod.applyChecklistEdit(cur, { change: 'addChecklist', checklist: target });
           const question = clMod.newChecklistQuestion({
@@ -848,8 +1104,9 @@ export function App() {
 
         if (suggestion.kind === 'bowtie-element') {
           const bt = await import('./bowtie');
-          let data = bt.bowtiesOf(curEntries), diag = data.diagrams[0];
-          if (!diag) { diag = bt.createBlankDiagram(study.title || 'Bowtie'); data = { diagrams: [diag] }; }
+          const latestEntries = studyRef.current?.entries ?? curEntries;
+          let data = bt.bowtiesOf(latestEntries), diag = data.diagrams[0];
+          if (!diag) { diag = bt.createBlankDiagram(curStudy.title || 'Bowtie'); data = { diagrams: [diag] }; }
           const side = (f.side || f.kind || f.type || '').toLowerCase(), label = f.title || suggestion.title || suggestion.body;
           let next = data;
           if (side.includes('consequence')) {
@@ -871,19 +1128,23 @@ export function App() {
         const category = (f.category || '').toLowerCase(), isPrep = suggestion.kind === 'pha-prep-item';
         if (isPrep && category === 'deviation' && node) {
           const devName = (f.title || suggestion.title.replace(/^\[[^\]]+\]\s*/, '') || 'New deviation').trim();
-          const added = created(await apply({ do: 'addDeviation', node: node.id, name: devName }), 'deviation');
+          const added = created(await apply(withSessionStamp(curEntries, { do: 'addDeviation', node: node.id, name: devName })), 'deviation');
           if (added) setDeviationId(added.id);
           return setNote(`Added AI-suggested deviation “${devName}” to “${node.text || 'Unnamed node'}”.`);
         }
 
-        const item: ParkingItem = {
+        const curSessions = sessionsOf(curEntries);
+        const title = (isPrep ? f.title || suggestion.title || suggestion.body : suggestion.title || suggestion.body).trim() || 'AI follow-up';
+        const detail = (isPrep ? (f.title ? suggestion.body : '') : suggestion.title ? suggestion.body : '').trim();
+        const nextSessions = addParkingLotItem(curSessions, {
           id: newId(),
-          text: isPrep ? [f.title || suggestion.title, suggestion.body].filter(Boolean).join(': ').trim() : `${suggestion.title}: ${suggestion.body}`.trim(),
-          category: isPrep ? (category === 'parking_lot_question' ? 'question' : 'follow-up') : suggestion.kind === 'audit-finding' ? 'action' : 'follow-up',
-          nodeId: node?.id, deviationId: deviation?.id, owner: '', status: 'open', resolution: '', createdAt: new Date().toISOString().slice(0, 10),
-        };
-        await apply({ do: 'governance', edit: { change: 'addParkingItem', item } });
-        setNote(isPrep ? 'Saved PHA Prep item to Governance Parking Lot.' : 'Saved AI suggestion to Governance Parking Lot.');
+          category: isPrep ? (category === 'parking_lot_question' ? 'psi-gap' : 'off-topic') : suggestion.kind === 'audit-finding' ? 'psi-gap' : 'off-topic',
+          title,
+          detail,
+          nodeId: node?.id,
+        });
+        await apply({ do: 'setSection', section: 'sessions', json: serializeSessionLog(nextSessions) });
+        setNote(isPrep ? 'Saved PHA Prep item to Parking Lot & PSI drawer.' : 'Saved AI suggestion to Parking Lot & PSI drawer.');
       } finally { resolve(); }
     }));
   };
@@ -893,7 +1154,7 @@ export function App() {
       flush();
       setRestored(null);
       run(async () => {
-        const bt = await import('./bowtie'), curEntries = entriesRef.current, curBowties = bt.bowtiesOf(curEntries);
+        const bt = await import('./bowtie'), curEntries = studyRef.current?.entries ?? entriesRef.current, curBowties = bt.bowtiesOf(curEntries);
         const existing = curBowties.diagrams.find(match);
         if (existing) { setActiveBowtieId(existing.id); return setView('bowtie'); }
         const diagram = build(bt, curEntries, buildIndex(curEntries));
@@ -933,12 +1194,13 @@ export function App() {
   const saveCopy = () => {
     flush();
     run(async () => {
-      const path = await api.pickNewFile(`${study?.title} export.hazw`);
+      const curStudy = studyRef.current;
+      const path = await api.pickNewFile(`${curStudy?.title ?? study?.title} export.hazw`);
       if (!path) return;
       await api.saveCopy(path);
       setNote(
-        study?.encrypted
-          ? `Unencrypted study copy exported to ${path} (leaves out edit history). Use “Export encrypted copy…” to keep SQLCipher encryption.`
+        curStudy?.encrypted
+          ? `Encrypted study copy exported to ${path} — opens with the same passphrase.`
           : `Study exported to ${path}. It opens in Hazwright on any PC, and leaves out the edit history.`,
       );
     });
@@ -954,7 +1216,7 @@ export function App() {
     const pass = encCopy.pass;
     setEncCopy(null);
     run(async () => {
-      const path = await api.pickNewFile(`${study?.title} encrypted.hazw`);
+      const path = await api.pickNewFile(`${studyRef.current?.title ?? study?.title} encrypted.hazw`);
       if (!path) return;
       await api.encryptCopy(path, pass);
       setNote(`Encrypted study copy saved to ${path} (SQLCipher). Keep the passphrase safe — it cannot be recovered.`);
@@ -996,15 +1258,25 @@ export function App() {
     batch: (label, actions) => { if (actions.length) { flush(); send({ do: 'batch', label, actions }); } },
     pasteCauses: (plan: CausePastePlan) => {
       flush();
-      run(async () => {
-        const ids: string[] = [];
-        for (const row of plan.rows) {
-          const added = created(await apply(row.createAction), 'scenario');
-          if (added) ids.push(added.id);
+      if (!plan.rows.length) return;
+      const actions: Action[] = plan.rows.map((row) => {
+        const items: ScenarioItemInput[] = [
+          ...row.safeguards.map((text) => ({ kind: 'safeguard' as const, text })),
+          ...row.recommendations.map((text) => ({ kind: 'recommendation' as const, text })),
+        ];
+        return {
+          ...row.createAction,
+          ...(row.consequence ? { consequence: row.consequence } : {}),
+          ...(Object.keys(row.values).length ? { values: { ...row.values } } : {}),
+          ...(items.length ? { items } : {}),
+        };
+      });
+      send({ do: 'batch', label: 'paste causes', actions }, (patch) => {
+        const added = patch.changes.filter((c) => !c.before && c.after?.kind === 'scenario').map((c) => c.after!);
+        if (added.length) {
+          setNote(`Pasted ${added.length} ${added.length === 1 ? 'cause' : 'causes'}.`);
+          focusNext.current = `${added[0]!.id}:text`;
         }
-        const followUps = ids.flatMap((id, i) => plan.buildFollowUpActions(i, id));
-        if (followUps.length) await apply({ do: 'batch', label: 'paste causes', actions: followUps });
-        if (ids.length) { setNote(`Pasted ${ids.length} ${ids.length === 1 ? 'cause' : 'causes'}.`); focusNext.current = `${ids[0]}:text`; }
       });
     },
     addItem: (scenario, kind, text) => send({ do: 'addItem', scenario, kind, text }),
@@ -1014,7 +1286,7 @@ export function App() {
       if (deviationRef.current) draftCopy.push({ deviation: deviationRef.current.id, cell, text });
     },
     typing: (scenario, text) => { typing.current = { scenario: scenario ?? typing.current.scenario, text }; publishRoom(); },
-  }), [apply, draftCopy, lopaFrom, newCause, publishRoom, run, send]);
+  }), [draftCopy, lopaFrom, newCause, publishRoom, run, send]);
 
   const openPanel = (fn: () => void) => () => { flush(); fn(); };
   const cmd = (group: Command['group'], name: string, run: () => void, keys?: string, keywords?: string, note?: Command['note']): Command => ({
@@ -1170,6 +1442,81 @@ export function App() {
           />
         </label>
         {encCopy.confirm.length > 0 && encCopy.pass !== encCopy.confirm && <p className="passphrase-error">Passphrases do not match.</p>}
+      </div>
+    </Dialog>
+  );
+
+  const promoteDevs = promote ? index.childrenOf(promote.nodeId) : [];
+  const promoteCauses = promote && promote.deviationId ? index.childrenOf(promote.deviationId) : [];
+  const promoteDialog = promote && (
+    <Dialog
+      title="Promote to recommendation"
+      primaryText="Promote"
+      secondaryText="Cancel"
+      primaryDisabled={!promote.deviationId}
+      onPrimary={confirmPromote}
+      onSecondary={() => setPromote(null)}
+      onClose={() => setPromote(null)}
+    >
+      <div className="passphrase-dialog">
+        <p>Choose which node, deviation, and cause should receive this recommendation:</p>
+        <label>
+          <span>Recommendation</span>
+          <input
+            type="text"
+            className="field"
+            value={promote.recText}
+            onChange={(e) => setPromote((p) => (p ? { ...p, recText: e.target.value } : null))}
+          />
+        </label>
+        <label>
+          <span>Node</span>
+          <select
+            className="field"
+            value={promote.nodeId}
+            onChange={(e) => {
+              const nextNodeId = e.target.value;
+              const nextDevs = index.childrenOf(nextNodeId);
+              const nextDevId = nextDevs[0]?.id ?? '';
+              const nextCauses = nextDevId ? index.childrenOf(nextDevId) : [];
+              setPromote((p) => (p ? { ...p, nodeId: nextNodeId, deviationId: nextDevId, causeId: nextCauses[0]?.id ?? '__new__' } : null));
+            }}
+          >
+            {index.nodes.map((n, i) => (
+              <option key={n.id} value={n.id}>{n.text || `Node ${i + 1}`}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span>Deviation</span>
+          <select
+            className="field"
+            value={promote.deviationId}
+            onChange={(e) => {
+              const nextDevId = e.target.value;
+              const nextCauses = nextDevId ? index.childrenOf(nextDevId) : [];
+              setPromote((p) => (p ? { ...p, deviationId: nextDevId, causeId: nextCauses[0]?.id ?? '__new__' } : null));
+            }}
+          >
+            {promoteDevs.map((d) => (
+              <option key={d.id} value={d.id}>{d.text || 'Unnamed deviation'}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span>Cause</span>
+          <select
+            className="field"
+            data-autofocus
+            value={promote.causeId}
+            onChange={(e) => setPromote((p) => (p ? { ...p, causeId: e.target.value } : null))}
+          >
+            {promoteCauses.map((c, i) => (
+              <option key={c.id} value={c.id}>{`${i + 1}. ${c.text || '(Blank cause)'}`}</option>
+            ))}
+            <option value="__new__">{`+ Create new cause (“${promote.fallbackCause}”)`}</option>
+          </select>
+        </label>
       </div>
     </Dialog>
   );
@@ -1337,7 +1684,7 @@ export function App() {
             <LazyProjectsScreen
               config={projectConfig} entries={study.entries} index={index}
               baseCounts={{ hazop: index.nodes.length, lopa: sheets.length, pid: pidData.documents.length, quality: audit ? audit.counts.error + audit.counts.warning : 0 }}
-              currentStudyPath={study.path} onSave={(json) => saveSection('project', json)}
+              currentStudyPath={study.path} onUpdate={(build) => updateSection('project', build)}
               onOpenModule={(mod) => goView(mod === 'bowties' ? 'bowtie' : mod)}
               onOpenStudy={openFile} onCreateStudy={newStudy} onPickLinkedFile={handlePickLinkedFile}
             />
@@ -1382,14 +1729,14 @@ export function App() {
             />
           ) : view === 'checklists' ? (
             <LazyChecklistsScreen
-              entries={study.entries} onSave={(json) => saveSection('checklists', json)}
+              entries={study.entries} onUpdate={(build) => updateSection('checklists', build)}
               onPromote={(q, targetNodeId, mark) => promoteTextToNode((q.recommendationText || q.prompt).trim(), 'Checklist follow-up', 'checklist item to a recommendation', targetNodeId || q.linkedNodeId, undefined, mark)}
               onJumpToNode={goNode} undo={study.undo} onUndo={() => history('undo')}
             />
           ) : view === 'bowtie' ? (
             <LazyBowtieScreen activeId={activeBowtieId} entries={study.entries} index={index} onSave={(json) => saveSection('bowties', json)} onExportSvg={handleExportBowtieSvg} />
           ) : view === 'methodologies' ? (
-            <LazyMethodologyScreen entries={study.entries} onSave={(json) => saveSection('methodologies', json)} />
+            <LazyMethodologyScreen entries={study.entries} onUpdate={(build) => updateSection('methodologies', build)} />
           ) : view === 'registers' ? (
             <LazyRegistersScreen
               entries={study.entries} onJump={handleJump}
@@ -1410,6 +1757,11 @@ export function App() {
               entries={study.entries} onEdit={(edit) => send({ do: 'governance', edit })}
               onPromoteToRecommendation={promoteToRecommendation}
               onJumpToNode={(nId, dId) => (dId ? goDeviation(dId, nId) : goNode(nId))}
+              onNavigate={(target) => {
+                if (target === 'checklists') goView('checklists');
+                else if (target === 'psi') setPsiDrawerOpen(true);
+                else if (target === 'sessions') setWrapUpOpen(true);
+              }}
               undo={study.undo} onUndo={() => history('undo')}
             />
           )}
@@ -1429,7 +1781,22 @@ export function App() {
         {quickParkingOpen && (
           <LazyQuickParkingLot
             entries={study.entries} defaultNodeId={node?.id ?? ''} defaultDeviationId={deviation?.id ?? ''}
-            onAdd={(item) => send({ do: 'governance', edit: { change: 'addParkingItem', item } })}
+            onAdd={(item) => {
+              updateSection('sessions', (curEntries) =>
+                serializeSessionLog(
+                  addParkingLotItem(sessionsOf(curEntries), {
+                    id: item.id,
+                    category: mapGovParkingCategory(item.category),
+                    title: item.text,
+                    detail: item.resolution || '',
+                    nodeId: item.nodeId || undefined,
+                    owner: item.owner || '',
+                    createdAt: item.createdAt || new Date().toISOString(),
+                  }),
+                ),
+              );
+              setNote('Added item to Parking Lot & PSI drawer.');
+            }}
             onClose={() => setQuickParkingOpen(false)}
           />
         )}
@@ -1459,6 +1826,7 @@ export function App() {
       {newStudyDialog}
       {unlockDialog}
       {encryptCopyDialog}
+      {promoteDialog}
       {dragging && <DropHint />}
     </div>
   );

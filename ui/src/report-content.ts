@@ -1,7 +1,10 @@
 // Turns a study into ordered report blocks (headings, paragraphs, tables) shared by PDF and DOCX.
+import { BARRIER_TYPE_LABELS, EFFECTIVENESS_COLORS, EFFECTIVENESS_LABELS, bowtiesOf, type BowtieBarrier } from './bowtie';
+import { CHECKLISTS_ID, QUESTION_PRIORITY_LABELS, QUESTION_STATUS_LABELS, checklistsOf, type ChecklistQuestion } from './checklists';
 import { shares, type Column } from './columns';
 import { layout, ownText, setupOf as hazopOf, stageOf } from './hazop';
 import { asChance, causeOf, formatNumber, KEY, layerInput, notCounted, rowsOf, scientific, setupOf as lopaOf, shortAnswer, silFor, sumOf, summarize, times } from './lopa';
+import { METHOD_CODE_LABELS, cellDisplayText, computeRpn, methodologiesOf, resolveRiskStage, rpnBand, type MethodColumn, type RiskAssessment } from './methodologies';
 import { buildIndex, linkedItems, type Entries, type Entry, type Index, type ItemKind } from './model';
 import { detailsOf, fill, nodeKey, reportOf, wordsFor, type ReportSetup, type Section } from './report';
 import { attachmentsOf, formatAttachmentsForReport, revalidationOf } from './revalidation';
@@ -198,15 +201,15 @@ function attendanceBlocks(entries: Entries): Block[] {
   const log = sessionsOf(entries);
   if (!log.sessions.length) return [];
   const m = buildAttendanceMatrix(log, entries);
-  const out = appHead(`Team Attendance & Qualification Matrix (${m.standard})`, `Nodes Compliant: ${m.compliantNodes} of ${m.totalNodes}  |  Discipline Gaps: ${m.nonCompliantNodes}  |  Unreviewed: ${m.unreviewedNodes}  |  Required Disciplines: ${m.requiredDisciplines.join(', ')}`);
+  const out = appHead(`Team Attendance & Qualification Matrix (${m.standard})`, `Required Disciplines Present: ${m.compliantNodes} of ${m.totalNodes}  |  Missing Disciplines: ${m.nonCompliantNodes}  |  Unreviewed: ${m.unreviewedNodes}  |  Required Disciplines: ${m.requiredDisciplines.length ? m.requiredDisciplines.join(', ') : 'None configured'}`);
   if (m.rows.length) {
-    out.push(tbl([0.2, 0.2, 0.16, 0.28, 0.16], ['Node', 'Sessions Reviewed', 'Disciplines Covered', 'Qualified Attendees', 'Status'], m.rows.map((r) => ({
+    out.push(tbl([0.2, 0.2, 0.16, 0.28, 0.16], ['Node', 'Sessions Reviewed', 'Disciplines Covered', 'Qualified Attendees', 'Discipline Status'], m.rows.map((r) => ({
       cells: [
         cell(`Node ${r.nodeNumber}: ${r.nodeName}`, { bold: true }),
         cell(r.sessions.length ? r.sessions.map((s) => `${s.label} (${s.date})`).join('; ') : 'Not stamped'),
         cell(r.disciplinesCovered.length ? r.disciplinesCovered.join(', ') : 'None'),
         cell(r.attendees.length ? r.attendees.map((a) => { const c = [a.discipline, a.qualifications].filter(Boolean).join(', '); return c ? `${a.name} (${c})` : a.name; }).join('; ') : '—'),
-        r.compliant ? pill('#dcfce7', '#166534', 'Compliant') : r.unreviewed ? cell('Unreviewed', { muted: true }) : pill('#fee2e2', '#991b1b', `Missing ${r.missingRequiredDisciplines.join(', ')}`),
+        r.compliant ? pill('#dcfce7', '#166534', 'Required disciplines present') : r.unreviewed ? cell('Unreviewed', { muted: true }) : pill('#fee2e2', '#991b1b', `Missing: ${r.missingRequiredDisciplines.join(', ')}`),
       ],
     }))));
   }
@@ -255,6 +258,115 @@ function sceBlocks(study: Study, hasBody: boolean): Block[] {
   ];
 }
 
+function checklistBlocks(entries: Entries): Block[] {
+  if (!entries.has(CHECKLISTS_ID)) return [];
+  const { checklists } = checklistsOf(entries);
+  if (!checklists.length) return [];
+  const out: Block[] = [{ type: 'page' }, hdg(1, 'Compliance Checklists')];
+  const fmtAns = (q: ChecklistQuestion) => {
+    const r = q.answer.trim(), l = r.toLowerCase();
+    if (q.type === 'yes-no-na' && (l === 'yes' || l === 'no' || l === 'na' || l === 'n/a')) return l === 'yes' ? 'Yes' : l === 'no' ? 'No' : 'N/A';
+    if (q.type === 'pass-fail' && (l === 'pass' || l === 'fail' || l === 'na' || l === 'n/a')) return l === 'pass' ? 'Pass' : l === 'fail' ? 'Fail' : 'N/A';
+    return r;
+  };
+  for (const cl of checklists) {
+    out.push(hdg(2, cl.standard ? `${cl.title} (${cl.standard})` : cl.title));
+    if (cl.description.trim()) out.push(txt(cl.description.trim()));
+    const c = { compliant: 0, gap: 0, na: 0, unanswered: 0 };
+    for (const q of cl.questions) c[q.status]++;
+    out.push(txt(`Total: ${cl.questions.length}  |  Compliant: ${c.compliant}  |  Gaps: ${c.gap}  |  N/A: ${c.na}  |  Unanswered: ${c.unanswered}`, { muted: true }));
+    if (!cl.questions.length) { out.push(txt('No questions recorded in this checklist.', { muted: true })); continue; }
+    out.push(tbl([0.14, 0.3, 0.1, 0.11, 0.25, 0.1], ['Section', 'Question', 'Answer', 'Status', 'Evidence / Notes', 'Priority'], cl.questions.map((q) => {
+      const sl = QUESTION_STATUS_LABELS[q.status];
+      const st: Cell = q.status === 'gap' ? pill('#fee2e2', '#991b1b', sl) : q.status === 'compliant' ? pill('#dcfce7', '#166534', sl) : q.status === 'na' ? { fill: '#f1f5f9', runs: [{ text: sl, color: '#475569' }] } : cell(sl, { muted: true });
+      const ev: Run[] = [];
+      if (q.evidence.trim()) ev.push({ text: `Evidence: ${q.evidence.trim()}` });
+      if (q.notes.trim()) ev.push({ text: q.evidence.trim() ? `Notes: ${q.notes.trim()}` : q.notes.trim() });
+      if (q.recommendationText?.trim()) ev.push({ text: `Rec: ${q.recommendationText.trim()}`, muted: true });
+      const pl = q.priority ? QUESTION_PRIORITY_LABELS[q.priority] : '';
+      const pr: Cell = !q.priority ? { runs: [] } : q.priority === 'high' ? cell(pl, { color: '#b91c1c', bold: true }) : q.priority === 'medium' ? cell(pl, { color: '#b45309', bold: true }) : cell(pl, { muted: true });
+      return { cells: [cell(q.section, { bold: true }), cell(q.prompt), cell(fmtAns(q)), st, { runs: ev }, pr] };
+    })));
+  }
+  return out;
+}
+
+function bowtieBlocks(entries: Entries): Block[] {
+  const { diagrams } = bowtiesOf(entries);
+  if (!diagrams.length) return [];
+  const out: Block[] = [{ type: 'page' }, hdg(1, 'Bowtie Analyses')];
+  const bCells = (b: BowtieBarrier): [Cell, Cell, Cell, Cell] => {
+    const runs: Run[] = [{ text: b.title || 'Barrier', bold: true }], meta = [b.owner.trim() && `Owner: ${b.owner.trim()}`, b.pfd?.trim() && `PFD: ${b.pfd.trim()}`].filter(Boolean);
+    if (meta.length) runs.push({ text: meta.join(' · '), muted: true });
+    const c = EFFECTIVENESS_COLORS[b.effectiveness], deg: Run[] = [];
+    for (const df of b.degradationFactors) { deg.push({ text: `• ${df.factor}` }); if (df.controls.length) deg.push({ text: `  Controls: ${df.controls.join('; ')}`, muted: true }); }
+    return [{ runs }, cell(BARRIER_TYPE_LABELS[b.barrierType]), pill(c.tint, c.ink, EFFECTIVENESS_LABELS[b.effectiveness]), { runs: deg }];
+  };
+  const sideTable = <T extends { title: string; barriers: BowtieBarrier[] }>(items: T[], emptyTxt: string, noBarTxt: string, head: string[], c2Fn: (it: T) => Cell): Block => {
+    if (!items.length) return txt(emptyTxt, { muted: true });
+    const rows: Row[] = [];
+    for (const it of items) {
+      const c2 = c2Fn(it);
+      if (!it.barriers.length) rows.push({ cells: [cell(it.title, { bold: true }), c2, cell(noBarTxt, { muted: true }), { runs: [] }, { runs: [] }, { runs: [] }] });
+      else it.barriers.forEach((b, bi) => rows.push({ cells: [cell(it.title, bi === 0 ? { bold: true } : { muted: true }), bi === 0 ? c2 : { runs: [] }, ...bCells(b)] }));
+    }
+    return tbl([0.2, 0.1, 0.22, 0.11, 0.12, 0.25], head, rows);
+  };
+  for (const d of diagrams) {
+    const def = (el: { title: string; description: string }, fb: string): Run[] => [{ text: el.title || fb, bold: true }, ...(el.description.trim() ? [{ text: el.description.trim(), muted: true }] : [])];
+    out.push(
+      hdg(2, d.name || 'Untitled Bowtie'),
+      tbl([0.22, 0.78], ['Bowtie Element', 'Definition'], [{ cells: [pill('#fef3c7', '#92400e', 'Hazard'), { runs: def(d.hazard, 'Process Hazard') }] }, { cells: [pill('#fee2e2', '#991b1b', 'Top Event'), { runs: def(d.topEvent, 'Top Event') }] }]),
+      sideTable(d.threats, 'No threats recorded for this Bowtie diagram.', 'No preventive barriers', ['Threat', 'Frequency', 'Preventive Barrier', 'Type', 'Effectiveness', 'Degradation Factors & Controls'], (t) => cell(t.frequency ?? '')),
+      sideTable(d.consequences, 'No consequences recorded for this Bowtie diagram.', 'No mitigative barriers', ['Consequence', 'Severity', 'Mitigative Barrier', 'Type', 'Effectiveness', 'Degradation Factors & Controls'], (c) => (c.severity && c.riskColor ? filled(c.riskColor, c.severity, true) : cell(c.severity ?? ''))),
+    );
+  }
+  return out;
+}
+
+const RPN_PAL = { critical: { fill: '#fee2e2', color: '#991b1b' }, high: { fill: '#ffedd5', color: '#9a3412' }, medium: { fill: '#fef3c7', color: '#92400e' }, low: { fill: '#dcfce7', color: '#166534' } } as const;
+
+function methodologyBlocks(entries: Entries): Block[] {
+  const { assessments } = methodologiesOf(entries);
+  if (!assessments.length) return [];
+  const matrix = matrixOf(entries), out: Block[] = [{ type: 'page' }, hdg(1, 'Risk Assessments')];
+  const riskCell = (col: MethodColumn, rv: Record<string, string>): Cell => {
+    const r = ratingOf(matrix, { values: rv }, resolveRiskStage(matrix, col).id), { worst, likelihood } = r;
+    if (!worst || !likelihood) return { runs: [] };
+    const t = matrix.categories.length < 2 ? `${worst.severity.code}${likelihood.code} ${worst.risk.name}` : matrix.categories.flatMap((c) => { const s = r.severities[c.id], rk = s && rankAt(matrix, likelihood.id, s.id); return rk ? [`${c.name}: ${s.code}${likelihood.code} ${rk.name}`] : []; }).join('\n');
+    return filled(worst.risk.color, t, true);
+  };
+  for (const a of assessments as RiskAssessment[]) {
+    out.push(hdg(2, `${a.title} (${METHOD_CODE_LABELS[a.schema.code] ?? a.schema.code})`));
+    if (a.schema.description.trim()) out.push(txt(a.schema.description.trim(), { muted: true }));
+    const cols = a.schema.columns;
+    if (!cols.length) { out.push(txt('No columns defined for this assessment.', { muted: true })); continue; }
+    const rows: Row[] = [];
+    for (const g of a.groups) {
+      rows.push({ band: true, cells: [cell(g.description.trim() ? `${g.name} — ${g.description.trim()}` : g.name, { bold: true })] });
+      if (!g.rows.length) { rows.push({ band: true, cells: [cell('No items recorded.', { muted: true })] }); continue; }
+      for (const row of g.rows) {
+        rows.push({
+          cells: cols.map((col): Cell => {
+            if (col.type === 'risk') return riskCell(col, row.riskValues);
+            if (col.type === 'rpn') {
+              const rpn = computeRpn(a.schema, row);
+              if (rpn === null) return { runs: [] };
+              const b = rpnBand(rpn), s = b === 'none' ? null : RPN_PAL[b];
+              return s ? pill(s.fill, s.color, String(rpn)) : cell(String(rpn), { bold: true });
+            }
+            const t = cellDisplayText(a.schema, col, row, matrix);
+            return (col.type === 'controls' || col.type === 'actions') && t.includes('\n') ? { runs: t.split('\n').map((s) => s.trim()).filter(Boolean).map((x) => ({ text: `• ${x}` })) } : cell(t);
+          }),
+        });
+      }
+    }
+    const ws = cols.map((c) => (c.width === 'wide' ? 3 : c.width === 'narrow' ? 1 : 2)), wSum = ws.reduce((x, y) => x + y, 0) || 1;
+    out.push(tbl(ws.map((w) => w / wSum), cols.map((c) => c.name), rows));
+  }
+  return out;
+}
+
 function attachmentBlocks(entries: Entries): Block[] {
   const { sections } = formatAttachmentsForReport(attachmentsOf(entries)), out: Block[] = [];
   for (const s of sections) {
@@ -281,6 +393,6 @@ export function blocksOf(entries: Entries, studyTitle: string, today: string): B
     blocks.push(...(BODY[s.kind]?.(study) ?? []));
   }
   const hasBody = blocks.length > 0 && study.report.sections.some((s) => s.on && (s.kind === 'hazop' || s.kind === 'lopa' || s.kind === 'summary' || s.kind === 'cover'));
-  blocks.push(...attendanceBlocks(entries), ...parkingBlocks(study), ...mocBlocks(study), ...sceBlocks(study, hasBody), ...attachmentBlocks(entries));
+  blocks.push(...attendanceBlocks(entries), ...parkingBlocks(study), ...mocBlocks(study), ...sceBlocks(study, hasBody), ...attachmentBlocks(entries), ...checklistBlocks(entries), ...bowtieBlocks(entries), ...methodologyBlocks(entries));
   return blocks;
 }

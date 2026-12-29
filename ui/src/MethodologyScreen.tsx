@@ -11,6 +11,7 @@ import { MethodologyBuilder } from './MethodologyBuilder';
 import type { Entries, Entry } from './model';
 import { matrixOf, type Matrix } from './risk';
 import { RiskCell } from './RiskCell';
+import { BufferedInput, BufferedTextarea } from './BufferedInput';
 import { Button } from './ui';
 import './methodologies.scss';
 
@@ -104,7 +105,7 @@ export function MethodologyScreen({ entries, data: dataProp, onEdit }: Methodolo
             <header className="meth-header">
               <div className="meth-title-block">
                 <span className="meth-code-pill">{METHOD_CODE_LABELS[a.schema.code]}</span>
-                <input type="text" className="meth-title-input" aria-label="Assessment title" value={a.title} onChange={(e) => onEdit({ change: 'renameAssessment', id: a.id, title: e.target.value })} />
+                <BufferedInput type="text" className="meth-title-input" aria-label="Assessment title" resetKey={a.id} trimOnBlur value={a.title} onCommit={(title) => onEdit({ change: 'renameAssessment', id: a.id, title })} />
               </div>
               <div className="meth-header-actions">
                 <input type="search" className="meth-search" aria-label="Filter rows" placeholder={`Filter ${a.schema.itemLabel.toLowerCase()}s…`} value={query} onChange={(e) => setQuery(e.target.value)} />
@@ -172,8 +173,8 @@ function GroupTable({ a, g, matrix, canRemove, onEdit }: { a: RiskAssessment; g:
     <section className="meth-group-section">
       <div className="meth-group-head">
         <div className="meth-group-fields">
-          <input type="text" className="meth-group-name" aria-label={`${schema.groupLabel} name`} value={g.name} placeholder={`${schema.groupLabel} name`} onChange={(e) => onEdit({ change: 'updateGroup', ...ctx, patch: { name: e.target.value } })} />
-          <input type="text" className="meth-group-desc" aria-label={`${schema.groupLabel} scope or notes`} value={g.description} placeholder="Scope, location, or notes…" onChange={(e) => onEdit({ change: 'updateGroup', ...ctx, patch: { description: e.target.value } })} />
+          <BufferedInput type="text" className="meth-group-name" aria-label={`${schema.groupLabel} name`} resetKey={g.id} value={g.name} placeholder={`${schema.groupLabel} name`} onCommit={(name) => onEdit({ change: 'updateGroup', ...ctx, patch: { name } })} />
+          <BufferedInput type="text" className="meth-group-desc" aria-label={`${schema.groupLabel} scope or notes`} resetKey={g.id} value={g.description} placeholder="Scope, location, or notes…" onCommit={(description) => onEdit({ change: 'updateGroup', ...ctx, patch: { description } })} />
         </div>
         <div className="meth-group-actions">
           <Button kind="primary" onClick={() => onEdit({ change: 'addRow', ...ctx, row: newRow() })}>+ Add {schema.itemLabel}</Button>
@@ -227,14 +228,14 @@ function MethodCell({ schema, col, row, matrix, hasM, onCell, onRisk }: {
   }
   if (col.type === 'risk') return hasM ? <RiskCell matrix={matrix} entry={asEntry(row)} stage={resolveRiskStage(matrix, col)} onRate={onRisk} /> : <span className="meth-no-matrix">No matrix</span>;
   if (col.type === 'list') return <select className="meth-cell-select" aria-label={col.name} value={val} onChange={(e) => onCell(e.target.value)}><option value="">—</option>{(col.choices ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>;
-  if (col.type === 'number') return <input type="number" className="meth-cell-number" aria-label={col.name} min={col.min} max={col.max} value={val} onChange={(e) => onCell(e.target.value)} />;
+  if (col.type === 'number') return <BufferedInput type="number" className="meth-cell-number" aria-label={col.name} min={col.min} max={col.max} resetKey={`${row.id}-${col.id}`} value={val} onCommit={onCell} />;
   const multi = col.type === 'controls' || col.type === 'actions';
   return (
-    <textarea
+    <BufferedTextarea
       className={multi ? `meth-cell-multi meth-cell-${col.type}` : 'meth-cell-text'}
       aria-label={col.name} rows={Math.max(multi ? 2 : 1, val.split('\n').length)}
       placeholder={multi ? (col.type === 'controls' ? 'One control per line…' : 'One action per line…') : undefined}
-      value={val} onChange={(e) => onCell(e.target.value)}
+      resetKey={`${row.id}-${col.id}`} value={val} onCommit={onCell}
     />
   );
 }

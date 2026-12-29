@@ -613,6 +613,11 @@ describe('makeDocx (.docx)', () => {
     expect(docXml).toContain('4C High');
     expect(docXml).toContain('4A Low');
 
+    // Ensure each appendix appears once (not duplicated between blocksOf and makeDocx)
+    expect(docXml.match(/R-101 Thermal Runaway Bowtie/g)).toHaveLength(2); // 1 in TOC + 1 in body
+    expect(docXml.match(/Human Factors Review \(OSHA 1910\.119\(e\)\(3\)\(vi\)\)/g)).toHaveLength(2); // 1 in TOC + 1 in body
+    expect(docXml.match(/Cooling System FMEA \(FMEA\)/g)).toHaveLength(2); // 1 in TOC + 1 in body
+
     // Round-trip compatibility with fromWord()
     const imported = fromWord(bytes, EMPTY, readXmlForImport);
     expect(imported.setup.sections.some((s) => s.kind === 'hazop')).toBe(true);

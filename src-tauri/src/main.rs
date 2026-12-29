@@ -4,7 +4,9 @@
 //! The thin layer between the screen and the study file.
 //! Each `#[tauri::command]` below is something the screen can call by name.
 
-use std::collections::BTreeMap;
+mod secrets;
+
+use std::collections::{BTreeMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -13,6 +15,7 @@ use std::time::Duration;
 
 use hazwright_core::{Action, Error, Opened, Patch, Record, Study};
 use hazwright_import::{Plan, Preview};
+use secrets::SecretVault;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::DialogExt;
@@ -23,7 +26,37 @@ const LARGEST_AI_RESPONSE: usize = 10 * 1024 * 1024;
 const AI_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 
 struct Current(Mutex<Option<Study>>);
+#[derive(Default)]
+struct PickedFiles(Mutex<HashSet<String>>);
 type Answer<T> = Result<T, String>;
+
+impl PickedFiles {
+    fn record(&self, path: &str) {
+        let mut guard = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.insert(picked_key(path));
+    }
+
+    fn contains(&self, path: &str) -> bool {
+        let guard = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.contains(&picked_key(path))
+    }
+}
+
+fn picked_key(raw: &str) -> String {
+    if cfg!(windows) { raw.to_lowercase() } else { raw.to_owned() }
+}
+
+fn is_network_path(raw: &str) -> bool {
+    let lower = raw.trim_start().to_ascii_lowercase();
+    lower.starts_with("\\\\")
+        || lower.starts_with("//")
+        || lower.starts_with("smb://")
+        || lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("file://")
+        || lower.starts_with("\\\\?\\unc\\")
+        || lower.starts_with("\\??\\unc\\")
+}
 
 impl Current {
     fn lock(&self) -> MutexGuard<'_, Option<Study>> {
@@ -70,7 +103,8 @@ fn same_path(a: &Path, b: &Path) -> bool {
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let temp = path.with_file_name(format!("{name}.{}.{}.part", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let temp =
+        path.with_file_name(format!("{name}.{}.{}.part", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     let result = std::fs::write(&temp, bytes).and_then(|()| std::fs::rename(&temp, path));
     if result.is_err() {
         let _ = std::fs::remove_file(&temp);
@@ -143,10 +177,7 @@ fn read_study_records(current: State<Current>, path: String, passphrase: Option<
     if current.lock().as_ref().is_some_and(|study| same_path(study.path(), &path)) {
         return current.with(|study| study.load()).map(|opened| opened.records);
     }
-    Study::open_with_key(&path, passphrase.as_deref())
-        .and_then(|study| study.load())
-        .map(|opened| opened.records)
-        .map_err(|error| error.to_string())
+    Study::open_readonly(&path, passphrase.as_deref()).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -157,6 +188,30 @@ async fn pick_hazw_file(app: AppHandle) -> Answer<Option<String>> {
                 .into_path()
                 .map(|path| Some(path.display().to_string()))
                 .map_err(|error| format!("The selected file could not be opened: {error}")),
+            None => Ok(None),
+        }
+    })
+    .await
+    .map_err(|error| format!("The file picker could not finish: {error}"))?
+}
+
+#[tauri::command]
+async fn pick_pdf_files(app: AppHandle) -> Answer<Option<Vec<String>>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        match app.dialog().file().add_filter("PDF drawings", &["pdf"]).blocking_pick_files() {
+            Some(file_paths) => {
+                let mut paths = Vec::with_capacity(file_paths.len());
+                let picked = app.state::<PickedFiles>();
+                for file_path in file_paths {
+                    let path = file_path
+                        .into_path()
+                        .map_err(|error| format!("The selected file could not be opened: {error}"))?;
+                    let text = path.display().to_string();
+                    picked.record(&text);
+                    paths.push(text);
+                }
+                Ok(Some(paths))
+            }
             None => Ok(None),
         }
     })
@@ -338,7 +393,14 @@ async fn open_room(app: AppHandle) -> Answer<()> {
 }
 
 #[tauri::command]
-async fn read_binary_file(path: PathBuf) -> Answer<tauri::ipc::Response> {
+async fn read_binary_file(picked: State<'_, PickedFiles>, path: PathBuf) -> Answer<tauri::ipc::Response> {
+    let raw = path.to_string_lossy();
+    if is_network_path(&raw) && !picked.contains(&raw) {
+        return Err(
+            "Network and remote PDF paths cannot be opened automatically. Pick the file on this computer instead."
+                .into(),
+        );
+    }
     tauri::async_runtime::spawn_blocking(move || {
         if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pdf")) {
             return Err("Only .pdf files can be opened here.".into());
@@ -361,6 +423,36 @@ async fn read_binary_file(path: PathBuf) -> Answer<tauri::ipc::Response> {
     .map_err(|error| format!("The PDF file could not be read: {error}"))?
 }
 
+#[tauri::command]
+fn save_pid_asset(app: AppHandle, current: State<Current>, id: String, name: String, bytes: Vec<u8>) -> Answer<()> {
+    current.mutate(app, |study| study.save_pid_asset(&id, &name, &bytes))
+}
+
+#[tauri::command]
+fn load_pid_asset(current: State<Current>, id: String) -> Answer<Option<Vec<u8>>> {
+    current.with(|study| study.load_pid_asset(&id)).map(|asset| asset.map(|(_name, bytes)| bytes))
+}
+
+#[tauri::command]
+fn delete_pid_asset(app: AppHandle, current: State<Current>, id: String) -> Answer<()> {
+    current.mutate(app, |study| study.delete_pid_asset(&id))
+}
+
+#[tauri::command]
+fn secret_get(app: AppHandle, vault: State<SecretVault>, key: String) -> Answer<Option<String>> {
+    vault.get(&app, &key)
+}
+
+#[tauri::command]
+fn secret_set(app: AppHandle, vault: State<SecretVault>, key: String, value: String) -> Answer<()> {
+    vault.set(&app, &key, value)
+}
+
+#[tauri::command]
+fn secret_delete(app: AppHandle, vault: State<SecretVault>, key: String) -> Answer<()> {
+    vault.delete(&app, &key)
+}
+
 #[derive(Deserialize)]
 struct AiHttpRequest {
     url: String,
@@ -376,12 +468,45 @@ struct AiHttpResponse {
     body: String,
 }
 
+fn validate_request_url(raw: &str) -> Answer<reqwest::Url> {
+    let parsed = reqwest::Url::parse(raw.trim())
+        .map_err(|_| "Requests must use a valid https:// URL (or http://localhost).".to_string())?;
+    if parsed.host_str().is_none() {
+        return Err("Requests must include a valid host name.".into());
+    }
+    match parsed.scheme() {
+        "https" => Ok(parsed),
+        "http" => {
+            let is_loopback = matches!(parsed.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+            if is_loopback {
+                Ok(parsed)
+            } else {
+                Err(
+                    "Unencrypted http:// requests are only allowed for localhost, 127.0.0.1, or [::1]. Use https:// for remote servers."
+                        .into(),
+                )
+            }
+        }
+        _ => Err("Requests must use https:// (or http://localhost for local services).".into()),
+    }
+}
+
 fn ai_client() -> Result<&'static reqwest::Client, String> {
     static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
     CLIENT
         .get_or_init(|| {
+            let policy = reqwest::redirect::Policy::custom(|attempt| {
+                if attempt.previous().len() >= 10 {
+                    attempt.error("Too many redirects")
+                } else if validate_request_url(attempt.url().as_str()).is_err() {
+                    attempt.error("Redirect to an unencrypted or disallowed URL was blocked")
+                } else {
+                    attempt.follow()
+                }
+            });
             reqwest::Client::builder()
                 .timeout(AI_REQUEST_TIMEOUT)
+                .redirect(policy)
                 .build()
                 .map_err(|error| format!("The AI client could not be created: {error}"))
         })
@@ -391,12 +516,7 @@ fn ai_client() -> Result<&'static reqwest::Client, String> {
 
 #[tauri::command]
 async fn ai_request(request: AiHttpRequest) -> Answer<AiHttpResponse> {
-    let url = request.url.trim();
-    if !url.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("http://"))
-        && !url.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://"))
-    {
-        return Err("AI requests must use an http:// or https:// URL.".into());
-    }
+    let url = validate_request_url(&request.url)?;
     let method = match request.method.trim() {
         m if m.eq_ignore_ascii_case("POST") => reqwest::Method::POST,
         m if m.eq_ignore_ascii_case("PUT") => reqwest::Method::PUT,
@@ -429,10 +549,8 @@ async fn ai_request(request: AiHttpRequest) -> Answer<AiHttpResponse> {
 
     let cap = response.content_length().map_or(0, |len| len as usize);
     let mut bytes = Vec::with_capacity(cap);
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|error| format!("The AI response could not be read: {error}"))?
+    while let Some(chunk) =
+        response.chunk().await.map_err(|error| format!("The AI response could not be read: {error}"))?
     {
         if bytes.len().saturating_add(chunk.len()) > LARGEST_AI_RESPONSE {
             return Err("The AI response is too large (over 10 MB).".into());
@@ -447,12 +565,15 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Current(Mutex::new(None)))
+        .manage(PickedFiles::default())
+        .manage(SecretVault::default())
         .invoke_handler(tauri::generate_handler![
             start,
             create_study,
             open_study,
             read_study_records,
             pick_hazw_file,
+            pick_pdf_files,
             apply,
             undo,
             redo,
@@ -464,6 +585,12 @@ fn main() {
             save_setup,
             read_setup,
             read_binary_file,
+            save_pid_asset,
+            load_pid_asset,
+            delete_pid_asset,
+            secret_get,
+            secret_set,
+            secret_delete,
             ai_request,
             export_matrix,
             import_matrix,
@@ -485,4 +612,75 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("Hazwright could not start");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_network_and_unc_paths() {
+        for blocked in [
+            r"\\evil-server\share\pid.pdf",
+            r"\\?\UNC\evil-server\share\pid.pdf",
+            r"\??\UNC\evil-server\share\pid.pdf",
+            "//evil-server/share/pid.pdf",
+            "smb://fileserver/drawings/pid.pdf",
+            "SMB://fileserver/drawings/pid.pdf",
+            "http://example.com/pid.pdf",
+            "https://example.com/pid.pdf",
+            "file://server/share/pid.pdf",
+            "  \\\\server\\share\\pid.pdf",
+        ] {
+            assert!(is_network_path(blocked), "expected network path to be detected: {blocked}");
+        }
+
+        for local in [
+            r"C:\Drawings\unit-100.pdf",
+            r"D:\PHA\P&ID\sheet1.pdf",
+            "/home/engineer/drawings/unit-100.pdf",
+            "drawings/unit-100.pdf",
+        ] {
+            assert!(!is_network_path(local), "expected local path to be allowed: {local}");
+        }
+    }
+
+    #[test]
+    fn picked_files_tracks_explicitly_chosen_paths() {
+        let picked = PickedFiles::default();
+        let unc = r"\\plant-nas\pha\pid-01.pdf";
+        assert!(!picked.contains(unc));
+        picked.record(unc);
+        assert!(picked.contains(unc));
+        assert!(!picked.contains(r"\\plant-nas\pha\pid-02.pdf"));
+    }
+
+    #[test]
+    fn request_url_enforces_https_except_loopback() {
+        for allowed in [
+            "https://api.anthropic.com/v1/messages",
+            "HTTPS://api.openai.com/v1/chat/completions",
+            "https://sap.example.com/sap/opu/odata/sap/API",
+            "http://localhost:11434/api/chat",
+            "HTTP://LOCALHOST:8080/v1",
+            "http://127.0.0.1:8080/v1/messages",
+            "http://[::1]:11434/api/chat",
+        ] {
+            assert!(validate_request_url(allowed).is_ok(), "expected URL to be allowed: {allowed}");
+        }
+
+        for rejected in [
+            "http://example.com/v1/messages",
+            "http://sap.internal.corp/odata",
+            "http://localhost.evil.com/v1",
+            "http://127.0.0.2:8080/v1",
+            "http://192.168.1.10:11434/api/chat",
+            "ftp://example.com/file",
+            "file:///etc/passwd",
+            "not a url",
+            "",
+        ] {
+            assert!(validate_request_url(rejected).is_err(), "expected URL to be rejected: {rejected}");
+        }
+    }
 }

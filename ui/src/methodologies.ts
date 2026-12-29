@@ -284,7 +284,7 @@ export function applyMethodologyEdit(data: MethodologiesData, e: MethodologyEdit
     case 'setStudyMode': return { ...data, studyMode: e.mode };
     case 'addAssessment': return { ...data, assessments: [...data.assessments, e.assessment] };
     case 'removeAssessment': return { ...data, assessments: data.assessments.filter((a) => a.id !== e.id) };
-    case 'renameAssessment': return mapA(data, e.id, (a) => ({ ...a, title: e.title.trim() || a.title }));
+    case 'renameAssessment': return mapA(data, e.id, (a) => ({ ...a, title: e.title.trim() ? e.title : a.title }));
     case 'updateSchema': return mapA(data, e.assessmentId, (a) => ({ ...a, schema: cloneKeep(e.schema) }));
     case 'addGroup': return mapA(data, e.assessmentId, (a) => ({ ...a, groups: [...a.groups, e.group] }));
     case 'updateGroup': return mapA(data, e.assessmentId, (a) => mapG(a, e.groupId, (g) => ({ ...g, ...(e.patch.name !== undefined ? { name: e.patch.name } : {}), ...(e.patch.description !== undefined ? { description: e.patch.description } : {}) })));

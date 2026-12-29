@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Entries, Entry } from './model';
 import {
-  ATTENDEE_DISCIPLINES, REQUIRED_OSHA_DISCIPLINES, addAttendeeToSession, buildAttendanceMatrix,
+  ATTENDEE_DISCIPLINES, addAttendeeToSession, buildAttendanceMatrix,
   endActiveSession, formatLocalDate, formatLocalTime, getActiveSession, removeAttendeeFromSession,
-  seedAttendeesFromStudy, setActiveSession, stampNodeInActiveSession, startSession,
-  suggestSessionLabel, updateAttendeeInSession, type AttendeeDiscipline, type SessionLogData,
+  requiredDisciplinesOf, seedAttendeesFromStudy, setActiveSession, setRequiredDisciplines,
+  stampNodeInActiveSession, startSession, suggestSessionLabel, updateAttendeeInSession,
+  type AttendeeDiscipline, type SessionLogData,
 } from './session-log';
 import { Button } from './ui';
 import './session-log.scss';
@@ -17,6 +18,7 @@ export type SessionStampBarProps = {
 export function SessionStampBar({ data, entries, activeNodeId, onChange, onOpenWrapUp, onOpenPsiDrawer }: SessionStampBarProps) {
   const [pop, setPop] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [editingReq, setEditingReq] = useState(false);
   const [lbl, setLbl] = useState('');
   const [dt, setDt] = useState(() => formatLocalDate());
   const [tm, setTm] = useState(() => formatLocalTime());
@@ -34,9 +36,10 @@ export function SessionStampBar({ data, entries, activeNodeId, onChange, onOpenW
   }, [entries]);
 
   const nodeEntries = useMemo(() => new Map(nodeRecs.map((n) => [n.id, n])), [nodeRecs]);
+  const requiredDisciplines = useMemo(() => requiredDisciplinesOf(data), [data.requiredDisciplines]);
   const matrix = useMemo(
-    () => buildAttendanceMatrix({ activeSessionId: data.activeSessionId, sessions: data.sessions, parkingLot: [] }, nodeEntries),
-    [nodeEntries, data.sessions, data.activeSessionId],
+    () => buildAttendanceMatrix({ activeSessionId: data.activeSessionId, sessions: data.sessions, parkingLot: [], requiredDisciplines: data.requiredDisciplines }, nodeEntries),
+    [nodeEntries, data.sessions, data.activeSessionId, data.requiredDisciplines],
   );
 
   const r1 = entries.get('setup:study'), r2 = entries.get('setup:governance'), r3 = entries.get('setup:report-details');
@@ -57,9 +60,15 @@ export function SessionStampBar({ data, entries, activeNodeId, onChange, onOpenW
 
   const covered = useMemo(() => {
     const s = new Set(active?.attendees.map((a) => a.discipline) ?? []);
-    return REQUIRED_OSHA_DISCIPLINES.map((d) => [d, s.has(d)] as const);
-  }, [active]);
+    return requiredDisciplines.map((d) => [d, s.has(d)] as const);
+  }, [active, requiredDisciplines]);
   const missing = useMemo(() => covered.filter(([, ok]) => !ok).map(([d]) => d), [covered]);
+
+  const toggleRequiredDiscipline = (d: AttendeeDiscipline) => {
+    const has = requiredDisciplines.includes(d);
+    const next = has ? requiredDisciplines.filter((x) => x !== d) : [...requiredDisciplines, d];
+    onChange(setRequiredDisciplines(data, next));
+  };
 
   useEffect(() => {
     if (!pop) return;
@@ -83,22 +92,22 @@ export function SessionStampBar({ data, entries, activeNodeId, onChange, onOpenW
       <div className="session-stamp-left">
         {active ? (
           <>
-            <button type="button" className="session-pill active" onClick={() => { setCreating(false); setPop((v) => !v); }} aria-expanded={pop} title="Manage active session attendance and OSHA 29 CFR 1910.119(e)(4) qualifications">
+            <button type="button" className="session-pill active" onClick={() => { setCreating(false); setPop((v) => !v); }} aria-expanded={pop} title="Manage active session attendance and qualifications">
               <span className="session-dot" aria-hidden="true" />
               <span className="session-pill-text"><strong>{active.label}</strong> · {active.attendees.length} present · Stamping nodes ({active.touchedNodeIds.length})</span>
             </button>
             {missing.length > 0 && (
-              <button type="button" className="session-osha-warn" onClick={() => { setCreating(false); setPop(true); }} title={`OSHA 29 CFR 1910.119(e)(4): Missing ${missing.join(', ')} in current session`}>
-                Missing: {missing.join(', ')}
+              <button type="button" className="session-osha-warn" onClick={() => { setCreating(false); setPop(true); }} title={`Missing required disciplines in current session: ${missing.join(', ')}`}>
+                Missing disciplines: {missing.join(', ')}
               </button>
             )}
           </>
         ) : (
-          <Button kind="primary" className="session-start-btn" onClick={openNew} title="Start a workshop session to stamp OSHA 29 CFR 1910.119(e)(4) attendance on reviewed nodes">Start Session</Button>
+          <Button kind="primary" className="session-start-btn" onClick={openNew} title="Start a workshop session to stamp attendance on reviewed nodes">Start Session</Button>
         )}
         {data.sessions.length > 0 && !active && (
           <button type="button" className="session-pill idle" onClick={() => { setCreating(false); setPop((v) => !v); }}>
-            {data.sessions.length} session{data.sessions.length === 1 ? '' : 's'} logged{matrix.nonCompliantNodes > 0 ? ` · ${matrix.nonCompliantNodes} OSHA gap` : ''}
+            {data.sessions.length} session{data.sessions.length === 1 ? '' : 's'} logged{matrix.nonCompliantNodes > 0 ? ` · ${matrix.nonCompliantNodes} missing disciplines` : ''}
           </button>
         )}
       </div>
@@ -113,7 +122,7 @@ export function SessionStampBar({ data, entries, activeNodeId, onChange, onOpenW
       {pop && (
         <div className="session-popover" role="dialog" aria-label="Session attendance and qualifications">
           <header className="session-popover-head">
-            <div><h3>{creating ? 'Start Workshop Session' : 'Session Attendance & Qualifications'}</h3><p className="session-popover-sub">OSHA PSM 29 CFR 1910.119(e)(4) Node Stamping</p></div>
+            <div><h3>{creating ? 'Start Workshop Session' : 'Session Attendance & Qualifications'}</h3><p className="session-popover-sub">Workshop Node Stamping (29 CFR 1910.119(e)(4) Reference)</p></div>
             <Button kind="subtle" aria-label="Close session popover" onClick={() => setPop(false)}>✕</Button>
           </header>
 
@@ -149,9 +158,23 @@ export function SessionStampBar({ data, entries, activeNodeId, onChange, onOpenW
               {active ? (
                 <>
                   <div className="session-osha-strip">
-                    <span className="session-osha-label">Required representation:</span>
-                    {covered.map(([d, ok]) => <span key={d} className={`osha-chip ${ok ? 'ok' : 'missing'}`} title={`${d} ${ok ? 'represented' : 'missing'} in ${active.label}`}>{ok ? '✓' : '!'} {d}</span>)}
+                    <span className="session-osha-label">Required disciplines:</span>
+                    {covered.length ? covered.map(([d, ok]) => <span key={d} className={`osha-chip ${ok ? 'ok' : 'missing'}`} title={`${d} ${ok ? 'present' : 'missing'} in ${active.label}`}>{ok ? '✓' : '!'} {d}</span>) : <span className="session-hint">None configured</span>}
+                    <Button kind="subtle" onClick={() => setEditingReq((v) => !v)} aria-expanded={editingReq} style={{ marginLeft: 'auto', fontSize: 11.5, padding: '2px 6px' }}>{editingReq ? 'Done' : 'Edit'}</Button>
                   </div>
+                  {editingReq && (
+                    <div className="session-req-editor" style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 12px', padding: '6px 8px', marginBottom: 8, borderRadius: 6, background: 'var(--surface-2, #f6f8fb)', fontSize: 12 }}>
+                      {ATTENDEE_DISCIPLINES.map((d) => (
+                        <label key={d} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
+                          <input type="checkbox" checked={requiredDisciplines.includes(d)} onChange={() => toggleRequiredDiscipline(d)} />
+                          {d}
+                        </label>
+                      ))}
+                      <div style={{ width: '100%', fontSize: 11, color: 'var(--muted, #5b6678)' }}>
+                        Note: 29 CFR 1910.119(e)(4) calls for engineering &amp; process operations expertise, process experience, and PHA methodology knowledge.
+                      </div>
+                    </div>
+                  )}
 
                   <div className="session-attendee-list">
                     {!active.attendees.length ? (

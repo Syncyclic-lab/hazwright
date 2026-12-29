@@ -32,7 +32,7 @@ mod standard;
 mod study;
 mod template;
 
-pub use actions::{Action, Field};
+pub use actions::{Action, Field, ScenarioItem};
 pub use columns::{Choice, Column, ColumnType, Width, check_columns, keeps_value, value_key};
 pub use error::{Error, Result};
 pub use governance::{

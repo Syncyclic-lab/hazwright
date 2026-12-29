@@ -39,6 +39,15 @@ pub(crate) const TABLES: &str = "
         changes TEXT NOT NULL,
         undone  INTEGER NOT NULL DEFAULT 0
     );
+    CREATE TABLE IF NOT EXISTS pid_asset (
+        id    TEXT PRIMARY KEY,
+        name  TEXT NOT NULL,
+        bytes BLOB NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS record_crc (
+        id  TEXT PRIMARY KEY,
+        crc INTEGER NOT NULL
+    );
 ";
 
 /// Standard 16-byte header at the start of every unencrypted SQLite 3 database.
@@ -75,9 +84,153 @@ fn sql_string(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
 
+pub(crate) fn apply_key_raw(db: &Connection, passphrase: &str) -> rusqlite::Result<()> {
+    db.execute_batch(&format!("PRAGMA key = {};", sql_string(passphrase)))
+}
+
 fn apply_key(db: &Connection, passphrase: &str) -> Result<()> {
-    db.execute_batch(&format!("PRAGMA key = {};", sql_string(passphrase)))?;
+    apply_key_raw(db, passphrase)?;
     Ok(())
+}
+
+const CRC32_TABLE: [u32; 256] = {
+    let mut table = [0u32; 256];
+    let mut i = 0;
+    while i < 256 {
+        let mut crc = i as u32;
+        let mut bit = 0;
+        while bit < 8 {
+            crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+            bit += 1;
+        }
+        table[i] = crc;
+        i += 1;
+    }
+    table
+};
+
+struct Crc32(u32);
+
+impl Crc32 {
+    fn new() -> Self {
+        Self(0xFFFF_FFFF)
+    }
+
+    fn update(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            let idx = ((self.0 ^ b as u32) & 0xFF) as usize;
+            self.0 = (self.0 >> 8) ^ CRC32_TABLE[idx];
+        }
+    }
+
+    fn update_str(&mut self, text: &str) {
+        self.update(&(text.len() as u32).to_le_bytes());
+        self.update(text.as_bytes());
+    }
+
+    fn update_opt_str(&mut self, text: Option<&str>) {
+        match text {
+            Some(s) => {
+                self.update(&[1]);
+                self.update_str(s);
+            }
+            None => self.update(&[0]),
+        }
+    }
+
+    fn finish(self) -> u32 {
+        !self.0
+    }
+}
+
+/// Computes a canonical IEEE CRC32 checksum over all persisted fields of `record`.
+pub(crate) fn record_crc(record: &Record) -> i64 {
+    let mut crc = Crc32::new();
+    crc.update_str(&record.id);
+    crc.update_str(record.kind.as_str());
+    crc.update_opt_str(record.parent.as_deref());
+    crc.update_opt_str(record.item.as_deref());
+    crc.update(&record.position.to_le_bytes());
+    crc.update_str(&record.text);
+    crc.update_str(&record.detail);
+    crc.update(&(record.values.len() as u32).to_le_bytes());
+    for (k, v) in &record.values {
+        crc.update_str(k);
+        crc.update_str(v);
+    }
+    crc.finish() as i64
+}
+
+pub(crate) fn upsert_record_crc(db: &Connection, record: &Record) -> Result<()> {
+    let crc = record_crc(record);
+    db.prepare_cached("INSERT OR REPLACE INTO record_crc (id, crc) VALUES (?1, ?2)")?
+        .execute(params![record.id, crc])?;
+    Ok(())
+}
+
+pub(crate) fn delete_record_crc(db: &Connection, id: &str) -> Result<()> {
+    db.prepare_cached("DELETE FROM record_crc WHERE id = ?1")?.execute([id])?;
+    Ok(())
+}
+
+/// Verifies stored per-record CRCs if the `record_crc` table exists and is populated.
+/// Older files without `record_crc` rows remain backward-compatible and pass without error.
+fn verify_record_crcs(db: &Connection, version: i32) -> Result<()> {
+    let has_table: bool = db
+        .query_row("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'record_crc' LIMIT 1", [], |_| Ok(true))
+        .optional()?
+        .unwrap_or(false);
+    if !has_table {
+        return Ok(());
+    }
+    let crc_count: i64 = db.query_row("SELECT count(*) FROM record_crc", [], |row| row.get(0))?;
+    if crc_count == 0 {
+        return Ok(());
+    }
+    let record_count: i64 = db.query_row("SELECT count(*) FROM record", [], |row| row.get(0))?;
+    if crc_count != record_count {
+        return Err(Error::Damaged);
+    }
+    let sql = if version < 2 {
+        "SELECT r.id, r.kind, r.parent, r.item, r.position, r.text, r.detail, '{}', c.crc \
+         FROM record r LEFT JOIN record_crc c ON c.id = r.id"
+    } else {
+        "SELECT r.id, r.kind, r.parent, r.item, r.position, r.text, r.detail, r.extra_values, c.crc \
+         FROM record r LEFT JOIN record_crc c ON c.id = r.id"
+    };
+    let mut stmt = db.prepare(sql)?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let record = read_record(row)?;
+        let stored: Option<i64> = row.get(8)?;
+        let Some(stored) = stored else {
+            return Err(Error::Damaged);
+        };
+        if stored != record_crc(&record) {
+            return Err(Error::Damaged);
+        }
+    }
+    Ok(())
+}
+
+fn backfill_record_crcs(db: &Connection) -> Result<()> {
+    let mut query = db.prepare("SELECT id, kind, parent, item, position, text, detail, extra_values FROM record")?;
+    let records: Vec<Record> = query.query_map([], read_record)?.collect::<rusqlite::Result<_>>()?;
+    drop(query);
+    for record in &records {
+        upsert_record_crc(db, record)?;
+    }
+    Ok(())
+}
+
+fn is_same_file(first: &Path, second: &Path) -> bool {
+    if first == second {
+        return true;
+    }
+    match (std::fs::canonicalize(first), std::fs::canonicalize(second)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
 }
 
 /// An open study. While it is open, no other program can change the file.
@@ -172,9 +325,10 @@ impl Study {
                 return Err(Error::WrongPassphrase);
             }
         }
+        let active_key = if encrypted { key } else { None };
         // This has to come first: opening the study would already use the side file.
-        let checked = leftover::check(path, encrypted)?;
-        let study = Study::connect(path, if encrypted { key } else { None }, encrypted)?;
+        let checked = leftover::check(path, active_key)?;
+        let study = Study::connect(path, active_key, encrypted)?;
         let number = |name: &str| study.db.pragma_query_value(None, name, |row| row.get::<_, i32>(0));
         if number("application_id")? != APPLICATION_ID {
             return Err(Error::NotAStudy);
@@ -192,6 +346,7 @@ impl Study {
         if health != "ok" {
             return Err(Error::Damaged);
         }
+        verify_record_crcs(&study.db, version)?;
         let stamp = leftover::stamp(&study.db)?;
         study.in_file.borrow_mut().push(checked.file_stamp.unwrap_or(stamp));
         study.upgrade(version)?; // also gives a study from before stamps its first one
@@ -199,6 +354,58 @@ impl Study {
         let _ = study.tidy();
         *study.notice.borrow_mut() = checked.notice;
         Ok(study)
+    }
+
+    /// Reads all records from a study file strictly read-only without running migrations,
+    /// modifying WAL state, writing stamps, or altering any bytes on disk.
+    pub fn open_readonly(path: &Path, key: Option<&str>) -> Result<Vec<Record>> {
+        if !path.is_file() {
+            return Err(Error::NotFound);
+        }
+        let encrypted = is_encrypted(path)?;
+        let key = key.filter(|text| !text.is_empty());
+        if encrypted {
+            let Some(secret) = key else {
+                return Err(Error::PassphraseRequired);
+            };
+            if secret.contains('\0') {
+                return Err(Error::WrongPassphrase);
+            }
+        }
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let db = Connection::open_with_flags(path, flags)?;
+        db.busy_timeout(Duration::from_millis(500))?;
+        if encrypted && let Some(secret) = key {
+            apply_key(&db, secret)?;
+        }
+        db.execute_batch("PRAGMA query_only = ON;")?;
+        if encrypted {
+            let verify = db.query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get::<_, i64>(0));
+            if let Err(error) = verify {
+                return Err(match error.sqlite_error_code() {
+                    Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked) => Error::InUse,
+                    _ => Error::WrongPassphrase,
+                });
+            }
+        }
+        let number = |name: &str| db.pragma_query_value(None, name, |row| row.get::<_, i32>(0));
+        if number("application_id")? != APPLICATION_ID {
+            return Err(Error::NotAStudy);
+        }
+        let version = number("user_version")?;
+        if version > FILE_VERSION {
+            return Err(Error::TooNew);
+        }
+        verify_record_crcs(&db, version)?;
+        let sql = if version < 2 {
+            "SELECT id, kind, parent, item, position, text, detail, '{}' FROM record"
+        } else {
+            "SELECT id, kind, parent, item, position, text, detail, extra_values FROM record"
+        };
+        let mut stmt = db.prepare(sql)?;
+        let mut records: Vec<Record> = stmt.query_map([], read_record)?.collect::<rusqlite::Result<_>>()?;
+        records.sort_by_key(|r| r.position);
+        Ok(records)
     }
 
     /// Brings a study made by an earlier version of Hazwright up to date, and adds
@@ -213,10 +420,24 @@ impl Study {
             }
             self.db.execute_batch(
                 "CREATE INDEX IF NOT EXISTS record_lookup ON record (kind, text COLLATE NOCASE, position)
-                     WHERE kind IN ('safeguard', 'recommendation');",
+                     WHERE kind IN ('safeguard', 'recommendation');
+                 CREATE TABLE IF NOT EXISTS pid_asset (
+                     id    TEXT PRIMARY KEY,
+                     name  TEXT NOT NULL,
+                     bytes BLOB NOT NULL
+                 );
+                 CREATE TABLE IF NOT EXISTS record_crc (
+                     id  TEXT PRIMARY KEY,
+                     crc INTEGER NOT NULL
+                 );",
             )?;
+            let crc_count: i64 = self.db.query_row("SELECT count(*) FROM record_crc", [], |row| row.get(0))?;
             // One transaction, so a power cut leaves either the old file or the new one.
-            setup::seed(&self.db)
+            setup::seed(&self.db)?;
+            if crc_count == 0 {
+                backfill_record_crcs(&self.db)?;
+            }
+            Ok(())
         })
     }
 
@@ -224,6 +445,10 @@ impl Study {
         let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         db.busy_timeout(Duration::from_millis(500))?;
         if let Some(key) = passphrase {
+            if verify_key {
+                // If the passphrase is wrong, closing must not touch or remove any `-wal` side file.
+                db.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
+            }
             apply_key(&db, key)?;
             if verify_key {
                 let verify = db.query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get::<_, i64>(0));
@@ -233,6 +458,7 @@ impl Study {
                         _ => Error::WrongPassphrase,
                     });
                 }
+                db.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
             }
         }
         // EXCLUSIVE keeps the lock until closed; FULL waits for disk confirmation on every save;
@@ -287,10 +513,8 @@ impl Study {
     /// Moves recent saves from the `-wal` side file into the study itself and empties it.
     pub fn tidy(&self) -> Result<()> {
         let stamp = leftover::stamp(&self.db)?;
-        let moved = self
-            .db
-            .prepare_cached("PRAGMA wal_checkpoint(TRUNCATE)")?
-            .query_row([], |row| row.get::<_, i32>(0));
+        let moved =
+            self.db.prepare_cached("PRAGMA wal_checkpoint(TRUNCATE)")?.query_row([], |row| row.get::<_, i32>(0));
         let mut in_file = self.in_file.borrow_mut();
         // If it stopped partway, the file may hold either the old saves or the new.
         if matches!(moved, Ok(0)) {
@@ -306,8 +530,8 @@ impl Study {
     }
 
     pub fn load(&self) -> Result<Opened> {
-        let count = self.db.prepare_cached("SELECT count(*) FROM record")?.query_row([], |row| row.get::<_, i64>(0))?
-            as usize;
+        let count =
+            self.db.prepare_cached("SELECT count(*) FROM record")?.query_row([], |row| row.get::<_, i64>(0))? as usize;
         let mut query = self
             .db
             .prepare_cached("SELECT id, kind, parent, item, position, text, detail, extra_values FROM record")?;
@@ -340,8 +564,46 @@ impl Study {
         })
     }
 
+    /// Stores a P&ID PDF (or drawing binary) inside the study file outside undo history.
+    pub fn save_pid_asset(&mut self, id: &str, name: &str, bytes: &[u8]) -> Result<()> {
+        if id.trim().is_empty() {
+            return Err(Error::Rule("P&ID asset id cannot be empty."));
+        }
+        self.write(|| {
+            self.db
+                .prepare_cached("INSERT OR REPLACE INTO pid_asset (id, name, bytes) VALUES (?1, ?2, ?3)")?
+                .execute(params![id, name, bytes])?;
+            Ok(())
+        })
+    }
+
+    /// Loads a stored P&ID asset's `(name, bytes)` by id, if present.
+    pub fn load_pid_asset(&self, id: &str) -> Result<Option<(String, Vec<u8>)>> {
+        Ok(self
+            .db
+            .prepare_cached("SELECT name, bytes FROM pid_asset WHERE id = ?1")?
+            .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
+            .optional()?)
+    }
+
+    /// Removes a stored P&ID asset by id.
+    pub fn delete_pid_asset(&mut self, id: &str) -> Result<()> {
+        self.write(|| {
+            self.db.prepare_cached("DELETE FROM pid_asset WHERE id = ?1")?.execute([id])?;
+            Ok(())
+        })
+    }
+
+    /// Lists all stored P&ID assets as `(id, name)` pairs.
+    pub fn list_pid_assets(&self) -> Result<Vec<(String, String)>> {
+        let mut stmt = self.db.prepare_cached("SELECT id, name FROM pid_asset ORDER BY id")?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Writes a second file that is safe to send to someone: the study as it is now,
-    /// without the undo history or any half-typed text.
+    /// without the undo history or any half-typed text. Replaces an existing target file
+    /// atomically via a temp file, while strictly refusing to overwrite the open study.
     pub fn save_copy(&self, target: &Path) -> Result<()> {
         self.export_copy(target, self.passphrase.as_deref())
     }
@@ -353,7 +615,7 @@ impl Study {
     }
 
     fn export_copy(&self, target: &Path, passphrase: Option<&str>) -> Result<()> {
-        if target.exists() {
+        if is_same_file(&self.path, target) {
             return Err(Error::AlreadyExists);
         }
         let name = target.file_name().unwrap_or_default().to_string_lossy();
@@ -367,10 +629,8 @@ impl Study {
                     sql_string(&working_str),
                     sql_string(key),
                 ))?;
-                let exported = self
-                    .db
-                    .query_row("SELECT sqlcipher_export('export_db')", [], |_| Ok(()))
-                    .map_err(Error::from);
+                let exported =
+                    self.db.query_row("SELECT sqlcipher_export('export_db')", [], |_| Ok(())).map_err(Error::from);
                 let _ = self.db.execute_batch("DETACH DATABASE export_db;");
                 exported?;
                 remove_history(&working, Some(key))?;
@@ -379,6 +639,10 @@ impl Study {
                 remove_history(&working, None)?;
             }
             std::fs::rename(&working, target)?;
+            let _ = std::fs::remove_file(leftover::side_file(target));
+            let mut shm = target.as_os_str().to_owned();
+            shm.push("-shm");
+            let _ = std::fs::remove_file(shm);
             Ok(())
         })();
         if made.is_err() {

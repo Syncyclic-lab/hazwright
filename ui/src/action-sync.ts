@@ -21,7 +21,9 @@ const FIELD_ALIASES: Record<TrackingField, string[]> = {
 export type ActionTrackerRow = {
   rowNumber: number; hazwrightId: string; ref: string; node: string; deviation: string; cause: string;
   recommendation: string; priority: string; owner: string; status: string; dueDate: string; closureDate: string; closureNotes: string;
+  presentFields?: TrackingField[];
 };
+export type ActionSyncOptions = { allowRefFallback?: boolean };
 export type ActionFieldDelta = { field: TrackingField; label: string; key: string; before: string; after: string };
 export type ActionRowDiff = { itemId: string; ref: string; recommendationText: string; matchedBy: 'id' | 'ref'; rowNumber: number; changes: ActionFieldDelta[] };
 export type ActionSyncResult = { totalRows: number; matchedCount: number; unchangedCount: number; diffs: ActionRowDiff[]; unmatchedRows: ActionTrackerRow[]; ignoredLockedEdits: number };
@@ -122,6 +124,7 @@ export function parseActionTrackerXlsx(bytes: Uint8Array): ActionTrackerRow[] {
   const colMap = new Map<ColKey, number>();
   raw[hIdx]!.cells.forEach((c, i) => { const m = HEAD_MAP[normHead(c)]; if (m && !colMap.has(m)) colMap.set(m, i); });
   if (!colMap.size) POSITIONAL.forEach((k, i) => colMap.set(k, i));
+  const presentFields: TrackingField[] = TRACKING_FIELDS.filter((f) => colMap.has(f));
   const g = (cells: string[], k: ColKey) => (colMap.has(k) ? (cells[colMap.get(k)!] ?? '').trim() : '');
   const out: ActionTrackerRow[] = [];
   for (let i = hIdx + 1; i < raw.length; i++) {
@@ -131,25 +134,28 @@ export function parseActionTrackerXlsx(bytes: Uint8Array): ActionTrackerRow[] {
       rowNumber, hazwrightId: g(cells, 'hazwrightId'), ref: g(cells, 'ref'), node: g(cells, 'node'), deviation: g(cells, 'deviation'),
       cause: g(cells, 'cause'), recommendation: g(cells, 'recommendation'), priority: g(cells, 'priority'), owner: g(cells, 'owner'),
       status: g(cells, 'status'), dueDate: maybeExcelDate(g(cells, 'dueDate')), closureDate: maybeExcelDate(g(cells, 'closureDate')), closureNotes: g(cells, 'closureNotes'),
+      presentFields,
     });
   }
   return out;
 }
 
-export function diffActionTracker(entries: Entries, rows: ActionTrackerRow[]): ActionSyncResult {
+export function diffActionTracker(entries: Entries, rows: ActionTrackerRow[], options: ActionSyncOptions = {}): ActionSyncResult {
   const recs = collectRecs(entries, read(entries, '', ''));
   const byId = new Map(recs.map((r) => [r.item.id, r])), byRef = new Map(recs.map((r) => [r.ref.trim().toUpperCase(), r]));
+  const allowRef = Boolean(options.allowRefFallback);
   const diffs: ActionRowDiff[] = [], unmatchedRows: ActionTrackerRow[] = [];
   let matchedCount = 0, unchangedCount = 0, ignoredLockedEdits = 0;
 
   for (const row of rows) {
     const byIdHit = row.hazwrightId ? byId.get(row.hazwrightId) : undefined;
-    const rec = byIdHit ?? (row.ref ? byRef.get(row.ref.trim().toUpperCase()) : undefined);
+    const rec = byIdHit ?? (allowRef && !row.hazwrightId && row.ref ? byRef.get(row.ref.trim().toUpperCase()) : undefined);
     if (!rec) { unmatchedRows.push(row); continue; }
     matchedCount++;
     if (row.recommendation && row.recommendation.trim() !== rec.item.text.trim()) ignoredLockedEdits++;
+    const fieldsToCheck: readonly TrackingField[] = row.presentFields ?? TRACKING_FIELDS;
     const changes: ActionFieldDelta[] = [];
-    for (const f of TRACKING_FIELDS) {
+    for (const f of fieldsToCheck) {
       const before = readTrackingField(rec.item.values, f).trim(), after = row[f].trim();
       if (before !== after) changes.push({ field: f, label: TRACKING_LABELS[f], key: TRACKING_KEYS[f], before, after });
     }

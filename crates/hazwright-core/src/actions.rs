@@ -25,6 +25,15 @@ pub enum Field {
     Detail,
 }
 
+/// A safeguard or recommendation attached when creating a scenario atomically.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScenarioItem {
+    pub kind: Kind,
+    pub text: String,
+    #[serde(default)]
+    pub values: Values,
+}
+
 /// Everything a person can do to a study. The screen sends one of these as JSON,
 /// for example `{"do":"addScenario","deviation":"...","cause":"Pump stops"}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -41,10 +50,19 @@ pub enum Action {
         name: String,
     },
     /// Adds a scenario below `after`, or last when `after` is empty.
+    /// Optional `consequence`, `values`, and `items` create the full cause row
+    /// and its linked safeguards/recommendations atomically in the same step.
     AddScenario {
         deviation: String,
+        #[serde(default)]
         after: Option<String>,
         cause: String,
+        #[serde(default)]
+        consequence: Option<String>,
+        #[serde(default)]
+        values: Values,
+        #[serde(default)]
+        items: Vec<ScenarioItem>,
     },
     /// Copies a scenario below itself. Safeguards stay shared, not duplicated.
     CopyScenario {
@@ -231,10 +249,49 @@ fn apply_in_step(step: &mut Step, action: Action) -> Result<()> {
             let deviation = Record::new(Kind::Deviation, Some(&node), &clean(&name));
             insert_new(step, deviation, None)
         }
-        Action::AddScenario { deviation, after, cause } => {
+        Action::AddScenario { deviation, after, cause, consequence, values, items } => {
             expect_kind(step, &deviation, Kind::Deviation)?;
-            let scenario = Record::new(Kind::Scenario, Some(&deviation), &clean(&cause));
-            insert_new(step, scenario, after.as_deref())
+            let mut scenario = Record::new(Kind::Scenario, Some(&deviation), &clean(&cause));
+            if let Some(detail) = consequence {
+                scenario.detail = clean(&detail);
+            }
+            for (key, value) in values {
+                let cleaned = clean(&value);
+                if !cleaned.is_empty() {
+                    scenario.values.insert(key, cleaned);
+                }
+            }
+            let scenario_id = scenario.id.clone();
+            insert_new(step, scenario, after.as_deref())?;
+            for item_spec in items {
+                if !item_spec.kind.is_item() {
+                    return Err(Error::WrongKind);
+                }
+                let cleaned = clean(&item_spec.text);
+                if cleaned.is_empty() {
+                    continue;
+                }
+                let item_id = find_or_add_item(step, item_spec.kind, &cleaned)?;
+                if !item_spec.values.is_empty() {
+                    let before = step.get(&item_id)?;
+                    let mut updated = before.clone();
+                    for (key, value) in item_spec.values {
+                        let v = clean(&value);
+                        if v.is_empty() {
+                            updated.values.remove(&key);
+                        } else {
+                            updated.values.insert(key, v);
+                        }
+                    }
+                    step.replace(before, updated)?;
+                }
+                if !step.is_linked(&scenario_id, &item_id)? {
+                    let mut link = Record::new(Kind::Link, Some(&scenario_id), "");
+                    link.item = Some(item_id);
+                    insert_new(step, link, None)?;
+                }
+            }
+            Ok(())
         }
         Action::CopyScenario { id } => {
             let source = expect(step, &id, Kind::Scenario)?;

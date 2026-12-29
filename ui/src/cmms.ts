@@ -1,7 +1,13 @@
+import { api } from './api';
 import type { Entry } from './model';
 import type { RecommendationRow } from './registers';
 
 export const CMMS_STORAGE_KEY = 'hazwright.cmms.v1';
+export const CMMS_SECRET_KEYS = {
+  secret: 'cmms.secret',
+  csrfToken: 'cmms.csrfToken',
+  customHeaderValue: 'cmms.customHeaderValue',
+} as const;
 export const CMMS_VALUE_KEYS = { ticket: 'cmms.ticket', url: 'cmms.url', provider: 'cmms.provider', syncedAt: 'cmms.syncedAt' } as const;
 export type CmmsProviderId = 'sap' | 'maximo' | 'jira' | 'webhook';
 export type CmmsAuthMode = 'none' | 'basic' | 'bearer' | 'apikey' | 'maxauth' | 'custom';
@@ -15,6 +21,11 @@ export type CmmsConfig = {
   webhookMethod: CmmsHttpMethod; customHeaderName: string; customHeaderValue: string;
 };
 export type CmmsStorageLike = { getItem: (k: string) => string | null; setItem: (k: string, v: string) => void; removeItem?: (k: string) => void };
+export type CmmsSecretStoreLike = {
+  secretGet?: (key: string) => Promise<string | null>;
+  secretSet?: (key: string, value: string) => Promise<void>;
+  secretDelete?: (key: string) => Promise<void>;
+};
 export type CmmsHttpRequest = { url: string; method: CmmsHttpMethod; headers: Record<string, string>; body: string };
 export type CmmsHttpResponse = { status: number; ok: boolean; body: string };
 export type CmmsTransport = (req: CmmsHttpRequest, sig?: AbortSignal) => Promise<CmmsHttpResponse>;
@@ -34,6 +45,8 @@ const s = (v: unknown, d = '') => (typeof v === 'string' ? v : d);
 const o = (v: unknown): Obj | null => (v && typeof v === 'object' ? (v as Obj) : null);
 const ne = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : typeof v === 'number' && Number.isFinite(v) ? String(v) : undefined);
 const pick = (obj: Obj | null | undefined, ...ks: string[]) => { if (obj) for (const k of ks) { const v = ne(obj[k]); if (v) return v; } return undefined; };
+const memoryCmmsSecrets = new Map<string, string>();
+const defaultCmmsSecrets = (): CmmsSecretStoreLike => api as unknown as CmmsSecretStoreLike;
 
 export const fetchCmmsTransport: CmmsTransport = async (req, signal) => {
   const r = await fetch(req.url, { method: req.method, headers: req.headers, body: req.body, signal });
@@ -47,6 +60,7 @@ const DEFAULTS = {
   maximoSiteId: 'BEDFORD', maximoAssetNum: '', maximoWorkType: 'CM', jiraProjectKey: 'PHA', jiraIssueType: 'Task',
   jiraLabels: 'hazwright,pha', customHeaderName: 'X-Api-Key', customHeaderValue: '',
 };
+const SECRET_FIELDS = new Set<keyof typeof DEFAULTS>(['secret', 'csrfToken', 'customHeaderValue']);
 const VALID_P = new Set<CmmsProviderId>(CMMS_PROVIDERS.map((p) => p.id));
 const VALID_M = new Set<CmmsHttpMethod>(['POST', 'PUT', 'PATCH']);
 
@@ -60,6 +74,24 @@ const storeOf = (st?: CmmsStorageLike): CmmsStorageLike | null => {
   try { return typeof localStorage !== 'undefined' ? localStorage : null; } catch { return null; }
 };
 
+export function validateCmmsEndpointUrl(raw: string): string | null {
+  const ep = raw.trim();
+  if (!ep) return 'Enter an endpoint URL.';
+  let parsed: URL;
+  try {
+    parsed = new URL(ep);
+  } catch {
+    return 'Endpoint must be a valid https:// URL (or http://localhost for local testing).';
+  }
+  if (parsed.protocol === 'https:') return null;
+  if (parsed.protocol === 'http:') {
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1') return null;
+    return 'Remote CMMS endpoints must use https:// (http:// is only allowed for localhost, 127.0.0.1, or [::1]).';
+  }
+  return 'Endpoint must start with https:// (or http:// for localhost only).';
+}
+
 export function loadCmmsConfig(st?: CmmsStorageLike): CmmsConfig {
   const raw = storeOf(st)?.getItem(CMMS_STORAGE_KEY);
   if (!raw) return defaultCmmsConfig();
@@ -71,18 +103,101 @@ export function loadCmmsConfig(st?: CmmsStorageLike): CmmsConfig {
       authMode: m.supportedAuthModes.includes(p.authMode as CmmsAuthMode) ? (p.authMode as CmmsAuthMode) : b.authMode,
       webhookMethod: VALID_M.has(p.webhookMethod as CmmsHttpMethod) ? (p.webhookMethod as CmmsHttpMethod) : 'POST',
     };
-    for (const k of Object.keys(DEFAULTS) as (keyof typeof DEFAULTS)[]) out[k] = s(p[k], b[k]);
+    for (const k of Object.keys(DEFAULTS) as (keyof typeof DEFAULTS)[]) {
+      // Never load secrets from plain-text localStorage; hydrated via loadCmmsConfigWithSecrets.
+      out[k] = SECRET_FIELDS.has(k) ? '' : s(p[k], b[k]);
+    }
     return out;
   } catch { return defaultCmmsConfig(); }
 }
 
-export const saveCmmsConfig = (c: CmmsConfig, st?: CmmsStorageLike): CmmsConfig => { try { storeOf(st)?.setItem(CMMS_STORAGE_KEY, JSON.stringify(c)); } catch { /* noop */ } return c; };
-export const resetCmmsConfig = (st?: CmmsStorageLike): CmmsConfig => { const x = storeOf(st); try { x?.removeItem ? x.removeItem(CMMS_STORAGE_KEY) : x?.setItem(CMMS_STORAGE_KEY, ''); } catch { /* noop */ } return defaultCmmsConfig(); };
+/** Saves non-secret CMMS settings to localStorage (secret, csrfToken, customHeaderValue are stripped). */
+export const saveCmmsConfig = (c: CmmsConfig, st?: CmmsStorageLike): CmmsConfig => {
+  try {
+    const { secret: _s, csrfToken: _c, customHeaderValue: _h, ...nonSecret } = c;
+    void _s; void _c; void _h;
+    storeOf(st)?.setItem(CMMS_STORAGE_KEY, JSON.stringify(nonSecret));
+  } catch { /* noop */ }
+  return c;
+};
+
+export const resetCmmsConfig = (st?: CmmsStorageLike): CmmsConfig => {
+  const x = storeOf(st);
+  try { x?.removeItem ? x.removeItem(CMMS_STORAGE_KEY) : x?.setItem(CMMS_STORAGE_KEY, ''); } catch { /* noop */ }
+  for (const key of Object.values(CMMS_SECRET_KEYS)) memoryCmmsSecrets.delete(key);
+  return defaultCmmsConfig();
+};
+
+async function readSecret(key: string, secrets: CmmsSecretStoreLike): Promise<string> {
+  try {
+    if (secrets.secretGet) return (await secrets.secretGet(key)) ?? '';
+  } catch { /* fallback */ }
+  return memoryCmmsSecrets.get(key) ?? '';
+}
+
+async function writeSecret(key: string, value: string, secrets: CmmsSecretStoreLike): Promise<void> {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    memoryCmmsSecrets.delete(key);
+    try { await secrets.secretDelete?.(key); } catch { /* noop */ }
+    return;
+  }
+  memoryCmmsSecrets.set(key, trimmed);
+  try { await secrets.secretSet?.(key, trimmed); } catch { /* noop */ }
+}
+
+export async function loadCmmsConfigWithSecrets(st?: CmmsStorageLike, secrets: CmmsSecretStoreLike = defaultCmmsSecrets()): Promise<CmmsConfig> {
+  const base = loadCmmsConfig(st);
+  let secret = await readSecret(CMMS_SECRET_KEYS.secret, secrets);
+  let csrfToken = await readSecret(CMMS_SECRET_KEYS.csrfToken, secrets);
+  let customHeaderValue = await readSecret(CMMS_SECRET_KEYS.customHeaderValue, secrets);
+
+  // One-time migration & scrub if legacy plain-text secrets exist in localStorage.
+  const raw = storeOf(st)?.getItem(CMMS_STORAGE_KEY);
+  if (raw) {
+    try {
+      const legacy = JSON.parse(raw) as Partial<CmmsConfig>;
+      let dirty = false;
+      if (typeof legacy.secret === 'string' && legacy.secret.trim()) {
+        if (!secret) { secret = legacy.secret.trim(); await writeSecret(CMMS_SECRET_KEYS.secret, secret, secrets); }
+        dirty = true;
+      }
+      if (typeof legacy.csrfToken === 'string' && legacy.csrfToken.trim()) {
+        if (!csrfToken) { csrfToken = legacy.csrfToken.trim(); await writeSecret(CMMS_SECRET_KEYS.csrfToken, csrfToken, secrets); }
+        dirty = true;
+      }
+      if (typeof legacy.customHeaderValue === 'string' && legacy.customHeaderValue.trim()) {
+        if (!customHeaderValue) { customHeaderValue = legacy.customHeaderValue.trim(); await writeSecret(CMMS_SECRET_KEYS.customHeaderValue, customHeaderValue, secrets); }
+        dirty = true;
+      }
+      if (dirty) saveCmmsConfig(base, st);
+    } catch { /* ignore */ }
+  }
+  return { ...base, secret, csrfToken, customHeaderValue };
+}
+
+export async function saveCmmsConfigWithSecrets(c: CmmsConfig, st?: CmmsStorageLike, secrets: CmmsSecretStoreLike = defaultCmmsSecrets()): Promise<CmmsConfig> {
+  saveCmmsConfig(c, st);
+  await Promise.all([
+    writeSecret(CMMS_SECRET_KEYS.secret, c.secret, secrets),
+    writeSecret(CMMS_SECRET_KEYS.csrfToken, c.csrfToken, secrets),
+    writeSecret(CMMS_SECRET_KEYS.customHeaderValue, c.customHeaderValue, secrets),
+  ]);
+  return c;
+}
+
+export async function resetCmmsConfigWithSecrets(st?: CmmsStorageLike, secrets: CmmsSecretStoreLike = defaultCmmsSecrets()): Promise<CmmsConfig> {
+  const cfg = resetCmmsConfig(st);
+  await Promise.all(Object.values(CMMS_SECRET_KEYS).map(async (key) => {
+    try { await secrets.secretDelete?.(key); } catch { /* noop */ }
+  }));
+  return cfg;
+}
 
 export function validateCmmsConfig(c: CmmsConfig): string | null {
-  const ep = c.endpoint.trim(), u = c.username.trim(), k = c.secret.trim();
-  if (!ep) return 'Enter an endpoint URL.';
-  if (!/^https?:\/\//i.test(ep)) return 'Endpoint must start with http:// or https://.';
+  const u = c.username.trim(), k = c.secret.trim();
+  const epErr = validateCmmsEndpointUrl(c.endpoint);
+  if (epErr) return epErr;
   if (c.provider === 'jira' && !c.jiraProjectKey.trim()) return 'Enter a Jira Project Key.';
   if (c.provider === 'sap' && !c.sapNotificationType.trim()) return 'Enter an SAP Notification Type.';
   if (c.provider === 'maximo' && !c.maximoSiteId.trim()) return 'Enter a Maximo Site ID.';

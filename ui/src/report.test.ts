@@ -161,6 +161,100 @@ describe('what goes into the report', () => {
     const known = wordsFor({}, 'Plant 3', '2026-12-29');
     expect(fill('{{title}} {{ Date }} {{client}}| {{nothing}}', known)).toBe('Plant 3 2026-12-29 | {{nothing}}');
   });
+
+  test('includes named Checklists, Bowties, and What-If/DHA Methodologies in blocksOf (B3) and avoids OSHA Compliant label (L1)', async () => {
+    const { BOWTIES_ID } = await import('./bowtie');
+    const { CHECKLISTS_ID } = await import('./checklists');
+    const { METHODOLOGIES_ID, standardMethodology } = await import('./methodologies');
+    const { SESSIONS_ID, EMPTY_SESSION_LOG, startSession, stampNodeInActiveSession } = await import('./session-log');
+
+    const entries = study({});
+    const firstNode = [...entries.values()].find((e) => e.kind === 'node')!;
+    let sess = startSession(EMPTY_SESSION_LOG, {
+      id: 's1',
+      label: 'Day 1 Morning',
+      date: '2026-12-29',
+      startTime: '08:00',
+      attendees: [
+        { id: 'a1', name: 'Carlos', role: 'Ops', discipline: 'Operations', qualifications: '10 yrs' },
+        { id: 'a2', name: 'Priya', role: 'Eng', discipline: 'Engineering', qualifications: 'PE' },
+      ],
+    });
+    sess = stampNodeInActiveSession(sess, firstNode.id);
+    entries.set(SESSIONS_ID, entry('setup', { id: SESSIONS_ID, detail: JSON.stringify(sess) }));
+
+    entries.set(CHECKLISTS_ID, entry('setup', {
+      id: CHECKLISTS_ID,
+      detail: JSON.stringify({
+        checklists: [{
+          id: 'cl-1',
+          title: 'Facility Siting Checklist',
+          standard: 'API RP 752',
+          description: 'Control building blast review',
+          sections: ['Siting'],
+          questions: [{
+            id: 'q1', section: 'Siting', prompt: 'Is the control room outside blast zone?',
+            type: 'yes-no-na', answer: 'yes', status: 'compliant', evidence: 'Blast study 2026', notes: '', priority: 'low',
+          }],
+        }],
+      }),
+    }));
+
+    entries.set(BOWTIES_ID, entry('setup', {
+      id: BOWTIES_ID,
+      detail: JSON.stringify({
+        diagrams: [{
+          id: 'bt-1',
+          name: 'Propane Sphere BLEVE Bowtie',
+          hazard: { title: 'Pressurized Propane Inventory', description: '500 bbl sphere' },
+          topEvent: { title: 'Loss of Containment', description: 'Shell failure' },
+          threats: [{
+            id: 't1', title: 'External pool fire', frequency: '0.01 /yr',
+            barriers: [{ id: 'b1', title: 'Firewater deluge system', barrierType: 'active', effectiveness: 'effective', owner: 'Fire Chief', degradationFactors: [] }],
+          }],
+          consequences: [{
+            id: 'c1', title: 'BLEVE fireball', severity: 'Catastrophic', riskColor: '#dc2626',
+            barriers: [{ id: 'b2', title: 'Emergency evacuation plan', barrierType: 'procedural', effectiveness: 'effective', owner: 'EHS', degradationFactors: [] }],
+          }],
+        }],
+      }),
+    }));
+
+    const whatIfSchema = standardMethodology('what-if');
+    entries.set(METHODOLOGIES_ID, entry('setup', {
+      id: METHODOLOGIES_ID,
+      detail: JSON.stringify({
+        studyMode: 'what-if',
+        assessments: [{
+          id: 'asmt-wi',
+          title: 'Sulfur Recovery What-If Review',
+          schema: whatIfSchema,
+          createdAt: '2026-12-29',
+          updatedAt: '2026-12-29',
+          groups: [{
+            id: 'g1',
+            name: 'Acid Gas Feed',
+            description: '',
+            rows: [{
+              id: 'r1',
+              cells: { question: 'What if the blower trips?', consequence: 'H2S backup to amine unit', controls: 'Auto-divert to flare', action: 'Verify flare interlock' },
+              riskValues: {},
+            }],
+          }],
+        }],
+      }),
+    }));
+
+    const made = texts(blocksOf(entries, 'Study', '2026-12-29'));
+    expect(made).toContain('Facility Siting Checklist (API RP 752)');
+    expect(made).toContain('Propane Sphere BLEVE Bowtie');
+    expect(made).toContain('Firewater deluge system');
+    expect(made).toContain('Sulfur Recovery What-If Review');
+    expect(made).toContain('What if the blower trips?');
+    // L1: attendance matrix uses "Required disciplines present" rather than "Compliant"
+    expect(made).toContain('Required disciplines present');
+    expect(made).not.toContain('Nodes Compliant');
+  });
 });
 
 describe('pages', () => {

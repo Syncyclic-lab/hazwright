@@ -118,8 +118,21 @@ pub(crate) fn looks_like_phapro_xml(text: &str) -> bool {
     !lower.contains("urn:schemas-microsoft-com:office:spreadsheet")
         && !["<!doctype html", "<html", "<head", "<body", "<meta"].iter().any(|t| lower.contains(t))
         && [
-            "<phapro", "<pha_pro", "<phastudy", "<pha ", "<pha>", "<hazop", "<node", "<deviation",
-            "<cause", "<consequence", "<safeguard", "<recommendation", "<worksheet", "<dataroot", "<study",
+            "<phapro",
+            "<pha_pro",
+            "<phastudy",
+            "<pha ",
+            "<pha>",
+            "<hazop",
+            "<node",
+            "<deviation",
+            "<cause",
+            "<consequence",
+            "<safeguard",
+            "<recommendation",
+            "<worksheet",
+            "<dataroot",
+            "<study",
         ]
         .iter()
         .any(|tag| lower.contains(tag))
@@ -142,12 +155,30 @@ struct JetSpec {
 }
 
 const JET3: JetSpec = JetSpec {
-    is_jet3: true, page_size: 2048, tdef_type: 20, tdef_cols: 25, tdef_idx: 31, tdef_base: 43,
-    idx_stride: 8, col_stride: 18, row_count_off: 8, row_table_off: 10, ptr_mask: 0x07FF,
+    is_jet3: true,
+    page_size: 2048,
+    tdef_type: 20,
+    tdef_cols: 25,
+    tdef_idx: 31,
+    tdef_base: 43,
+    idx_stride: 8,
+    col_stride: 18,
+    row_count_off: 8,
+    row_table_off: 10,
+    ptr_mask: 0x07FF,
 };
 const JET4: JetSpec = JetSpec {
-    is_jet3: false, page_size: 4096, tdef_type: 40, tdef_cols: 45, tdef_idx: 51, tdef_base: 63,
-    idx_stride: 12, col_stride: 25, row_count_off: 12, row_table_off: 14, ptr_mask: 0x0FFF,
+    is_jet3: false,
+    page_size: 4096,
+    tdef_type: 40,
+    tdef_cols: 45,
+    tdef_idx: 51,
+    tdef_base: 63,
+    idx_stride: 12,
+    col_stride: 25,
+    row_count_off: 12,
+    row_table_off: 14,
+    ptr_mask: 0x0FFF,
 };
 
 struct JetColumn {
@@ -209,7 +240,9 @@ fn collect_tdef<'a>(bytes: &'a [u8], spec: &JetSpec, start_page: usize) -> Optio
     let mut out = first.to_vec();
     let mut visited = HashSet::from([start_page]);
     while next_page != 0 && visited.len() < MAX_TDEF_CHAIN && visited.insert(next_page) {
-        let Some(cont) = page_slice(bytes, spec.page_size, next_page).filter(|p| p.first() == Some(&0x02)) else { break };
+        let Some(cont) = page_slice(bytes, spec.page_size, next_page).filter(|p| p.first() == Some(&0x02)) else {
+            break;
+        };
         if let Some(body) = cont.get(8..) {
             out.extend_from_slice(body);
         }
@@ -234,8 +267,14 @@ fn parse_tdef(tdef: &[u8], spec: &JetSpec) -> Option<JetTableDef> {
             (u16_le(e, 5)?, u16_le(e, 7)?, u16_le(e, 9)?, e[15], u16_le(e, 21)?, u16_le(e, 23)?)
         };
         columns.push(JetColumn {
-            name: String::new(), col_type: e[0], col_num, var_col_num, row_col_num,
-            is_fixed: (flags & 0x01) != 0, fixed_offset, col_size,
+            name: String::new(),
+            col_type: e[0],
+            col_num,
+            var_col_num,
+            row_col_num,
+            is_fixed: (flags & 0x01) != 0,
+            fixed_offset,
+            col_size,
         });
         cursor += spec.col_stride;
     }
@@ -274,7 +313,10 @@ fn parse_data_page_rows<'a>(page: &'a [u8], spec: &JetSpec) -> Vec<&'a [u8]> {
         if offset < header_end || offset > prev_end {
             continue;
         }
-        if (ptr & 0xC000) == 0 && offset < prev_end && let Some(s) = page.get(offset..prev_end) {
+        if (ptr & 0xC000) == 0
+            && offset < prev_end
+            && let Some(s) = page.get(offset..prev_end)
+        {
             rows.push(s);
         }
         prev_end = offset;
@@ -317,7 +359,11 @@ fn decode_jet_text(data: &[u8], is_jet3: bool) -> String {
         let (mut out, mut compressed) = (String::with_capacity(rest.len()), true);
         while !rest.is_empty() {
             if compressed {
-                if rest[0] == 0 { compressed = false; } else { out.push(char::from(rest[0])); }
+                if rest[0] == 0 {
+                    compressed = false;
+                } else {
+                    out.push(char::from(rest[0]));
+                }
                 rest = &rest[1..];
             } else if let [lo, hi, tail @ ..] = rest {
                 if *lo == 0 && *hi == 0 {
@@ -343,7 +389,10 @@ fn decode_jet_memo(data: &[u8], all_bytes: &[u8], spec: &JetSpec) -> String {
     let Some(header) = (data.len() >= 12).then(|| u32_le(data, 0)).flatten() else { return String::new() };
     let limit = ((header & 0x3FFF_FFFF) as usize).min(MAX_MEMO_BYTES);
     if (header & 0x8000_0000) != 0 {
-        return data.get(12..12usize.saturating_add(limit).min(data.len())).map(|s| decode_jet_text(s, spec.is_jet3)).unwrap_or_default();
+        return data
+            .get(12..12usize.saturating_add(limit).min(data.len()))
+            .map(|s| decode_jet_text(s, spec.is_jet3))
+            .unwrap_or_default();
     }
     let (mut cur_row, mut cur_page) = (data[4] as usize, u32::from_le_bytes([data[5], data[6], data[7], 0]) as usize);
     if (header & 0x4000_0000) != 0 {
@@ -353,8 +402,16 @@ fn decode_jet_memo(data: &[u8], all_bytes: &[u8], spec: &JetSpec) -> String {
             .unwrap_or_default();
     }
     let (mut assembled, mut visited) = (Vec::new(), HashSet::new());
-    while cur_page != 0 && assembled.len() < limit && visited.len() < MAX_MEMO_CHAIN && visited.insert((cur_page, cur_row)) {
-        let Some(chunk) = page_slice(all_bytes, spec.page_size, cur_page).and_then(|p| data_page_row_at(p, cur_row, spec)) else { break };
+    while cur_page != 0
+        && assembled.len() < limit
+        && visited.len() < MAX_MEMO_CHAIN
+        && visited.insert((cur_page, cur_row))
+    {
+        let Some(chunk) =
+            page_slice(all_bytes, spec.page_size, cur_page).and_then(|p| data_page_row_at(p, cur_row, spec))
+        else {
+            break;
+        };
         if chunk.len() < 4 {
             break;
         }
@@ -417,7 +474,8 @@ fn decode_row(row: &[u8], def: &JetTableDef, all_bytes: &[u8], spec: &JetSpec) -
             let start = fixed_base.checked_add(col.fixed_offset as usize)?;
             row.get(start..start.checked_add(col.col_size as usize)?)
         } else {
-            let (start, end) = (*var_offsets.get(col.var_col_num as usize)?, *var_offsets.get(col.var_col_num as usize + 1)?);
+            let (start, end) =
+                (*var_offsets.get(col.var_col_num as usize)?, *var_offsets.get(col.var_col_num as usize + 1)?);
             (start <= end && end <= eod).then(|| &row[start..end])
         };
         let Some(s) = field_bytes else {
@@ -428,22 +486,38 @@ fn decode_row(row: &[u8], def: &JetTableDef, all_bytes: &[u8], spec: &JetSpec) -
             0x02 => s.first().map(u8::to_string).unwrap_or_default(),
             0x03 => le_bytes(s, 0).map(|b| i16::from_le_bytes(b).to_string()).unwrap_or_default(),
             0x04 => le_bytes(s, 0).map(|b| i32::from_le_bytes(b).to_string()).unwrap_or_default(),
-            0x05 => le_bytes(s, 0).map(i64::from_le_bytes).map(|n| format!("{}.{:04}", n / 10_000, (n % 10_000).abs())).unwrap_or_default(),
-            0x06 => le_bytes(s, 0).map(f32::from_le_bytes).filter(|n| n.is_finite()).map(|n| n.to_string()).unwrap_or_default(),
-            0x07 | 0x08 => le_bytes(s, 0).map(f64::from_le_bytes).filter(|n| n.is_finite()).map(|n| n.to_string()).unwrap_or_default(),
+            0x05 => le_bytes(s, 0)
+                .map(i64::from_le_bytes)
+                .map(|n| format!("{}.{:04}", n / 10_000, (n % 10_000).abs()))
+                .unwrap_or_default(),
+            0x06 => le_bytes(s, 0)
+                .map(f32::from_le_bytes)
+                .filter(|n| n.is_finite())
+                .map(|n| n.to_string())
+                .unwrap_or_default(),
+            0x07 | 0x08 => le_bytes(s, 0)
+                .map(f64::from_le_bytes)
+                .filter(|n| n.is_finite())
+                .map(|n| n.to_string())
+                .unwrap_or_default(),
             0x0A => decode_jet_text(s, spec.is_jet3),
             0x0C => decode_jet_memo(s, all_bytes, spec),
-            0x0F if s.len() == 16 => s.iter().fold(String::with_capacity(32), |mut h, b| { _ = write!(h, "{b:02x}"); h }),
+            0x0F if s.len() == 16 => s.iter().fold(String::with_capacity(32), |mut h, b| {
+                _ = write!(h, "{b:02x}");
+                h
+            }),
             _ => String::new(),
         });
     }
     Some(out)
 }
 
-pub(crate) fn read_jet(bytes: &[u8], stem: &str) -> Result<Source, String> {
+pub(crate) fn read_jet(bytes: &[u8], stem: &str, allow_text_recovery: bool) -> Result<Source, String> {
     let (spec, format, unknown_ver) = parse_jet_header(bytes)?;
     if bytes.len() < spec.page_size {
-        return Err("That PHA-Pro database file is truncated (smaller than a single database page) and cannot be read.".into());
+        return Err(
+            "That PHA-Pro database file is truncated (smaller than a single database page) and cannot be read.".into(),
+        );
     }
     let (mut warnings, mut notes) = (Vec::new(), Vec::new());
     if let Some(v) = unknown_ver {
@@ -508,10 +582,14 @@ pub(crate) fn read_jet(bytes: &[u8], stem: &str) -> Result<Source, String> {
             let Some(page) = page_slice(bytes, spec.page_size, dp) else { continue };
             for row_bytes in parse_data_page_rows(page, spec) {
                 if rows.len() >= MAX_JET_ROWS_PER_TABLE {
-                    warnings.push(format!("Table “{name}” exceeded {MAX_JET_ROWS_PER_TABLE} rows and was truncated for safety."));
+                    warnings.push(format!(
+                        "Table “{name}” exceeded {MAX_JET_ROWS_PER_TABLE} rows and was truncated for safety."
+                    ));
                     break;
                 }
-                if let Some(decoded) = decode_row(row_bytes, def, bytes, spec) && decoded.iter().any(|c| !c.trim().is_empty()) {
+                if let Some(decoded) = decode_row(row_bytes, def, bytes, spec)
+                    && decoded.iter().any(|c| !c.trim().is_empty())
+                {
                     rows.push(decoded);
                 }
             }
@@ -529,6 +607,13 @@ pub(crate) fn read_jet(bytes: &[u8], stem: &str) -> Result<Source, String> {
         return Ok(build_from_raw_tables(raw_tables, format, stem, warnings, notes));
     }
 
+    if !allow_text_recovery {
+        return Err("Structured Jet/ACE tables could not be read from this PHA-Pro file. Loose text recovery is \
+             opt-in and disabled by default so causes are not fabricated from raw bytes; enable text recovery \
+             explicitly to inspect raw strings, or export worksheets to Excel/CSV from PHA-Pro."
+            .into());
+    }
+
     let recovered = recover_jet_text_fallback(bytes, spec.page_size, num_pages, stem);
     if !recovered.nodes.is_empty() {
         warnings.push(
@@ -540,17 +625,23 @@ pub(crate) fn read_jet(bytes: &[u8], stem: &str) -> Result<Source, String> {
         let left_out = recovered
             .nodes
             .iter()
-            .flat_map(|n| n.deviations.iter().flat_map(move |d| d.scenarios.iter().map(move |s| (format!("Recovered text ({})", n.name), s.cause.clone()))))
+            .flat_map(|n| {
+                n.deviations.iter().flat_map(move |d| {
+                    d.scenarios.iter().map(move |s| (format!("Recovered text ({})", n.name), s.cause.clone()))
+                })
+            })
             .collect();
         return Ok(Source::PhaPro(Box::new(PhaProData {
-            format, payload: PhaProPayload::Structured(Box::new(recovered)), warnings, notes, left_out,
+            format,
+            payload: PhaProPayload::Structured(Box::new(recovered)),
+            warnings,
+            notes,
+            left_out,
         })));
     }
-    Err(
-        "This PHA-Pro database contained no readable tables or text (it may be empty, encrypted, or damaged). \
+    Err("This PHA-Pro database contained no readable tables or text (it may be empty, encrypted, or damaged). \
          If it is password-protected, remove the password or export worksheets to Excel/CSV."
-            .into(),
-    )
+        .into())
 }
 
 fn recover_jet_text_fallback(bytes: &[u8], page_size: usize, num_pages: usize, stem: &str) -> PhaProStudy {
@@ -576,7 +667,11 @@ fn recover_jet_text_fallback(bytes: &[u8], page_size: usize, num_pages: usize, s
                 name,
                 deviations: vec![PhaDeviation {
                     name: "Recovered text (review required)".into(),
-                    scenarios: strings.into_iter().take(500).map(|cause| PhaScenario { cause, ..Default::default() }).collect(),
+                    scenarios: strings
+                        .into_iter()
+                        .take(500)
+                        .map(|cause| PhaScenario { cause, ..Default::default() })
+                        .collect(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -615,7 +710,9 @@ fn extract_printable_strings(page: &[u8]) -> Vec<String> {
             while j < page.len() && printable(page[j]) {
                 j += 1;
             }
-            if j - start >= 6 && let Ok(raw) = std::str::from_utf8(&page[start..j]) {
+            if j - start >= 6
+                && let Ok(raw) = std::str::from_utf8(&page[start..j])
+            {
                 let t = clean(raw);
                 if keep(&t, 6) {
                     found.push(t);
@@ -658,16 +755,28 @@ pub(crate) fn read_sqlite(path: &Path, stem: &str) -> Result<Source, String> {
     for table_name in table_names {
         let escaped = table_name.replace('"', "\"\"");
         let Ok(mut col_stmt) = conn.prepare(&format!("PRAGMA table_info(\"{escaped}\")")) else { continue };
-        let columns: Vec<String> = col_stmt.query_map([], |r| r.get::<_, String>(1)).ok().into_iter().flatten().filter_map(Result::ok).collect();
+        let columns: Vec<String> = col_stmt
+            .query_map([], |r| r.get::<_, String>(1))
+            .ok()
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .collect();
         if columns.is_empty() {
             continue;
         }
-        let Ok(mut row_stmt) = conn.prepare(&format!("SELECT * FROM \"{escaped}\" LIMIT {}", MAX_SQLITE_ROWS_PER_TABLE + 1)) else { continue };
+        let Ok(mut row_stmt) =
+            conn.prepare(&format!("SELECT * FROM \"{escaped}\" LIMIT {}", MAX_SQLITE_ROWS_PER_TABLE + 1))
+        else {
+            continue;
+        };
         let Ok(mut query_rows) = row_stmt.query([]) else { continue };
         let mut rows = Vec::new();
         while let Ok(Some(row)) = query_rows.next() {
             if rows.len() >= MAX_SQLITE_ROWS_PER_TABLE {
-                warnings.push(format!("Table “{table_name}” exceeded {MAX_SQLITE_ROWS_PER_TABLE} rows and was truncated for safety."));
+                warnings.push(format!(
+                    "Table “{table_name}” exceeded {MAX_SQLITE_ROWS_PER_TABLE} rows and was truncated for safety."
+                ));
                 break;
             }
             total_cells = total_cells.saturating_add(columns.len());
@@ -681,7 +790,8 @@ pub(crate) fn read_sqlite(path: &Path, stem: &str) -> Result<Source, String> {
                     Ok(Integer(n)) => n.to_string(),
                     Ok(Real(n)) if n.is_finite() => n.to_string(),
                     Ok(Text(b)) => String::from_utf8_lossy(b).trim().to_owned(),
-                    Ok(Blob(b)) => std::str::from_utf8(b).map_or_else(|_| format!("<binary {} bytes>", b.len()), |s| s.trim().to_owned()),
+                    Ok(Blob(b)) => std::str::from_utf8(b)
+                        .map_or_else(|_| format!("<binary {} bytes>", b.len()), |s| s.trim().to_owned()),
                     _ => String::new(),
                 })
                 .collect();
@@ -714,10 +824,20 @@ impl XmlNode {
     fn field(&self, candidates: &[&str]) -> String {
         candidates
             .iter()
-            .find_map(|w| self.attrs.iter().find(|(k, _)| k.eq_ignore_ascii_case(w)).map(|(_, v)| v.trim()).filter(|v| !v.is_empty()))
+            .find_map(|w| {
+                self.attrs
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(w))
+                    .map(|(_, v)| v.trim())
+                    .filter(|v| !v.is_empty())
+            })
             .or_else(|| {
                 candidates.iter().find_map(|w| {
-                    self.children.iter().find(|c| c.name.eq_ignore_ascii_case(w)).map(|c| c.text.trim()).filter(|v| !v.is_empty())
+                    self.children
+                        .iter()
+                        .find(|c| c.name.eq_ignore_ascii_case(w))
+                        .map(|c| c.text.trim())
+                        .filter(|v| !v.is_empty())
                 })
             })
             .unwrap_or_default()
@@ -725,7 +845,12 @@ impl XmlNode {
     }
 
     fn summary(&self) -> String {
-        let mut parts: Vec<String> = self.attrs.iter().filter(|(_, v)| !v.trim().is_empty()).map(|(k, v)| format!("{k}: {}", v.trim())).collect();
+        let mut parts: Vec<String> = self
+            .attrs
+            .iter()
+            .filter(|(_, v)| !v.trim().is_empty())
+            .map(|(k, v)| format!("{k}: {}", v.trim()))
+            .collect();
         if !self.text.trim().is_empty() {
             parts.push(self.text.trim().to_owned());
         }
@@ -740,10 +865,17 @@ impl XmlNode {
 }
 
 fn parse_xml_tree(xml: &str) -> Result<XmlNode, String> {
-    let (mut reader, mut stack, mut root, mut elements) = (XmlReader::from_str(xml), Vec::<XmlNode>::new(), None, 0usize);
+    let (mut reader, mut stack, mut root, mut elements) =
+        (XmlReader::from_str(xml), Vec::<XmlNode>::new(), None, 0usize);
     let make_node = |tag: &BytesStart| XmlNode {
         name: tag.local_name().as_ref().to_owned(),
-        attrs: tag.attributes().flatten().filter_map(|a| Some((a.key.local_name().as_ref().to_owned(), quick_xml::escape::unescape(&a.value).ok()?.into_owned()))).collect(),
+        attrs: tag
+            .attributes()
+            .flatten()
+            .filter_map(|a| {
+                Some((a.key.local_name().as_ref().to_owned(), quick_xml::escape::unescape(&a.value).ok()?.into_owned()))
+            })
+            .collect(),
         ..Default::default()
     };
     loop {
@@ -766,21 +898,33 @@ fn parse_xml_tree(xml: &str) -> Result<XmlNode, String> {
                     None => root = Some(node),
                 }
             }
-            Event::Text(w) => if let Some(cur) = stack.last_mut() { cur.text.push_str(&w); },
-            Event::CData(w) => if let Some(cur) = stack.last_mut() { cur.text.push_str(&w); },
-            Event::GeneralRef(entity) => if let Some(cur) = stack.last_mut() {
-                if let Ok(Some(c)) = entity.resolve_char_ref() {
-                    cur.text.push(c);
-                } else if let Some(w) = quick_xml::escape::resolve_predefined_entity(&entity) {
-                    cur.text.push_str(w);
+            Event::Text(w) => {
+                if let Some(cur) = stack.last_mut() {
+                    cur.text.push_str(&w);
                 }
-            },
-            Event::End(_) => if let Some(done) = stack.pop() {
-                match stack.last_mut() {
-                    Some(p) => p.children.push(done),
-                    None => root = Some(done),
+            }
+            Event::CData(w) => {
+                if let Some(cur) = stack.last_mut() {
+                    cur.text.push_str(&w);
                 }
-            },
+            }
+            Event::GeneralRef(entity) => {
+                if let Some(cur) = stack.last_mut() {
+                    if let Ok(Some(c)) = entity.resolve_char_ref() {
+                        cur.text.push(c);
+                    } else if let Some(w) = quick_xml::escape::resolve_predefined_entity(&entity) {
+                        cur.text.push_str(w);
+                    }
+                }
+            }
+            Event::End(_) => {
+                if let Some(done) = stack.pop() {
+                    match stack.last_mut() {
+                        Some(p) => p.children.push(done),
+                        None => root = Some(done),
+                    }
+                }
+            }
             Event::Eof => break,
             _ => {}
         }
@@ -792,10 +936,14 @@ pub(crate) fn read_xml(text: &str, stem: &str) -> Result<Source, String> {
     Ok(Source::PhaPro(Box::new(convert_xml_tree(&parse_xml_tree(text)?, "PHA-Pro XML", stem)?)))
 }
 
-pub(crate) fn read_zip(bytes: Vec<u8>, stem: &str) -> Result<Source, String> {
-    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|_| "That archive is damaged and cannot be read.".to_owned())?;
+pub(crate) fn read_zip(bytes: Vec<u8>, stem: &str, allow_text_recovery: bool) -> Result<Source, String> {
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes))
+        .map_err(|_| "That archive is damaged and cannot be read.".to_owned())?;
     if archive.len() > MAX_ZIP_ENTRIES {
-        return Err(format!("That archive contains too many files ({}, limit {MAX_ZIP_ENTRIES}) to import safely.", archive.len()));
+        return Err(format!(
+            "That archive contains too many files ({}, limit {MAX_ZIP_ENTRIES}) to import safely.",
+            archive.len()
+        ));
     }
     let mut names: Vec<String> = archive.file_names().flatten().map(Cow::into_owned).collect();
     names.sort();
@@ -816,7 +964,7 @@ pub(crate) fn read_zip(bytes: Vec<u8>, stem: &str) -> Result<Source, String> {
             return Err("That archive unpacks to more than 50 MB, which is too large to import safely.".into());
         }
         if is_jet_header(&buf) {
-            let mut source = read_jet(&buf, stem)?;
+            let mut source = read_jet(&buf, stem, allow_text_recovery)?;
             if let Source::PhaPro(ref mut data) = source {
                 data.format = "PHA-Pro archive (embedded Jet database)";
                 data.notes.push(format!("Unpacked Jet database entry: {name}"));
@@ -869,7 +1017,9 @@ fn convert_xml_tree(root: &XmlNode, format: &'static str, stem: &str) -> Result<
     let (mut warnings, mut notes, mut left_out) = (Vec::new(), Vec::new(), Vec::new());
     if root.name.eq_ignore_ascii_case("dataroot") || root.name.eq_ignore_ascii_case("tables") {
         let raw_tables = xml_to_raw_tables(root);
-        if !raw_tables.is_empty() && let Source::PhaPro(data) = build_from_raw_tables(raw_tables, format, stem, warnings, notes) {
+        if !raw_tables.is_empty()
+            && let Source::PhaPro(data) = build_from_raw_tables(raw_tables, format, stem, warnings, notes)
+        {
             return Ok(*data);
         }
         return Err("The XML file contained no readable table rows.".into());
@@ -882,7 +1032,13 @@ fn convert_xml_tree(root: &XmlNode, format: &'static str, stem: &str) -> Result<
 
     if !study.nodes.is_empty() {
         notes.push(format!("Parsed PHA-Pro XML root <{}> with {} node(s).", root.name, study.nodes.len()));
-        return Ok(PhaProData { format, payload: PhaProPayload::Structured(Box::new(study)), warnings, notes, left_out });
+        return Ok(PhaProData {
+            format,
+            payload: PhaProPayload::Structured(Box::new(study)),
+            warnings,
+            notes,
+            left_out,
+        });
     }
     if !flat_rows.is_empty() {
         let mut rows = Vec::with_capacity(flat_rows.len() + 1);
@@ -892,8 +1048,11 @@ fn convert_xml_tree(root: &XmlNode, format: &'static str, stem: &str) -> Result<
         rows.extend(flat_rows);
         warnings.push("Converted PHA-Pro XML worksheet rows. Review column mappings before creating the study.".into());
         return Ok(PhaProData {
-            format, payload: PhaProPayload::Tables { tables: vec![Table { name: stem.to_owned(), rows }], document: false },
-            warnings, notes, left_out,
+            format,
+            payload: PhaProPayload::Tables { tables: vec![Table { name: stem.to_owned(), rows }], document: false },
+            warnings,
+            notes,
+            left_out,
         });
     }
     Err("The XML file did not contain recognizable PHA-Pro nodes, deviations, causes, or worksheet rows.".into())
@@ -901,7 +1060,12 @@ fn convert_xml_tree(root: &XmlNode, format: &'static str, stem: &str) -> Result<
 
 fn xml_row_cells(el: &XmlNode, headers: &mut Vec<String>) -> Option<Vec<String>> {
     let mut map = HashMap::new();
-    for (k, v) in el.attrs.iter().map(|(k, v)| (k, v.as_str())).chain(el.children.iter().filter(|c| c.children.is_empty()).map(|c| (&c.name, c.text.trim()))) {
+    for (k, v) in el
+        .attrs
+        .iter()
+        .map(|(k, v)| (k, v.as_str()))
+        .chain(el.children.iter().filter(|c| c.children.is_empty()).map(|c| (&c.name, c.text.trim())))
+    {
         map.insert(k.clone(), v.to_owned());
         if !headers.contains(k) {
             headers.push(k.clone());
@@ -932,20 +1096,29 @@ fn collect_xml_libraries(el: &XmlNode, sg_lib: &mut HashMap<String, PhaItem>, re
         "safeguards" | "safeguardlibrary" | "existing_safeguards" => {
             for c in &el.children {
                 let id = c.field(&["ID", "SafeguardID", "id", "key"]);
-                if !id.is_empty() { sg_lib.insert(id, xml_to_item(c, true)); }
+                if !id.is_empty() {
+                    sg_lib.insert(id, xml_to_item(c, true));
+                }
             }
         }
         "recommendations" | "recommendationlibrary" | "actions" => {
             for c in &el.children {
                 let id = c.field(&["ID", "RecommendationID", "RecID", "id", "key"]);
-                if !id.is_empty() { rec_lib.insert(id, xml_to_item(c, false)); }
+                if !id.is_empty() {
+                    rec_lib.insert(id, xml_to_item(c, false));
+                }
             }
         }
-        _ => for c in &el.children {
-            if !matches!(c.name.to_ascii_lowercase().as_str(), "node" | "nodes" | "deviation" | "cause" | "consequence") {
-                collect_xml_libraries(c, sg_lib, rec_lib);
+        _ => {
+            for c in &el.children {
+                if !matches!(
+                    c.name.to_ascii_lowercase().as_str(),
+                    "node" | "nodes" | "deviation" | "cause" | "consequence"
+                ) {
+                    collect_xml_libraries(c, sg_lib, rec_lib);
+                }
             }
-        },
+        }
     }
 }
 
@@ -979,7 +1152,12 @@ fn walk_xml_study(
             node.deviations.last_mut().unwrap().scenarios.extend(parse_xml_cause(el, sg_lib, rec_lib));
         }
         "worksheet" | "hazopworksheet" | "phaworksheet" => {
-            if el.children.iter().any(|c| matches!(c.name.to_ascii_lowercase().as_str(), "node" | "nodes" | "deviation" | "deviations" | "cause" | "causes")) {
+            if el.children.iter().any(|c| {
+                matches!(
+                    c.name.to_ascii_lowercase().as_str(),
+                    "node" | "nodes" | "deviation" | "deviations" | "cause" | "causes"
+                )
+            }) {
                 for child in &el.children {
                     walk_xml_study(child, sg_lib, rec_lib, study, flat_headers, flat_rows, left_out, stem);
                 }
@@ -994,7 +1172,8 @@ fn walk_xml_study(
             }
         }
         "safeguards" | "safeguardlibrary" | "recommendations" | "recommendationlibrary" => {}
-        "phapro" | "pha_pro" | "phastudy" | "pha" | "hazop" | "study" | "project" | "nodes" | "deviations" | "worksheets" => {
+        "phapro" | "pha_pro" | "phastudy" | "pha" | "hazop" | "study" | "project" | "nodes" | "deviations"
+        | "worksheets" => {
             for child in &el.children {
                 walk_xml_study(child, sg_lib, rec_lib, study, flat_headers, flat_rows, left_out, stem);
             }
@@ -1024,14 +1203,21 @@ fn parse_xml_node(el: &XmlNode, sg_lib: &HashMap<String, PhaItem>, rec_lib: &Has
         ("Node comments", &["Comments", "Notes", "NodeComments"]),
     ]
     .into_iter()
-    .filter_map(|(label, keys)| { let v = el.field(keys); (!v.is_empty()).then(|| (label.to_owned(), v)) })
+    .filter_map(|(label, keys)| {
+        let v = el.field(keys);
+        (!v.is_empty()).then(|| (label.to_owned(), v))
+    })
     .collect();
 
     let (mut deviations, mut direct_causes) = (Vec::new(), Vec::new());
     for child in &el.children {
         match child.name.to_ascii_lowercase().as_str() {
             "deviation" | "nodedeviation" => deviations.push(parse_xml_deviation(child, sg_lib, rec_lib)),
-            "deviations" => child.children.iter().filter(|g| matches!(g.name.to_ascii_lowercase().as_str(), "deviation" | "nodedeviation")).for_each(|g| deviations.push(parse_xml_deviation(g, sg_lib, rec_lib))),
+            "deviations" => child
+                .children
+                .iter()
+                .filter(|g| matches!(g.name.to_ascii_lowercase().as_str(), "deviation" | "nodedeviation"))
+                .for_each(|g| deviations.push(parse_xml_deviation(g, sg_lib, rec_lib))),
             "cause" | "scenario" => direct_causes.extend(parse_xml_cause(child, sg_lib, rec_lib)),
             _ => {}
         }
@@ -1042,9 +1228,14 @@ fn parse_xml_node(el: &XmlNode, sg_lib: &HashMap<String, PhaItem>, rec_lib: &Has
     PhaNode { name, intent, fields, deviations }
 }
 
-fn parse_xml_deviation(el: &XmlNode, sg_lib: &HashMap<String, PhaItem>, rec_lib: &HashMap<String, PhaItem>) -> PhaDeviation {
+fn parse_xml_deviation(
+    el: &XmlNode,
+    sg_lib: &HashMap<String, PhaItem>,
+    rec_lib: &HashMap<String, PhaItem>,
+) -> PhaDeviation {
     let mut name = el.field(&["Name", "Deviation", "Description", "Title"]);
-    let (gw, param) = (el.field(&["GuideWord", "Guide_Word", "Guideword"]), el.field(&["Parameter", "ProcessParameter"]));
+    let (gw, param) =
+        (el.field(&["GuideWord", "Guide_Word", "Guideword"]), el.field(&["Parameter", "ProcessParameter"]));
     if name.is_empty() && (!gw.is_empty() || !param.is_empty()) {
         name = format!("{gw} {param}").trim().to_owned();
     } else if name.is_empty() && el.children.is_empty() {
@@ -1056,7 +1247,9 @@ fn parse_xml_deviation(el: &XmlNode, sg_lib: &HashMap<String, PhaItem>, rec_lib:
     for child in &el.children {
         match child.name.to_ascii_lowercase().as_str() {
             "cause" | "scenario" | "initiatingevent" => scenarios.extend(parse_xml_cause(child, sg_lib, rec_lib)),
-            "causes" | "scenarios" => child.children.iter().for_each(|g| scenarios.extend(parse_xml_cause(g, sg_lib, rec_lib))),
+            "causes" | "scenarios" => {
+                child.children.iter().for_each(|g| scenarios.extend(parse_xml_cause(g, sg_lib, rec_lib)))
+            }
             "consequence" => scenarios.push(parse_xml_consequence("", child, sg_lib, rec_lib)),
             _ => {}
         }
@@ -1075,9 +1268,13 @@ fn collect_xml_items<'a>(
             "consequence" | "effect" => cons.push(child),
             "consequences" | "effects" => cons.extend(child.children.iter()),
             "safeguard" | "control" | "ipl" => push_xml_item(child, true, sg_lib, &mut sgs),
-            "safeguards" | "controls" | "ipls" => child.children.iter().for_each(|g| push_xml_item(g, true, sg_lib, &mut sgs)),
+            "safeguards" | "controls" | "ipls" => {
+                child.children.iter().for_each(|g| push_xml_item(g, true, sg_lib, &mut sgs))
+            }
             "recommendation" | "action" | "actionitem" => push_xml_item(child, false, rec_lib, &mut recs),
-            "recommendations" | "actions" | "actionitems" => child.children.iter().for_each(|g| push_xml_item(g, false, rec_lib, &mut recs)),
+            "recommendations" | "actions" | "actionitems" => {
+                child.children.iter().for_each(|g| push_xml_item(g, false, rec_lib, &mut recs))
+            }
             _ => {}
         }
     }
@@ -1098,14 +1295,20 @@ fn xml_scenario_with_risks(el: &XmlNode, cause: String, consequence: String) -> 
     }
 }
 
-fn parse_xml_cause(el: &XmlNode, sg_lib: &HashMap<String, PhaItem>, rec_lib: &HashMap<String, PhaItem>) -> Vec<PhaScenario> {
+fn parse_xml_cause(
+    el: &XmlNode,
+    sg_lib: &HashMap<String, PhaItem>,
+    rec_lib: &HashMap<String, PhaItem>,
+) -> Vec<PhaScenario> {
     let cause_text = leaf_or_field(el, &["Description", "Cause", "Name", "Text", "Title"]);
     let freq = el.field(&["Frequency", "Freq", "InitiatingFrequency"]);
     let (consequence_els, cause_sgs, cause_recs) = collect_xml_items(&el.children, sg_lib, rec_lib);
     if consequence_els.is_empty() {
         let mut sc = xml_scenario_with_risks(el, cause_text, el.field(&["Consequence", "Effect"]));
         (sc.safeguards, sc.recommendations) = (cause_sgs, cause_recs);
-        if !freq.is_empty() { sc.extra.push(("Cause frequency".into(), freq)); }
+        if !freq.is_empty() {
+            sc.extra.push(("Cause frequency".into(), freq));
+        }
         return vec![sc];
     }
     consequence_els
@@ -1114,27 +1317,40 @@ fn parse_xml_cause(el: &XmlNode, sg_lib: &HashMap<String, PhaItem>, rec_lib: &Ha
             let mut sc = parse_xml_consequence(&cause_text, cons_el, sg_lib, rec_lib);
             sc.safeguards.extend(cause_sgs.iter().cloned());
             sc.recommendations.extend(cause_recs.iter().cloned());
-            if !freq.is_empty() { sc.extra.push(("Cause frequency".into(), freq.clone())); }
+            if !freq.is_empty() {
+                sc.extra.push(("Cause frequency".into(), freq.clone()));
+            }
             sc
         })
         .collect()
 }
 
-fn parse_xml_consequence(cause_text: &str, el: &XmlNode, sg_lib: &HashMap<String, PhaItem>, rec_lib: &HashMap<String, PhaItem>) -> PhaScenario {
+fn parse_xml_consequence(
+    cause_text: &str,
+    el: &XmlNode,
+    sg_lib: &HashMap<String, PhaItem>,
+    rec_lib: &HashMap<String, PhaItem>,
+) -> PhaScenario {
     let cons_text = leaf_or_field(el, &["Description", "Consequence", "Name", "Text", "Title"]);
     let (_, safeguards, recommendations) = collect_xml_items(&el.children, sg_lib, rec_lib);
     let mut sc = xml_scenario_with_risks(el, cause_text.to_owned(), cons_text);
     (sc.safeguards, sc.recommendations) = (safeguards, recommendations);
-    for (label, keys) in [("Consequence category", &["Category", "ConsequenceType", "Type"][..]), ("Comments", &["Comments", "Notes"])] {
+    for (label, keys) in
+        [("Consequence category", &["Category", "ConsequenceType", "Type"][..]), ("Comments", &["Comments", "Notes"])]
+    {
         let v = el.field(keys);
-        if !v.is_empty() { sc.extra.push((label.into(), v)); }
+        if !v.is_empty() {
+            sc.extra.push((label.into(), v));
+        }
     }
     sc
 }
 
 fn push_xml_item(el: &XmlNode, is_sg: bool, lib: &HashMap<String, PhaItem>, out: &mut Vec<PhaItem>) {
     let ref_id = el.field(&["IDRef", "RefID", "SafeguardID", "RecommendationID", "RecID"]);
-    if !ref_id.is_empty() && let Some(item) = lib.get(&ref_id) {
+    if !ref_id.is_empty()
+        && let Some(item) = lib.get(&ref_id)
+    {
         out.push(item.clone());
         return;
     }
@@ -1155,13 +1371,26 @@ fn xml_to_item(el: &XmlNode, is_sg: bool) -> PhaItem {
         text = el.text.trim().to_owned();
     }
     let pairs: &[(&str, &[&str])] = if is_sg {
-        &[("type", &["Type", "SafeguardType"]), ("IPL", &["IsIPL", "IPL"]), ("PFD", &["PFD", "Pfd"]), ("tag", &["Tag", "EquipmentTag"])]
+        &[
+            ("type", &["Type", "SafeguardType"]),
+            ("IPL", &["IsIPL", "IPL"]),
+            ("PFD", &["PFD", "Pfd"]),
+            ("tag", &["Tag", "EquipmentTag"]),
+        ]
     } else {
-        &[("responsible", &["Responsible", "Owner", "AssignedTo", "ResponsibleParty"]), ("priority", &["Priority"]), ("status", &["Status"]), ("due", &["DueDate", "TargetDate"])]
+        &[
+            ("responsible", &["Responsible", "Owner", "AssignedTo", "ResponsibleParty"]),
+            ("priority", &["Priority"]),
+            ("status", &["Status"]),
+            ("due", &["DueDate", "TargetDate"]),
+        ]
     };
     let details = pairs
         .iter()
-        .filter_map(|(label, k)| { let v = el.field(k); (!v.is_empty() && !v.eq_ignore_ascii_case("false")).then(|| format!("{label}: {v}")) })
+        .filter_map(|(label, k)| {
+            let v = el.field(k);
+            (!v.is_empty() && !v.eq_ignore_ascii_case("false")).then(|| format!("{label}: {v}"))
+        })
         .collect();
     PhaItem { text, details }
 }
@@ -1170,14 +1399,27 @@ fn xml_to_item(el: &XmlNode, is_sg: bool) -> PhaItem {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum TableRole {
-    Nodes, Deviations, Causes, Consequences, Safeguards, Recommendations,
-    Lopa, LopaLayers, JoinTable, RiskLookup, Worksheet, Other,
+    Nodes,
+    Deviations,
+    Causes,
+    Consequences,
+    Safeguards,
+    Recommendations,
+    Lopa,
+    LopaLayers,
+    JoinTable,
+    RiskLookup,
+    Worksheet,
+    Other,
 }
 
 fn normalize_name(name: &str) -> String {
-    let s: String = name.bytes().filter(u8::is_ascii_alphanumeric).map(|b| char::from(b.to_ascii_lowercase())).collect();
+    let s: String =
+        name.bytes().filter(u8::is_ascii_alphanumeric).map(|b| char::from(b.to_ascii_lowercase())).collect();
     for prefix in ["tbl", "pha", "hazop", "pro"] {
-        if let Some(rest) = s.strip_prefix(prefix) && !rest.is_empty() {
+        if let Some(rest) = s.strip_prefix(prefix)
+            && !rest.is_empty()
+        {
             return rest.to_owned();
         }
     }
@@ -1188,15 +1430,27 @@ fn classify_table(table: &RawTable) -> TableRole {
     match normalize_name(&table.name).as_str() {
         "node" | "nodes" | "studynode" | "studynodes" | "processnode" | "processnodes" => TableRole::Nodes,
         "deviation" | "deviations" | "nodedeviation" | "nodedeviations" => TableRole::Deviations,
-        "cause" | "causes" | "initiatingevent" | "initiatingevents" | "possiblecause" | "possiblecauses" => TableRole::Causes,
+        "cause" | "causes" | "initiatingevent" | "initiatingevents" | "possiblecause" | "possiblecauses" => {
+            TableRole::Causes
+        }
         "consequence" | "consequences" | "effect" | "effects" | "scenario" | "scenarios" => TableRole::Consequences,
-        "safeguard" | "safeguards" | "existingsafeguard" | "existingsafeguards" | "control" | "controls" | "ipl" | "ipls" => TableRole::Safeguards,
-        "recommendation" | "recommendations" | "action" | "actions" | "actionitem" | "actionitems" => TableRole::Recommendations,
+        "safeguard" | "safeguards" | "existingsafeguard" | "existingsafeguards" | "control" | "controls" | "ipl"
+        | "ipls" => TableRole::Safeguards,
+        "recommendation" | "recommendations" | "action" | "actions" | "actionitem" | "actionitems" => {
+            TableRole::Recommendations
+        }
         "lopa" | "lopascenario" | "lopascenarios" | "lopasheet" | "lopasheets" => TableRole::Lopa,
         "lopalayer" | "lopalayers" | "protectionlayer" | "protectionlayers" => TableRole::LopaLayers,
-        "causesafeguards" | "consequencesafeguards" | "causerecommendations" | "consequencerecommendations"
-        | "causeconsequences" | "scenariosafeguards" | "scenariorecommendations" => TableRole::JoinTable,
-        "riskmatrix" | "severities" | "severity" | "likelihoods" | "likelihood" | "riskranks" | "riskrankings" => TableRole::RiskLookup,
+        "causesafeguards"
+        | "consequencesafeguards"
+        | "causerecommendations"
+        | "consequencerecommendations"
+        | "causeconsequences"
+        | "scenariosafeguards"
+        | "scenariorecommendations" => TableRole::JoinTable,
+        "riskmatrix" | "severities" | "severity" | "likelihoods" | "likelihood" | "riskranks" | "riskrankings" => {
+            TableRole::RiskLookup
+        }
         "worksheet" | "worksheets" | "study" => TableRole::Worksheet,
         _ => TableRole::Other,
     }
@@ -1216,7 +1470,13 @@ fn cell(row: &[String], col: Option<usize>) -> String {
     col.and_then(|i| row.get(i)).map(|s| s.trim().to_owned()).unwrap_or_default()
 }
 
-fn build_from_raw_tables(raw_tables: Vec<RawTable>, format: &'static str, stem: &str, mut warnings: Vec<String>, notes: Vec<String>) -> Source {
+fn build_from_raw_tables(
+    raw_tables: Vec<RawTable>,
+    format: &'static str,
+    stem: &str,
+    mut warnings: Vec<String>,
+    notes: Vec<String>,
+) -> Source {
     let mut by_role: HashMap<TableRole, Vec<RawTable>> = HashMap::new();
     for table in raw_tables {
         by_role.entry(classify_table(&table)).or_default().push(table);
@@ -1227,7 +1487,13 @@ fn build_from_raw_tables(raw_tables: Vec<RawTable>, format: &'static str, stem: 
         || (by_role.contains_key(&TableRole::Nodes) && by_role.contains_key(&TableRole::Deviations))
     {
         let (study, left_out) = assemble_relational_study(&by_role, stem, &mut warnings);
-        return Source::PhaPro(Box::new(PhaProData { format, payload: PhaProPayload::Structured(Box::new(study)), warnings, notes, left_out }));
+        return Source::PhaPro(Box::new(PhaProData {
+            format,
+            payload: PhaProPayload::Structured(Box::new(study)),
+            warnings,
+            notes,
+            left_out,
+        }));
     }
 
     let mut candidate_tables = Vec::new();
@@ -1245,7 +1511,11 @@ fn build_from_raw_tables(raw_tables: Vec<RawTable>, format: &'static str, stem: 
             by_role.get(&role).into_iter().flatten().for_each(|rt| record_table_left_out(rt, &mut left_out));
         }
         return Source::PhaPro(Box::new(PhaProData {
-            format, payload: PhaProPayload::Tables { tables: candidate_tables, document: false }, warnings, notes, left_out,
+            format,
+            payload: PhaProPayload::Tables { tables: candidate_tables, document: false },
+            warnings,
+            notes,
+            left_out,
         }));
     }
 
@@ -1257,7 +1527,13 @@ fn build_from_raw_tables(raw_tables: Vec<RawTable>, format: &'static str, stem: 
             .rows
             .iter()
             .filter_map(|row| {
-                let pairs: Vec<(String, String)> = rt.columns.iter().zip(row).filter(|(_, v)| !v.trim().is_empty()).map(|(k, v)| (k.clone(), v.trim().to_owned())).collect();
+                let pairs: Vec<(String, String)> = rt
+                    .columns
+                    .iter()
+                    .zip(row)
+                    .filter(|(_, v)| !v.trim().is_empty())
+                    .map(|(k, v)| (k.clone(), v.trim().to_owned()))
+                    .collect();
                 (!pairs.is_empty()).then(|| PhaScenario {
                     cause: pairs[0].1.clone(),
                     consequence: pairs.get(1).map(|(_, v)| v.clone()).unwrap_or_default(),
@@ -1269,18 +1545,34 @@ fn build_from_raw_tables(raw_tables: Vec<RawTable>, format: &'static str, stem: 
         if !scenarios.is_empty() {
             study.nodes.push(PhaNode {
                 name: format!("Table: {}", rt.name),
-                deviations: vec![PhaDeviation { name: "Recovered table rows (review required)".into(), scenarios, ..Default::default() }],
+                deviations: vec![PhaDeviation {
+                    name: "Recovered table rows (review required)".into(),
+                    scenarios,
+                    ..Default::default()
+                }],
                 ..Default::default()
             });
         }
     }
-    Source::PhaPro(Box::new(PhaProData { format, payload: PhaProPayload::Structured(Box::new(study)), warnings, notes, left_out }))
+    Source::PhaPro(Box::new(PhaProData {
+        format,
+        payload: PhaProPayload::Structured(Box::new(study)),
+        warnings,
+        notes,
+        left_out,
+    }))
 }
 
 fn record_table_left_out(rt: &RawTable, left_out: &mut Vec<(String, String)>) {
     let title = format!("Table “{}”", rt.name);
     for (idx, row) in rt.rows.iter().enumerate() {
-        let line: Vec<String> = rt.columns.iter().zip(row).filter(|(_, v)| !v.trim().is_empty()).map(|(k, v)| format!("{k}: {}", v.trim())).collect();
+        let line: Vec<String> = rt
+            .columns
+            .iter()
+            .zip(row)
+            .filter(|(_, v)| !v.trim().is_empty())
+            .map(|(k, v)| format!("{k}: {}", v.trim()))
+            .collect();
         if !line.is_empty() {
             left_out.push((title.clone(), format!("row {}: {}", idx + 1, line.join(", "))));
         }
@@ -1309,14 +1601,19 @@ fn index_relational_items(
                 .iter()
                 .filter_map(|&(label, col)| {
                     let v = cell(row, col);
-                    (!v.is_empty() && (!skip_false || (!v.eq_ignore_ascii_case("false") && v != "0"))).then(|| format!("{label}: {v}"))
+                    (!v.is_empty() && (!skip_false || (!v.eq_ignore_ascii_case("false") && v != "0")))
+                        .then(|| format!("{label}: {v}"))
                 })
                 .collect();
             let item = PhaItem { text, details };
             let id = cell(row, id_col);
-            if !id.is_empty() { by_id.insert(id, item.clone()); }
+            if !id.is_empty() {
+                by_id.insert(id, item.clone());
+            }
             let parent = cell(row, parent_col);
-            if !parent.is_empty() { by_parent.entry(parent).or_insert_with(Vec::new).push(item); }
+            if !parent.is_empty() {
+                by_parent.entry(parent).or_insert_with(Vec::new).push(item);
+            }
         }
     }
     (by_parent, by_id)
@@ -1326,15 +1623,24 @@ fn take_items(map: &HashMap<String, Vec<PhaItem>>, used: &mut HashSet<String>, i
     map.get(id).cloned().inspect(|_| _ = used.insert(id.to_owned())).unwrap_or_default()
 }
 
-fn assemble_relational_study(by_role: &HashMap<TableRole, Vec<RawTable>>, stem: &str, warnings: &mut Vec<String>) -> (PhaProStudy, Vec<(String, String)>) {
+fn assemble_relational_study(
+    by_role: &HashMap<TableRole, Vec<RawTable>>,
+    stem: &str,
+    warnings: &mut Vec<String>,
+) -> (PhaProStudy, Vec<(String, String)>) {
     let (mut left_out, mut rating_names) = (Vec::new(), HashMap::new());
     for rt in by_role.get(&TableRole::RiskLookup).into_iter().flatten() {
         record_table_left_out(rt, &mut left_out);
         let cols = ColLookup::new(&rt.columns);
-        if let (Some(ic), Some(nc)) = (cols.find(&["id", "code", "levelid", "rankid", "severityid", "likelihoodid"]), cols.find(&["code", "name", "description", "label", "rank"])) {
+        if let (Some(ic), Some(nc)) = (
+            cols.find(&["id", "code", "levelid", "rankid", "severityid", "likelihoodid"]),
+            cols.find(&["code", "name", "description", "label", "rank"]),
+        ) {
             for row in &rt.rows {
                 let (id, val) = (cell(row, Some(ic)), cell(row, Some(nc)));
-                if !id.is_empty() && !val.is_empty() { rating_names.insert(id, val); }
+                if !id.is_empty() && !val.is_empty() {
+                    rating_names.insert(id, val);
+                }
             }
         }
     }
@@ -1343,25 +1649,43 @@ fn assemble_relational_study(by_role: &HashMap<TableRole, Vec<RawTable>>, stem: 
         by_role.get(&TableRole::Safeguards),
         &["safeguardid", "id", "key"],
         &["safeguard", "description", "safeguarddescription", "name", "text"],
-        &[("type", &["type", "safeguardtype"]), ("IPL", &["isipl", "ipl"]), ("PFD", &["pfd"]), ("tag", &["tag", "ipltag", "equipmenttag"])],
+        &[
+            ("type", &["type", "safeguardtype"]),
+            ("IPL", &["isipl", "ipl"]),
+            ("PFD", &["pfd"]),
+            ("tag", &["tag", "ipltag", "equipmenttag"]),
+        ],
         true,
     );
     let (mut rec_by_parent, rec_by_id) = index_relational_items(
         by_role.get(&TableRole::Recommendations),
         &["recommendationid", "recid", "actionid", "id", "key"],
         &["recommendation", "description", "recommendationdescription", "action", "name", "text"],
-        &[("responsible", &["responsible", "owner", "assignedto", "responsibleparty"]), ("priority", &["priority"]), ("status", &["status"]), ("due", &["duedate", "targetdate"])],
+        &[
+            ("responsible", &["responsible", "owner", "assignedto", "responsibleparty"]),
+            ("priority", &["priority"]),
+            ("status", &["status"]),
+            ("due", &["duedate", "targetdate"]),
+        ],
         false,
     );
 
     for rt in by_role.get(&TableRole::JoinTable).into_iter().flatten() {
         let cols = ColLookup::new(&rt.columns);
-        let (p_col, sg_col, rec_col) = (cols.find(&["consequenceid", "causeid", "scenarioid"]), cols.find(&["safeguardid"]), cols.find(&["recommendationid", "recid", "actionid"]));
+        let (p_col, sg_col, rec_col) = (
+            cols.find(&["consequenceid", "causeid", "scenarioid"]),
+            cols.find(&["safeguardid"]),
+            cols.find(&["recommendationid", "recid", "actionid"]),
+        );
         for row in &rt.rows {
             let parent = cell(row, p_col);
             if !parent.is_empty() {
-                if let Some(item) = sg_by_id.get(&cell(row, sg_col)) { sg_by_parent.entry(parent.clone()).or_default().push(item.clone()); }
-                if let Some(item) = rec_by_id.get(&cell(row, rec_col)) { rec_by_parent.entry(parent).or_default().push(item.clone()); }
+                if let Some(item) = sg_by_id.get(&cell(row, sg_col)) {
+                    sg_by_parent.entry(parent.clone()).or_default().push(item.clone());
+                }
+                if let Some(item) = rec_by_id.get(&cell(row, rec_col)) {
+                    rec_by_parent.entry(parent).or_default().push(item.clone());
+                }
             }
         }
     }
@@ -1371,7 +1695,10 @@ fn assemble_relational_study(by_role: &HashMap<TableRole, Vec<RawTable>>, stem: 
     let mut all_cons = Vec::new();
     for rt in by_role.get(&TableRole::Consequences).into_iter().flatten() {
         let cols = ColLookup::new(&rt.columns);
-        let (id_col, parent_col) = (cols.find(&["consequenceid", "scenarioid", "id", "key"]), cols.find(&["causeid", "parentid", "deviationid", "nodeid"]));
+        let (id_col, parent_col) = (
+            cols.find(&["consequenceid", "scenarioid", "id", "key"]),
+            cols.find(&["causeid", "parentid", "deviationid", "nodeid"]),
+        );
         let (text_col, cause_col, cat_col) = (
             cols.find(&["consequence", "description", "consequencedescription", "effect", "name", "text"]),
             cols.find(&["cause", "causedescription"]),
@@ -1387,7 +1714,8 @@ fn assemble_relational_study(by_role: &HashMap<TableRole, Vec<RawTable>>, stem: 
         );
         let resolve = |raw: String| rating_names.get(&raw).cloned().unwrap_or(raw);
         for row in &rt.rows {
-            let (id, parent_id, cons_text, inline_cause) = (cell(row, id_col), cell(row, parent_col), cell(row, text_col), cell(row, cause_col));
+            let (id, parent_id, cons_text, inline_cause) =
+                (cell(row, id_col), cell(row, parent_col), cell(row, text_col), cell(row, cause_col));
             if cons_text.is_empty() && inline_cause.is_empty() {
                 continue;
             }
@@ -1405,7 +1733,9 @@ fn assemble_relational_study(by_role: &HashMap<TableRole, Vec<RawTable>>, stem: 
                 risk_after: resolve(cell(row, ra)),
                 extra: if cat.is_empty() { Vec::new() } else { vec![("Consequence category".into(), cat)] },
             };
-            if !parent_id.is_empty() { cons_by_parent.entry(parent_id.clone()).or_default().push(sc.clone()); }
+            if !parent_id.is_empty() {
+                cons_by_parent.entry(parent_id.clone()).or_default().push(sc.clone());
+            }
             all_cons.push((parent_id, sc));
         }
     }
@@ -1414,42 +1744,64 @@ fn assemble_relational_study(by_role: &HashMap<TableRole, Vec<RawTable>>, stem: 
         (HashMap::<String, Vec<Vec<PhaScenario>>>::new(), Vec::new(), HashSet::new());
     for rt in by_role.get(&TableRole::Causes).into_iter().flatten() {
         let cols = ColLookup::new(&rt.columns);
-        let (id_col, parent_col) = (cols.find(&["causeid", "id", "key"]), cols.find(&["deviationid", "devid", "parentid", "nodeid"]));
+        let (id_col, parent_col) =
+            (cols.find(&["causeid", "id", "key"]), cols.find(&["deviationid", "devid", "parentid", "nodeid"]));
         let (text_col, cons_col, freq_col) = (
             cols.find(&["cause", "description", "causedescription", "name", "text"]),
             cols.find(&["consequence", "consequencedescription", "effect"]),
             cols.find(&["frequency", "freq"]),
         );
-        let (sa, la, ra) = (cols.find(&["severity", "s", "sev"]), cols.find(&["likelihood", "l"]), cols.find(&["risk", "riskrank", "rr"]));
+        let (sa, la, ra) = (
+            cols.find(&["severity", "s", "sev"]),
+            cols.find(&["likelihood", "l"]),
+            cols.find(&["risk", "riskrank", "rr"]),
+        );
         for row in &rt.rows {
-            let (id, parent_id, cause_text, inline_cons, freq) =
-                (cell(row, id_col), cell(row, parent_col), cell(row, text_col), cell(row, cons_col), cell(row, freq_col));
+            let (id, parent_id, cause_text, inline_cons, freq) = (
+                cell(row, id_col),
+                cell(row, parent_col),
+                cell(row, text_col),
+                cell(row, cons_col),
+                cell(row, freq_col),
+            );
             if cause_text.is_empty() && inline_cons.is_empty() {
                 continue;
             }
-            let (cause_sgs, cause_recs) = (take_items(&sg_by_parent, &mut sg_used, &id), take_items(&rec_by_parent, &mut rec_used, &id));
+            let (cause_sgs, cause_recs) =
+                (take_items(&sg_by_parent, &mut sg_used, &id), take_items(&rec_by_parent, &mut rec_used, &id));
             let scenarios = if let Some(linked) = cons_by_parent.get(&id) {
                 used_cons_parents.insert(id);
                 linked
                     .iter()
                     .map(|base| {
                         let mut sc = base.clone();
-                        if sc.cause.is_empty() { sc.cause.clone_from(&cause_text); }
+                        if sc.cause.is_empty() {
+                            sc.cause.clone_from(&cause_text);
+                        }
                         sc.safeguards.extend(cause_sgs.iter().cloned());
                         sc.recommendations.extend(cause_recs.iter().cloned());
-                        if !freq.is_empty() { sc.extra.push(("Cause frequency".into(), freq.clone())); }
+                        if !freq.is_empty() {
+                            sc.extra.push(("Cause frequency".into(), freq.clone()));
+                        }
                         sc
                     })
                     .collect()
             } else {
                 vec![PhaScenario {
-                    cause: cause_text, consequence: inline_cons, safeguards: cause_sgs, recommendations: cause_recs,
-                    severity_after: cell(row, sa), likelihood_after: cell(row, la), risk_after: cell(row, ra),
+                    cause: cause_text,
+                    consequence: inline_cons,
+                    safeguards: cause_sgs,
+                    recommendations: cause_recs,
+                    severity_after: cell(row, sa),
+                    likelihood_after: cell(row, la),
+                    risk_after: cell(row, ra),
                     extra: if freq.is_empty() { Vec::new() } else { vec![("Cause frequency".into(), freq)] },
                     ..Default::default()
                 }]
             };
-            if !parent_id.is_empty() { causes_by_parent.entry(parent_id.clone()).or_default().push(scenarios.clone()); }
+            if !parent_id.is_empty() {
+                causes_by_parent.entry(parent_id.clone()).or_default().push(scenarios.clone());
+            }
             all_causes.push((parent_id, scenarios));
         }
     }
@@ -1463,7 +1815,11 @@ fn assemble_relational_study(by_role: &HashMap<TableRole, Vec<RawTable>>, stem: 
             cols.find(&["nodeid", "parentid"]),
             cols.find(&["deviation", "deviationname", "description", "name"]),
         );
-        let (gw_col, param_col, notes_col) = (cols.find(&["guideword", "gw"]), cols.find(&["parameter", "param"]), cols.find(&["comments", "notes", "designintent"]));
+        let (gw_col, param_col, notes_col) = (
+            cols.find(&["guideword", "gw"]),
+            cols.find(&["parameter", "param"]),
+            cols.find(&["comments", "notes", "designintent"]),
+        );
         for row in &rt.rows {
             let (id, parent_id, mut name) = (cell(row, id_col), cell(row, parent_col), cell(row, name_col));
             if name.is_empty() {
@@ -1482,7 +1838,9 @@ fn assemble_relational_study(by_role: &HashMap<TableRole, Vec<RawTable>>, stem: 
                 continue;
             }
             let dev = PhaDeviation { name, notes: if n.is_empty() { Vec::new() } else { vec![n] }, scenarios };
-            if !parent_id.is_empty() { devs_by_node.entry(parent_id.clone()).or_default().push(dev.clone()); }
+            if !parent_id.is_empty() {
+                devs_by_node.entry(parent_id.clone()).or_default().push(dev.clone());
+            }
             all_devs.push((parent_id, dev));
         }
     }
@@ -1498,7 +1856,16 @@ fn assemble_relational_study(by_role: &HashMap<TableRole, Vec<RawTable>>, stem: 
         let used_cols: HashSet<usize> = [id_col, name_col, intent_col].into_iter().flatten().collect();
         for row in &rt.rows {
             let (id, name, intent) = (cell(row, id_col), cell(row, name_col), cell(row, intent_col));
-            let fields = rt.columns.iter().enumerate().filter(|(i, _)| !used_cols.contains(i)).filter_map(|(i, c)| { let v = cell(row, Some(i)); (!v.is_empty()).then(|| (c.clone(), v)) }).collect();
+            let fields = rt
+                .columns
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| !used_cols.contains(i))
+                .filter_map(|(i, c)| {
+                    let v = cell(row, Some(i));
+                    (!v.is_empty()).then(|| (c.clone(), v))
+                })
+                .collect();
             let mut deviations = Vec::new();
             if let Some(linked) = devs_by_node.get(&id) {
                 used_dev_parents.insert(id);
@@ -1513,22 +1880,39 @@ fn assemble_relational_study(by_role: &HashMap<TableRole, Vec<RawTable>>, stem: 
             if name.is_empty() && deviations.is_empty() {
                 continue;
             }
-            study.nodes.push(PhaNode { name: if name.is_empty() { format!("Node {}", study.nodes.len() + 1) } else { name }, intent, fields, deviations });
+            study.nodes.push(PhaNode {
+                name: if name.is_empty() { format!("Node {}", study.nodes.len() + 1) } else { name },
+                intent,
+                fields,
+                deviations,
+            });
         }
     }
 
-    let orphan_devs: Vec<PhaDeviation> = all_devs.into_iter().filter(|(p, _)| p.is_empty() || !used_dev_parents.contains(p)).map(|(_, d)| d).collect();
-    let mut loose: Vec<PhaScenario> = all_causes.into_iter().filter(|(p, _)| p.is_empty() || !used_cause_parents.contains(p)).flat_map(|(_, s)| s).collect();
+    let orphan_devs: Vec<PhaDeviation> =
+        all_devs.into_iter().filter(|(p, _)| p.is_empty() || !used_dev_parents.contains(p)).map(|(_, d)| d).collect();
+    let mut loose: Vec<PhaScenario> = all_causes
+        .into_iter()
+        .filter(|(p, _)| p.is_empty() || !used_cause_parents.contains(p))
+        .flat_map(|(_, s)| s)
+        .collect();
     loose.extend(all_cons.into_iter().filter(|(p, _)| p.is_empty() || !used_cons_parents.contains(p)).map(|(_, s)| s));
     if !orphan_devs.is_empty() || !loose.is_empty() {
-        let mut node = PhaNode { name: if study.nodes.is_empty() { stem.to_owned() } else { "Unlinked PHA-Pro items".into() }, deviations: orphan_devs, ..Default::default() };
+        let mut node = PhaNode {
+            name: if study.nodes.is_empty() { stem.to_owned() } else { "Unlinked PHA-Pro items".into() },
+            deviations: orphan_devs,
+            ..Default::default()
+        };
         if !loose.is_empty() {
             node.deviations.push(PhaDeviation { name: "Not stated".into(), scenarios: loose, ..Default::default() });
         }
         study.nodes.push(node);
     }
 
-    for (title, map, used) in [("Safeguards not linked to a cause", &sg_by_parent, &sg_used), ("Recommendations not linked to a cause", &rec_by_parent, &rec_used)] {
+    for (title, map, used) in [
+        ("Safeguards not linked to a cause", &sg_by_parent, &sg_used),
+        ("Recommendations not linked to a cause", &rec_by_parent, &rec_used),
+    ] {
         for (parent_id, items) in map {
             if !used.contains(parent_id) {
                 left_out.extend(items.iter().map(|i| (title.into(), i.text.clone())));
@@ -1540,7 +1924,11 @@ fn assemble_relational_study(by_role: &HashMap<TableRole, Vec<RawTable>>, stem: 
         let mut layers_by_lopa: HashMap<String, Vec<(String, String)>> = HashMap::new();
         for rt in by_role.get(&TableRole::LopaLayers).into_iter().flatten() {
             let cols = ColLookup::new(&rt.columns);
-            let (p_col, n_col, pfd_col) = (cols.find(&["lopaid", "parentid", "scenarioid"]), cols.find(&["layer", "safeguard", "ipl", "description", "name"]), cols.find(&["pfd", "probability"]));
+            let (p_col, n_col, pfd_col) = (
+                cols.find(&["lopaid", "parentid", "scenarioid"]),
+                cols.find(&["layer", "safeguard", "ipl", "description", "name"]),
+                cols.find(&["pfd", "probability"]),
+            );
             for row in &rt.rows {
                 let (parent, name) = (cell(row, p_col), cell(row, n_col));
                 if !parent.is_empty() && !name.is_empty() {
@@ -1558,12 +1946,16 @@ fn assemble_relational_study(by_role: &HashMap<TableRole, Vec<RawTable>>, stem: 
                 cols.find(&["frequency", "freq", "ief"]),
             );
             for row in &rt.rows {
-                let (id, title, consequence, event) = (cell(row, id_col), cell(row, title_col), cell(row, cons_col), cell(row, event_col));
+                let (id, title, consequence, event) =
+                    (cell(row, id_col), cell(row, title_col), cell(row, cons_col), cell(row, event_col));
                 if !title.is_empty() || !consequence.is_empty() || !event.is_empty() {
                     study.lopa_sheets.push(PhaLopa {
                         title: if title.is_empty() { format!("LOPA {}", study.lopa_sheets.len() + 1) } else { title },
-                        consequence, event, frequency: cell(row, freq_col),
-                        layers: layers_by_lopa.remove(&id).unwrap_or_default(), modifiers: Vec::new(),
+                        consequence,
+                        event,
+                        frequency: cell(row, freq_col),
+                        layers: layers_by_lopa.remove(&id).unwrap_or_default(),
+                        modifiers: Vec::new(),
                     });
                 }
             }
@@ -1581,9 +1973,21 @@ fn assemble_relational_study(by_role: &HashMap<TableRole, Vec<RawTable>>, stem: 
 
 // ---- 5. Fallback & structured conversion -> Hazwright Outcome ----
 
-pub(crate) fn read_unknown_phapro(bytes: &[u8], ext: &str, stem: &str) -> Result<Source, String> {
+pub(crate) fn read_unknown_phapro(
+    bytes: &[u8],
+    ext: &str,
+    stem: &str,
+    allow_text_recovery: bool,
+) -> Result<Source, String> {
     if bytes.len() < 32 {
         return Err(format!("That .{ext} file is truncated or damaged ({} bytes) and could not be read.", bytes.len()));
+    }
+    if !allow_text_recovery {
+        return Err(format!(
+            "That .{ext} file did not match a readable structured Jet, SQLite, XML, or ZIP PHA-Pro format. \
+             Loose text recovery is opt-in and disabled by default; enable text recovery explicitly to attempt \
+             raw string extraction, or export worksheets to Excel/CSV from PHA-Pro."
+        ));
     }
     let strings = extract_printable_strings(bytes);
     if strings.is_empty() {
@@ -1597,7 +2001,11 @@ pub(crate) fn read_unknown_phapro(bytes: &[u8], ext: &str, stem: &str) -> Result
             name: format!("{stem} (recovered)"),
             deviations: vec![PhaDeviation {
                 name: "Recovered text (review required)".into(),
-                scenarios: strings.iter().take(500).map(|s| PhaScenario { cause: s.clone(), ..Default::default() }).collect(),
+                scenarios: strings
+                    .iter()
+                    .take(500)
+                    .map(|s| PhaScenario { cause: s.clone(), ..Default::default() })
+                    .collect(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -1652,7 +2060,10 @@ pub(crate) fn convert_structured(
             for sc in &dev.scenarios {
                 let sc_id = build.cause(&dev_id, &sc.cause, &sc.consequence);
                 first_scenario.get_or_insert_with(|| sc_id.clone());
-                for (items, kind, id, label) in [(&sc.safeguards, Kind::Safeguard, "sg_details", "Safeguard details"), (&sc.recommendations, Kind::Recommendation, "rec_details", "Recommendation details")] {
+                for (items, kind, id, label) in [
+                    (&sc.safeguards, Kind::Safeguard, "sg_details", "Safeguard details"),
+                    (&sc.recommendations, Kind::Recommendation, "rec_details", "Recommendation details"),
+                ] {
                     for item in items {
                         if !item.text.trim().is_empty() {
                             build.item(&sc_id, kind, &item.text);
@@ -1669,7 +2080,9 @@ pub(crate) fn convert_structured(
                     (&sc.severity_after, true, after_stage, "Severity, in PHA-Pro"),
                     (&sc.likelihood_after, false, after_stage, "Likelihood, in PHA-Pro"),
                 ] {
-                    if value.trim().is_empty() { continue; }
+                    if value.trim().is_empty() {
+                        continue;
+                    }
                     let levels = if is_sev { &matrix.severities } else { &matrix.likelihoods };
                     let target_key = match (stage_id, is_sev, first_cat) {
                         (Some(st), true, Some(cat)) => Some(format!("risk.{st}.s.{cat}")),
@@ -1683,7 +2096,10 @@ pub(crate) fn convert_structured(
                         build.value(&sc_id, &key, value);
                     }
                 }
-                for (val, id, label) in [(&sc.risk_before, "risk_before_phapro", "Risk rank before, in PHA-Pro"), (&sc.risk_after, "risk_after_phapro", "Risk rank, in PHA-Pro")] {
+                for (val, id, label) in [
+                    (&sc.risk_before, "risk_before_phapro", "Risk rank before, in PHA-Pro"),
+                    (&sc.risk_after, "risk_after_phapro", "Risk rank, in PHA-Pro"),
+                ] {
                     if !val.trim().is_empty() {
                         let key = columns.key(id, label);
                         build.value(&sc_id, &key, val);
@@ -1708,13 +2124,19 @@ pub(crate) fn convert_structured(
         let mut sheet = Record::new(Kind::Lopa, None, &clean(&lopa.title));
         sheet.detail = clean(&lopa.consequence);
         for (k, v) in [("lopa.event", &lopa.event), ("lopa.frequency", &lopa.frequency)] {
-            if !v.trim().is_empty() { sheet.values.insert(k.into(), clean(v)); }
+            if !v.trim().is_empty() {
+                sheet.values.insert(k.into(), clean(v));
+            }
         }
         let sheet_id = build.add(sheet);
-        for (rows, kind, val_key) in [(&lopa.layers, Kind::Layer, "lopa.pfd"), (&lopa.modifiers, Kind::Modifier, "lopa.chance")] {
+        for (rows, kind, val_key) in
+            [(&lopa.layers, Kind::Layer, "lopa.pfd"), (&lopa.modifiers, Kind::Modifier, "lopa.chance")]
+        {
             for (name, num) in rows {
                 let mut r = Record::new(kind, Some(&sheet_id), &clean(name));
-                if !num.trim().is_empty() { r.values.insert(val_key.into(), clean(num)); }
+                if !num.trim().is_empty() {
+                    r.values.insert(val_key.into(), clean(num));
+                }
                 build.add(r);
             }
         }

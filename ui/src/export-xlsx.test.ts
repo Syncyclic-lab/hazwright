@@ -502,4 +502,112 @@ describe('makeWorkbook (.xlsx)', () => {
     );
     expect(actionRows).toHaveLength(1); // header only, still valid filter-ready sheet
   });
+
+  test('includes Checklists, Bowties, and What-If / DHA Methodologies worksheets when present (B3)', async () => {
+    const { BOWTIES_ID } = await import('./bowtie');
+    const { CHECKLISTS_ID } = await import('./checklists');
+    const { METHODOLOGIES_ID, standardMethodology } = await import('./methodologies');
+
+    const entries = realisticStudy('probability');
+    entries.set(CHECKLISTS_ID, entry('setup', {
+      id: CHECKLISTS_ID,
+      detail: JSON.stringify({
+        checklists: [{
+          id: 'chk-1',
+          title: 'Facility Siting Checklist',
+          standard: 'API RP 752',
+          description: 'Control room review',
+          sections: ['Buildings'],
+          questions: [{
+            id: 'q1', section: 'Buildings', prompt: 'Are blast walls inspected?',
+            type: 'yes-no-na', answer: 'no', status: 'gap', evidence: 'Audit 2026', notes: 'Needs follow-up', priority: 'high', recommendationText: 'Schedule structural inspection',
+          }],
+        }],
+      }),
+    }));
+    entries.set(BOWTIES_ID, entry('setup', {
+      id: BOWTIES_ID,
+      detail: JSON.stringify({
+        diagrams: [{
+          id: 'bt-1',
+          name: 'Amine Absorber Overpressure Bowtie',
+          hazard: { title: 'High-Pressure Sour Gas', description: '600 psig H2S' },
+          topEvent: { title: 'Loss of Containment', description: 'Flange leak' },
+          threats: [{
+            id: 't1', title: 'Blocked overhead valve', frequency: '0.1 /yr',
+            barriers: [{ id: 'b1', title: 'PSV-401 to Flare', barrierType: 'passive', effectiveness: 'effective', owner: 'MI Lead', degradationFactors: [] }],
+          }],
+          consequences: [{
+            id: 'c1', title: 'Toxic H2S cloud', severity: '4 Major', riskColor: '#dc2626',
+            barriers: [{ id: 'b2', title: 'H2S area detectors', barrierType: 'active', effectiveness: 'degraded', owner: 'I&E', degradationFactors: [] }],
+          }],
+        }],
+      }),
+    }));
+    entries.set(METHODOLOGIES_ID, entry('setup', {
+      id: METHODOLOGIES_ID,
+      detail: JSON.stringify({
+        studyMode: 'dha',
+        assessments: [{
+          id: 'asmt-dha',
+          title: 'Grain Silo DHA',
+          schema: standardMethodology('dha'),
+          createdAt: '2026-12-29',
+          updatedAt: '2026-12-29',
+          groups: [{
+            id: 'g1',
+            name: 'Bucket Elevator',
+            description: 'Main leg',
+            rows: [{
+              id: 'r1',
+              cells: {
+                'process-unit': 'Elevator Leg EL-1',
+                'dust-properties': 'Corn starch dust (Kst 200)',
+                scenario: 'Dust deflagration inside casing',
+                safeguards: 'Bearing temperature sensors & explosion vents',
+                'housekeeping-ignition': 'Periodic bearing lubrication & thermal inspection',
+                recommendations: 'Verify NFPA 652 housekeeping log',
+              },
+              riskValues: {},
+            }],
+          }],
+        }],
+      }),
+    }));
+
+    const bytes = makeWorkbook(entries, 'Full Study', '2026-12-29');
+    const files = unzipSync(bytes);
+    const docs = new Map<string, Document>();
+    for (const [path, data] of Object.entries(files)) {
+      if (path.endsWith('.xml') || path.endsWith('.rels')) docs.set(path, parseXmlStrict(path, data));
+    }
+
+    const wb = docs.get('xl/workbook.xml')!;
+    const sheetNames = Array.from(wb.getElementsByTagName('sheet')).map((s) => s.getAttribute('name'));
+    expect(sheetNames).toEqual([
+      'Summary',
+      'Action Register',
+      'HAZOP',
+      'LOPA',
+      'Safeguards',
+      'Checklists',
+      'Bowties',
+      'Grain Silo DHA',
+    ]);
+
+    const shared = readSharedStrings(docs.get('xl/sharedStrings.xml')!);
+    const clText = readSheetRows(docs.get('xl/worksheets/sheet6.xml')!, shared).flat().join(' | ');
+    expect(clText).toContain('Facility Siting Checklist');
+    expect(clText).toContain('Schedule structural inspection');
+
+    const btText = readSheetRows(docs.get('xl/worksheets/sheet7.xml')!, shared).flat().join(' | ');
+    expect(btText).toContain('Amine Absorber Overpressure Bowtie');
+    expect(btText).toContain('PSV-401 to Flare');
+    expect(btText).toContain('H2S area detectors');
+
+    const dhaText = readSheetRows(docs.get('xl/worksheets/sheet8.xml')!, shared).flat().join(' | ');
+    expect(dhaText).toContain('Grain Silo DHA');
+    expect(dhaText).toContain('Bucket Elevator');
+    expect(dhaText).toContain('Verify NFPA 652 housekeeping log');
+  });
 });

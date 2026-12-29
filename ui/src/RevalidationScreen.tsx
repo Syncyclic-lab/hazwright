@@ -9,6 +9,7 @@ import {
   type AttachmentCategory, type AttachmentFormat, type AttachmentsData, type MocItem,
   type ReportAttachment, type RevalidationData, type RevalidationMetadata, type StudyRecord,
 } from './revalidation';
+import { BufferedInput } from './BufferedInput';
 import { Button, Dialog, Message } from './ui';
 import './revalidation.scss';
 
@@ -51,8 +52,12 @@ function parseBaselineJson(raw: string, filename: string): { label: string; reco
 }
 
 const Field = ({ id, label, children }: { id?: string; label: string; children: ReactNode }) => <div className="rev-field"><label htmlFor={id}>{label}</label>{children}</div>;
-const InputField = ({ id, label, value, onChange, type, placeholder, autofocus }: { id: string; label: string; value: string; onChange: (v: string) => void; type?: string; placeholder?: string; autofocus?: boolean }) => (
-  <Field id={id} label={label}><input id={id} data-autofocus={autofocus || undefined} type={type} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} /></Field>
+const InputField = ({ id, label, value, onChange, type, placeholder, autofocus, buffered, rk }: { id: string; label: string; value: string; onChange: (v: string) => void; type?: string; placeholder?: string; autofocus?: boolean; buffered?: boolean; rk?: string }) => (
+  <Field id={id} label={label}>
+    {buffered
+      ? <BufferedInput id={id} data-autofocus={autofocus || undefined} type={type} resetKey={rk} value={value} placeholder={placeholder} onCommit={onChange} />
+      : <input id={id} data-autofocus={autofocus || undefined} type={type} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />}
+  </Field>
 );
 const Ctx = ({ c }: { c: ReactNode }) => <span className="rev-delta-context">{c}</span>;
 const Pill = ({ on, onClick, c }: { on: boolean; onClick: () => void; c: ReactNode }) => <button type="button" className="rev-pill" aria-pressed={on} onClick={onClick}>{c}</button>;
@@ -166,7 +171,7 @@ export function RevalidationScreen({
             >
               <div className="rev-meta-grid">
                 {META_FIELDS.map(([id, lbl, key, type, ph]) => (
-                  <InputField key={id} id={id} label={lbl} type={type === 'date' ? 'date' : undefined} value={rev.meta[key]} placeholder={ph} onChange={(v) => saveRev(updateRevalidationMeta(rev, { [key]: v }))} />
+                  <InputField key={id} id={id} label={lbl} type={type === 'date' ? 'date' : undefined} buffered rk="rev-meta" value={rev.meta[key]} placeholder={ph} onChange={(v) => saveRev(updateRevalidationMeta(rev, { [key]: v }))} />
                 ))}
               </div>
             </Panel>

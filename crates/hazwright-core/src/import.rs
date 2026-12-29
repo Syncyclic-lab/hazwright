@@ -83,6 +83,17 @@ impl Study {
                     detail,
                     values_json
                 ])?;
+                let stored = Record {
+                    id: record.id.clone(),
+                    kind: record.kind,
+                    parent: record.parent.clone(),
+                    item: record.item.clone(),
+                    position: record.position,
+                    text,
+                    detail,
+                    values,
+                };
+                crate::study::upsert_record_crc(&self.db, &stored)?;
             }
             self.db.prepare_cached("DELETE FROM history")?.execute([])?;
             Ok(())

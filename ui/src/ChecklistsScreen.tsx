@@ -9,6 +9,7 @@ import {
 } from './checklists';
 import { newId } from './columns';
 import { buildIndex, type Entries, type Entry } from './model';
+import { BufferedInput, BufferedTextarea } from './BufferedInput';
 import { Button, Dialog, Message } from './ui';
 import './checklists.scss';
 
@@ -23,8 +24,20 @@ export type ChecklistsScreenProps = {
 
 const lbl = (e: Entry | undefined, fb: string) => e?.text.trim() || fb;
 const F = ({ id, l, full, children }: { id: string; l: string; full?: boolean; children: ReactNode }) => <div className={`chk-field${full ? ' chk-field-full' : ''}`}><label htmlFor={id}>{l}</label>{children}</div>;
-const Inp = ({ id, l, v, ph, fn, onEnter }: { id: string; l: string; v: string; ph?: string; fn: (v: string) => void; onEnter?: () => void }) => <F id={id} l={l}><input id={id} type="text" placeholder={ph} value={v} onChange={(e) => fn(e.target.value)} onKeyDown={onEnter ? (e) => { if (e.key === 'Enter') { e.preventDefault(); onEnter(); } } : undefined} /></F>;
-const Ta = ({ id, l, v, ph, rows = 2, full, af, fn }: { id: string; l: string; v: string; ph?: string; rows?: number; full?: boolean; af?: boolean; fn: (v: string) => void }) => <F id={id} l={l} full={full}><textarea id={id} data-autofocus={af || undefined} rows={rows} placeholder={ph} value={v} onChange={(e) => fn(e.target.value)} /></F>;
+const Inp = ({ id, l, v, ph, rk, live, fn, onEnter }: { id: string; l: string; v: string; ph?: string; rk?: string; live?: boolean; fn: (v: string) => void; onEnter?: () => void }) => (
+  <F id={id} l={l}>
+    {live
+      ? <input id={id} type="text" placeholder={ph} value={v} onChange={(e) => fn(e.target.value)} onKeyDown={onEnter ? (e) => { if (e.key === 'Enter') { e.preventDefault(); onEnter(); } } : undefined} />
+      : <BufferedInput id={id} type="text" placeholder={ph} value={v} resetKey={rk} onCommit={fn} onKeyDown={onEnter ? (e) => { if (e.key === 'Enter') { e.preventDefault(); onEnter(); } } : undefined} />}
+  </F>
+);
+const Ta = ({ id, l, v, ph, rows = 2, full, af, rk, live, fn }: { id: string; l: string; v: string; ph?: string; rows?: number; full?: boolean; af?: boolean; rk?: string; live?: boolean; fn: (v: string) => void }) => (
+  <F id={id} l={l} full={full}>
+    {live
+      ? <textarea id={id} data-autofocus={af || undefined} rows={rows} placeholder={ph} value={v} onChange={(e) => fn(e.target.value)} />
+      : <BufferedTextarea id={id} data-autofocus={af || undefined} rows={rows} placeholder={ph} value={v} resetKey={rk} onCommit={fn} />}
+  </F>
+);
 const SEGS: Partial<Record<QuestionType, [string, readonly [string, string, string][]]>> = {
   'yes-no-na': ['Yes, No, or N/A', [['yes', 'Yes', 'is-positive'], ['no', 'No', 'is-negative'], ['na', 'N/A', '']]],
   'pass-fail': ['Pass, Fail, or N/A', [['pass', 'Pass', 'is-positive'], ['fail', 'Fail', 'is-negative'], ['na', 'N/A', '']]],
@@ -205,7 +218,7 @@ export function ChecklistsScreen({ entries, data: dataProp, onEdit, onPromoteToR
           onSecondary={() => setProm(null)} onClose={() => setProm(null)}
         >
           <div className="chk-dialog-form">
-            <Ta id="chk-promote-text" l="Recommendation wording" rows={4} af v={prom.text} fn={(text) => setProm((p) => (p ? { ...p, text } : null))} />
+            <Ta id="chk-promote-text" l="Recommendation wording" rows={4} af live v={prom.text} fn={(text) => setProm((p) => (p ? { ...p, text } : null))} />
             {index.nodes.length > 0 && <F id="chk-promote-node" l="Link to study node (optional)"><select id="chk-promote-node" value={prom.nid} onChange={(e) => setProm((p) => (p ? { ...p, nid: e.target.value } : null))}><option value="">Study-level (no specific node)</option>{index.nodes.map((n) => <option key={n.id} value={n.id}>{lbl(n, 'Untitled node')}</option>)}</select></F>}
           </div>
         </Dialog>
@@ -237,12 +250,12 @@ function AnswerCard({ cid, q, nodes, onEdit, onPromote, onJump }: { cid: string;
       <div className="chk-answer-row">
         {seg && <div className="chk-segmented" role="group" aria-label={seg[0]}>{seg[1].map(([v, l, t]) => <button key={v} type="button" className={t} aria-pressed={q.answer === v} onClick={() => ans(q.answer === v ? '' : v)}>{l}</button>)}</div>}
         {q.type === 'select' && <select aria-label="Select answer" value={q.answer} onChange={(e) => ans(e.target.value)}><option value="">Choose an option...</option>{(q.choices ?? []).map((ch) => <option key={ch} value={ch}>{ch}</option>)}</select>}
-        {q.type === 'text' && <textarea className="chk-answer-text" aria-label="Response" placeholder="Record assessment response..." rows={2} value={q.answer} onChange={(e) => ans(e.target.value)} />}
+        {q.type === 'text' && <BufferedTextarea className="chk-answer-text" aria-label="Response" placeholder="Record assessment response..." rows={2} resetKey={q.id} value={q.answer} onCommit={ans} />}
         {(q.type === 'text' || q.type === 'select' || q.type === 'rating') && <select aria-label="Compliance status" value={q.status} onChange={(e) => patch({ status: e.target.value as QuestionStatus })}>{QUESTION_STATUSES.map((s) => <option key={s} value={s}>Status: {QUESTION_STATUS_LABELS[s]}</option>)}</select>}
       </div>
       <div className="chk-details-grid">
-        <Inp id={`ev-${q.id}`} l="Evidence / Reference" ph="Drawing, procedure ID, field verification..." v={q.evidence} fn={(evidence) => patch({ evidence })} />
-        <Inp id={`notes-${q.id}`} l="Notes" ph="Team discussion or follow-up notes..." v={q.notes} fn={(notes) => patch({ notes })} />
+        <Inp id={`ev-${q.id}`} l="Evidence / Reference" ph="Drawing, procedure ID, field verification..." rk={q.id} v={q.evidence} fn={(evidence) => patch({ evidence })} />
+        <Inp id={`notes-${q.id}`} l="Notes" ph="Team discussion or follow-up notes..." rk={q.id} v={q.notes} fn={(notes) => patch({ notes })} />
       </div>
       <div className="chk-card-footer">
         <div className="chk-footer-left">
@@ -269,9 +282,9 @@ function BuilderView({ c, idx, count, onEdit, onSelect, onDelete }: { c: CustomC
       <section className="chk-card" aria-label="Checklist details">
         <h3>Checklist Details</h3>
         <div className="chk-builder-meta-grid">
-          <Inp id="chk-title-input" l="Title" v={c.title} fn={(title) => onEdit({ change: 'updateChecklist', id: c.id, patch: { title } })} />
-          <Inp id="chk-standard-input" l="Standard / Reference" ph="e.g. OSHA 1910.119(e), API RP 752, CCPS" v={c.standard} fn={(standard) => onEdit({ change: 'updateChecklist', id: c.id, patch: { standard } })} />
-          <Ta id="chk-desc-input" l="Description" full ph="Scope and purpose of this checklist..." v={c.description} fn={(description) => onEdit({ change: 'updateChecklist', id: c.id, patch: { description } })} />
+          <Inp id="chk-title-input" l="Title" rk={c.id} v={c.title} fn={(title) => onEdit({ change: 'updateChecklist', id: c.id, patch: { title } })} />
+          <Inp id="chk-standard-input" l="Standard / Reference" ph="e.g. OSHA 1910.119(e), API RP 752, CCPS" rk={c.id} v={c.standard} fn={(standard) => onEdit({ change: 'updateChecklist', id: c.id, patch: { standard } })} />
+          <Ta id="chk-desc-input" l="Description" full ph="Scope and purpose of this checklist..." rk={c.id} v={c.description} fn={(description) => onEdit({ change: 'updateChecklist', id: c.id, patch: { description } })} />
         </div>
         <div className="chk-builder-actions">
           <Button onClick={() => { const copyId = newId(); onEdit({ change: 'duplicateChecklist', id: c.id, copyId }); onSelect(copyId); }}>Duplicate checklist</Button>
@@ -295,7 +308,7 @@ function BuilderView({ c, idx, count, onEdit, onSelect, onDelete }: { c: CustomC
         {c.questions.map((q, qi) => <QRow key={q.id} i={qi} total={c.questions.length} q={q} secs={c.sections} cid={c.id} onEdit={onEdit} />)}
         <div className="chk-builder-q">
           <div className="chk-builder-q-head"><span className="chk-builder-q-num">Add a new question</span></div>
-          <Inp id="chk-new-q-prompt" l="Question prompt" ph="Write the review question..." v={newPrompt} fn={setNewPrompt} onEnter={addQ} />
+          <Inp id="chk-new-q-prompt" l="Question prompt" ph="Write the review question..." live v={newPrompt} fn={setNewPrompt} onEnter={addQ} />
           <div className="chk-builder-q-row">
             <F id="chk-new-q-section" l="Section"><select id="chk-new-q-section" value={secPick} onChange={(e) => setSecPick(e.target.value)}>{c.sections.map((s) => <option key={s} value={s}>{s}</option>)}</select></F>
             <F id="chk-new-q-type" l="Answer type"><select id="chk-new-q-type" value={typePick} onChange={(e) => setTypePick(e.target.value as QuestionType)}>{QUESTION_TYPES.map((t) => <option key={t} value={t}>{QUESTION_TYPE_LABELS[t]}</option>)}</select></F>
@@ -323,8 +336,6 @@ function SecRow({ name, n, i, total, cid, onEdit }: { name: string; n: number; i
 }
 
 function QRow({ i, total, q, secs, cid, onEdit }: { i: number; total: number; q: ChecklistQuestion; secs: string[]; cid: string; onEdit: (e: ChecklistEdit) => void }) {
-  const [txt, setTxt] = useState((q.choices ?? []).join('\n'));
-  useEffect(() => setTxt((q.choices ?? []).join('\n')), [q.choices]);
   const patch = (p: ChecklistQuestionPatch) => onEdit({ change: 'updateQuestion', checklistId: cid, questionId: q.id, patch: p });
   return (
     <div className="chk-builder-q">
@@ -336,13 +347,13 @@ function QRow({ i, total, q, secs, cid, onEdit }: { i: number; total: number; q:
           <Button kind="danger" onClick={() => onEdit({ change: 'removeQuestion', checklistId: cid, questionId: q.id })}>Delete</Button>
         </div>
       </div>
-      <Ta id={`bq-prompt-${q.id}`} l="Prompt" v={q.prompt} fn={(prompt) => patch({ prompt })} />
+      <Ta id={`bq-prompt-${q.id}`} l="Prompt" rk={q.id} v={q.prompt} fn={(prompt) => patch({ prompt })} />
       <div className="chk-builder-q-row">
         <F id={`bq-sec-${q.id}`} l="Section"><select id={`bq-sec-${q.id}`} value={q.section} onChange={(e) => patch({ section: e.target.value })}>{secs.map((s) => <option key={s} value={s}>{s}</option>)}</select></F>
         <F id={`bq-type-${q.id}`} l="Answer type"><select id={`bq-type-${q.id}`} value={q.type} onChange={(e) => patch({ type: e.target.value as QuestionType })}>{QUESTION_TYPES.map((t) => <option key={t} value={t}>{QUESTION_TYPE_LABELS[t]}</option>)}</select></F>
         <F id={`bq-prio-${q.id}`} l="Default priority"><select id={`bq-prio-${q.id}`} value={q.priority} onChange={(e) => patch({ priority: e.target.value as QuestionPriority })}>{QUESTION_PRIORITIES.map((p) => <option key={p || 'none'} value={p}>{QUESTION_PRIORITY_LABELS[p]}</option>)}</select></F>
       </div>
-      {q.type === 'select' && <Ta id={`bq-choices-${q.id}`} l="Pick list choices (one per line)" rows={3} ph={'Option 1\nOption 2\nOption 3'} v={txt} fn={(v) => { setTxt(v); patch({ choices: v.split('\n').map((l) => l.trim()).filter(Boolean) }); }} />}
+      {q.type === 'select' && <Ta id={`bq-choices-${q.id}`} l="Pick list choices (one per line)" rows={3} ph={'Option 1\nOption 2\nOption 3'} rk={q.id} v={(q.choices ?? []).join('\n')} fn={(v) => patch({ choices: v.split('\n').map((l) => l.trim()).filter(Boolean) })} />}
     </div>
   );
 }

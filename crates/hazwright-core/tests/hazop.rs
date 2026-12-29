@@ -33,7 +33,16 @@ fn filled() -> (tempfile::TempDir, Study, String) {
     let (folder, mut study) = study();
     study.apply(Action::AddNode { name: "N".into(), intent: "".into(), deviations: vec!["No flow".into()] }).unwrap();
     let deviation = records(&study, Kind::Deviation)[0].id.clone();
-    study.apply(Action::AddScenario { deviation, after: None, cause: "Pump stops".into() }).unwrap();
+    study
+        .apply(Action::AddScenario {
+            deviation,
+            after: None,
+            cause: "Pump stops".into(),
+            consequence: None,
+            values: Default::default(),
+            items: Vec::new(),
+        })
+        .unwrap();
     let cause = records(&study, Kind::Scenario)[0].id.clone();
 
     let mut all = setup(&study).columns;

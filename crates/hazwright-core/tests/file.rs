@@ -94,8 +94,14 @@ fn a_copy_opens_while_the_original_stays_open() {
     study.save_copy(&copy).unwrap();
     let records = Study::open(&copy).unwrap().load().unwrap().records;
     assert_eq!(records.iter().filter(|r| r.kind != Kind::Setup).count(), 1);
-    assert!(matches!(study.save_copy(&copy), Err(Error::AlreadyExists)));
+    // C7: exporting over an existing separate copy replaces it atomically, while refusing self.path.
+    add_node(&mut study, "Discharge drum");
+    study.save_copy(&copy).unwrap();
+    let updated_records = Study::open(&copy).unwrap().load().unwrap().records;
+    assert_eq!(updated_records.iter().filter(|r| r.kind != Kind::Setup).count(), 2);
     assert!(matches!(study.save_copy(&path), Err(Error::AlreadyExists)));
+    let canonical_alias = path.parent().unwrap().join(".").join("original.hazw");
+    assert!(matches!(study.save_copy(&canonical_alias), Err(Error::AlreadyExists)));
 }
 
 #[test]
@@ -202,4 +208,115 @@ fn the_side_file_stays_small_even_if_nobody_tidies() {
     }
     let size = folder.path().join("busy.hazw-wal").metadata().unwrap().len();
     assert!(size < 6_000_000, "the side file grew to {size} bytes");
+}
+
+#[test]
+fn pid_assets_live_outside_undo_history_and_copy_on_export() {
+    let (_folder, path) = place("pid.hazw");
+    let mut study = Study::create(&path, "P&ID Study").unwrap();
+    let pdf_a = b"%PDF-1.7 fake drawing A content".to_vec();
+    let pdf_b = b"%PDF-1.7 fake drawing B content".to_vec();
+
+    assert!(matches!(study.save_pid_asset("  ", "empty.pdf", &pdf_a), Err(Error::Rule(_))));
+    study.save_pid_asset("pid-1", "P&ID-101.pdf", &pdf_a).unwrap();
+    study.save_pid_asset("pid-2", "P&ID-102.pdf", &pdf_b).unwrap();
+
+    assert_eq!(study.load_pid_asset("pid-1").unwrap(), Some(("P&ID-101.pdf".into(), pdf_a.clone())));
+    assert_eq!(study.load_pid_asset("missing").unwrap(), None);
+    assert_eq!(
+        study.list_pid_assets().unwrap(),
+        vec![("pid-1".into(), "P&ID-101.pdf".into()), ("pid-2".into(), "P&ID-102.pdf".into())]
+    );
+
+    // Undo/redo must not affect pid_asset or store PDF blobs in history.
+    assert_eq!(study.load().unwrap().undo, None);
+    add_node(&mut study, "Reactor R-101");
+    study.undo().unwrap();
+    assert_eq!(study.load_pid_asset("pid-1").unwrap(), Some(("P&ID-101.pdf".into(), pdf_a.clone())));
+    study.redo().unwrap();
+
+    // save_copy and encrypt_copy both carry pid_asset rows into the exported study.
+    let copy = path.with_file_name("exported.hazw");
+    study.save_copy(&copy).unwrap();
+    let copy_study = Study::open(&copy).unwrap();
+    assert_eq!(copy_study.load_pid_asset("pid-1").unwrap(), Some(("P&ID-101.pdf".into(), pdf_a.clone())));
+    assert_eq!(copy_study.list_pid_assets().unwrap().len(), 2);
+
+    let enc_copy = path.with_file_name("exported-enc.hazw");
+    study.encrypt_copy(&enc_copy, "pid-export-key").unwrap();
+    let enc_study = Study::open_with_key(&enc_copy, Some("pid-export-key")).unwrap();
+    assert_eq!(enc_study.load_pid_asset("pid-2").unwrap(), Some(("P&ID-102.pdf".into(), pdf_b)));
+
+    study.delete_pid_asset("pid-1").unwrap();
+    assert_eq!(study.load_pid_asset("pid-1").unwrap(), None);
+    assert_eq!(study.list_pid_assets().unwrap(), vec![("pid-2".into(), "P&ID-102.pdf".into())]);
+}
+
+#[test]
+fn open_readonly_preserves_exact_bytes_and_opens_read_only_files() {
+    let (folder, path) = place("baseline.hazw");
+    let mut study = Study::create(&path, "Signed Baseline").unwrap();
+    add_node(&mut study, "Baseline Node V-101");
+    drop(study);
+
+    let before_bytes = std::fs::read(&path).unwrap();
+    let records = Study::open_readonly(&path, None).unwrap();
+    assert_eq!(records.iter().find(|r| r.kind == Kind::Node).unwrap().text, "Baseline Node V-101");
+    assert_eq!(std::fs::read(&path).unwrap(), before_bytes, "open_readonly must never alter file bytes");
+
+    // Mark file read-only (chmod 444): Study::open refuses, Study::open_readonly succeeds.
+    let mut perms = std::fs::metadata(&path).unwrap().permissions();
+    perms.set_readonly(true);
+    std::fs::set_permissions(&path, perms).unwrap();
+
+    assert!(matches!(Study::open(&path), Err(Error::ReadOnly)));
+    let ro_records = Study::open_readonly(&path, None).unwrap();
+    assert_eq!(ro_records, records);
+    assert_eq!(std::fs::read(&path).unwrap(), before_bytes);
+
+    // Encrypted baseline also opens read-only without changing bytes.
+    let enc_path = folder.path().join("baseline-enc.hazw");
+    let mut enc = Study::create_encrypted(&enc_path, "Encrypted Baseline", "base-key").unwrap();
+    add_node(&mut enc, "Secret Vessel V-202");
+    drop(enc);
+    let enc_before = std::fs::read(&enc_path).unwrap();
+    assert!(matches!(Study::open_readonly(&enc_path, None), Err(Error::PassphraseRequired)));
+    assert!(matches!(Study::open_readonly(&enc_path, Some("wrong")), Err(Error::WrongPassphrase)));
+    let enc_records = Study::open_readonly(&enc_path, Some("base-key")).unwrap();
+    assert_eq!(enc_records.iter().find(|r| r.kind == Kind::Node).unwrap().text, "Secret Vessel V-202");
+    assert_eq!(std::fs::read(&enc_path).unwrap(), enc_before);
+}
+
+#[test]
+fn corrupted_record_text_is_rejected_as_damaged_on_open() {
+    let (_folder, path) = place("tampered.hazw");
+    let mut study = Study::create(&path, "Integrity Study").unwrap();
+    add_node(&mut study, "Original Vessel V-101");
+    drop(study);
+
+    // Tamper with the record text directly in SQLite without updating record_crc.
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute("UPDATE record SET text = 'Tampered Vessel V-999' WHERE kind = 'node'", []).unwrap();
+    drop(db);
+
+    assert!(matches!(Study::open(&path), Err(Error::Damaged)));
+    assert!(matches!(Study::open_readonly(&path, None), Err(Error::Damaged)));
+
+    // Backward compatibility: a legacy file with empty record_crc opens cleanly and backfills CRCs.
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute("DELETE FROM record_crc", []).unwrap();
+    drop(db);
+
+    let legacy = Study::open(&path).unwrap();
+    assert_eq!(
+        legacy.load().unwrap().records.iter().find(|r| r.kind == Kind::Node).unwrap().text,
+        "Tampered Vessel V-999"
+    );
+    drop(legacy);
+
+    // Once backfilled, deleting a row from record_crc or record is rejected as damaged.
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute("DELETE FROM record_crc WHERE id IN (SELECT id FROM record WHERE kind = 'node')", []).unwrap();
+    drop(db);
+    assert!(matches!(Study::open(&path), Err(Error::Damaged)));
 }

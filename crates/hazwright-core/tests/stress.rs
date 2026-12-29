@@ -105,7 +105,8 @@ fn build(path: &Path, rows: usize, causes: usize, nodes: Option<usize>) {
     let shared = (rows * 3 / 10).max(1);
     let db = rusqlite::Connection::open(path).unwrap();
     db.execute_batch(&format!(
-        "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < {max})
+        "DELETE FROM record_crc;
+         WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < {max})
          INSERT INTO record (id, kind, parent, item, position, text, detail)
          SELECT 'n' || i, 'node', NULL, NULL, i, 'Node ' || i, 'Design intent ' || i FROM n WHERE i < {nodes}
          UNION ALL SELECT 'd' || i, 'deviation', 'n' || (i / {per_node}), NULL, i % {per_node}, 'Deviation ' || i, '' FROM n WHERE i < {deviations}
@@ -157,10 +158,27 @@ fn timings(rows: usize, causes: usize, nodes: Option<usize>, label: &str) {
     };
     let text = || "A new wording".to_string();
     run("edit a cause", Action::SetText { id: "s0".into(), field: Field::Text, value: text() });
-    run("add a cause at the end", Action::AddScenario { deviation: "d0".into(), after: None, cause: text() });
+    run(
+        "add a cause at the end",
+        Action::AddScenario {
+            deviation: "d0".into(),
+            after: None,
+            cause: text(),
+            consequence: None,
+            values: Default::default(),
+            items: Vec::new(),
+        },
+    );
     run(
         "add a cause below the first",
-        Action::AddScenario { deviation: "d0".into(), after: Some("s0".into()), cause: text() },
+        Action::AddScenario {
+            deviation: "d0".into(),
+            after: Some("s0".into()),
+            cause: text(),
+            consequence: None,
+            values: Default::default(),
+            items: Vec::new(),
+        },
     );
     run("add a new safeguard", Action::AddItem { scenario: "s1".into(), kind: Kind::Safeguard, text: text() });
     run(
@@ -234,6 +252,9 @@ fn a_long_meeting_of_5000_entries() {
                 deviation: deviation.clone(),
                 after: None,
                 cause: format!("Cause {i} pump stops on low suction"),
+                consequence: None,
+                values: Default::default(),
+                items: Vec::new(),
             },
             1 => Action::SetText { id: scenario.clone(), field: Field::Detail, value: format!("Consequence {i}") },
             _ => Action::AddItem {
@@ -336,7 +357,14 @@ fn random_action(state: &State, rng: &mut Rng) -> Action {
         1 => Action::AddDeviation { node: pick(state, rng, Kind::Node), name: text },
         2 | 3 => {
             let after = (rng.below(2) == 0).then(|| pick(state, rng, Kind::Scenario));
-            Action::AddScenario { deviation: pick(state, rng, Kind::Deviation), after, cause: text }
+            Action::AddScenario {
+                deviation: pick(state, rng, Kind::Deviation),
+                after,
+                cause: text,
+                consequence: None,
+                values: Default::default(),
+                items: Vec::new(),
+            }
         }
         4 => Action::CopyScenario { id: pick(state, rng, Kind::Scenario) },
         5 => Action::SetText { id: pick(state, rng, Kind::Scenario), field: Field::Detail, value: text },
@@ -415,7 +443,14 @@ fn changing_capitals_in_one_place_only() {
     let deviation = state(&study).values().find(|r| r.kind == Kind::Deviation).unwrap().id.clone();
     for cause in ["one", "two"] {
         let patch = study
-            .apply(Action::AddScenario { deviation: deviation.clone(), after: None, cause: cause.into() })
+            .apply(Action::AddScenario {
+                deviation: deviation.clone(),
+                after: None,
+                cause: cause.into(),
+                consequence: None,
+                values: Default::default(),
+                items: Vec::new(),
+            })
             .unwrap();
         study
             .apply(Action::AddItem {
@@ -647,7 +682,14 @@ fn saving_when_the_disk_is_full() {
     let mut saved = 0;
     let error = loop {
         let cause = format!("{saved} {}", "long wording ".repeat(200));
-        match study.apply(Action::AddScenario { deviation: deviation.clone(), after: None, cause }) {
+        match study.apply(Action::AddScenario {
+            deviation: deviation.clone(),
+            after: None,
+            cause,
+            consequence: None,
+            values: Default::default(),
+            items: Vec::new(),
+        }) {
             Ok(_) => saved += 1,
             Err(error) => break error,
         }

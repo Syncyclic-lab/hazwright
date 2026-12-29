@@ -74,18 +74,12 @@ fn upgraded_study_missing_v2_sections_receives_defaults_on_open() {
     let path = folder.path().join("legacy.hazw");
     drop(Study::create(&path, "Legacy").unwrap());
     let db = rusqlite::Connection::open(&path).unwrap();
-    for section in [
-        "project",
-        "pid",
-        "checklists",
-        "bowties",
-        "methodologies",
-        "revalidation",
-        "sessions",
-        "attachments",
-    ] {
+    for section in
+        ["project", "pid", "checklists", "bowties", "methodologies", "revalidation", "sessions", "attachments"]
+    {
         db.execute("DELETE FROM record WHERE id = ?1", [format!("setup:{section}")]).unwrap();
     }
+    db.execute_batch("DROP TABLE IF EXISTS record_crc;").unwrap();
     drop(db);
 
     let study = Study::open(&path).unwrap();
@@ -159,31 +153,24 @@ fn set_section_rejects_unknown_section_invalid_json_non_object_and_oversize() {
 
     // Unknown or non-v2 sections must be rejected.
     for bad_section in ["matrix", "governance", "hazop", "unknown", ""] {
-        let err = study
-            .apply(Action::SetSection { section: bad_section.into(), json: "{}".into() })
-            .unwrap_err();
+        let err = study.apply(Action::SetSection { section: bad_section.into(), json: "{}".into() }).unwrap_err();
         assert!(matches!(err, Error::Rule(_)), "expected Rule error for section {bad_section:?}, got {err:?}");
     }
 
     // Invalid JSON syntax must be rejected.
-    let err = study
-        .apply(Action::SetSection { section: "project".into(), json: "{not valid json".into() })
-        .unwrap_err();
+    let err =
+        study.apply(Action::SetSection { section: "project".into(), json: "{not valid json".into() }).unwrap_err();
     assert!(matches!(err, Error::Rule(_)));
 
     // Valid JSON that is not an object must be rejected.
     for non_object in ["[]", "\"hello\"", "42", "true", "null"] {
-        let err = study
-            .apply(Action::SetSection { section: "bowties".into(), json: non_object.into() })
-            .unwrap_err();
+        let err = study.apply(Action::SetSection { section: "bowties".into(), json: non_object.into() }).unwrap_err();
         assert!(matches!(err, Error::Rule(_)), "expected Rule error for non-object {non_object}");
     }
 
     // Oversize payloads: > 4 MB for non-pid, > 16 MB for pid.
     let over_4mb = format!(r#"{{"pad":"{}"}}"#, "a".repeat(4_000_000));
-    let err = study
-        .apply(Action::SetSection { section: "checklists".into(), json: over_4mb.clone() })
-        .unwrap_err();
+    let err = study.apply(Action::SetSection { section: "checklists".into(), json: over_4mb.clone() }).unwrap_err();
     assert!(matches!(err, Error::Rule(_)));
 
     // Same >4 MB payload is allowed for `pid` (up to 16 MB).
@@ -191,9 +178,7 @@ fn set_section_rejects_unknown_section_invalid_json_non_object_and_oversize() {
 
     // >16 MB payload is rejected for `pid`.
     let over_16mb = format!(r#"{{"pad":"{}"}}"#, "a".repeat(16_000_000));
-    let err = study
-        .apply(Action::SetSection { section: "pid".into(), json: over_16mb })
-        .unwrap_err();
+    let err = study.apply(Action::SetSection { section: "pid".into(), json: over_16mb }).unwrap_err();
     assert!(matches!(err, Error::Rule(_)));
 }
 
@@ -202,10 +187,7 @@ fn setup_file_excludes_all_v2_and_v22_sections() {
     let (_folder, mut study) = new_study();
 
     study
-        .apply(Action::SetSection {
-            section: "project".into(),
-            json: r#"{"projectName":"Secret Plant"}"#.into(),
-        })
+        .apply(Action::SetSection { section: "project".into(), json: r#"{"projectName":"Secret Plant"}"#.into() })
         .unwrap();
     study
         .apply(Action::SetSection {
@@ -240,7 +222,8 @@ fn setup_file_excludes_all_v2_and_v22_sections() {
     study
         .apply(Action::SetSection {
             section: "sessions".into(),
-            json: r#"{"activeSessionId":null,"sessions":[{"id":"s1","label":"Secret Session"}],"parkingLot":[]}"#.into(),
+            json: r#"{"activeSessionId":null,"sessions":[{"id":"s1","label":"Secret Session"}],"parkingLot":[]}"#
+                .into(),
         })
         .unwrap();
     study
@@ -254,16 +237,9 @@ fn setup_file_excludes_all_v2_and_v22_sections() {
     let parsed: Value = serde_json::from_str(&setup_text).unwrap();
     let sections = parsed["sections"].as_object().unwrap();
 
-    for excluded in [
-        "project",
-        "pid",
-        "checklists",
-        "bowties",
-        "methodologies",
-        "revalidation",
-        "sessions",
-        "attachments",
-    ] {
+    for excluded in
+        ["project", "pid", "checklists", "bowties", "methodologies", "revalidation", "sessions", "attachments"]
+    {
         assert!(!sections.contains_key(excluded), "setup_file leaked section {excluded}");
     }
     assert!(!setup_text.contains("Secret Plant"));

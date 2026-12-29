@@ -38,7 +38,14 @@ fn crash_child() {
     let start = records.iter().filter(|r| r.kind == Kind::Scenario).count();
     for number in start..1_000_000 {
         study
-            .apply(Action::AddScenario { deviation: deviation.clone(), after: None, cause: format!("cause {number}") })
+            .apply(Action::AddScenario {
+                deviation: deviation.clone(),
+                after: None,
+                cause: format!("cause {number}"),
+                consequence: None,
+                values: Default::default(),
+                items: Vec::new(),
+            })
             .unwrap();
         println!("\nsaved {number}");
         study.tidy().unwrap();
@@ -83,8 +90,14 @@ fn saved_then_idle_child() {
     let records = study.load().unwrap().records;
     let deviation = records.iter().find(|r| r.kind == Kind::Deviation).unwrap().id.clone();
     for number in 0..200 {
-        let action =
-            Action::AddScenario { deviation: deviation.clone(), after: None, cause: format!("cause {number}") };
+        let action = Action::AddScenario {
+            deviation: deviation.clone(),
+            after: None,
+            cause: format!("cause {number}"),
+            consequence: None,
+            values: Default::default(),
+            items: Vec::new(),
+        };
         study.apply(action).unwrap();
         if std::env::var("HAZWRIGHT_UNTIDY").is_err() {
             study.tidy().unwrap(); // the program does this after every save
@@ -182,7 +195,14 @@ fn a_backup_put_back_over_a_full_side_file_is_what_opens() {
     let current = folder.path().join("current.hazw");
     study = Study::open(&path).unwrap();
     study
-        .apply(Action::AddScenario { deviation: deviation.clone(), after: None, cause: "after the plain copy".into() })
+        .apply(Action::AddScenario {
+            deviation: deviation.clone(),
+            after: None,
+            cause: "after the plain copy".into(),
+            consequence: None,
+            values: Default::default(),
+            items: Vec::new(),
+        })
         .unwrap();
     study.tidy().unwrap();
     let saved = folder.path().join("saved.hazw");
@@ -192,7 +212,16 @@ fn a_backup_put_back_over_a_full_side_file_is_what_opens() {
     let changed = folder.path().join("changed.hazw");
     std::fs::copy(&path, &changed).unwrap();
     let mut elsewhere = Study::open(&changed).unwrap();
-    elsewhere.apply(Action::AddScenario { deviation, after: None, cause: "elsewhere".into() }).unwrap();
+    elsewhere
+        .apply(Action::AddScenario {
+            deviation,
+            after: None,
+            cause: "elsewhere".into(),
+            consequence: None,
+            values: Default::default(),
+            items: Vec::new(),
+        })
+        .unwrap();
     drop(elsewhere);
 
     for (backup, what) in [(&plain, "a plain copy"), (&saved, "a saved copy"), (&changed, "a changed copy")] {
@@ -220,7 +249,8 @@ fn an_edit_in_a_ten_thousand_row_study_takes_under_50_ms() {
     // Fill the file directly, because 10,000 separate saves would make the test slow.
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(
-        "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 9999)
+        "DELETE FROM record_crc;
+         WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 9999)
          INSERT INTO record (id, kind, parent, item, position, text, detail) SELECT 'd' || i, 'deviation', (SELECT id FROM record WHERE kind = 'node'), NULL, i + 1, 'Deviation ' || i, '' FROM n WHERE i < 1000
          UNION ALL SELECT 's' || i, 'scenario', 'd' || (i / 10), NULL, i % 10, 'Cause ' || i, 'Consequence ' || i FROM n
          UNION ALL SELECT 'g' || i, 'safeguard', NULL, NULL, 0, 'Safeguard ' || i, '' FROM n WHERE i < 3000

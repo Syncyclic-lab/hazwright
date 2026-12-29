@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from 'vitest';
 import {
+  CMMS_SECRET_KEYS,
   CMMS_STORAGE_KEY,
   CMMS_VALUE_KEYS,
   buildCmmsRequest,
@@ -8,14 +9,17 @@ import {
   defaultCmmsConfig,
   encodeBase64,
   loadCmmsConfig,
+  loadCmmsConfigWithSecrets,
   maskHeadersForPreview,
   parseCmmsResponse,
   pushRecommendationToCmms,
-  resetCmmsConfig,
-  saveCmmsConfig,
+  resetCmmsConfigWithSecrets,
+  saveCmmsConfigWithSecrets,
   testCmmsConnection,
   validateCmmsConfig,
+  validateCmmsEndpointUrl,
   type CmmsHttpRequest,
+  type CmmsSecretStoreLike,
   type CmmsStorageLike,
   type CmmsTransport,
 } from './cmms';
@@ -32,6 +36,16 @@ function memoryStorage(initial: Record<string, string> = {}): CmmsStorageLike & 
     removeItem: (key) => {
       delete data[key];
     },
+  };
+}
+
+function memorySecretStore(): CmmsSecretStoreLike & { map: Map<string, string> } {
+  const map = new Map<string, string>();
+  return {
+    map,
+    secretGet: async (k) => map.get(k) ?? null,
+    secretSet: async (k, v) => { map.set(k, v); },
+    secretDelete: async (k) => { map.delete(k); },
   };
 }
 
@@ -109,9 +123,10 @@ function sampleRec(overrides: Partial<RecommendationRow> = {}): RecommendationRo
   };
 }
 
-describe('cmms: localStorage persistence & validation', () => {
-  test('saves, loads, resets config in localStorage and recovers from corrupted JSON', () => {
+describe('cmms: secure storage & HTTPS validation (R3)', () => {
+  test('never writes passwords/tokens to localStorage and round-trips secrets via secret store', async () => {
     const store = memoryStorage();
+    const secrets = memorySecretStore();
     const initial = loadCmmsConfig(store);
     expect(initial.provider).toBe('jira');
 
@@ -122,28 +137,72 @@ describe('cmms: localStorage persistence & validation', () => {
       username: 'hazop_bot',
       secret: 's3cr3t',
       csrfToken: 'csrf-xyz',
+      customHeaderValue: 'hdr-secret',
       sapNotificationType: 'M1',
       sapPlannerGroup: 'P02',
     };
-    saveCmmsConfig(sapCfg, store);
+    await saveCmmsConfigWithSecrets(sapCfg, store, secrets);
+
+    // R3: plain-text secrets MUST NEVER be persisted in localStorage
+    expect(store.data[CMMS_STORAGE_KEY]).toBeDefined();
+    expect(store.data[CMMS_STORAGE_KEY]).not.toContain('s3cr3t');
+    expect(store.data[CMMS_STORAGE_KEY]).not.toContain('csrf-xyz');
+    expect(store.data[CMMS_STORAGE_KEY]).not.toContain('hdr-secret');
     expect(loadCmmsConfig(store)).toMatchObject({
+      provider: 'sap',
+      username: 'hazop_bot',
+      secret: '',
+      csrfToken: '',
+      customHeaderValue: '',
+      sapNotificationType: 'M1',
+    });
+
+    const hydrated = await loadCmmsConfigWithSecrets(store, secrets);
+    expect(hydrated).toMatchObject({
       provider: 'sap',
       username: 'hazop_bot',
       secret: 's3cr3t',
       csrfToken: 'csrf-xyz',
+      customHeaderValue: 'hdr-secret',
       sapNotificationType: 'M1',
     });
 
-    resetCmmsConfig(store);
+    await resetCmmsConfigWithSecrets(store, secrets);
     expect(store.data[CMMS_STORAGE_KEY]).toBeUndefined();
+    expect(secrets.map.size).toBe(0);
 
     const broken = memoryStorage({ [CMMS_STORAGE_KEY]: '{not-valid-json' });
     expect(loadCmmsConfig(broken).provider).toBe('jira');
   });
 
-  test('validates required endpoint, provider fields, and auth credentials', () => {
+  test('migrates and scrubs legacy plain-text secrets out of localStorage', async () => {
+    const store = memoryStorage({
+      [CMMS_STORAGE_KEY]: JSON.stringify({
+        provider: 'sap',
+        username: 'legacy_user',
+        secret: 'legacy_pw',
+        csrfToken: 'legacy_csrf',
+      }),
+    });
+    const secrets = memorySecretStore();
+    const loaded = await loadCmmsConfigWithSecrets(store, secrets);
+    expect(loaded.secret).toBe('legacy_pw');
+    expect(loaded.csrfToken).toBe('legacy_csrf');
+    expect(secrets.map.get(CMMS_SECRET_KEYS.secret)).toBe('legacy_pw');
+    expect(secrets.map.get(CMMS_SECRET_KEYS.csrfToken)).toBe('legacy_csrf');
+    expect(store.data[CMMS_STORAGE_KEY]).not.toContain('legacy_pw');
+    expect(store.data[CMMS_STORAGE_KEY]).not.toContain('legacy_csrf');
+  });
+
+  test('validates required endpoint, HTTPS-only for remote hosts, provider fields, and auth credentials', () => {
     expect(validateCmmsConfig({ ...defaultCmmsConfig('jira'), endpoint: '' })).toContain('endpoint URL');
-    expect(validateCmmsConfig({ ...defaultCmmsConfig('jira'), endpoint: 'ftp://bad' })).toContain('http:// or https://');
+    expect(validateCmmsConfig({ ...defaultCmmsConfig('jira'), endpoint: 'ftp://bad' })).toContain('https://');
+    expect(validateCmmsEndpointUrl('http://sap.example.com/odata')).toContain('https://');
+    expect(validateCmmsEndpointUrl('http://192.168.1.10/api')).toContain('https://');
+    expect(validateCmmsEndpointUrl('http://localhost:8080/webhook')).toBeNull();
+    expect(validateCmmsEndpointUrl('http://127.0.0.1:9000/webhook')).toBeNull();
+    expect(validateCmmsEndpointUrl('http://[::1]:9000/webhook')).toBeNull();
+    expect(validateCmmsEndpointUrl('https://sap.example.com/odata')).toBeNull();
     expect(validateCmmsConfig({ ...defaultCmmsConfig('jira'), jiraProjectKey: '' })).toContain('Project Key');
     expect(validateCmmsConfig({ ...defaultCmmsConfig('jira'), username: 'a@b.com', secret: '' })).toContain('email and API token');
     expect(validateCmmsConfig({ ...defaultCmmsConfig('maximo'), authMode: 'apikey', secret: '' })).toContain('API key');

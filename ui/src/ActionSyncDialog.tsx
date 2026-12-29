@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { api, type Action } from './api';
-import { buildActionSyncBatch, diffActionTracker, exportActionTrackerXlsx, parseActionTrackerXlsx, type ActionSyncResult } from './action-sync';
+import { buildActionSyncBatch, diffActionTracker, exportActionTrackerXlsx, parseActionTrackerXlsx, type ActionSyncResult, type ActionTrackerRow } from './action-sync';
 import type { Entries } from './model';
 import { Button, Dialog } from './ui';
 import './action-sync.scss';
@@ -25,6 +25,8 @@ function downloadXlsx(bytes: Uint8Array, filename: string): void {
 export function ActionSyncDialog({ entries, studyTitle, onApply, onClose, onExportBytes }: ActionSyncDialogProps) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [msg, setMsg] = useState(''), [err, setErr] = useState(''), [name, setName] = useState('');
+  const [rows, setRows] = useState<ActionTrackerRow[] | null>(null);
+  const [allowRefFallback, setAllowRefFallback] = useState(false);
   const [res, setRes] = useState<ActionSyncResult | null>(null);
   const [sel, setSel] = useState<Set<string>>(() => new Set());
   const [drag, setDrag] = useState(false), [busy, setBusy] = useState(false);
@@ -32,6 +34,14 @@ export function ActionSyncDialog({ entries, studyTitle, onApply, onClose, onExpo
   const recCount = useMemo(() => { let n = 0; for (const e of entries.values()) if (e.kind === 'recommendation') n++; return n; }, [entries]);
   const selDiffs = useMemo(() => (res ? res.diffs.filter((d) => sel.has(d.itemId)) : []), [res, sel]);
   const allSel = Boolean(res?.diffs.length && selDiffs.length === res.diffs.length);
+
+  const computeDiff = (parsed: ActionTrackerRow[], fallback: boolean) => {
+    const r = diffActionTracker(entries, parsed, { allowRefFallback: fallback });
+    setRes(r);
+    setSel(new Set(r.diffs.map((d) => d.itemId)));
+    if (!r.diffs.length) setMsg(r.matchedCount > 0 ? `Checked ${r.matchedCount} matched recommendations — all tracking fields are already up to date.` : 'No matching recommendations were found in this workbook.');
+    else setMsg('');
+  };
 
   const handleExport = async () => {
     setErr(''); setMsg(''); setBusy(true);
@@ -50,11 +60,17 @@ export function ActionSyncDialog({ entries, studyTitle, onApply, onClose, onExpo
   const loadFile = async (file: File) => {
     setErr(''); setMsg(''); setBusy(true);
     try {
-      const r = diffActionTracker(entries, parseActionTrackerXlsx(new Uint8Array(await file.arrayBuffer())));
-      setName(file.name); setRes(r); setSel(new Set(r.diffs.map((d) => d.itemId)));
-      if (!r.diffs.length) setMsg(r.matchedCount > 0 ? `Checked ${r.matchedCount} matched recommendations — all tracking fields are already up to date.` : 'No matching recommendations were found in this workbook.');
-    } catch (e) { setRes(null); setSel(new Set()); setErr(e instanceof Error ? e.message : 'Could not parse the selected .xlsx file.'); }
+      const parsed = parseActionTrackerXlsx(new Uint8Array(await file.arrayBuffer()));
+      setName(file.name);
+      setRows(parsed);
+      computeDiff(parsed, allowRefFallback);
+    } catch (e) { setRows(null); setRes(null); setSel(new Set()); setErr(e instanceof Error ? e.message : 'Could not parse the selected .xlsx file.'); }
     finally { setBusy(false); }
+  };
+
+  const toggleRefFallback = (nextVal: boolean) => {
+    setAllowRefFallback(nextVal);
+    if (rows) computeDiff(rows, nextVal);
   };
 
   const handleApply = async () => {
@@ -80,6 +96,17 @@ export function ActionSyncDialog({ entries, studyTitle, onApply, onClose, onExpo
             <input ref={fileRef} type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="action-sync-file-input" onChange={(e: ChangeEvent<HTMLInputElement>) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void loadFile(f); }} />
             <div className="action-sync-drop-text">{name ? <><strong>Loaded:</strong> {name}</> : 'Drop an updated Action Tracker .xlsx here, or choose a file'}</div>
             <Button kind="secondary" disabled={busy} onClick={() => fileRef.current?.click()}>Choose .xlsx File</Button>
+          </div>
+          <div className="action-sync-option" style={{ marginTop: 10, fontSize: 12.5 }}>
+            <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer' }}>
+              <input type="checkbox" checked={allowRefFallback} onChange={(e) => toggleRefFallback(e.target.checked)} />
+              <span>
+                Allow fallback matching by Ref (R1, R2…) when ID is missing
+                <span style={{ display: 'block', color: 'var(--muted, #5b6678)', fontSize: 11.5, marginTop: 2 }}>
+                  Caution: R1, R2… numbers can shift if recommendations were added, deleted, or reordered since export. Verify every matched row carefully before applying.
+                </span>
+              </span>
+            </label>
           </div>
         </section>
 

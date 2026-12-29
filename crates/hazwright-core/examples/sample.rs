@@ -12,7 +12,14 @@ fn main() -> hazwright_core::Result<()> {
     })?;
     let deviation = study.load()?.records.into_iter().find(|r| r.text == "High level").unwrap().id;
     let cause = "Level transmitter LT-101 reads low, so valve LV-101 stays closed";
-    let added = study.apply(Action::AddScenario { deviation, after: None, cause: cause.into() })?;
+    let added = study.apply(Action::AddScenario {
+        deviation,
+        after: None,
+        cause: cause.into(),
+        consequence: None,
+        values: Default::default(),
+        items: Vec::new(),
+    })?;
     let scenario = added.changes[0].id.clone();
     study.apply(Action::SetText {
         id: scenario.clone(),

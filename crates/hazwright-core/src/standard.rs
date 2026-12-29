@@ -67,10 +67,8 @@ fn columns(cause: &str, consequence: &str, safeguards: &str, recommendations: &s
 /// Parameter by parameter, with a ready list of deviations for each kind of
 /// equipment (the approach in CCPS, Guidelines for Hazard Evaluation Procedures).
 fn equipment() -> HazopSetup {
-    let mut setup = HazopSetup {
-        node_fields: vec![text_box("drawing", "P&ID", Width::Narrow)],
-        ..HazopSetup::default()
-    };
+    let mut setup =
+        HazopSetup { node_fields: vec![text_box("drawing", "P&ID", Width::Narrow)], ..HazopSetup::default() };
     setup.node_types.extend([
         node_type(
             "exchanger",
@@ -549,4 +547,3 @@ mod tests {
         assert!(setup.columns.iter().any(|c| c.id == "ignition-housekeeping"));
     }
 }
-

@@ -20,7 +20,14 @@ impl Bench {
         });
         for cause in causes {
             let deviation = bench.id("High level");
-            bench.run(Action::AddScenario { deviation, after: None, cause: (*cause).into() });
+            bench.run(Action::AddScenario {
+                deviation,
+                after: None,
+                cause: (*cause).into(),
+                consequence: None,
+                values: Default::default(),
+                items: Vec::new(),
+            });
         }
         bench
     }
@@ -68,7 +75,14 @@ impl Bench {
 fn a_new_cause_goes_below_the_current_one() {
     let mut b = Bench::new(&["A", "C"]);
     let (deviation, after) = (b.id("High level"), Some(b.id("A")));
-    b.run(Action::AddScenario { deviation, after, cause: "B".into() });
+    b.run(Action::AddScenario {
+        deviation,
+        after,
+        cause: "B".into(),
+        consequence: None,
+        values: Default::default(),
+        items: Vec::new(),
+    });
     assert_eq!(b.texts(Kind::Scenario), ["A", "B", "C"]);
 }
 
@@ -131,7 +145,8 @@ fn deleting_a_node_with_forty_thousand_rows_is_quick() {
     rusqlite::Connection::open(&path)
         .unwrap()
         .execute_batch(
-            "INSERT INTO record (id, kind, parent, item, position, text, detail) VALUES ('n', 'node', NULL, NULL, 0, 'Node', '');
+            "DELETE FROM record_crc;
+             INSERT INTO record (id, kind, parent, item, position, text, detail) VALUES ('n', 'node', NULL, NULL, 0, 'Node', '');
              INSERT INTO record (id, kind, parent, item, position, text, detail) VALUES ('d', 'deviation', 'n', NULL, 0, 'High', '');
              WITH RECURSIVE i(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM i WHERE i < 39999)
              INSERT INTO record (id, kind, parent, item, position, text, detail) SELECT 's' || i, 'scenario', 'd', NULL, i, 'Cause ' || i, '' FROM i;",
@@ -208,7 +223,14 @@ fn a_new_action_after_undo_clears_redo() {
     let mut b = Bench::new(&["A"]);
     assert_eq!(b.study.undo().unwrap().redo.as_deref(), Some("add cause"));
     let deviation = b.id("High level");
-    b.run(Action::AddScenario { deviation, after: None, cause: "B".into() });
+    b.run(Action::AddScenario {
+        deviation,
+        after: None,
+        cause: "B".into(),
+        consequence: None,
+        values: Default::default(),
+        items: Vec::new(),
+    });
     assert_eq!(b.study.redo().unwrap().changes, []);
     assert_eq!(b.texts(Kind::Scenario), ["B"]);
 }

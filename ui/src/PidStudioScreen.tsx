@@ -160,19 +160,67 @@ export function PidStudioScreen({
   }, [activeDoc, pdfBytes, localBytes]);
 
   const clearMissing = (id: string) => setMissingDocs((p) => { if (!(id in p)) return p; const n = { ...p }; delete n[id]; return n; });
+  const assetApi = api as unknown as {
+    savePidAsset?: (id: string, name: string, bytes: Uint8Array) => Promise<void>;
+    loadPidAsset?: (id: string) => Promise<Uint8Array | null>;
+  };
 
   useEffect(() => {
     if (!activeDoc) return;
     if (activeBytes) return void clearMissing(activeDoc.id);
-    if (!activeDoc.filePath || !isTauri) return;
     let dead = false;
-    setLoadingDocId(activeDoc.id);
-    void api.readBinaryFile(activeDoc.filePath)
-      .then((b) => { if (!dead) { setLocalBytes((p) => new Map(p).set(activeDoc.id, b)); clearMissing(activeDoc.id); } })
-      .catch((e) => { if (!dead) setMissingDocs((p) => ({ ...p, [activeDoc.id]: e instanceof Error ? e.message : String(e) })); })
-      .finally(() => { if (!dead) setLoadingDocId((c) => (c === activeDoc.id ? null : c)); });
+
+    const loadDoc = async () => {
+      // C4: Prefer loading embedded PDF bytes from the study's pid_asset table.
+      if (activeDoc.assetId && assetApi.loadPidAsset) {
+        setLoadingDocId(activeDoc.id);
+        try {
+          const bytes = await assetApi.loadPidAsset(activeDoc.assetId);
+          if (dead) return;
+          if (bytes && bytes.byteLength > 0) {
+            setLocalBytes((p) => new Map(p).set(activeDoc.id, bytes));
+            clearMissing(activeDoc.id);
+            return;
+          }
+        } catch (e) {
+          if (!dead && !activeDoc.filePath) {
+            setMissingDocs((p) => ({ ...p, [activeDoc.id]: e instanceof Error ? e.message : String(e) }));
+            return;
+          }
+        } finally {
+          if (!dead) setLoadingDocId((c) => (c === activeDoc.id ? null : c));
+        }
+      }
+
+      if (!activeDoc.filePath || !isTauri) return;
+      // R1: Never auto-read UNC or network paths (prevents NTLM hash leakage / remote fetch).
+      if (PS.isNetworkPath(activeDoc.filePath)) {
+        if (!dead) {
+          setMissingDocs((p) => ({
+            ...p,
+            [activeDoc.id]: 'Blocked network/UNC path for security. Click "Relink PDF" to embed a local copy.',
+          }));
+        }
+        return;
+      }
+
+      setLoadingDocId(activeDoc.id);
+      try {
+        const b = await api.readBinaryFile(activeDoc.filePath);
+        if (!dead) {
+          setLocalBytes((p) => new Map(p).set(activeDoc.id, b));
+          clearMissing(activeDoc.id);
+        }
+      } catch (e) {
+        if (!dead) setMissingDocs((p) => ({ ...p, [activeDoc.id]: e instanceof Error ? e.message : String(e) }));
+      } finally {
+        if (!dead) setLoadingDocId((c) => (c === activeDoc.id ? null : c));
+      }
+    };
+
+    void loadDoc();
     return () => { dead = true; };
-  }, [activeDoc?.id, activeDoc?.filePath, activeBytes, isTauri]);
+  }, [activeDoc?.id, activeDoc?.assetId, activeDoc?.filePath, activeBytes, isTauri]);
 
   useEffect(() => {
     if (!activeBytes) return void setPdfProxy(null);
@@ -233,13 +281,31 @@ export function PidStudioScreen({
     const task = getDocument({ data: bytes.slice() });
     const pageCount = (await task.promise).numPages;
     await task.destroy();
-    const dataBase64 = PS.shouldInlinePdf(bytes.byteLength, filePath) ? PS.bytesToBase64(bytes) : undefined;
-    const doc = mode === 'add' ? PS.newPidDocument(name, pageCount, { filePath, sizeBytes: bytes.byteLength, dataBase64 }) : activeDoc!;
+
+    let assetId: string | undefined;
+    if (isTauri && assetApi.savePidAsset) {
+      assetId = mode === 'relink' && activeDoc?.assetId ? activeDoc.assetId : newId();
+      await assetApi.savePidAsset(assetId, name, bytes);
+    }
+
+    const safePath = filePath && !PS.isNetworkPath(filePath) ? filePath : undefined;
+    const dataBase64 = !assetId && PS.shouldInlinePdf(bytes.byteLength, safePath) ? PS.bytesToBase64(bytes) : undefined;
+    const doc = mode === 'add'
+      ? PS.newPidDocument(name, pageCount, { filePath: assetId ? undefined : safePath, assetId, sizeBytes: bytes.byteLength, dataBase64 })
+      : activeDoc!;
     setLocalBytes((p) => new Map(p).set(doc.id, bytes));
     if (mode === 'relink') clearMissing(doc.id);
     onPdfLoaded?.(doc.id, bytes, file ?? new File([bytes.slice()], name, { type: 'application/pdf' }));
-    if (mode === 'add') { onEdit({ change: 'addDocument', document: doc }); jumpTo({ docId: doc.id, page: 1, x: 0.5, y: 0.5, zoom: 1 }); }
-    else onEdit({ change: 'updateDocument', id: doc.id, patch: { filePath, pageCount, sizeBytes: bytes.byteLength, dataBase64 } });
+    if (mode === 'add') {
+      onEdit({ change: 'addDocument', document: doc });
+      jumpTo({ docId: doc.id, page: 1, x: 0.5, y: 0.5, zoom: 1 });
+    } else {
+      onEdit({
+        change: 'updateDocument',
+        id: doc.id,
+        patch: { filePath: assetId ? undefined : safePath, assetId, pageCount, sizeBytes: bytes.byteLength, dataBase64 },
+      });
+    }
   };
 
   const runLoad = async (mode: 'add' | 'relink', list: { name: string; fp?: string; f?: File; load: () => Promise<Uint8Array> }[]) => {
@@ -256,7 +322,12 @@ export function PidStudioScreen({
     if (!isTauri) return void (mode === 'add' ? fileRef : relinkRef).current?.click();
     try {
       const paths = (await api.pickPdfFiles()) ?? [];
-      await runLoad(mode, paths.map((fp) => ({ name: fp.split(/[\\/]/).pop() || activeDoc?.name || 'drawing.pdf', fp, load: () => api.readBinaryFile(fp) })));
+      const blocked = paths.filter((fp) => PS.isNetworkPath(fp));
+      if (blocked.length) {
+        setErrMsg(`Refused to read network/UNC path (${blocked[0]}). Copy the PDF to a local folder first.`);
+      }
+      const safePaths = paths.filter((fp) => !PS.isNetworkPath(fp));
+      await runLoad(mode, safePaths.map((fp) => ({ name: fp.split(/[\\/]/).pop() || activeDoc?.name || 'drawing.pdf', fp, load: () => api.readBinaryFile(fp) })));
     } catch (e) { setErrMsg(`Could not ${mode === 'relink' ? 'relink PDF' : 'open PDF picker'}: ${String(e)}`); }
   };
 
@@ -314,6 +385,7 @@ export function PidStudioScreen({
       return void setPopover(null);
     }
     patchPop({ busy: true });
+    setErrMsg('');
     try {
       const req: CreatePhaFromPinRequest = {
         pinMode: pop.pinMode, text,
@@ -323,13 +395,24 @@ export function PidStudioScreen({
         newDeviationName: pop.deviationId === '__new__' ? pop.newDeviation.trim() || 'More flow' : undefined,
         docId, page, x: popover.point.x, y: popover.point.y,
       };
-      const c = onCreatePhaFromPin ? await onCreatePhaFromPin(req) : null;
+      // C6: Never save a pin with synthetic IDs if creating the PHA scenario fails or returns null.
+      if (!onCreatePhaFromPin) {
+        setErrMsg('Could not create PHA scenario from pin: worksheet handler is not connected.');
+        return;
+      }
+      const c = await onCreatePhaFromPin(req);
+      if (!c || !c.nodeId || !c.deviationId || !c.scenarioId) {
+        setErrMsg('Could not create the HAZOP cause/consequence for this pin. The pin was not saved.');
+        return;
+      }
       const pin: PidPhaPin = {
         id: newId(), docId, page, x: popover.point.x, y: popover.point.y, pinMode: pop.pinMode,
-        nodeId: c?.nodeId ?? req.nodeId ?? 'node-local', deviationId: c?.deviationId ?? req.deviationId ?? 'dev-local',
-        scenarioId: c?.scenarioId ?? newId(), label: c?.label ?? PS.nextPinLabel(data.pins, pop.pinMode),
+        nodeId: c.nodeId, deviationId: c.deviationId,
+        scenarioId: c.scenarioId, label: c.label || PS.nextPinLabel(data.pins, pop.pinMode),
       };
       onEdit({ change: 'addPin', pin }); setSel({ kind: 'pin', id: pin.id }); onSelectPin?.(pin); setPopover(null);
+    } catch (e) {
+      setErrMsg(`Could not create PHA scenario from pin: ${e instanceof Error ? e.message : String(e)}`);
     } finally { patchPop({ busy: false }); }
   };
 
@@ -432,7 +515,7 @@ export function PidStudioScreen({
                     <Button onClick={() => void pickPdfs('add')}>+ Upload PDF(s)</Button>
                     {!data.documents.length && <p className="pid-drawer-meta">No P&amp;ID PDFs loaded yet. Upload one or more PDF drawings.</p>}
                     {data.documents.map((doc) => (
-                      <Card key={doc.id} active={doc.id === docId} title={doc.name} onOpen={() => jumpTo({ docId: doc.id, page: 1, x: 0.5, y: 0.5, zoom })} del={`Remove ${doc.name}`} onDel={() => onEdit({ change: 'removeDocument', id: doc.id })} meta={`${doc.pageCount} ${doc.pageCount === 1 ? 'page' : 'pages'}${doc.filePath ? ' · Linked file' : ''}`}>
+                      <Card key={doc.id} active={doc.id === docId} title={doc.name} onOpen={() => jumpTo({ docId: doc.id, page: 1, x: 0.5, y: 0.5, zoom })} del={`Remove ${doc.name}`} onDel={() => onEdit({ change: 'removeDocument', id: doc.id })} meta={`${doc.pageCount} ${doc.pageCount === 1 ? 'page' : 'pages'}${doc.assetId ? ' · Embedded in study' : doc.filePath ? ' · Linked file' : ''}`}>
                         {doc.pageCount > 1 && (
                           <div className="pid-page-pills">
                             {Array.from({ length: doc.pageCount }, (_, i) => i + 1).map((p) => (

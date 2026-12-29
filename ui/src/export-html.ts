@@ -1,7 +1,10 @@
 // Self-Contained Interactive HTML Client Report generator (100% offline inline CSS/JS, O(N) streaming builder).
 import { readTrackingField } from './action-sync';
+import { BARRIER_TYPE_LABELS, EFFECTIVENESS_COLORS, EFFECTIVENESS_LABELS, bowtiesOf, type BowtieDiagram } from './bowtie';
+import { CHECKLISTS_ID, QUESTION_PRIORITY_LABELS, QUESTION_STATUS_LABELS, checklistsOf, type ChecklistQuestion, type ChecklistsData } from './checklists';
 import { ownText } from './hazop';
 import { asChance, causeOf, frequencyWords, KEY, layerInput, notCounted, rowsOf, scientific, setupOf as lopaOf, shortAnswer, silFor, sumOf, times, type LopaSetup } from './lopa';
+import { METHOD_CODE_LABELS, cellDisplayText, computeRpn, methodologiesOf, resolveRiskStage, rpnBand, type RiskAssessment } from './methodologies';
 import { linkedItems, type Entries, type ItemKind } from './model';
 import { normHex } from './ooxml';
 import { read, reportColumns } from './report-content';
@@ -175,6 +178,80 @@ export function makeInteractiveHtmlReport(entries: Entries, studyTitle: string, 
     lopaRows.push(`<tr data-row="lopa" data-node="${esc(ni?.nodeId ?? '')}" data-status="${esc(verdict.state)}" data-search="${esc(`LOPA ${i + 1} ${sheet.text} ${lRef} ${ni?.nodeLabel ?? ''} ${sheet.detail} ${ev} ${layers} ${vt} ${sil}`.toLowerCase())}"><td class="mono nowrap">LOPA ${i + 1}</td><td><strong>${esc(sheet.text || `LOPA ${i + 1}`)}</strong></td><td class="mono nowrap">${esc(lRef || '—')}</td><td>${esc(sheet.detail)}</td><td class="nowrap">${esc(sev ? `${sev.code} ${sev.name}` : '—')}</td><td>${esc(ev)}</td><td class="mono nowrap">${esc(fmtVal(sum.frequency, lopaSetup))}</td><td class="mono nowrap">${esc(fmtVal(input.target, lopaSetup))}</td><td class="pre-wrap">${esc(layers)}</td><td class="mono nowrap">${esc(fmtVal(verdict.state === 'incomplete' ? null : verdict.mitigated, lopaSetup))}</td><td><span class="status-pill ${vc}">${esc(vt)}</span></td><td class="nowrap">${esc(sil)}</td></tr>`);
   });
 
+  const fmtAns = (q: ChecklistQuestion) => {
+    const r = q.answer.trim(), l = r.toLowerCase();
+    if (q.type === 'yes-no-na' && (l === 'yes' || l === 'no' || l === 'na' || l === 'n/a')) return l === 'yes' ? 'Yes' : l === 'no' ? 'No' : 'N/A';
+    if (q.type === 'pass-fail' && (l === 'pass' || l === 'fail' || l === 'na' || l === 'n/a')) return l === 'pass' ? 'Pass' : l === 'fail' ? 'Fail' : 'N/A';
+    return r;
+  };
+
+  const checklists: ChecklistsData['checklists'] = entries.has(CHECKLISTS_ID) ? checklistsOf(entries).checklists : [];
+  const checklistsHtml = checklists.map((cl) => {
+    const c = { compliant: 0, gap: 0, na: 0, unanswered: 0 };
+    for (const q of cl.questions) c[q.status]++;
+    const rowsHtml = cl.questions.map((q) => {
+      const sc = q.status === 'compliant' ? 'status-closed' : q.status === 'gap' ? 'status-gap' : 'status-open';
+      const ev = [q.evidence.trim() && `Evidence: ${q.evidence.trim()}`, q.notes.trim() && (q.evidence.trim() ? `Notes: ${q.notes.trim()}` : q.notes.trim()), q.recommendationText?.trim() && `Rec: ${q.recommendationText.trim()}`].filter(Boolean).join('\n');
+      return `<tr><td><strong>${esc(q.section)}</strong></td><td>${esc(q.prompt)}</td><td class="nowrap">${esc(fmtAns(q) || '—')}</td><td><span class="status-pill ${sc}">${esc(QUESTION_STATUS_LABELS[q.status])}</span></td><td class="pre-wrap">${esc(ev || '—')}</td><td class="nowrap">${esc(q.priority ? QUESTION_PRIORITY_LABELS[q.priority] : '—')}</td></tr>`;
+    }).join('');
+    return `<div class="card"><div class="card-head"><div><h2 class="card-title">${esc(cl.standard ? `${cl.title} (${cl.standard})` : cl.title)}</h2>${cl.description.trim() ? `<div class="card-hint">${esc(cl.description.trim())}</div>` : ''}<div class="card-hint">Total: ${cl.questions.length} · Compliant: ${c.compliant} · Gaps: ${c.gap} · N/A: ${c.na} · Unanswered: ${c.unanswered}</div></div></div>${cl.questions.length ? `<div class="table-wrap"><table class="data-table"><thead><tr>${ths(['Section', 'Question', 'Answer', 'Status', 'Evidence / Notes', 'Priority'])}</tr></thead><tbody>${rowsHtml}</tbody></table></div>` : '<div class="empty-state">No questions recorded in this checklist.</div>'}</div>`;
+  }).join('');
+
+  const diagrams: BowtieDiagram[] = bowtiesOf(entries).diagrams;
+  const bowtiesHtml = diagrams.map((d) => {
+    const sideHtml = (head: string[], itemsList: { title: string; meta: string; riskColor?: string; barriers: BowtieDiagram['threats'][number]['barriers'] }[], emptyMsg: string, noBarMsg: string) => {
+      if (!itemsList.length) return `<p class="muted">${esc(emptyMsg)}</p>`;
+      const rs: string[] = [];
+      for (const it of itemsList) {
+        const metaCell = it.riskColor && it.meta ? badge(it.meta, it.riskColor) : esc(it.meta || '—');
+        if (!it.barriers.length) {
+          rs.push(`<tr><td><strong>${esc(it.title)}</strong></td><td>${metaCell}</td><td class="muted">${esc(noBarMsg)}</td><td>—</td><td>—</td><td>—</td></tr>`);
+        } else {
+          it.barriers.forEach((b, bi) => {
+            const ef = EFFECTIVENESS_COLORS[b.effectiveness];
+            const bMeta = [b.owner.trim() && `Owner: ${b.owner.trim()}`, b.pfd?.trim() && `PFD: ${b.pfd.trim()}`].filter(Boolean).join(' · ');
+            const deg = b.degradationFactors.map((df) => (df.controls.length ? `• ${df.factor}\n  Controls: ${df.controls.join('; ')}` : `• ${df.factor}`)).join('\n');
+            rs.push(`<tr><td>${bi === 0 ? `<strong>${esc(it.title)}</strong>` : `<span class="muted">${esc(it.title)}</span>`}</td><td>${bi === 0 ? metaCell : ''}</td><td><strong>${esc(b.title || 'Barrier')}</strong>${bMeta ? `<div class="muted">${esc(bMeta)}</div>` : ''}</td><td>${esc(BARRIER_TYPE_LABELS[b.barrierType])}</td><td><span class="status-pill" style="background:${esc(ef.tint)};color:${esc(ef.ink)}">${esc(EFFECTIVENESS_LABELS[b.effectiveness])}</span></td><td class="pre-wrap">${esc(deg || '—')}</td></tr>`);
+          });
+        }
+      }
+      return `<div class="table-wrap"><table class="data-table"><thead><tr>${ths(head)}</tr></thead><tbody>${rs.join('')}</tbody></table></div>`;
+    };
+    return `<div class="card"><div class="card-head"><h2 class="card-title">${esc(d.name || 'Untitled Bowtie')}</h2></div><div class="table-wrap" style="margin-bottom:12px"><table class="data-table"><thead><tr>${ths(['Bowtie Element', 'Definition'])}</tr></thead><tbody><tr><td><span class="status-pill status-open">Hazard</span></td><td><strong>${esc(d.hazard.title || 'Process Hazard')}</strong>${d.hazard.description.trim() ? `<div class="muted">${esc(d.hazard.description.trim())}</div>` : ''}</td></tr><tr><td><span class="status-pill status-gap">Top Event</span></td><td><strong>${esc(d.topEvent.title || 'Top Event')}</strong>${d.topEvent.description.trim() ? `<div class="muted">${esc(d.topEvent.description.trim())}</div>` : ''}</td></tr></tbody></table></div><h3 class="md-heading">Threats &amp; Preventive Barriers</h3>${sideHtml(['Threat', 'Frequency', 'Preventive Barrier', 'Type', 'Effectiveness', 'Degradation Factors & Controls'], d.threats.map((t) => ({ title: t.title, meta: t.frequency ?? '', barriers: t.barriers })), 'No threats recorded for this Bowtie diagram.', 'No preventive barriers')}<h3 class="md-heading">Consequences &amp; Mitigative Barriers</h3>${sideHtml(['Consequence', 'Severity', 'Mitigative Barrier', 'Type', 'Effectiveness', 'Degradation Factors & Controls'], d.consequences.map((c) => ({ title: c.title, meta: c.severity ?? '', riskColor: c.riskColor, barriers: c.barriers })), 'No consequences recorded for this Bowtie diagram.', 'No mitigative barriers')}</div>`;
+  }).join('');
+
+  const assessments: RiskAssessment[] = methodologiesOf(entries).assessments;
+  const methodologiesHtml = assessments.map((a) => {
+    const cols = a.schema.columns;
+    const mLbl = METHOD_CODE_LABELS[a.schema.code] ?? a.schema.code;
+    if (!cols.length) return `<div class="card"><div class="card-head"><h2 class="card-title">${esc(`${a.title} (${mLbl})`)}</h2></div><div class="empty-state">No columns defined for this assessment.</div></div>`;
+    const rs: string[] = [];
+    for (const g of a.groups) {
+      rs.push(`<tr><td colspan="${cols.length}" style="background:var(--s2);font-weight:700">${esc(g.description.trim() ? `${g.name} — ${g.description.trim()}` : g.name)}</td></tr>`);
+      if (!g.rows.length) { rs.push(`<tr><td colspan="${cols.length}" class="muted">No items recorded.</td></tr>`); continue; }
+      for (const row of g.rows) {
+        const tdsHtml = cols.map((col) => {
+          if (col.type === 'risk') {
+            const r = ratingOf(matrix, { values: row.riskValues }, resolveRiskStage(matrix, col).id), { worst, likelihood } = r;
+            if (!worst || !likelihood) return '<td><span class="muted">—</span></td>';
+            const t = matrix.categories.length < 2 ? `${worst.severity.code}${likelihood.code} ${worst.risk.name}` : matrix.categories.flatMap((c) => { const s = r.severities[c.id], rk = s && rankAt(matrix, likelihood.id, s.id); return rk ? [`${c.name}: ${s.code}${likelihood.code} ${rk.name}`] : []; }).join('\n');
+            return `<td>${badge(t, worst.risk.color)}</td>`;
+          }
+          if (col.type === 'rpn') {
+            const rpn = computeRpn(a.schema, row);
+            if (rpn === null) return '<td><span class="muted">—</span></td>';
+            const b = rpnBand(rpn);
+            const cls = b === 'critical' || b === 'high' ? 'status-gap' : b === 'medium' ? 'status-open' : 'status-closed';
+            return `<td><span class="status-pill ${cls}">${esc(String(rpn))}</span></td>`;
+          }
+          return `<td class="pre-wrap">${esc(cellDisplayText(a.schema, col, row, matrix) || '—')}</td>`;
+        }).join('');
+        rs.push(`<tr>${tdsHtml}</tr>`);
+      }
+    }
+    return `<div class="card"><div class="card-head"><div><h2 class="card-title">${esc(`${a.title} (${mLbl})`)}</h2>${a.schema.description.trim() ? `<div class="card-hint">${esc(a.schema.description.trim())}</div>` : ''}</div></div><div class="table-wrap"><table class="data-table"><thead><tr>${ths(cols.map((c) => c.name))}</tr></thead><tbody>${rs.join('')}</tbody></table></div></div>`;
+  }).join('');
+
   const apps: { id: string; title: string; html: string }[] = [];
   if (extras.attendanceMarkdown?.trim()) apps.push({ id: 'appendix-attendance', title: 'Attendance & Team Sign-In', html: renderMd(extras.attendanceMarkdown) });
   if (extras.parkingLotMarkdown?.trim()) apps.push({ id: 'appendix-parking-lot', title: 'PSI & Parking Lot', html: renderMd(extras.parkingLotMarkdown) });
@@ -192,7 +269,7 @@ export function makeInteractiveHtmlReport(entries: Entries, studyTitle: string, 
 
   return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/><title>${esc(title)} — Interactive Report</title><style>${CSS(accent, accentInk)}</style></head><body>` +
     `<header class="report-header"><div class="report-header-inner"><div class="report-kicker">Process Hazard Analysis — Interactive Client Report</div><h1 class="report-title">${esc(title)}</h1>${words.subtitle ? `<p class="report-subtitle">${esc(words.subtitle)}</p>` : ''}${metaFacts.length ? `<div class="meta-strip">${metaFacts.map(([k, v]) => `<span class="meta-item"><strong>${esc(k)}:</strong>${esc(v)}</span>`).join('')}</div>` : ''}</div></header>` +
-    `<nav class="nav-bar" aria-label="Report sections"><div class="nav-inner"><div class="tabs" role="tablist">${tabBtn('summary', 'Executive Summary', undefined, true)}${tabBtn('hazop', 'HAZOP Scenarios', scenCount)}${tabBtn('actions', 'Action Register', actCount)}${tabBtn('lopa', 'LOPA Summary', sheets.length)}${apps.length ? tabBtn('appendices', 'Appendices', apps.length) : ''}</div><button type="button" class="print-btn" id="hw-print-btn">Print / Save PDF</button></div></nav>` +
+    `<nav class="nav-bar" aria-label="Report sections"><div class="nav-inner"><div class="tabs" role="tablist">${tabBtn('summary', 'Executive Summary', undefined, true)}${tabBtn('hazop', 'HAZOP Scenarios', scenCount)}${tabBtn('actions', 'Action Register', actCount)}${tabBtn('lopa', 'LOPA Summary', sheets.length)}${checklists.length ? tabBtn('checklists', 'Checklists', checklists.length) : ''}${diagrams.length ? tabBtn('bowties', 'Bowties', diagrams.length) : ''}${assessments.length ? tabBtn('methodologies', 'Methodologies', assessments.length) : ''}${apps.length ? tabBtn('appendices', 'Appendices', apps.length) : ''}</div><button type="button" class="print-btn" id="hw-print-btn">Print / Save PDF</button></div></nav>` +
     `<main class="main"><div class="filter-bar" id="hw-filter-bar"><input type="search" id="hw-search" placeholder="Search scenarios, causes, recommendations, LOPA..." aria-label="Search report"/>` +
     sel('hw-filter-node', 'Filter by node', 'All Nodes', nodes.map(({ node, number }) => [node.id, `${number}. ${node.text}`.trim()])) +
     sel('hw-filter-risk', 'Filter by priority or risk band', 'All Risk Bands / Priorities', [...priSet].map((r) => [r.toLowerCase(), r])) +
@@ -205,6 +282,9 @@ export function makeInteractiveHtmlReport(entries: Entries, studyTitle: string, 
     panelTbl('hazop', 'HAZOP Scenarios', 'hw-scenarios-table', ['Ref', 'Node', 'Deviation', 'Cause', 'Consequence', preLbl, 'Safeguards', postLbl, 'Recommendations', 'LOPA Notes', ...extraCols.map((c) => c.name)], scenRows, 'No HAZOP scenarios recorded.') +
     panelTbl('actions', 'Action Register', 'hw-actions-table', ['Ref', 'Recommendation', 'Priority', 'Owner', 'Status', 'Due Date', 'Closure Date', 'Closure Notes', 'Linked Causes', 'Nodes', 'LOPA Status'], actRows, 'No recommendations recorded.') +
     panelTbl('lopa', 'LOPA Summary', 'hw-lopa-table', ['Sheet', 'Title', 'Cause Ref', 'Consequence', 'Severity', 'Initiating Event', 'Frequency', 'Target', 'Counted Layers', 'Mitigated', 'Verdict', 'SIL Band'], lopaRows, 'No LOPA sheets recorded in this study.') +
+    `${checklists.length ? `<section class="tab-panel" data-panel="checklists">${checklistsHtml}</section>` : ''}` +
+    `${diagrams.length ? `<section class="tab-panel" data-panel="bowties">${bowtiesHtml}</section>` : ''}` +
+    `${assessments.length ? `<section class="tab-panel" data-panel="methodologies">${methodologiesHtml}</section>` : ''}` +
     `${apps.length ? `<section class="tab-panel" data-panel="appendices">${apps.map((s) => `<div class="card" id="${esc(s.id)}"><div class="card-head"><h2 class="card-title">${esc(s.title)}</h2></div>${s.html}</div>`).join('')}</section>` : ''}</main>` +
     `<footer class="report-footer"><span>Generated with Hazwright</span><span>${esc(words.date || today)}${words.revision ? ` · Rev ${esc(words.revision)}` : ''}</span></footer><script>${JS(safeJson({ preStageId: preId, postStageId: postId, totalScenarios: scenCount, totalActions: actCount, totalLopa: sheets.length }))}</script></body></html>`;
 }

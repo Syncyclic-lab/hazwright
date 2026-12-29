@@ -338,7 +338,7 @@ describe('stampNodeInActiveSession', () => {
 });
 
 describe('OSHA 29 CFR 1910.119(e)(4) attendance matrix', () => {
-  it('flags missing Operations, Maintenance, or Engineering representation per node', () => {
+  it('defaults required disciplines to Operations & Engineering, supports customization, and avoids claiming OSHA compliance', () => {
     const entries = buildSampleEntries();
     let data: SessionLogData = startSession(EMPTY_SESSION_LOG, {
       id: 's1',
@@ -348,12 +348,11 @@ describe('OSHA 29 CFR 1910.119(e)(4) attendance matrix', () => {
       attendees: [
         { id: 'a1', name: 'Carlos Mendez', role: 'Ops Lead', discipline: 'Operations', qualifications: '15 yrs' },
         { id: 'a2', name: 'Priya Nair', role: 'Process Eng', discipline: 'Engineering', qualifications: 'PE' },
-        { id: 'a3', name: 'Dan Kowalski', role: 'Maint Tech', discipline: 'Maintenance', qualifications: 'API 510' },
       ],
     });
     data = stampNodeInActiveSession(data, 'n1');
 
-    // Day 1 Afternoon: Maintenance stepped out! Only Operations + Engineering present on n2.
+    // Day 1 Afternoon: Engineering stepped out! Only Operations present on n2.
     data = startSession(data, {
       id: 's2',
       label: 'Day 1 Afternoon',
@@ -361,7 +360,6 @@ describe('OSHA 29 CFR 1910.119(e)(4) attendance matrix', () => {
       startTime: '13:00',
       attendees: [
         { id: 'a4', name: 'Carlos Mendez', role: 'Ops Lead', discipline: 'Operations', qualifications: '15 yrs' },
-        { id: 'a5', name: 'Priya Nair', role: 'Process Eng', discipline: 'Engineering', qualifications: 'PE' },
       ],
     });
     data = stampNodeInActiveSession(data, 'n2');
@@ -369,6 +367,7 @@ describe('OSHA 29 CFR 1910.119(e)(4) attendance matrix', () => {
 
     const matrix = buildAttendanceMatrix(data, entries);
     expect(matrix.standard).toBe('OSHA PSM 29 CFR 1910.119(e)(4)');
+    expect(matrix.requiredDisciplines).toEqual(['Operations', 'Engineering']);
     expect(matrix.totalNodes).toBe(3);
     expect(matrix.reviewedNodes).toBe(2);
     expect(matrix.compliantNodes).toBe(1);
@@ -378,26 +377,34 @@ describe('OSHA 29 CFR 1910.119(e)(4) attendance matrix', () => {
     const row1 = matrix.rows.find((r) => r.nodeId === 'n1')!;
     expect(row1.compliant).toBe(true);
     expect(row1.missingRequiredDisciplines).toEqual([]);
-    expect(row1.disciplinesCovered).toEqual(['Operations', 'Maintenance', 'Engineering']);
+    expect(row1.disciplinesCovered).toEqual(['Operations', 'Engineering']);
 
     const row2 = matrix.rows.find((r) => r.nodeId === 'n2')!;
     expect(row2.compliant).toBe(false);
     expect(row2.unreviewed).toBe(false);
-    expect(row2.missingRequiredDisciplines).toEqual(['Maintenance']);
+    expect(row2.missingRequiredDisciplines).toEqual(['Engineering']);
 
     const row3 = matrix.rows.find((r) => r.nodeId === 'n3')!;
     expect(row3.compliant).toBe(false);
     expect(row3.unreviewed).toBe(true);
-    expect(row3.missingRequiredDisciplines).toEqual(['Operations', 'Maintenance', 'Engineering']);
+    expect(row3.missingRequiredDisciplines).toEqual(['Operations', 'Engineering']);
 
     const md = formatAttendanceMatrixMarkdown(matrix);
     expect(md).toContain('OSHA PSM 29 CFR 1910.119(e)(4)');
     expect(md).toContain('Node 1: Feed Surge Drum V-101');
-    expect(md).toContain('Compliant');
-    expect(md).toContain('GAP: Missing Maintenance');
+    expect(md).toContain('Required disciplines present');
+    expect(md).not.toContain('Compliant');
+    expect(md).toContain('Missing disciplines: Engineering');
     expect(md).toContain('Unreviewed');
     expect(md).toContain('Team Qualifications Roster');
-    expect(md).toContain('API 510');
+
+    // Custom requiredDisciplines (e.g. site policy requiring Maintenance & EHS/Safety)
+    const customData: SessionLogData = parseSessionLog(
+      serializeSessionLog({ ...data, requiredDisciplines: ['Operations', 'Engineering', 'Maintenance'] }),
+    );
+    expect(customData.requiredDisciplines).toEqual(['Operations', 'Engineering', 'Maintenance']);
+    const customMatrix = buildAttendanceMatrix(customData, entries);
+    expect(customMatrix.rows.find((r) => r.nodeId === 'n1')!.missingRequiredDisciplines).toEqual(['Maintenance']);
   });
 });
 
@@ -454,7 +461,6 @@ describe('buildDailyWrapUp', () => {
       startTime: '08:30',
       attendees: [
         { id: 'a1', name: 'Carlos Mendez', role: 'Ops Lead', discipline: 'Operations', qualifications: '15 yrs' },
-        { id: 'a2', name: 'Priya Nair', role: 'Process Eng', discipline: 'Engineering', qualifications: 'PE' },
       ],
     });
     data = stampNodeInActiveSession(data, 'n1');
@@ -495,13 +501,13 @@ describe('buildDailyWrapUp', () => {
     expect(wrapUp.openPsiGaps[0].title).toBe('Verify V-101 MAWP stamp');
     expect(wrapUp.openParkingLotCount).toBe(2);
 
-    // Attendance warning for n1 missing Maintenance
+    // Attendance warning for n1 missing Engineering
     expect(wrapUp.attendanceWarnings).toHaveLength(1);
-    expect(wrapUp.attendanceWarnings[0].missing).toEqual(['Maintenance']);
+    expect(wrapUp.attendanceWarnings[0].missing).toEqual(['Engineering']);
 
     // Formats
     expect(wrapUp.markdown).toContain('# Daily PHA Workshop Wrap-Up — Alkylation Unit PHA Revalidation');
-    expect(wrapUp.markdown).toContain('Missing Maintenance representation');
+    expect(wrapUp.markdown).toContain('Missing Engineering representation');
     expect(wrapUp.emailText).toContain('Subject: Daily PHA Workshop Wrap-Up — Alkylation Unit PHA Revalidation (2026-05-13)');
     expect(wrapUp.emailText).toContain('R1: Verify PSV-101 sizing basis');
     expect(wrapUp.printableHtml).toContain('<!DOCTYPE html>');

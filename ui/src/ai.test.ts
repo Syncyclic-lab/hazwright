@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from 'vitest';
 import {
+  AI_SECRET_KEY,
   AI_STORAGE_KEY,
   buildAiRequest,
   buildContextFromEntries,
@@ -7,14 +8,17 @@ import {
   defaultAiConfig,
   extractSuggestions,
   loadAiConfig,
+  loadAiConfigWithSecret,
   parseAiResponse,
-  resetAiConfig,
+  resetAiConfigWithSecret,
   runAiTask,
-  saveAiConfig,
+  saveAiConfigWithSecret,
   testAiConnection,
   validateAiConfig,
+  validateAiEndpointUrl,
   type AiHttpRequest,
   type AiTransport,
+  type SecretStoreLike,
   type StorageLike,
 } from './ai';
 import { buildIndex, toEntries, type Entry } from './model';
@@ -33,6 +37,16 @@ function memoryStorage(initial: Record<string, string> = {}): StorageLike & { da
   };
 }
 
+function memorySecretStore(): SecretStoreLike & { map: Map<string, string> } {
+  const map = new Map<string, string>();
+  return {
+    map,
+    secretGet: async (k) => map.get(k) ?? null,
+    secretSet: async (k, v) => { map.set(k, v); },
+    secretDelete: async (k) => { map.delete(k); },
+  };
+}
+
 function makeEntry(overrides: Partial<Entry> & Pick<Entry, 'id' | 'kind'>): Entry {
   return {
     parent: null,
@@ -45,9 +59,10 @@ function makeEntry(overrides: Partial<Entry> & Pick<Entry, 'id' | 'kind'>): Entr
   };
 }
 
-describe('ai: privacy-first config & storage', () => {
-  test('defaults to offline Ollama config and persists/resets cleanly', () => {
+describe('ai: privacy-first config, secret storage & HTTPS validation (R3)', () => {
+  test('defaults to offline Ollama config, strips apiKey from localStorage, and persists secrets via secret store', async () => {
     const store = memoryStorage();
+    const secrets = memorySecretStore();
     const initial = loadAiConfig(store);
     expect(initial.provider).toBe('ollama');
     expect(initial.enabled).toBe(false);
@@ -56,17 +71,48 @@ describe('ai: privacy-first config & storage', () => {
     const apiCfg = { ...defaultAiConfig('anthropic'), apiKey: '' };
     expect(validateAiConfig(apiCfg)).toContain('requires an API key');
 
-    const saved = saveAiConfig({ ...apiCfg, apiKey: 'sk-ant-test', enabled: true }, store);
-    expect(saved.enabled).toBe(true);
-    expect(loadAiConfig(store)).toMatchObject({
+    await saveAiConfigWithSecret({ ...apiCfg, apiKey: 'sk-ant-test', enabled: true }, store, secrets);
+    // R3: localStorage MUST NEVER contain the API key in plain text
+    expect(store.data[AI_STORAGE_KEY]).toBeDefined();
+    expect(store.data[AI_STORAGE_KEY]).not.toContain('sk-ant-test');
+    expect(secrets.map.get(AI_SECRET_KEY)).toBe('sk-ant-test');
+    expect(loadAiConfig(store).apiKey).toBe('');
+
+    const hydrated = await loadAiConfigWithSecret(store, secrets);
+    expect(hydrated).toMatchObject({
       provider: 'anthropic',
       apiKey: 'sk-ant-test',
       enabled: true,
     });
 
-    const reset = resetAiConfig(store);
+    const reset = await resetAiConfigWithSecret(store, secrets);
     expect(reset.enabled).toBe(false);
     expect(store.data[AI_STORAGE_KEY]).toBeUndefined();
+    expect(secrets.map.has(AI_SECRET_KEY)).toBe(false);
+  });
+
+  test('migrates and scrubs legacy plain-text apiKey from localStorage on load', async () => {
+    const store = memoryStorage({
+      [AI_STORAGE_KEY]: JSON.stringify({ provider: 'openai', apiKey: 'sk-legacy-plain', enabled: true }),
+    });
+    const secrets = memorySecretStore();
+    const loaded = await loadAiConfigWithSecret(store, secrets);
+    expect(loaded.apiKey).toBe('sk-legacy-plain');
+    expect(secrets.map.get(AI_SECRET_KEY)).toBe('sk-legacy-plain');
+    expect(store.data[AI_STORAGE_KEY]).not.toContain('sk-legacy-plain');
+  });
+
+  test('enforces https:// for remote endpoints while allowing http:// on localhost/loopback', () => {
+    expect(validateAiEndpointUrl('https://api.anthropic.com/v1/messages')).toBeNull();
+    expect(validateAiEndpointUrl('http://localhost:11434/api/chat')).toBeNull();
+    expect(validateAiEndpointUrl('http://127.0.0.1:8000/v1/chat/completions')).toBeNull();
+    expect(validateAiEndpointUrl('http://[::1]:1234/v1/chat/completions')).toBeNull();
+    expect(validateAiEndpointUrl('http://api.openai.com/v1/chat/completions')).toContain('https://');
+    expect(validateAiEndpointUrl('http://10.0.0.5:8000/v1/chat/completions')).toContain('https://');
+    expect(validateAiEndpointUrl('ftp://bad.example.com/api')).toContain('https://');
+
+    const insecureCfg = { ...defaultAiConfig('openai'), endpoint: 'http://api.openai.com/v1/chat/completions', apiKey: 'sk-1' };
+    expect(validateAiConfig(insecureCfg)).toContain('https://');
   });
 
   test('recovers safely from corrupted storage', () => {
@@ -76,6 +122,13 @@ describe('ai: privacy-first config & storage', () => {
 });
 
 describe('ai: request builders & response parsers (Ollama, OpenAI, Anthropic, Gemini)', () => {
+  test('provider defaults use current non-retired models (B7)', () => {
+    expect(defaultAiConfig('anthropic').model).toBe('claude-sonnet-5-6');
+    expect(defaultAiConfig('openai').model).toBe('gpt-4.1');
+    expect(defaultAiConfig('gemini').model).toBe('gemini-2.5-flash');
+    expect(defaultAiConfig('openrouter').model).toBe('anthropic/claude-sonnet-5-6');
+  });
+
   test('Ollama request builder and response parser', () => {
     const cfg = defaultAiConfig('ollama');
     const req = buildAiRequest(cfg, 'System rules', 'Analyze high pressure');
@@ -100,16 +153,16 @@ describe('ai: request builders & response parsers (Ollama, OpenAI, Anthropic, Ge
   });
 
   test('OpenAI / LM Studio / OpenRouter request builder and response parser', () => {
-    const cfg = { ...defaultAiConfig('openai'), apiKey: 'sk-test-123', model: 'gpt-4o-mini' };
+    const cfg = { ...defaultAiConfig('openai'), apiKey: 'sk-test-123', model: 'gpt-4.1' };
     const req = buildAiRequest(cfg, 'Sys', 'User');
     expect(req.url).toBe('https://api.openai.com/v1/chat/completions');
     expect(req.headers.authorization).toBe('Bearer sk-test-123');
     const body = JSON.parse(req.body);
-    expect(body.model).toBe('gpt-4o-mini');
+    expect(body.model).toBe('gpt-4.1');
     expect(body.messages).toHaveLength(2);
 
     const parsed = parseAiResponse('openai', {
-      model: 'gpt-4o-mini',
+      model: 'gpt-4.1',
       choices: [{ message: { role: 'assistant', content: 'OK' } }],
       usage: { prompt_tokens: 15, completion_tokens: 2 },
     });
@@ -121,18 +174,20 @@ describe('ai: request builders & response parsers (Ollama, OpenAI, Anthropic, Ge
     expect(orReq.headers['x-title']).toBe('Hazwright PHA');
   });
 
-  test('Anthropic request builder and response parser', () => {
-    const cfg = { ...defaultAiConfig('anthropic'), apiKey: 'sk-ant-xyz' };
+  test('Anthropic request builder omits temperature and uses claude-sonnet-5-6 (B7)', () => {
+    const cfg = { ...defaultAiConfig('anthropic'), apiKey: 'sk-ant-xyz', temperature: 0.4 };
     const req = buildAiRequest(cfg, 'Safety engineer', 'Audit node 1');
     expect(req.url).toBe('https://api.anthropic.com/v1/messages');
     expect(req.headers['x-api-key']).toBe('sk-ant-xyz');
     expect(req.headers['anthropic-version']).toBe('2023-06-01');
     const body = JSON.parse(req.body);
+    expect(body.model).toBe('claude-sonnet-5-6');
+    expect('temperature' in body).toBe(false);
     expect(body.system).toBe('Safety engineer');
     expect(body.messages).toEqual([{ role: 'user', content: 'Audit node 1' }]);
 
     const parsed = parseAiResponse('anthropic', {
-      model: 'claude-sonnet-4-20250514',
+      model: 'claude-sonnet-5-6',
       content: [{ type: 'text', text: 'Finding 1' }],
       usage: { input_tokens: 90, output_tokens: 30 },
     });

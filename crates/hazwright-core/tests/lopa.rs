@@ -26,7 +26,16 @@ fn cause(study: &mut Study) -> String {
     let add = Action::AddNode { name: "Drum".into(), intent: "".into(), deviations: vec!["High level".into()] };
     study.apply(add).unwrap();
     let deviation = all(study, Kind::Deviation)[0].id.clone();
-    study.apply(Action::AddScenario { deviation, after: None, cause: "Valve sticks".into() }).unwrap();
+    study
+        .apply(Action::AddScenario {
+            deviation,
+            after: None,
+            cause: "Valve sticks".into(),
+            consequence: None,
+            values: Default::default(),
+            items: Vec::new(),
+        })
+        .unwrap();
     let id = all(study, Kind::Scenario)[0].id.clone();
     study
         .apply(Action::SetText { id: id.clone(), field: hazwright_core::Field::Detail, value: "Overfill".into() })

@@ -27,7 +27,7 @@ use hazwright_core::{Imported, Kind, Matrix, Opened, Record, Study};
 use serde::{Deserialize, Serialize};
 
 pub use columns::Role;
-pub use read::{Source, Table, read};
+pub use read::{Source, Table, read, read_with_options};
 pub use report::{Counts, LeftOut, Report};
 pub use tabular::{RatingChoices, RatingValue, TablePlan, TableView};
 
@@ -41,11 +41,19 @@ pub struct Plan {
     pub split_lines: bool,
     /// Adds a "Review" column for going through the old study.
     pub review_column: bool,
+    /// Opt-in fallback: extract loose printable text from unreadable PHA-Pro binaries.
+    pub allow_text_recovery: bool,
 }
 
 impl Default for Plan {
     fn default() -> Plan {
-        Plan { tables: Vec::new(), ratings: RatingChoices::default(), split_lines: true, review_column: true }
+        Plan {
+            tables: Vec::new(),
+            ratings: RatingChoices::default(),
+            split_lines: true,
+            review_column: true,
+            allow_text_recovery: false,
+        }
     }
 }
 
@@ -108,7 +116,7 @@ fn convert(path: &Path, plan: Option<Plan>, setup: Option<&str>) -> Result<Conve
     let (matrix, hazop, lopa) = Study::settings_of(setup).map_err(|error| error.to_string())?;
     let mut plan = plan.unwrap_or_default();
     let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-    let converted = match read(path)? {
+    let converted = match read_with_options(path, plan.allow_text_recovery)? {
         Source::OpenPha(study) => {
             let outcome = openpha::convert(&study, &matrix, &hazop, &lopa, plan.review_column);
             let matrix = outcome.imported.matrix.clone().unwrap_or(matrix);

@@ -1,3 +1,4 @@
+import { api } from './api';
 import { linkedItems, type Entries, type Index } from './model';
 
 const V1 = '/v1/chat/completions', LH = 'http://localhost:', HS = 'https://';
@@ -5,19 +6,25 @@ const P_DATA = [
   ['ollama', 'Ollama (Local)', 'local', `${LH}11434/api/chat`, 'llama3.1', false, 'Local Ollama models.'],
   ['lmstudio', 'LM Studio (Local)', 'local', `${LH}1234${V1}`, 'local-model', false, 'Local LM Studio.'],
   ['local-openai', 'Custom Local Server', 'local', `${LH}8000${V1}`, 'default', false, 'Local OpenAI server.'],
-  ['anthropic', 'Anthropic Claude', 'api', `${HS}api.anthropic.com/v1/messages`, 'claude-sonnet-4-20250514', true, 'Anthropic API.'],
-  ['openai', 'OpenAI', 'api', `${HS}api.openai.com${V1}`, 'gpt-4o-mini', true, 'OpenAI API.'],
+  ['anthropic', 'Anthropic Claude', 'api', `${HS}api.anthropic.com/v1/messages`, 'claude-sonnet-5-6', true, 'Anthropic API.'],
+  ['openai', 'OpenAI', 'api', `${HS}api.openai.com${V1}`, 'gpt-4.1', true, 'OpenAI API.'],
   ['gemini', 'Google Gemini', 'api', `${HS}generativelanguage.googleapis.com/v1beta/models/{model}:generateContent`, 'gemini-2.5-flash', true, 'Gemini API.'],
-  ['openrouter', 'OpenRouter', 'api', `${HS}openrouter.ai/api${V1}`, 'anthropic/claude-sonnet-4', true, 'OpenRouter API.'],
-  ['custom-openai', 'Custom API (OpenAI-Compatible)', 'api', `${HS}api.example.com${V1}`, 'gpt-4o-mini', false, 'Custom OpenAI API.'],
+  ['openrouter', 'OpenRouter', 'api', `${HS}openrouter.ai/api${V1}`, 'anthropic/claude-sonnet-5-6', true, 'OpenRouter API.'],
+  ['custom-openai', 'Custom API (OpenAI-Compatible)', 'api', `${HS}api.example.com${V1}`, 'gpt-4.1', false, 'Custom OpenAI API.'],
 ] as const;
 
 export const AI_STORAGE_KEY = 'hazwright.ai.v1';
+export const AI_SECRET_KEY = 'ai.apiKey';
 export type AiProviderId = (typeof P_DATA)[number][0];
 export type AiProviderKind = 'local' | 'api';
 export type AiProviderMeta = { id: AiProviderId; label: string; kind: AiProviderKind; defaultEndpoint: string; defaultModel: string; requiresApiKey: boolean; description: string };
 export type AiConfig = { provider: AiProviderId; endpoint: string; model: string; apiKey: string; temperature: number; maxTokens: number; enabled: boolean };
 export type StorageLike = { getItem: (k: string) => string | null; setItem: (k: string, v: string) => void; removeItem?: (k: string) => void };
+export type SecretStoreLike = {
+  secretGet?: (key: string) => Promise<string | null>;
+  secretSet?: (key: string, value: string) => Promise<void>;
+  secretDelete?: (key: string) => Promise<void>;
+};
 export type AiHttpRequest = { url: string; method: 'POST'; headers: Record<string, string>; body: string };
 export type AiHttpResponse = { status: number; ok: boolean; body: string };
 export type AiTransport = (req: AiHttpRequest, sig?: AbortSignal) => Promise<AiHttpResponse>;
@@ -53,6 +60,9 @@ const s = (v: unknown, d = '') => (typeof v === 'string' ? v : d);
 const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 const o = (v: unknown): Obj | undefined => (v && typeof v === 'object' ? (v as Obj) : undefined);
 const VALID = new Set<AiProviderId>(AI_PROVIDERS.map((p) => p.id));
+const memorySecrets = new Map<string, string>();
+
+const defaultSecrets = (): SecretStoreLike => api as unknown as SecretStoreLike;
 
 export const providerMeta = (id: AiProviderId): AiProviderMeta => AI_PROVIDERS.find((p) => p.id === id) ?? AI_PROVIDERS[0];
 export const defaultAiConfig = (p: AiProviderId = 'ollama'): AiConfig => {
@@ -65,6 +75,24 @@ const storeOf = (st?: StorageLike): StorageLike | null => {
   try { return typeof localStorage !== 'undefined' ? localStorage : null; } catch { return null; }
 };
 
+export function validateAiEndpointUrl(raw: string): string | null {
+  const ep = raw.trim();
+  if (!ep) return 'Enter an endpoint URL.';
+  let parsed: URL;
+  try {
+    parsed = new URL(ep.replace(/\{model\}/g, 'model'));
+  } catch {
+    return 'Enter a valid endpoint URL (https://..., or http://localhost for local services).';
+  }
+  if (parsed.protocol === 'https:') return null;
+  if (parsed.protocol === 'http:') {
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1') return null;
+    return 'Remote AI endpoints must use https:// (http:// is only allowed for localhost, 127.0.0.1, or [::1]).';
+  }
+  return 'Endpoint must use https:// (or http:// for localhost only).';
+}
+
 export function loadAiConfig(st?: StorageLike): AiConfig {
   const raw = storeOf(st)?.getItem(AI_STORAGE_KEY);
   if (!raw) return defaultAiConfig();
@@ -73,16 +101,89 @@ export function loadAiConfig(st?: StorageLike): AiConfig {
     const b = defaultAiConfig(id), t = n(p.temperature), k = n(p.maxTokens);
     return {
       provider: id, endpoint: s(p.endpoint).trim() ? s(p.endpoint) : b.endpoint, model: s(p.model).trim() ? s(p.model) : b.model,
-      apiKey: s(p.apiKey), temperature: t !== undefined ? Math.max(0, Math.min(2, t)) : b.temperature,
+      // Secrets are never persisted in localStorage; hydrated via loadAiConfigWithSecret.
+      apiKey: '', temperature: t !== undefined ? Math.max(0, Math.min(2, t)) : b.temperature,
       maxTokens: k !== undefined && k > 0 ? Math.round(k) : b.maxTokens, enabled: p.enabled === true,
     };
   } catch { return defaultAiConfig(); }
 }
 
-export const saveAiConfig = (c: AiConfig, st?: StorageLike): AiConfig => { try { storeOf(st)?.setItem(AI_STORAGE_KEY, JSON.stringify(c)); } catch { /* noop */ } return c; };
-export const resetAiConfig = (st?: StorageLike): AiConfig => { const x = storeOf(st); try { x?.removeItem ? x.removeItem(AI_STORAGE_KEY) : x?.setItem(AI_STORAGE_KEY, ''); } catch { /* noop */ } return defaultAiConfig(); };
-export const validateAiConfig = (c: AiConfig): string | null =>
-  !c.endpoint.trim() ? 'Enter an endpoint URL.' : !c.model.trim() ? 'Enter a model name.' : providerMeta(c.provider).requiresApiKey && !c.apiKey.trim() ? `${providerMeta(c.provider).label} requires an API key.` : null;
+/** Saves non-secret AI settings to localStorage (apiKey is intentionally stripped). */
+export const saveAiConfig = (c: AiConfig, st?: StorageLike): AiConfig => {
+  try {
+    const { apiKey: _stripped, ...nonSecret } = c;
+    void _stripped;
+    storeOf(st)?.setItem(AI_STORAGE_KEY, JSON.stringify(nonSecret));
+  } catch { /* noop */ }
+  return c;
+};
+
+export const resetAiConfig = (st?: StorageLike): AiConfig => {
+  const x = storeOf(st);
+  try { x?.removeItem ? x.removeItem(AI_STORAGE_KEY) : x?.setItem(AI_STORAGE_KEY, ''); } catch { /* noop */ }
+  memorySecrets.delete(AI_SECRET_KEY);
+  return defaultAiConfig();
+};
+
+export async function loadAiConfigWithSecret(st?: StorageLike, secrets: SecretStoreLike = defaultSecrets()): Promise<AiConfig> {
+  const base = loadAiConfig(st);
+  let apiKey = '';
+  try {
+    if (secrets.secretGet) {
+      apiKey = (await secrets.secretGet(AI_SECRET_KEY)) ?? '';
+    } else {
+      apiKey = memorySecrets.get(AI_SECRET_KEY) ?? '';
+    }
+  } catch {
+    apiKey = memorySecrets.get(AI_SECRET_KEY) ?? '';
+  }
+  // One-time scrub if a legacy plain-text key was still sitting in localStorage.
+  const raw = storeOf(st)?.getItem(AI_STORAGE_KEY);
+  if (raw) {
+    try {
+      const legacy = JSON.parse(raw) as Partial<AiConfig>;
+      if (typeof legacy.apiKey === 'string' && legacy.apiKey.trim()) {
+        if (!apiKey) {
+          apiKey = legacy.apiKey.trim();
+          await saveAiSecret(apiKey, secrets);
+        }
+        saveAiConfig({ ...base, apiKey: '' }, st);
+      }
+    } catch { /* ignore */ }
+  }
+  return { ...base, apiKey };
+}
+
+export async function saveAiSecret(apiKey: string, secrets: SecretStoreLike = defaultSecrets()): Promise<void> {
+  const trimmed = apiKey.trim();
+  if (!trimmed) {
+    memorySecrets.delete(AI_SECRET_KEY);
+    try { await secrets.secretDelete?.(AI_SECRET_KEY); } catch { /* noop */ }
+    return;
+  }
+  memorySecrets.set(AI_SECRET_KEY, trimmed);
+  try { await secrets.secretSet?.(AI_SECRET_KEY, trimmed); } catch { /* noop */ }
+}
+
+export async function saveAiConfigWithSecret(c: AiConfig, st?: StorageLike, secrets: SecretStoreLike = defaultSecrets()): Promise<AiConfig> {
+  saveAiConfig(c, st);
+  await saveAiSecret(c.apiKey, secrets);
+  return c;
+}
+
+export async function resetAiConfigWithSecret(st?: StorageLike, secrets: SecretStoreLike = defaultSecrets()): Promise<AiConfig> {
+  const cfg = resetAiConfig(st);
+  try { await secrets.secretDelete?.(AI_SECRET_KEY); } catch { /* noop */ }
+  return cfg;
+}
+
+export const validateAiConfig = (c: AiConfig): string | null => {
+  const epErr = validateAiEndpointUrl(c.endpoint);
+  if (epErr) return epErr;
+  if (!c.model.trim()) return 'Enter a model name.';
+  if (providerMeta(c.provider).requiresApiKey && !c.apiKey.trim()) return `${providerMeta(c.provider).label} requires an API key.`;
+  return null;
+};
 
 export const fetchAiTransport: AiTransport = async (req, signal) => {
   const r = await fetch(req.url, { method: req.method, headers: req.headers, body: req.body, signal });
@@ -99,7 +200,8 @@ export function buildAiRequest(c: AiConfig, sys: string, usr: string): AiHttpReq
   if (pr === 'anthropic') {
     headers['anthropic-version'] = '2023-06-01';
     if (key) headers['x-api-key'] = key;
-    return post(ep, { model, max_tokens, temperature, system: sys, messages: [messages[1]] });
+    // Anthropic Claude 5.x models reject `temperature`; omit it from Anthropic requests.
+    return post(ep, { model, max_tokens, system: sys, messages: [messages[1]] });
   }
   if (pr === 'gemini') {
     if (key) headers['x-goog-api-key'] = key;

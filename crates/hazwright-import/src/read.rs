@@ -45,6 +45,10 @@ pub enum Source {
 const LARGEST_FILE: u64 = 100_000_000;
 
 pub fn read(path: &Path) -> Result<Source, String> {
+    read_with_options(path, false)
+}
+
+pub fn read_with_options(path: &Path, allow_text_recovery: bool) -> Result<Source, String> {
     let file = std::fs::File::open(path).map_err(|error| format!("The file could not be read: {error}"))?;
     let cap = file.metadata().map(|m| (m.len().min(LARGEST_FILE + 1)) as usize).unwrap_or(0);
     let mut bytes = Vec::with_capacity(cap);
@@ -61,7 +65,7 @@ pub fn read(path: &Path) -> Result<Source, String> {
         return Err("That file is empty.".into());
     }
     if crate::phapro::is_jet_header(&bytes) {
-        return crate::phapro::read_jet(&bytes, &stem);
+        return crate::phapro::read_jet(&bytes, &stem, allow_text_recovery);
     }
     if bytes.starts_with(b"SQLite format 3") {
         return crate::phapro::read_sqlite(path, &stem);
@@ -70,7 +74,7 @@ pub fn read(path: &Path) -> Result<Source, String> {
         return Err("A PDF cannot be imported reliably. Export from the other program to Excel or Word instead.".into());
     }
     if bytes.starts_with(b"PK\x03\x04") {
-        return zipped(bytes, &stem);
+        return zipped(bytes, &stem, allow_text_recovery);
     }
     // The container of the older Office files, and of password-protected new ones.
     if bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0]) {
@@ -110,7 +114,7 @@ pub fn read(path: &Path) -> Result<Source, String> {
         return delimited::read(text, &stem);
     }
     if matches!(extension.as_str(), "phapro" | "pha" | "mdb" | "accdb" | "phax") {
-        return crate::phapro::read_unknown_phapro(&bytes, &extension, &stem);
+        return crate::phapro::read_unknown_phapro(&bytes, &extension, &stem, allow_text_recovery);
     }
     Err(format!(
         "Hazwright cannot read .{extension} files. In the program that made it, export the worksheets to Excel, CSV, \
@@ -124,7 +128,7 @@ fn looks_encrypted(text: &str) -> bool {
     text.len() > 200 && text.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=\r\n".contains(&b))
 }
 
-fn zipped(bytes: Vec<u8>, stem: &str) -> Result<Source, String> {
+fn zipped(bytes: Vec<u8>, stem: &str, allow_text_recovery: bool) -> Result<Source, String> {
     let archive = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).map_err(|_| "That file is damaged.".to_owned())?;
     let has = |target: &str| archive.file_names().flatten().any(|name| name == target);
     let format = if has("word/document.xml") {
@@ -138,7 +142,7 @@ fn zipped(bytes: Vec<u8>, stem: &str) -> Result<Source, String> {
         excel::Format::Ods
     } else {
         drop(archive);
-        return crate::phapro::read_zip(bytes, stem);
+        return crate::phapro::read_zip(bytes, stem, allow_text_recovery);
     };
     drop(archive);
     excel::read(bytes, format)

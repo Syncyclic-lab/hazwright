@@ -1,13 +1,10 @@
 // Pure offline OOXML (.docx) Word report generator using report-content blocks and fflate.
 import { strToU8, zipSync } from 'fflate';
-import { BARRIER_TYPE_LABELS, EFFECTIVENESS_COLORS, EFFECTIVENESS_LABELS, bowtiesOf, type BowtieBarrier } from './bowtie';
-import { CHECKLISTS_ID, QUESTION_PRIORITY_LABELS, QUESTION_STATUS_LABELS, checklistsOf, type ChecklistQuestion } from './checklists';
-import { METHOD_CODE_LABELS, cellDisplayText, computeRpn, methodologiesOf, resolveRiskStage, rpnBand, type MethodColumn, type RiskAssessment } from './methodologies';
 import type { Entries } from './model';
 import { cleanXmlText, corePropsXml, CT_NS, DOC_REL, escXml, normHex, REL_NS, rootRelsXml, XML_DECL } from './ooxml';
 import { fill, pictureOf, type Paper, type Picture } from './report';
-import { blocksOf, read, type Block, type Cell, type Row, type Run } from './report-content';
-import { matrixOf, rankAt, ratingOf, textOn } from './risk';
+import { blocksOf, read, type Block, type Cell, type Run } from './report-content';
+import { textOn } from './risk';
 
 const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const WP_NS = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
@@ -118,123 +115,9 @@ function renderCover(block: Extract<Block, { type: 'cover' }>, cw: number, accen
   return p.join('');
 }
 
-const plain = (text: string, more: Omit<Run, 'text'> = {}): Cell => ({ runs: text ? [{ text, ...more }] : [] });
-
-function checklistBlocks(entries: Entries): Block[] {
-  if (!entries.has(CHECKLISTS_ID)) return [];
-  const { checklists } = checklistsOf(entries);
-  if (!checklists.length) return [];
-  const out: Block[] = [{ type: 'page' }, { type: 'heading', level: 1, text: 'Compliance Checklists' }];
-  const fmtAns = (q: ChecklistQuestion) => {
-    const r = q.answer.trim(), l = r.toLowerCase();
-    if (q.type === 'yes-no-na' && (l === 'yes' || l === 'no' || l === 'na' || l === 'n/a')) return l === 'yes' ? 'Yes' : l === 'no' ? 'No' : 'N/A';
-    if (q.type === 'pass-fail' && (l === 'pass' || l === 'fail' || l === 'na' || l === 'n/a')) return l === 'pass' ? 'Pass' : l === 'fail' ? 'Fail' : 'N/A';
-    return r;
-  };
-  for (const cl of checklists) {
-    out.push({ type: 'heading', level: 2, text: cl.standard ? `${cl.title} (${cl.standard})` : cl.title });
-    if (cl.description.trim()) out.push({ type: 'text', text: cl.description.trim() });
-    const c = { compliant: 0, gap: 0, na: 0, unanswered: 0 };
-    for (const q of cl.questions) c[q.status]++;
-    out.push({ type: 'text', muted: true, text: `Total: ${cl.questions.length}  |  Compliant: ${c.compliant}  |  Gaps: ${c.gap}  |  N/A: ${c.na}  |  Unanswered: ${c.unanswered}` });
-    if (!cl.questions.length) { out.push({ type: 'text', text: 'No questions recorded in this checklist.', muted: true }); continue; }
-    out.push({
-      type: 'table', widths: [0.14, 0.3, 0.1, 0.11, 0.25, 0.1], head: ['Section', 'Question', 'Answer', 'Status', 'Evidence / Notes', 'Priority'],
-      rows: cl.questions.map((q) => {
-        const sl = QUESTION_STATUS_LABELS[q.status];
-        const st: Cell = q.status === 'gap' ? { fill: '#fee2e2', runs: [{ text: sl, color: '#991b1b', bold: true }] } : q.status === 'compliant' ? { fill: '#dcfce7', runs: [{ text: sl, color: '#166534', bold: true }] } : q.status === 'na' ? { fill: '#f1f5f9', runs: [{ text: sl, color: '#475569' }] } : plain(sl, { muted: true });
-        const ev: Run[] = [];
-        if (q.evidence.trim()) ev.push({ text: `Evidence: ${q.evidence.trim()}` });
-        if (q.notes.trim()) ev.push({ text: q.evidence.trim() ? `Notes: ${q.notes.trim()}` : q.notes.trim() });
-        if (q.recommendationText?.trim()) ev.push({ text: `Rec: ${q.recommendationText.trim()}`, muted: true });
-        const pl = q.priority ? QUESTION_PRIORITY_LABELS[q.priority] : '';
-        const pr: Cell = !q.priority ? { runs: [] } : q.priority === 'high' ? plain(pl, { color: '#b91c1c', bold: true }) : q.priority === 'medium' ? plain(pl, { color: '#b45309', bold: true }) : plain(pl, { muted: true });
-        return { cells: [plain(q.section, { bold: true }), plain(q.prompt), plain(fmtAns(q)), st, { runs: ev }, pr] };
-      }),
-    });
-  }
-  return out;
-}
-
-function bowtieBlocks(entries: Entries): Block[] {
-  const { diagrams } = bowtiesOf(entries);
-  if (!diagrams.length) return [];
-  const out: Block[] = [{ type: 'page' }, { type: 'heading', level: 1, text: 'Bowtie Analyses' }];
-  const bCells = (b: BowtieBarrier): [Cell, Cell, Cell, Cell] => {
-    const runs: Run[] = [{ text: b.title || 'Barrier', bold: true }], meta = [b.owner.trim() && `Owner: ${b.owner.trim()}`, b.pfd?.trim() && `PFD: ${b.pfd.trim()}`].filter(Boolean);
-    if (meta.length) runs.push({ text: meta.join(' · '), muted: true });
-    const c = EFFECTIVENESS_COLORS[b.effectiveness], deg: Run[] = [];
-    for (const df of b.degradationFactors) { deg.push({ text: `• ${df.factor}` }); if (df.controls.length) deg.push({ text: `  Controls: ${df.controls.join('; ')}`, muted: true }); }
-    return [{ runs }, plain(BARRIER_TYPE_LABELS[b.barrierType]), { fill: c.tint, runs: [{ text: EFFECTIVENESS_LABELS[b.effectiveness], color: c.ink, bold: true }] }, { runs: deg }];
-  };
-  const sideTable = <T extends { title: string; barriers: BowtieBarrier[] }>(items: T[], emptyTxt: string, noBarTxt: string, head: string[], c2Fn: (it: T) => Cell): Block => {
-    if (!items.length) return { type: 'text', text: emptyTxt, muted: true };
-    const rows: Row[] = [];
-    for (const it of items) {
-      const c2 = c2Fn(it);
-      if (!it.barriers.length) rows.push({ cells: [plain(it.title, { bold: true }), c2, plain(noBarTxt, { muted: true }), { runs: [] }, { runs: [] }, { runs: [] }] });
-      else it.barriers.forEach((b, bi) => rows.push({ cells: [plain(it.title, bi === 0 ? { bold: true } : { muted: true }), bi === 0 ? c2 : { runs: [] }, ...bCells(b)] }));
-    }
-    return { type: 'table', widths: [0.2, 0.1, 0.22, 0.11, 0.12, 0.25], head, rows };
-  };
-  for (const d of diagrams) {
-    const def = (el: { title: string; description: string }, fb: string): Run[] => [{ text: el.title || fb, bold: true }, ...(el.description.trim() ? [{ text: el.description.trim(), muted: true }] : [])];
-    out.push(
-      { type: 'heading', level: 2, text: d.name || 'Untitled Bowtie' },
-      { type: 'table', widths: [0.22, 0.78], head: ['Bowtie Element', 'Definition'], rows: [{ cells: [{ fill: '#fef3c7', runs: [{ text: 'Hazard', color: '#92400e', bold: true }] }, { runs: def(d.hazard, 'Process Hazard') }] }, { cells: [{ fill: '#fee2e2', runs: [{ text: 'Top Event', color: '#991b1b', bold: true }] }, { runs: def(d.topEvent, 'Top Event') }] }] },
-      sideTable(d.threats, 'No threats recorded for this Bowtie diagram.', 'No preventive barriers', ['Threat', 'Frequency', 'Preventive Barrier', 'Type', 'Effectiveness', 'Degradation Factors & Controls'], (t) => plain(t.frequency ?? '')),
-      sideTable(d.consequences, 'No consequences recorded for this Bowtie diagram.', 'No mitigative barriers', ['Consequence', 'Severity', 'Mitigative Barrier', 'Type', 'Effectiveness', 'Degradation Factors & Controls'], (c) => (c.severity && c.riskColor ? { fill: c.riskColor, runs: [{ text: c.severity, color: textOn(c.riskColor), bold: true }] } : plain(c.severity ?? ''))),
-    );
-  }
-  return out;
-}
-
-const RPN_PAL = { critical: { fill: '#fee2e2', color: '#991b1b' }, high: { fill: '#ffedd5', color: '#9a3412' }, medium: { fill: '#fef3c7', color: '#92400e' }, low: { fill: '#dcfce7', color: '#166534' } } as const;
-
-function methodologyBlocks(entries: Entries): Block[] {
-  const { assessments } = methodologiesOf(entries);
-  if (!assessments.length) return [];
-  const matrix = matrixOf(entries), out: Block[] = [{ type: 'page' }, { type: 'heading', level: 1, text: 'Risk Assessments' }];
-  const riskCell = (col: MethodColumn, rv: Record<string, string>): Cell => {
-    const r = ratingOf(matrix, { values: rv }, resolveRiskStage(matrix, col).id), { worst, likelihood } = r;
-    if (!worst || !likelihood) return { runs: [] };
-    const t = matrix.categories.length < 2 ? `${worst.severity.code}${likelihood.code} ${worst.risk.name}` : matrix.categories.flatMap((c) => { const s = r.severities[c.id], rk = s && rankAt(matrix, likelihood.id, s.id); return rk ? [`${c.name}: ${s.code}${likelihood.code} ${rk.name}`] : []; }).join('\n');
-    return { fill: worst.risk.color, runs: [{ text: t, color: textOn(worst.risk.color), bold: true }] };
-  };
-  for (const a of assessments as RiskAssessment[]) {
-    out.push({ type: 'heading', level: 2, text: `${a.title} (${METHOD_CODE_LABELS[a.schema.code] ?? a.schema.code})` });
-    if (a.schema.description.trim()) out.push({ type: 'text', text: a.schema.description.trim(), muted: true });
-    const cols = a.schema.columns;
-    if (!cols.length) { out.push({ type: 'text', text: 'No columns defined for this assessment.', muted: true }); continue; }
-    const rows: Row[] = [];
-    for (const g of a.groups) {
-      rows.push({ band: true, cells: [plain(g.description.trim() ? `${g.name} — ${g.description.trim()}` : g.name, { bold: true })] });
-      if (!g.rows.length) { rows.push({ band: true, cells: [plain('No items recorded.', { muted: true })] }); continue; }
-      for (const row of g.rows) {
-        rows.push({
-          cells: cols.map((col): Cell => {
-            if (col.type === 'risk') return riskCell(col, row.riskValues);
-            if (col.type === 'rpn') {
-              const rpn = computeRpn(a.schema, row);
-              if (rpn === null) return { runs: [] };
-              const b = rpnBand(rpn), s = b === 'none' ? null : RPN_PAL[b];
-              return s ? { fill: s.fill, runs: [{ text: String(rpn), color: s.color, bold: true }] } : plain(String(rpn), { bold: true });
-            }
-            const t = cellDisplayText(a.schema, col, row, matrix);
-            return (col.type === 'controls' || col.type === 'actions') && t.includes('\n') ? { runs: t.split('\n').map((s) => s.trim()).filter(Boolean).map((x) => ({ text: `• ${x}` })) } : plain(t);
-          }),
-        });
-      }
-    }
-    const ws = cols.map((c) => (c.width === 'wide' ? 3 : c.width === 'narrow' ? 1 : 2)), wSum = ws.reduce((x, y) => x + y, 0) || 1;
-    out.push({ type: 'table', widths: ws.map((w) => w / wSum), head: cols.map((c) => c.name), rows });
-  }
-  return out;
-}
-
 export function makeDocx(entries: Entries, studyTitle: string, today: string): Uint8Array {
   const { report, words } = read(entries, studyTitle, today), accent = normHex(report.accent, '0f6cbd');
-  const blocks: Block[] = [...blocksOf(entries, studyTitle, today), ...checklistBlocks(entries), ...bowtieBlocks(entries), ...methodologyBlocks(entries)];
+  const blocks: Block[] = blocksOf(entries, studyTitle, today);
   const [bw, bh] = PAPER[report.paper], width = report.landscape ? bh : bw, height = report.landscape ? bw : bh;
   const mg = { top: mmToTwips(report.margins.top), bottom: mmToTwips(report.margins.bottom), left: mmToTwips(report.margins.left), right: mmToTwips(report.margins.right) };
   const cw = Math.max(2000, width - mg.left - mg.right);

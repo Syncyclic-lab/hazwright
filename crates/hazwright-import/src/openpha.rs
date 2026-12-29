@@ -54,31 +54,88 @@ fn by_id<'a>(study: &'a Value, key: &str) -> HashMap<String, &'a Value> {
 }
 
 const STUDY: &[&str] = &[
-    "Overview", "Settings", "Team_Members", "Sessions", "Team_Members_Sessions", "Revalidation_History",
-    "Nodes", "Safeguards", "Pha_Recommendations", "Pha_Comments", "Lopa_Recommendations", "Lopa_Comments",
-    "Parking_Lot", "Drawings", "Risk_Criteria", "Check_Lists", "Check_List_Recommendations",
+    "Overview",
+    "Settings",
+    "Team_Members",
+    "Sessions",
+    "Team_Members_Sessions",
+    "Revalidation_History",
+    "Nodes",
+    "Safeguards",
+    "Pha_Recommendations",
+    "Pha_Comments",
+    "Lopa_Recommendations",
+    "Lopa_Comments",
+    "Parking_Lot",
+    "Drawings",
+    "Risk_Criteria",
+    "Check_Lists",
+    "Check_List_Recommendations",
 ];
 const NODE: &[&str] = &[
-    "ID", "Node_Description", "Intention", "Boundary", "Design_Conditions", "Operating_Conditions",
-    "Node_Color", "Hazardous_Materials", "Equipment_Tags", "Location", "Node_Comments",
-    "Session_IDs", "Drawing_IDs", "Deviations",
+    "ID",
+    "Node_Description",
+    "Intention",
+    "Boundary",
+    "Design_Conditions",
+    "Operating_Conditions",
+    "Node_Color",
+    "Hazardous_Materials",
+    "Equipment_Tags",
+    "Location",
+    "Node_Comments",
+    "Session_IDs",
+    "Drawing_IDs",
+    "Deviations",
 ];
 const DEVIATION: &[&str] =
     &["ID", "Deviation", "Guide_Word", "Parameter", "Design_Intent", "Deviation_Comments", "Causes"];
 const CAUSE: &[&str] = &["ID", "Cause", "Cause_Type", "Enabling_Events", "Cause_Hackable", "Frequency", "Consequences"];
 const CONSEQUENCE: &[&str] = &[
-    "ID", "Consequence", "Likelihood_ID_Before_Safeguards", "Risk_Rank_ID_Before_Safeguards", "Likelihood_ID",
-    "Risk_Rank_ID", "Lopa_Required", "Recommended_Sil", "Pha_Recommendation_IDs",
-    "Likelihood_ID_After_Recommendations", "Risk_Rank_ID_After_Recommendations", "Pha_Comment_IDs",
-    "Lopa_Recommendation_IDs", "Lopa_Comment_IDs", "Consequence_Type_ID",
-    "Consequence_Severity_ID_Before_Safeguards", "Consequence_Severity_ID",
-    "Consequence_Severity_ID_After_Recommendations", "Lopa_Risk_Rank_ID", "Conditional_Modifiers",
-    "Safeguard_IDs", "Tmel", "Mel", "Lopa_Ratio", "Rrf", "Scenario_Hackable",
+    "ID",
+    "Consequence",
+    "Likelihood_ID_Before_Safeguards",
+    "Risk_Rank_ID_Before_Safeguards",
+    "Likelihood_ID",
+    "Risk_Rank_ID",
+    "Lopa_Required",
+    "Recommended_Sil",
+    "Pha_Recommendation_IDs",
+    "Likelihood_ID_After_Recommendations",
+    "Risk_Rank_ID_After_Recommendations",
+    "Pha_Comment_IDs",
+    "Lopa_Recommendation_IDs",
+    "Lopa_Comment_IDs",
+    "Consequence_Type_ID",
+    "Consequence_Severity_ID_Before_Safeguards",
+    "Consequence_Severity_ID",
+    "Consequence_Severity_ID_After_Recommendations",
+    "Lopa_Risk_Rank_ID",
+    "Conditional_Modifiers",
+    "Safeguard_IDs",
+    "Tmel",
+    "Mel",
+    "Lopa_Ratio",
+    "Rrf",
+    "Scenario_Hackable",
 ];
 const SAFEGUARD: &[&str] = &[
-    "ID", "Safeguard", "Safeguard_Type", "Safeguard_Independent", "Safeguard_Auditable", "Safeguard_Effective",
-    "Safeguard_Hackable", "Is_Safeguard", "Is_Ipl", "Ipl_Tag", "Safety_Critical", "Selected_Sil",
-    "Required_Response_Time", "Test_Interval", "Safeguard_Library_Id", "Pfd",
+    "ID",
+    "Safeguard",
+    "Safeguard_Type",
+    "Safeguard_Independent",
+    "Safeguard_Auditable",
+    "Safeguard_Effective",
+    "Safeguard_Hackable",
+    "Is_Safeguard",
+    "Is_Ipl",
+    "Ipl_Tag",
+    "Safety_Critical",
+    "Selected_Sil",
+    "Required_Response_Time",
+    "Test_Interval",
+    "Safeguard_Library_Id",
+    "Pfd",
 ];
 
 /// Lists any words held under a name this file does not know.
@@ -870,13 +927,7 @@ pub fn convert(
         columns.extend(lopa_columns.0);
         distinct_names(&mut columns);
         report.warn("Check each LOPA sheet's sum against Open-PHA's: Hazwright counts a layer by its own rules.");
-        LopaSetup {
-            checks: imported_lopa_checks(),
-            require_checks: true,
-            targets,
-            columns,
-            ..base_lopa.clone()
-        }
+        LopaSetup { checks: imported_lopa_checks(), require_checks: true, targets, columns, ..base_lopa.clone() }
     });
     Outcome { imported: Imported { matrix, hazop: Some(hazop), lopa, records }, report }
 }

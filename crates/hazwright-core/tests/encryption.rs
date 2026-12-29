@@ -14,9 +14,7 @@ fn place(name: &str) -> (TempDir, PathBuf) {
 }
 
 fn add_node(study: &mut Study, name: &str) {
-    study
-        .apply(Action::AddNode { name: name.into(), intent: String::new(), deviations: vec![] })
-        .unwrap();
+    study.apply(Action::AddNode { name: name.into(), intent: String::new(), deviations: vec![] }).unwrap();
 }
 
 #[test]
@@ -150,4 +148,56 @@ fn unencrypted_study_remains_fully_compatible() {
     let opened_via_key = Study::open_with_key(&path, None).unwrap().load().unwrap();
     assert!(!opened_via_key.encrypted);
     assert_eq!(opened_via_key.records.iter().find(|r| r.kind == Kind::Node).unwrap().text, "Pump P-101");
+}
+
+#[test]
+fn encrypted_backup_restore_sets_aside_stale_wal_and_opens_cleanly() {
+    let (folder, path) = place("encrypted-backup.hazw");
+    let key = "backup'secret-key-2026";
+    let mut study = Study::create_encrypted(&path, "Encrypted Plant", key).unwrap();
+    add_node(&mut study, "Node A (in backup)");
+    study.tidy().unwrap();
+
+    // Take a backup copy of the tidied encrypted study file.
+    let backup = folder.path().join("backup.hazw");
+    std::fs::copy(&path, &backup).unwrap();
+
+    // Advance the study and checkpoint (`tidy`) so its on-disk stamp diverges from `backup.hazw`.
+    add_node(&mut study, "Node B (checkpointed after backup)");
+    study.tidy().unwrap();
+
+    // Make another save that stays in the `-wal` side file (no tidy), then snapshot the `-wal`
+    // to simulate a crash before checkpointing.
+    add_node(&mut study, "Node C (only in crashed wal)");
+    let wal = folder.path().join("encrypted-backup.hazw-wal");
+    assert!(std::fs::metadata(&wal).unwrap().len() > 0);
+    let crashed_wal = folder.path().join("crashed.wal");
+    std::fs::copy(&wal, &crashed_wal).unwrap();
+    drop(study);
+
+    // Restore the older backup over the study while the stale `-wal` from the crash is beside it.
+    std::fs::copy(&backup, &path).unwrap();
+    std::fs::copy(&crashed_wal, &wal).unwrap();
+
+    // Wrong passphrase must fail without destroying or setting aside the `-wal`.
+    assert!(matches!(Study::open_with_key(&path, Some("wrong-passphrase")), Err(Error::WrongPassphrase)));
+    assert!(wal.exists(), "wrong passphrase must not move the -wal file");
+
+    // Opening with the right passphrase detects the mismatched encrypted `-wal`, sets it aside,
+    // and opens the restored backup cleanly without corruption.
+    let reopened = Study::open_with_key(&path, Some(key)).unwrap();
+    let opened = reopened.load().unwrap();
+    assert!(opened.encrypted);
+    assert!(
+        opened.notice.as_deref().is_some_and(|n| n.contains("set-aside")),
+        "expected set-aside notice: {:?}",
+        opened.notice
+    );
+    let nodes: Vec<_> = opened.records.iter().filter(|r| r.kind == Kind::Node).map(|r| r.text.as_str()).collect();
+    assert_eq!(nodes, ["Node A (in backup)"]);
+    let set_aside_count = std::fs::read_dir(folder.path())
+        .unwrap()
+        .filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().contains("set-aside"))
+        .count();
+    assert_eq!(set_aside_count, 1);
 }

@@ -7,6 +7,7 @@ import {
 } from './bowtie';
 import { sheetsOf } from './lopa';
 import type { Entries, Index } from './model';
+import { BufferedInput, BufferedTextarea } from './BufferedInput';
 import { Button } from './ui';
 import './bowtie.scss';
 
@@ -15,8 +16,8 @@ type Sel = { kind: 'hazard' | 'topEvent' } | { kind: 'threat' | 'consequence'; i
 
 const clamp = (s: number) => Math.max(0.25, Math.min(2.5, s));
 const F = ({ id, l, children }: { id?: string; l: string; children: ReactNode }) => <div className="bowtie-field"><label htmlFor={id}>{l}</label>{children}</div>;
-const Inp = ({ id, l, v, ph, fn }: { id: string; l: string; v: string; ph?: string; fn: (v: string) => void }) => <F id={id} l={l}><input id={id} type="text" placeholder={ph} value={v} onChange={(e) => fn(e.target.value)} /></F>;
-const Ta = ({ id, l, v, fn }: { id: string; l: string; v: string; fn: (v: string) => void }) => <F id={id} l={l}><textarea id={id} value={v} onChange={(e) => fn(e.target.value)} /></F>;
+const Inp = ({ id, l, v, ph, rk, fn }: { id: string; l: string; v: string; ph?: string; rk?: string; fn: (v: string) => void }) => <F id={id} l={l}><BufferedInput id={id} type="text" placeholder={ph} value={v} resetKey={rk} onCommit={fn} /></F>;
+const Ta = ({ id, l, v, rk, fn }: { id: string; l: string; v: string; rk?: string; fn: (v: string) => void }) => <F id={id} l={l}><BufferedTextarea id={id} value={v} resetKey={rk} onCommit={fn} /></F>;
 
 export function BowtieScreen({ entries, index, data: dataProp, onSave, onExportSvg }: BowtieScreenProps) {
   const data = dataProp ?? bowtiesOf(entries);
@@ -97,7 +98,7 @@ export function BowtieScreen({ entries, index, data: dataProp, onSave, onExportS
         {d && lo ? (
           <>
             <div className="bowtie-toolbar">
-              <input type="text" className="bowtie-title-input" aria-label="Bowtie diagram name" value={d.name} onChange={(e) => send({ change: 'renameDiagram', diagramId: d.id, name: e.target.value })} />
+              <BufferedInput type="text" className="bowtie-title-input" aria-label="Bowtie diagram name" resetKey={d.id} value={d.name} onCommit={(name) => send({ change: 'renameDiagram', diagramId: d.id, name })} />
               <div className="bowtie-zoom-controls">
                 <Button aria-label="Zoom out" onClick={() => zoom(1 / 1.15)}>−</Button>
                 <span className="bowtie-zoom-readout">{Math.round(view.scale * 100)}%</span>
@@ -202,8 +203,8 @@ function Inspector({ d, sel, send, onSel, onDel, onAddThreat, onAddConseq, onAdd
     return (
       <>
         <div className="bowtie-inspector-header"><h3>{hz ? 'Hazard' : 'Top Event'}</h3><span className="bowtie-badge">{hz ? 'Top Center' : 'Center Knot'}</span></div>
-        <Inp id={hz ? 'bw-hazard-title' : 'bw-top-title'} l={hz ? 'Hazard title' : 'Top event title'} v={n.title} fn={(title) => send({ change, diagramId: d.id, title })} />
-        <Ta id={hz ? 'bw-hazard-desc' : 'bw-top-desc'} l={hz ? 'Description / energy source' : 'Description / loss of control'} v={n.description} fn={(description) => send({ change, diagramId: d.id, description })} />
+        <Inp id={hz ? 'bw-hazard-title' : 'bw-top-title'} l={hz ? 'Hazard title' : 'Top event title'} rk={`${d.id}-${sel.kind}`} v={n.title} fn={(title) => send({ change, diagramId: d.id, title })} />
+        <Ta id={hz ? 'bw-hazard-desc' : 'bw-top-desc'} l={hz ? 'Description / energy source' : 'Description / loss of control'} rk={`${d.id}-${sel.kind}`} v={n.description} fn={(description) => send({ change, diagramId: d.id, description })} />
       </>
     );
   }
@@ -217,14 +218,14 @@ function Inspector({ d, sel, send, onSel, onDel, onAddThreat, onAddConseq, onAdd
           <div className="bowtie-inspector-header"><h3>{isT ? 'Threat' : 'Consequence'}</h3><span className="bowtie-badge">{isT ? 'Left Side' : 'Right Side'}</span></div>
           {isT ? (
             <>
-              <Ta id="bw-threat-title" l="Threat title" v={it.title} fn={(title) => send({ change: 'updateThreat', diagramId: d.id, threatId: it.id, patch: { title } })} />
-              <Inp id="bw-threat-freq" l="Initiating frequency (optional)" ph="e.g. 0.1 /yr" v={(it as typeof d.threats[number]).frequency ?? ''} fn={(frequency) => send({ change: 'updateThreat', diagramId: d.id, threatId: it.id, patch: { frequency } })} />
+              <Ta id="bw-threat-title" l="Threat title" rk={it.id} v={it.title} fn={(title) => send({ change: 'updateThreat', diagramId: d.id, threatId: it.id, patch: { title } })} />
+              <Inp id="bw-threat-freq" l="Initiating frequency (optional)" ph="e.g. 0.1 /yr" rk={it.id} v={(it as typeof d.threats[number]).frequency ?? ''} fn={(frequency) => send({ change: 'updateThreat', diagramId: d.id, threatId: it.id, patch: { frequency } })} />
             </>
           ) : (
             <>
-              <Ta id="bw-conseq-title" l="Consequence title" v={it.title} fn={(title) => pc({ title })} />
-              <Inp id="bw-conseq-sev" l="Severity (optional)" ph="e.g. 4 Major" v={(it as typeof d.consequences[number]).severity ?? ''} fn={(severity) => pc({ severity })} />
-              <F id="bw-conseq-color" l="Risk accent color"><div className="bowtie-color-row"><input id="bw-conseq-color" type="color" value={rc || '#be123c'} onChange={(e) => pc({ riskColor: e.target.value })} /><input type="text" aria-label="Risk color hex" value={rc ?? ''} placeholder="#be123c" onChange={(e) => pc({ riskColor: e.target.value })} /></div></F>
+              <Ta id="bw-conseq-title" l="Consequence title" rk={it.id} v={it.title} fn={(title) => pc({ title })} />
+              <Inp id="bw-conseq-sev" l="Severity (optional)" ph="e.g. 4 Major" rk={it.id} v={(it as typeof d.consequences[number]).severity ?? ''} fn={(severity) => pc({ severity })} />
+              <F id="bw-conseq-color" l="Risk accent color"><div className="bowtie-color-row"><input id="bw-conseq-color" type="color" value={rc || '#be123c'} onChange={(e) => pc({ riskColor: e.target.value })} /><BufferedInput type="text" aria-label="Risk color hex" resetKey={it.id} value={rc ?? ''} placeholder="#be123c" onCommit={(riskColor) => pc({ riskColor })} /></div></F>
             </>
           )}
           <div className="bowtie-inspector-actions">
@@ -246,17 +247,17 @@ function Inspector({ d, sel, send, onSel, onDel, onAddThreat, onAddConseq, onAdd
       return (
         <>
           <div className="bowtie-inspector-header"><h3>{sel.side === 'preventive' ? 'Preventive Barrier' : 'Mitigative Barrier'}</h3><span className="bowtie-badge">{BARRIER_TYPE_SHORT[b.barrierType]}</span></div>
-          <Ta id="bw-barrier-title" l="Barrier title" v={b.title} fn={(title) => up({ title })} />
+          <Ta id="bw-barrier-title" l="Barrier title" rk={b.id} v={b.title} fn={(title) => up({ title })} />
           <F id="bw-barrier-type" l="Barrier type"><select id="bw-barrier-type" value={b.barrierType} onChange={(e) => up({ barrierType: e.target.value as BarrierType })}>{BARRIER_TYPES.map((bt) => <option key={bt} value={bt}>{BARRIER_TYPE_LABELS[bt]}</option>)}</select></F>
           <F l="Effectiveness"><div className="bowtie-eff-group" role="group" aria-label="Barrier effectiveness">{EFFECTIVENESS_VALUES.map((ef: BarrierEffectiveness) => <button key={ef} type="button" className={`bowtie-eff-pill eff-${ef}${b.effectiveness === ef ? ' is-active' : ''}`} onClick={() => up({ effectiveness: ef })}><span className="bowtie-dot" style={{ background: EFFECTIVENESS_COLORS[ef].fill }} />{EFFECTIVENESS_LABELS[ef]}</button>)}</div></F>
-          <div className="bowtie-row"><Inp id="bw-barrier-pfd" l="PFD (optional)" ph="e.g. 0.01" v={b.pfd ?? ''} fn={(pfd) => up({ pfd })} /><Inp id="bw-barrier-owner" l="Owner" ph="Role / team" v={b.owner} fn={(owner) => up({ owner })} /></div>
+          <div className="bowtie-row"><Inp id="bw-barrier-pfd" l="PFD (optional)" ph="e.g. 0.01" rk={b.id} v={b.pfd ?? ''} fn={(pfd) => up({ pfd })} /><Inp id="bw-barrier-owner" l="Owner" ph="Role / team" rk={b.id} v={b.owner} fn={(owner) => up({ owner })} /></div>
           <div className="bowtie-section">
             <div className="bowtie-section-head"><h4>Degradation Factors ({b.degradationFactors.length})</h4><Button kind="subtle" onClick={() => send({ change: 'addDegradationFactor', ...ctx, factor: '' })}>+ Add</Button></div>
             {b.degradationFactors.map((df) => (
               <div key={df.id} className="bowtie-df-card">
-                <div className="bowtie-df-row"><input type="text" aria-label="Degradation factor" placeholder="What could defeat this barrier?" value={df.factor} onChange={(e) => send({ change: 'updateDegradationFactor', ...ctx, factorId: df.id, factor: e.target.value })} /><Button kind="danger" aria-label="Remove degradation factor" onClick={() => send({ change: 'removeDegradationFactor', ...ctx, factorId: df.id })}>✕</Button></div>
+                <div className="bowtie-df-row"><BufferedInput type="text" aria-label="Degradation factor" placeholder="What could defeat this barrier?" resetKey={df.id} value={df.factor} onCommit={(factor) => send({ change: 'updateDegradationFactor', ...ctx, factorId: df.id, factor })} /><Button kind="danger" aria-label="Remove degradation factor" onClick={() => send({ change: 'removeDegradationFactor', ...ctx, factorId: df.id })}>✕</Button></div>
                 <div className="bowtie-df-controls">
-                  {df.controls.map((ctrl, ci) => <div key={ci} className="bowtie-df-row"><input type="text" aria-label="Degradation control" placeholder="Control keeping barrier healthy" value={ctrl} onChange={(e) => send({ change: 'updateDegradationControl', ...ctx, factorId: df.id, controlIndex: ci, control: e.target.value })} /><Button kind="subtle" aria-label="Remove control" onClick={() => send({ change: 'removeDegradationControl', ...ctx, factorId: df.id, controlIndex: ci })}>✕</Button></div>)}
+                  {df.controls.map((ctrl, ci) => <div key={ci} className="bowtie-df-row"><BufferedInput type="text" aria-label="Degradation control" placeholder="Control keeping barrier healthy" resetKey={`${df.id}-${ci}`} value={ctrl} onCommit={(control) => send({ change: 'updateDegradationControl', ...ctx, factorId: df.id, controlIndex: ci, control })} /><Button kind="subtle" aria-label="Remove control" onClick={() => send({ change: 'removeDegradationControl', ...ctx, factorId: df.id, controlIndex: ci })}>✕</Button></div>)}
                   <Button kind="subtle" onClick={() => send({ change: 'addDegradationControl', ...ctx, factorId: df.id, control: '' })}>+ Add control</Button>
                 </div>
               </div>
@@ -275,7 +276,7 @@ function Inspector({ d, sel, send, onSel, onDel, onAddThreat, onAddConseq, onAdd
   return (
     <>
       <div className="bowtie-inspector-header"><h3>Diagram Overview</h3><span className="bowtie-badge">Bowtie</span></div>
-      <Inp id="bw-diagram-name" l="Diagram name" v={d.name} fn={(name) => send({ change: 'renameDiagram', diagramId: d.id, name })} />
+      <Inp id="bw-diagram-name" l="Diagram name" rk={d.id} v={d.name} fn={(name) => send({ change: 'renameDiagram', diagramId: d.id, name })} />
       <div className="bowtie-summary-grid">{([[d.threats.length, 'Threats'], [d.consequences.length, 'Consequences'], [bars.length, 'Barriers'], [bars.reduce((s, b) => s + b.degradationFactors.length, 0), 'Degradation factors']] as const).map(([v, l]) => <div key={l} className="bowtie-stat"><strong>{v}</strong><span>{l}</span></div>)}</div>
       <div className="bowtie-inspector-actions">
         <Button onClick={() => onSel({ kind: 'hazard' })}>Edit Hazard</Button>

@@ -54,7 +54,11 @@ fn upgraded_study_without_governance_record_receives_default_on_open() {
     let path = folder.path().join("old.hazw");
     drop(Study::create(&path, "Old").unwrap());
     let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute("DELETE FROM record WHERE id = 'setup:governance'", []).unwrap();
+    db.execute_batch(
+        "DELETE FROM record WHERE id = 'setup:governance';
+         DROP TABLE IF EXISTS record_crc;",
+    )
+    .unwrap();
     drop(db);
 
     let study = Study::open(&path).unwrap();
@@ -101,10 +105,7 @@ fn governance_edits_match_ts_json_contract_patch_clearing_and_cascades() {
     assert_eq!(item.resolution, "Track in action list");
 
     // Team & sessions: unknown member attendance ignored, attendee deduping, cascading removal.
-    send_json(
-        &mut study,
-        r#"{"do":"governance","edit":{"change":"addMember","member":{"id":"m1","name":"Lee"}}}"#,
-    );
+    send_json(&mut study, r#"{"do":"governance","edit":{"change":"addMember","member":{"id":"m1","name":"Lee"}}}"#);
     send_json(
         &mut study,
         r#"{"do":"governance","edit":{"change":"addSession","session":{"id":"s1","date":"2026-12-28","label":"Day 1","attendeeIds":["m1","m1",""]}}}"#,
@@ -117,10 +118,7 @@ fn governance_edits_match_ts_json_contract_patch_clearing_and_cascades() {
     );
     assert_eq!(governance(&study).sessions[0].attendee_ids, ["m1"]);
 
-    send_json(
-        &mut study,
-        r#"{"do":"governance","edit":{"change":"removeMember","id":"m1"}}"#,
-    );
+    send_json(&mut study, r#"{"do":"governance","edit":{"change":"removeMember","id":"m1"}}"#);
     assert!(governance(&study).members.is_empty());
     assert!(governance(&study).sessions[0].attendee_ids.is_empty());
 
@@ -155,11 +153,7 @@ fn governance_edits_match_ts_json_contract_patch_clearing_and_cascades() {
     assert_eq!(governance(&study).checklists[0].questions[0].recommendation_text, None);
 
     // Unknown IDs never fail or panic.
-    study
-        .apply(Action::Governance {
-            edit: GovernanceEdit::RemoveParkingItem { id: "missing".into() },
-        })
-        .unwrap();
+    study.apply(Action::Governance { edit: GovernanceEdit::RemoveParkingItem { id: "missing".into() } }).unwrap();
     study
         .apply(Action::Governance {
             edit: GovernanceEdit::RemoveChecklistQuestion {
@@ -170,11 +164,7 @@ fn governance_edits_match_ts_json_contract_patch_clearing_and_cascades() {
         .unwrap();
     study
         .apply(Action::Governance {
-            edit: GovernanceEdit::SetDrawingNode {
-                drawing_id: "missing".into(),
-                node_id: "n1".into(),
-                linked: true,
-            },
+            edit: GovernanceEdit::SetDrawingNode { drawing_id: "missing".into(), node_id: "n1".into(), linked: true },
         })
         .unwrap();
 

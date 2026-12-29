@@ -26,16 +26,8 @@ use crate::report::{self, ReportSetup};
 use crate::study::Study;
 
 /// V2/v2.2 study sections stored as validated JSON objects in `setup:<section>`.
-pub(crate) const V2_SECTIONS: [&str; 8] = [
-    "project",
-    "pid",
-    "checklists",
-    "bowties",
-    "methodologies",
-    "revalidation",
-    "sessions",
-    "attachments",
-];
+pub(crate) const V2_SECTIONS: [&str; 8] =
+    ["project", "pid", "checklists", "bowties", "methodologies", "revalidation", "sessions", "attachments"];
 
 const MAX_SECTION_BYTES: usize = 4_000_000;
 const MAX_PID_SECTION_BYTES: usize = 16_000_000;
@@ -81,8 +73,23 @@ fn add_if_missing<T: Serialize>(db: &Connection, name: &str, settings: &T) -> Re
 }
 
 fn add_raw_if_missing(db: &Connection, name: &str, json: &str) -> Result<()> {
-    db.prepare_cached("INSERT OR IGNORE INTO record (id, kind, position, text, detail) VALUES (?1, ?2, 0, ?3, ?4)")?
-        .execute(params![id(name), Kind::Setup.as_str(), name, json])?;
+    let rec_id = id(name);
+    let inserted = db
+        .prepare_cached("INSERT OR IGNORE INTO record (id, kind, position, text, detail) VALUES (?1, ?2, 0, ?3, ?4)")?
+        .execute(params![rec_id, Kind::Setup.as_str(), name, json])?;
+    if inserted > 0 {
+        let record = Record {
+            id: rec_id,
+            kind: Kind::Setup,
+            parent: None,
+            item: None,
+            position: 0,
+            text: name.to_owned(),
+            detail: json.to_owned(),
+            values: crate::model::Values::new(),
+        };
+        crate::study::upsert_record_crc(db, &record)?;
+    }
     Ok(())
 }
 

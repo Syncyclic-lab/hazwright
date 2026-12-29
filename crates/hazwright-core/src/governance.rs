@@ -32,10 +32,7 @@ fn tidy_multiline(text: &str) -> String {
 
 fn unique_ids(ids: Vec<String>) -> Vec<String> {
     let mut seen = HashSet::new();
-    ids.into_iter()
-        .map(|id| clean_id(&id))
-        .filter(|id| !id.is_empty() && seen.insert(id.clone()))
-        .collect()
+    ids.into_iter().map(|id| clean_id(&id)).filter(|id| !id.is_empty() && seen.insert(id.clone())).collect()
 }
 
 fn toggle_id(ids: &mut Vec<String>, id: &str, include: bool) {
@@ -471,22 +468,14 @@ fn sanitize_checklist(mut checklist: Checklist) -> Checklist {
     checklist.title = clean(&checklist.title);
     checklist.description = tidy_multiline(&checklist.description);
     let mut seen = HashSet::new();
-    checklist.questions = checklist
-        .questions
-        .into_iter()
-        .map(sanitize_question)
-        .filter(|q| seen.insert(q.id.clone()))
-        .collect();
+    checklist.questions =
+        checklist.questions.into_iter().map(sanitize_question).filter(|q| seen.insert(q.id.clone())).collect();
     checklist
 }
 
 fn dedupe_by_id<T>(items: Vec<T>, sanitize: impl Fn(T) -> T, id_of: impl Fn(&T) -> &str) -> Vec<T> {
     let mut seen = HashSet::new();
-    items
-        .into_iter()
-        .map(sanitize)
-        .filter(|item| seen.insert(id_of(item).to_owned()))
-        .collect()
+    items.into_iter().map(sanitize).filter(|item| seen.insert(id_of(item).to_owned())).collect()
 }
 
 fn normalize(data: GovernanceData) -> GovernanceData {

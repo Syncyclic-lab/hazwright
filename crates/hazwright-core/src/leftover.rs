@@ -50,22 +50,17 @@ pub(crate) struct Checked {
 
 /// Looks at a study before it is opened. Neither the study nor its side file is changed,
 /// except that a side file which is not this study's own is renamed. It is never deleted.
-pub(crate) fn check(path: &Path, encrypted: bool) -> Result<Checked> {
-    if encrypted {
-        // Encrypted files cannot be opened with `immutable=1` without a key, so let
-        // SQLCipher perform normal WAL recovery once the study is unlocked.
-        return Ok(Checked::default());
-    }
+pub(crate) fn check(path: &Path, key: Option<&str>) -> Result<Checked> {
     let side = side_file(path);
     if std::fs::metadata(&side).map_or(true, |found| found.len() == 0) {
         return Ok(Checked::default());
     }
     // If the file cannot be read on its own we cannot tell, so SQLite does its usual
     // recovery. That is what puts right a study that a crash left half written.
-    let Some(file_stamp) = stamp_in_file_alone(path) else {
+    let Some(file_stamp) = stamp_in_file_alone(path, key) else {
         return Ok(Checked::default());
     };
-    if belongs(path, &file_stamp)? {
+    if belongs(path, &file_stamp, key)? {
         return Ok(Checked { file_stamp: Some(file_stamp), notice: None });
     }
     let kept = beside(&side, &format!(".set-aside-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]));
@@ -111,11 +106,14 @@ fn sqlite_file_uri(path: &Path) -> Option<String> {
 }
 
 /// Reads the study file as if there were no side file.
-fn stamp_in_file_alone(path: &Path) -> Option<String> {
+fn stamp_in_file_alone(path: &Path, key: Option<&str>) -> Option<String> {
     // "immutable" tells SQLite to read the file as it is and look for nothing beside it.
     let uri = sqlite_file_uri(path)?;
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI;
     let db = Connection::open_with_flags(uri, flags).ok()?;
+    if let Some(passphrase) = key {
+        crate::study::apply_key_raw(&db, passphrase).ok()?;
+    }
     let id: i32 = db.pragma_query_value(None, "application_id", |row| row.get(0)).ok()?;
     if id != APPLICATION_ID {
         return None;
@@ -124,12 +122,15 @@ fn stamp_in_file_alone(path: &Path) -> Option<String> {
 }
 
 /// Reads the study and side file together, and asks whether they fit.
-fn belongs(path: &Path, file_stamp: &str) -> Result<bool> {
+fn belongs(path: &Path, file_stamp: &str, key: Option<&str>) -> Result<bool> {
     let read = || -> rusqlite::Result<bool> {
         let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         // Closing must not fold the side file into the study: we have not decided yet.
         db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
         db.busy_timeout(Duration::from_millis(500))?;
+        if let Some(passphrase) = key {
+            crate::study::apply_key_raw(&db, passphrase)?;
+        }
         db.pragma_update(None, "locking_mode", "EXCLUSIVE")?;
         Ok(stamp(&db)? == file_stamp
             || value(&db, "tidied")?.split(' ').filter(|held| !held.is_empty()).any(|held| held == file_stamp))

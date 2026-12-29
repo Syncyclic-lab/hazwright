@@ -17,6 +17,7 @@ import {
   findBookmark,
   goBack,
   goForward,
+  isNetworkPath,
   linetypeDash,
   markupsOnPage,
   MAX_INLINE_PDF_BYTES,
@@ -78,24 +79,44 @@ describe('pid-studio persistence & size safety', () => {
     expect(first.layers).toEqual({ nodes: true, flow: true, tags: true, notes: true });
   });
 
-  it('avoids inlining PDFs that have a local filePath or exceed MAX_INLINE_PDF_BYTES', () => {
+  it('avoids inlining PDFs that have an assetId (C4), local filePath, or exceed MAX_INLINE_PDF_BYTES', () => {
     expect(shouldInlinePdf(1024, undefined)).toBe(true);
     expect(shouldInlinePdf(1024, '/path/to/pid.pdf')).toBe(false);
+    expect(shouldInlinePdf(1024, undefined, MAX_INLINE_PDF_BYTES, 'asset-1')).toBe(false);
     expect(shouldInlinePdf(MAX_INLINE_PDF_BYTES + 1, undefined)).toBe(false);
 
-    const data = applyPidEdit(
-      applyPidEdit(emptyPidStudio(), {
-        change: 'addDocument',
-        document: { id: 'a', name: 'linked.pdf', pageCount: 1, filePath: '/tmp/a.pdf', dataBase64: 'AAAA', sizeBytes: 100 },
-      }),
-      {
-        change: 'addDocument',
-        document: { id: 'b', name: 'small.pdf', pageCount: 1, dataBase64: 'BBBB', sizeBytes: 100 },
-      },
-    );
+    let data = applyPidEdit(emptyPidStudio(), {
+      change: 'addDocument',
+      document: { id: 'a', name: 'linked.pdf', pageCount: 1, filePath: '/tmp/a.pdf', dataBase64: 'AAAA', sizeBytes: 100 },
+    });
+    data = applyPidEdit(data, {
+      change: 'addDocument',
+      document: { id: 'b', name: 'small.pdf', pageCount: 1, dataBase64: 'BBBB', sizeBytes: 100 },
+    });
+    data = applyPidEdit(data, {
+      change: 'addDocument',
+      document: { id: 'c', name: 'embedded.pdf', pageCount: 1, assetId: 'asset-c', dataBase64: 'CCCC', sizeBytes: 100 },
+    });
     const sanitized = sanitizePidStudioForSave(data);
     expect(sanitized.documents.find((d) => d.id === 'a')?.dataBase64).toBeUndefined();
     expect(sanitized.documents.find((d) => d.id === 'b')?.dataBase64).toBe('BBBB');
+    expect(sanitized.documents.find((d) => d.id === 'c')?.dataBase64).toBeUndefined();
+    expect(sanitized.documents.find((d) => d.id === 'c')?.assetId).toBe('asset-c');
+  });
+
+  it('detects UNC and network paths to prevent auto-reading remote shares (R1)', () => {
+    expect(isNetworkPath('\\\\attacker\\share\\pid.pdf')).toBe(true);
+    expect(isNetworkPath('//attacker/share/pid.pdf')).toBe(true);
+    expect(isNetworkPath('\\\\?\\UNC\\server\\share\\pid.pdf')).toBe(true);
+    expect(isNetworkPath('smb://server/share/pid.pdf')).toBe(true);
+    expect(isNetworkPath('http://evil.example.com/pid.pdf')).toBe(true);
+    expect(isNetworkPath('https://evil.example.com/pid.pdf')).toBe(true);
+    expect(isNetworkPath('ftp://evil.example.com/pid.pdf')).toBe(true);
+
+    expect(isNetworkPath('C:\\Users\\engineer\\pid.pdf')).toBe(false);
+    expect(isNetworkPath('/home/engineer/drawings/pid.pdf')).toBe(false);
+    expect(isNetworkPath('')).toBe(false);
+    expect(isNetworkPath(undefined)).toBe(false);
   });
 
   it('round-trips Uint8Array bytes through base64', () => {

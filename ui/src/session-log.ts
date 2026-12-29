@@ -7,7 +7,8 @@ export const SESSIONS_ID = 'setup:sessions';
 export const SESSIONS_SECTION = 'sessions' as const;
 export type AttendeeDiscipline = 'Operations' | 'Maintenance' | 'Engineering' | 'EHS/Safety' | 'Facilitator' | 'Scribe' | 'Other';
 export const ATTENDEE_DISCIPLINES: readonly AttendeeDiscipline[] = ['Operations', 'Maintenance', 'Engineering', 'EHS/Safety', 'Facilitator', 'Scribe', 'Other'] as const;
-export const REQUIRED_OSHA_DISCIPLINES: readonly AttendeeDiscipline[] = ['Operations', 'Maintenance', 'Engineering'] as const;
+export const DEFAULT_REQUIRED_DISCIPLINES: readonly AttendeeDiscipline[] = ['Operations', 'Engineering'] as const;
+export const REQUIRED_OSHA_DISCIPLINES: readonly AttendeeDiscipline[] = DEFAULT_REQUIRED_DISCIPLINES;
 
 export type SessionAttendee = { id: string; name: string; role: string; discipline: AttendeeDiscipline; qualifications: string; company?: string };
 export type WorkshopSession = { id: string; label: string; date: string; startTime: string; endTime?: string; notes?: string; attendees: SessionAttendee[]; touchedNodeIds: string[] };
@@ -15,7 +16,7 @@ export type ParkingLotCategory = 'psi-gap' | 'off-topic' | 'assumption' | 'redli
 export const PARKING_LOT_CATEGORIES: readonly ParkingLotCategory[] = ['psi-gap', 'off-topic', 'assumption', 'redline'] as const;
 export const PARKING_LOT_CATEGORY_LABELS: Record<ParkingLotCategory, string> = { 'psi-gap': 'PSI Gap', 'off-topic': 'Off-Topic', assumption: 'Assumption', redline: 'P&ID Redline' };
 export type ParkingLotItem = { id: string; category: ParkingLotCategory; title: string; detail: string; nodeId?: string; owner: string; resolved: boolean; createdAt: string; resolvedAt?: string; sessionId?: string };
-export type SessionLogData = { activeSessionId: string | null; sessions: WorkshopSession[]; parkingLot: ParkingLotItem[] };
+export type SessionLogData = { activeSessionId: string | null; sessions: WorkshopSession[]; parkingLot: ParkingLotItem[]; requiredDisciplines?: AttendeeDiscipline[] };
 export const EMPTY_SESSION_LOG: SessionLogData = { activeSessionId: null, sessions: [], parkingLot: [] };
 
 const DS = new Set<string>(ATTENDEE_DISCIPLINES), CS = new Set<string>(PARKING_LOT_CATEGORIES);
@@ -63,6 +64,26 @@ function cleanPark(r: unknown): ParkingLotItem | null {
   };
 }
 
+function cleanRequiredDisciplines(raw: unknown): AttendeeDiscipline[] {
+  const seen = new Set<AttendeeDiscipline>(), out: AttendeeDiscipline[] = [];
+  for (const item of arr(raw)) {
+    if (typeof item === 'string' && DS.has(item)) {
+      const d = item as AttendeeDiscipline;
+      if (!seen.has(d)) { seen.add(d); out.push(d); }
+    }
+  }
+  return out;
+}
+
+export function requiredDisciplinesOf(data: Pick<SessionLogData, 'requiredDisciplines'>): AttendeeDiscipline[] {
+  return Array.isArray(data.requiredDisciplines) ? cleanRequiredDisciplines(data.requiredDisciplines) : [...DEFAULT_REQUIRED_DISCIPLINES];
+}
+
+export const setRequiredDisciplines = (d: SessionLogData, list: readonly AttendeeDiscipline[]): SessionLogData => ({
+  ...d,
+  requiredDisciplines: cleanRequiredDisciplines(list),
+});
+
 export function parseSessionLog(raw: string | undefined): SessionLogData {
   if (!raw) return EMPTY_SESSION_LOG;
   try {
@@ -71,7 +92,13 @@ export function parseSessionLog(raw: string | undefined): SessionLogData {
     const sessions = arr(p.sessions).map(cleanSess).filter((s): s is WorkshopSession => s !== null);
     const parkingLot = arr(p.parkingLot).map(cleanPark).filter((i): i is ParkingLotItem => i !== null);
     const aid = str(p.activeSessionId);
-    return { activeSessionId: aid && sessions.some((s) => s.id === aid) ? aid : null, sessions, parkingLot };
+    const hasReq = Array.isArray(p.requiredDisciplines);
+    return {
+      activeSessionId: aid && sessions.some((s) => s.id === aid) ? aid : null,
+      sessions,
+      parkingLot,
+      ...(hasReq ? { requiredDisciplines: cleanRequiredDisciplines(p.requiredDisciplines) } : {}),
+    };
   } catch { return EMPTY_SESSION_LOG; }
 }
 
@@ -213,15 +240,16 @@ function mergeAtt(list: SessionAttendee[]): SessionAttendee[] {
 }
 
 export function buildAttendanceMatrix(data: SessionLogData, entries: Entries): AttendanceMatrix {
+  const req = requiredDisciplinesOf(data);
   let rev = 0, comp = 0, unrev = 0, gap = 0;
   const rows: AttendanceMatrixRow[] = nodesOf(entries).map((n, i) => {
     const ms = data.sessions.filter((s) => s.touchedNodeIds.includes(n.id)), attendees = mergeAtt(ms.flatMap((s) => s.attendees)), set = new Set(attendees.map((a) => a.discipline));
-    const dc = ATTENDEE_DISCIPLINES.filter((d) => set.has(d)), md = REQUIRED_OSHA_DISCIPLINES.filter((d) => !set.has(d));
+    const dc = ATTENDEE_DISCIPLINES.filter((d) => set.has(d)), md = req.filter((d) => !set.has(d));
     const unreviewed = !ms.length, compliant = !unreviewed && !md.length;
     if (unreviewed) unrev++; else { rev++; if (compliant) comp++; else gap++; }
     return { nodeId: n.id, nodeNumber: i + 1, nodeName: n.text || `Node ${i + 1}`, sessions: ms.map((s) => ({ id: s.id, label: s.label, date: s.date, startTime: s.startTime, ...(s.endTime ? { endTime: s.endTime } : {}) })), disciplinesCovered: dc, missingRequiredDisciplines: md, compliant, unreviewed, attendees };
   });
-  return { standard: 'OSHA PSM 29 CFR 1910.119(e)(4)', requiredDisciplines: [...REQUIRED_OSHA_DISCIPLINES], totalNodes: rows.length, reviewedNodes: rev, compliantNodes: comp, nonCompliantNodes: gap, unreviewedNodes: unrev, rows, allAttendees: mergeAtt(data.sessions.flatMap((s) => s.attendees)) };
+  return { standard: 'OSHA PSM 29 CFR 1910.119(e)(4)', requiredDisciplines: req, totalNodes: rows.length, reviewedNodes: rev, compliantNodes: comp, nonCompliantNodes: gap, unreviewedNodes: unrev, rows, allAttendees: mergeAtt(data.sessions.flatMap((s) => s.attendees)) };
 }
 
 const md = (t: string) => t.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').trim();
@@ -230,12 +258,12 @@ const mdTbl = (h: string[], rs: string[][]): string[] => [`| ${h.join(' | ')} |`
 export function formatAttendanceMatrixMarkdown(m: AttendanceMatrix): string {
   const out = [
     `## Team Attendance & Qualification Matrix (${m.standard})`, '',
-    `- **Nodes Compliant:** ${m.compliantNodes} of ${m.totalNodes}`, `- **Nodes with Discipline Gaps:** ${m.nonCompliantNodes}`, `- **Unreviewed Nodes:** ${m.unreviewedNodes}`, `- **Required Disciplines:** ${m.requiredDisciplines.join(', ')}`, '',
-    ...(m.rows.length ? mdTbl(['Node', 'Sessions Reviewed', 'Disciplines Covered', 'Qualified Attendees', 'Compliance Status'], m.rows.map((r) => [
+    `- **Nodes with Required Disciplines Present:** ${m.compliantNodes} of ${m.totalNodes}`, `- **Nodes with Missing Disciplines:** ${m.nonCompliantNodes}`, `- **Unreviewed Nodes:** ${m.unreviewedNodes}`, `- **Required Disciplines:** ${m.requiredDisciplines.length ? m.requiredDisciplines.join(', ') : 'None configured'}`, '',
+    ...(m.rows.length ? mdTbl(['Node', 'Sessions Reviewed', 'Disciplines Covered', 'Qualified Attendees', 'Discipline Status'], m.rows.map((r) => [
       `Node ${r.nodeNumber}: ${r.nodeName}`, r.sessions.length ? r.sessions.map((s) => `${s.label} (${s.date})`).join('; ') : 'Not stamped',
       r.disciplinesCovered.length ? r.disciplinesCovered.join(', ') : 'None',
       r.attendees.length ? r.attendees.map((a) => { const c = [a.discipline, a.qualifications].filter(Boolean).join(', '); return c ? `${a.name} (${c})` : a.name; }).join('; ') : '—',
-      r.unreviewed ? 'Unreviewed' : r.compliant ? 'Compliant' : `GAP: Missing ${r.missingRequiredDisciplines.join(', ')}`,
+      r.unreviewed ? 'Unreviewed' : r.compliant ? 'Required disciplines present' : `Missing disciplines: ${r.missingRequiredDisciplines.join(', ')}`,
     ])) : ['_No study nodes recorded._']),
   ];
   const fl = m.rows.filter((r) => !r.compliant);

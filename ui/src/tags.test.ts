@@ -402,6 +402,25 @@ describe('buildSceRegister, exportSceCsv & exportSceXlsx', () => {
     expect(csv).toContain('LAHH-101,Alarm,L-101,No');
   });
 
+  it('neutralizes CSV formula injection triggers (=, +, -, @, tab, CR) with a leading single quote', () => {
+    const base = buildSceRegister(buildSampleStudy().entries, buildSampleStudy().index)[0]!;
+    const crafted = [
+      { ...base, tag: '=CMD("calc")', category: 'Other' as const, loopFamily: '+1+1', performanceStandard: '-2+3' },
+      { ...base, tag: '@SUM(A1:A2)', category: 'Other' as const, loopFamily: '  =HYPERLINK("http://evil")', performanceStandard: '\t=1+1' },
+      { ...base, tag: '\r=2+2', category: 'Other' as const, loopFamily: 'L-101', performanceStandard: 'Safe text' },
+    ];
+    const csv = exportSceCsv(crafted);
+    const lines = csv.trim().split('\r\n');
+    expect(lines[1]).toContain(`"'=CMD(""calc"")",Other,'+1+1`);
+    expect(lines[1]).toContain(`'-2+3`);
+    expect(lines[2]).toContain(`'@SUM(A1:A2),Other,"'  =HYPERLINK(""http://evil"")"`);
+    expect(lines[2]).toContain(`'\t=1+1`);
+    // \r inside cell triggers CSV quoting as well as leading-quote neutralization
+    expect(csv).toContain(`"'\r=2+2"`);
+    // Safe text is not altered
+    expect(csv).toContain(',Safe text');
+  });
+
   it('exports a valid OOXML XLSX workbook via fflate zipSync', () => {
     const { entries, index } = buildSampleStudy();
     const register = buildSceRegister(entries, index);

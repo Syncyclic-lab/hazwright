@@ -15,10 +15,24 @@ import type { StudyRecord } from './revalidation';
 import type { MatrixEdit } from './risk';
 import { addTemplate, hasWords, noteOpened, noteTyping } from './recent';
 
+export type ScenarioItemInput = {
+  kind: ItemKind;
+  text: string;
+  values?: Record<string, string>;
+};
+
 export type Action =
   | { do: 'addNode'; name: string; intent: string; deviations: string[] }
   | { do: 'addDeviation'; node: string; name: string }
-  | { do: 'addScenario'; deviation: string; after: string | null; cause: string }
+  | {
+      do: 'addScenario';
+      deviation: string;
+      after: string | null;
+      cause: string;
+      consequence?: string;
+      values?: Record<string, string>;
+      items?: ScenarioItemInput[];
+    }
   | { do: 'copyScenario'; id: string }
   | { do: 'setText'; id: string; field: 'text' | 'detail'; value: string }
   | { do: 'setValues'; id: string; values: Record<string, string> }
@@ -54,6 +68,10 @@ const filters = [{ name: 'Hazwright study', extensions: ['hazw'] }];
 const setupFilters = [{ name: 'Hazwright setup', extensions: ['hazsetup'] }];
 const matrixFilters = [{ name: 'Hazwright risk matrix', extensions: ['hazmatrix'] }];
 
+const isTauriRuntime = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+const browserPidAssets = new Map<string, Uint8Array>();
+const browserSecrets = new Map<string, string>();
+
 // The start screen marks a study that holds typing which was never finished.
 const opened = (study: Opened) => {
   noteOpened(study.path, hasWords(study.draft));
@@ -87,12 +105,61 @@ export const api = {
     save({ filters: [{ name: label, extensions: [extension] }], defaultPath: suggested }),
   saveBytes: (path: string, bytes: Uint8Array) =>
     invoke<void>('save_bytes', bytes, { headers: { path: encodeURIComponent(path) } }),
-  pickPdfFiles: () =>
-    open({ filters: [{ name: 'PDF drawings', extensions: ['pdf'] }], multiple: true }).then((res) =>
-      Array.isArray(res) ? res : res ? [res] : null,
-    ),
+  pickPdfFiles: (): Promise<string[] | null> => {
+    if (!isTauriRuntime()) return Promise.resolve(null);
+    return invoke<string[] | null>('pick_pdf_files');
+  },
   readBinaryFile: (path: string) =>
     invoke<ArrayBuffer>('read_binary_file', { path }).then((buf) => new Uint8Array(buf)),
+  /** Saves a P&ID PDF asset into the study's `pid_asset` table (or in-memory in browser mode). */
+  savePidAsset: async (id: string, name: string, bytes: Uint8Array): Promise<void> => {
+    if (!isTauriRuntime()) {
+      browserPidAssets.set(id, new Uint8Array(bytes));
+      return;
+    }
+    await invoke<void>('save_pid_asset', { id, name, bytes: Array.from(bytes) });
+  },
+  /** Loads a P&ID PDF asset from the study's `pid_asset` table (or in-memory in browser mode). */
+  loadPidAsset: async (id: string): Promise<Uint8Array | null> => {
+    if (!isTauriRuntime()) {
+      const hit = browserPidAssets.get(id);
+      return hit ? new Uint8Array(hit) : null;
+    }
+    const res = await invoke<ArrayBuffer | number[] | Uint8Array | null>('load_pid_asset', { id });
+    if (res == null) return null;
+    if (res instanceof Uint8Array) return res;
+    if (res instanceof ArrayBuffer) return new Uint8Array(res);
+    return new Uint8Array(res);
+  },
+  /** Deletes a P&ID PDF asset from the study's `pid_asset` table (or in-memory in browser mode). */
+  deletePidAsset: async (id: string): Promise<void> => {
+    if (!isTauriRuntime()) {
+      browserPidAssets.delete(id);
+      return;
+    }
+    await invoke<void>('delete_pid_asset', { id });
+  },
+  /** Reads an OS-backed secret (in-memory only in browser mode; never touches localStorage). */
+  secretGet: async (key: string): Promise<string | null> => {
+    if (!isTauriRuntime()) return browserSecrets.get(key) ?? null;
+    return invoke<string | null>('secret_get', { key });
+  },
+  /** Stores an OS-backed secret (in-memory only in browser mode; never touches localStorage). */
+  secretSet: async (key: string, value: string): Promise<void> => {
+    if (!isTauriRuntime()) {
+      browserSecrets.set(key, value);
+      return;
+    }
+    await invoke<void>('secret_set', { key, value });
+  },
+  /** Deletes an OS-backed secret (in-memory only in browser mode). */
+  secretDelete: async (key: string): Promise<void> => {
+    if (!isTauriRuntime()) {
+      browserSecrets.delete(key);
+      return;
+    }
+    await invoke<void>('secret_delete', { key });
+  },
   aiRequest: (request: {
     url: string;
     method: 'POST' | 'PUT' | 'PATCH';

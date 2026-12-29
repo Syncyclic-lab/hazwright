@@ -22,7 +22,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: rustup toolchain install stable --profile minimal
+      - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
       - uses: actions/cache@v4
         with:
           path: |
@@ -35,6 +35,8 @@ jobs:
             cargo-win-
       - run: npm ci
       - run: npm test
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Show save times in the optimised build
         run: cargo test --release -p hazwright-core --test promises an_edit -- --nocapture
       - run: cargo test --workspace
@@ -55,7 +57,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: rustup toolchain install stable --profile minimal
+      - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
       - uses: actions/cache@v4
         with:
           path: |
@@ -70,5 +72,9 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev xvfb webkit2gtk-driver poppler-utils
       - run: command -v tauri-driver || cargo install tauri-driver --locked
       - run: npm ci
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: npm run tauri build -- --no-bundle
       - run: xvfb-run -a -s "-screen 0 1400x900x24" npm run test:app
+      - run: xvfb-run -a -s "-screen 0 1400x900x24" node tests/import-app.mjs
+      - run: xvfb-run -a -s "-screen 0 1400x900x24" node tests/new-screens-app.mjs

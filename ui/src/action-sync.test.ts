@@ -270,7 +270,7 @@ describe('Round-Trip Excel Action Tracking Sync', () => {
     });
   });
 
-  test('parses rich-text sharedStrings, sparse/empty cells, Excel serial dates, and Ref fallback', () => {
+  test('parses rich-text sharedStrings, sparse/empty cells, Excel serial dates, strict ID matching, opt-in Ref fallback, and ignores omitted columns', () => {
     const entries = buildTestStudy();
     const sharedStringsXml = `<?xml version="1.0" encoding="UTF-8"?>
 <sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="6" uniqueCount="6">
@@ -282,9 +282,10 @@ describe('Round-Trip Excel Action Tracking Sync', () => {
   <si><r><t>Dr. </t></r><r><t>Patel</t></r></si>
 </sst>`;
 
-    // Notice row 2 omits A2 (Hazwright ID) so it must fall back to Ref "R2",
+    // Notice row 2 omits A2 (Hazwright ID) and has Ref "R2",
     // and puts Excel serial date 46100 (2026-03-19) in D2!
-    // Row 3 is an unknown ref that should land in unmatchedRows.
+    // Also notice the sheet omits the "Status", "Closure Date", and "Closure Notes" columns completely.
+    // Row 3 is an unknown ID/ref that should land in unmatchedRows.
     const sheetXml = `<?xml version="1.0" encoding="UTF-8"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
   <sheetData>
@@ -314,18 +315,53 @@ describe('Round-Trip Excel Action Tracking Sync', () => {
       ref: 'R2',
       owner: 'Dr. Patel',
       dueDate: '2026-03-19',
+      presentFields: ['owner', 'dueDate'],
     });
+
+    // C3: By default (allowRefFallback = false), Ref-only rows are NOT matched
+    const strictResult = diffActionTracker(entries, rows);
+    expect(strictResult.matchedCount).toBe(0);
+    expect(strictResult.diffs).toHaveLength(0);
+    expect(strictResult.unmatchedRows).toHaveLength(2);
+
+    // C3: With allowRefFallback: true, Ref-only row matches R2
+    // C2: Omitted Status column is NOT proposed to be blanked!
+    const fallbackResult = diffActionTracker(entries, rows, { allowRefFallback: true });
+    expect(fallbackResult.matchedCount).toBe(1);
+    expect(fallbackResult.unmatchedRows).toHaveLength(1);
+    expect(fallbackResult.unmatchedRows[0]!.ref).toBe('R999');
+    expect(fallbackResult.diffs[0]!.itemId).toBe('rec-102');
+    expect(fallbackResult.diffs[0]!.matchedBy).toBe('ref');
+    expect(fallbackResult.diffs[0]!.changes.map((c) => [c.field, c.after])).toEqual([
+      ['owner', 'Dr. Patel'],
+      ['dueDate', '2026-03-19'],
+    ]);
+  });
+
+  test('never proposes blanking fields whose columns were deleted from the spreadsheet (C2)', () => {
+    const entries = buildTestStudy();
+    // Sheet only includes Hazwright ID and Status; Owner and Due Date columns were deleted by the user.
+    const sheetXml = `<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+    <row r="1">
+      <c r="A1" t="inlineStr"><is><t>Hazwright ID</t></is></c>
+      <c r="B1" t="inlineStr"><is><t>Status</t></is></c>
+    </row>
+    <row r="2">
+      <c r="A2" t="inlineStr"><is><t>rec-101</t></is></c>
+      <c r="B2" t="inlineStr"><is><t>Closed</t></is></c>
+    </row>
+  </sheetData>
+</worksheet>`;
+    const rows = parseActionTrackerXlsx(buildCustomXlsx(sheetXml));
+    expect(rows[0]!.presentFields).toEqual(['status']);
 
     const result = diffActionTracker(entries, rows);
     expect(result.matchedCount).toBe(1);
-    expect(result.unmatchedRows).toHaveLength(1);
-    expect(result.unmatchedRows[0]!.ref).toBe('R999');
-    expect(result.diffs[0]!.itemId).toBe('rec-102');
-    expect(result.diffs[0]!.matchedBy).toBe('ref');
-    expect(result.diffs[0]!.changes.map((c) => [c.field, c.after])).toEqual([
-      ['owner', 'Dr. Patel'],
-      ['status', ''],
-      ['dueDate', '2026-03-19'],
+    expect(result.diffs).toHaveLength(1);
+    expect(result.diffs[0]!.changes).toEqual([
+      { field: 'status', label: 'Status', key: 'status', before: 'Open', after: 'Closed' },
     ]);
   });
 

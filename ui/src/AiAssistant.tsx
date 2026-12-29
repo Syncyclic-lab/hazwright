@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AI_PROVIDERS, AI_TASKS, buildContextFromEntries, buildTaskPrompts, defaultAiConfig, fetchAiTransport,
-  loadAiConfig, providerMeta, resetAiConfig, runAiTask, saveAiConfig, testAiConnection, validateAiConfig,
+  loadAiConfig, loadAiConfigWithSecret, providerMeta, resetAiConfigWithSecret, runAiTask, saveAiConfigWithSecret,
+  testAiConnection, validateAiConfig,
   type AiConfig, type AiProviderId, type AiProviderKind, type AiSuggestion, type AiTaskContext, type AiTaskId, type AiTaskResult, type AiTransport,
 } from './ai';
 import type { Entries, Index } from './model';
@@ -43,6 +44,16 @@ export function AiAssistant(props: AiAssistantProps) {
   const abort = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    let active = true;
+    void loadAiConfigWithSecret().then((loaded) => {
+      if (!active) return;
+      setCfg(loaded);
+      if (!validateAiConfig(loaded)) setTab('tasks');
+    });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
     if (!props.open) { abort.current?.abort(); abort.current = null; return; }
     const fn = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); props.onClose(); } };
     window.addEventListener('keydown', fn);
@@ -63,7 +74,7 @@ export function AiAssistant(props: AiAssistantProps) {
   const [pCls, pLbl] = !cfg.enabled || cfgErr ? ['off', 'Offline'] : meta.kind === 'local' ? ['loc', `Local · ${meta.label.replace(' (Local)', '')}`] : ['api', `API · ${meta.label}`];
   const put = (k: keyof typeof inp) => (v: string) => setInp((p) => ({ ...p, [k]: v }));
   const patch = <K extends keyof AiConfig>(k: K, v: AiConfig[K]) => setCfg((p) => ({ ...p, [k]: v }));
-  const saveOn = () => { const n = { ...cfg, enabled: true }; saveAiConfig(n); setCfg(n); return n; };
+  const saveOn = () => { const n = { ...cfg, enabled: true }; void saveAiConfigWithSecret(n); setCfg(n); return n; };
 
   const exec = async (m: 'run' | 'test', fn: (sig: AbortSignal) => Promise<void>) => {
     setBusy(m); const c = new AbortController(); abort.current = c;
@@ -120,7 +131,7 @@ export function AiAssistant(props: AiAssistantProps) {
   </>;
 
   const setupView = <>
-    <div className="ai-box note"><strong>Bring Your Own AI.</strong> Keys stay in <code>localStorage</code>, never in <code>.hazw</code>.</div>
+    <div className="ai-box note"><strong>Bring Your Own AI.</strong> API keys are stored in your OS credential store (never in <code>localStorage</code> or <code>.hazw</code>). Remote endpoints require <code>https://</code>.</div>
     <div className="ai-g2" role="radiogroup" aria-label="Provider mode">
       {KINDS.map(([k, t, sub]) => (
         <button key={k} type="button" role="radio" aria-checked={meta.kind === k} className={`ai-kind ai-col${meta.kind === k ? ' on' : ''}`}
@@ -140,19 +151,20 @@ export function AiAssistant(props: AiAssistantProps) {
       </div>
     </F>
     <div className="ai-g2">
-      <Inp id="ai-temp-input" label="Temperature (0–2)" type="number" min={0} max={2} step={0.1} v={cfg.temperature} set={(v) => patch('temperature', Number(v) || 0)} />
+      <Inp id="ai-temp-input" label={cfg.provider === 'anthropic' ? 'Temperature (not sent to Claude)' : 'Temperature (0–2)'} type="number" min={0} max={2} step={0.1} v={cfg.temperature} set={(v) => patch('temperature', Number(v) || 0)} />
       <Inp id="ai-tokens-input" label="Max Tokens" type="number" min={128} max={8192} step={128} v={cfg.maxTokens} set={(v) => patch('maxTokens', Number(v) || 1600)} />
     </div>
+    {cfgErr && <div className="ai-msg">{cfgErr}</div>}
     {note && <div className={`ai-msg${note.ok ? ' ok' : ''}`}>{note.text}</div>}
     <div className="ai-bar">
-      <Button kind="danger" onClick={() => { setCfg(resetAiConfig()); setRes(null); setErr(null); setNote({ ok: true, text: 'AI settings cleared.' }); }}>Reset / Go Offline</Button>
+      <Button kind="danger" onClick={() => { void resetAiConfigWithSecret().then((c) => { setCfg(c); setRes(null); setErr(null); setNote({ ok: true, text: 'AI settings cleared.' }); }); }}>Reset / Go Offline</Button>
       <div className="ai-row">
         <Button kind="secondary" disabled={busy === 'test' || Boolean(cfgErr)} onClick={() => void exec('test', async (sig) => {
           setNote(null);
           try { const r = await testAiConnection(cfg, tr, sig); saveOn(); setNote({ ok: true, text: `Connected (${r.model || cfg.model}): "${r.reply.slice(0, 60)}"` }); }
           catch (e) { setNote({ ok: false, text: e instanceof Error ? e.message : String(e) }); }
         })}>{busy === 'test' ? 'Testing…' : 'Test Connection'}</Button>
-        <Button kind="primary" onClick={() => { saveOn(); setNote({ ok: true, text: 'Saved locally.' }); }}>Save Settings</Button>
+        <Button kind="primary" disabled={Boolean(cfgErr)} onClick={() => { saveOn(); setNote({ ok: true, text: 'Saved securely.' }); }}>Save Settings</Button>
       </div>
     </div>
   </>;

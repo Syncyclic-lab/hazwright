@@ -1,9 +1,9 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Action } from './api';
 import {
   CMMS_PROVIDERS, buildCmmsRequest, cmmsProviderMeta, cmmsStatusOf, cmmsSyncValues, fetchCmmsTransport,
-  loadCmmsConfig, maskHeadersForPreview, pushRecommendationToCmms, resetCmmsConfig, saveCmmsConfig,
-  testCmmsConnection, validateCmmsConfig,
+  loadCmmsConfig, loadCmmsConfigWithSecrets, maskHeadersForPreview, pushRecommendationToCmms,
+  resetCmmsConfigWithSecrets, saveCmmsConfigWithSecrets, testCmmsConnection, validateCmmsConfig,
   type CmmsAuthMode, type CmmsConfig, type CmmsHttpMethod, type CmmsProviderId, type CmmsTransport,
 } from './cmms';
 import type { Entries } from './model';
@@ -47,6 +47,14 @@ export function CmmsScreen(props: CmmsScreenProps) {
   const [live, setLive] = useState<Record<string, RowState>>({});
   const abort = useRef<AbortController | null>(null);
 
+  useEffect(() => {
+    let active = true;
+    void loadCmmsConfigWithSecrets().then((loaded) => {
+      if (active) setCfg(loaded);
+    });
+    return () => { active = false; };
+  }, []);
+
   const recs = useMemo(() => buildRegisters(props.entries).recommendations, [props.entries]);
   const meta = cmmsProviderMeta(cfg.provider), cfgErr = validateCmmsConfig(cfg), tr = props.transport ?? fetchCmmsTransport;
   const studyMeta = useMemo(() => ({ studyTitle: props.studyTitle }), [props.studyTitle]);
@@ -69,7 +77,7 @@ export function CmmsScreen(props: CmmsScreenProps) {
   }, [showPrev, cfg, selRecs, vis, recs, studyMeta]);
 
   const exec = async (m: 'test' | 'push', fn: (sig: AbortSignal) => Promise<void>) => {
-    setBusy(m); saveCmmsConfig(cfg);
+    setBusy(m); void saveCmmsConfigWithSecrets(cfg);
     const c = new AbortController(); abort.current = c;
     try { await fn(c.signal); } finally { setBusy(null); abort.current = null; }
   };
@@ -106,7 +114,7 @@ export function CmmsScreen(props: CmmsScreenProps) {
 
   const cfgPane = <>
     <h2>Connector Configuration</h2>
-    <div className="cmms-box note"><strong>BYOK &amp; Local-Only.</strong> Secrets stay in <code>hazwright.cmms.v1</code>, never in <code>.hazw</code>.</div>
+    <div className="cmms-box note"><strong>BYOK &amp; Local-Only.</strong> Passwords and API tokens are stored in your OS credential store (never in <code>localStorage</code> or <code>.hazw</code>). Remote endpoints require <code>https://</code>.</div>
     <Sel id="cmms-provider" label="Connector" v={cfg.provider} opts={CMMS_PROVIDERS.map((p) => [p.id, p.label])} hint={meta.description} set={(v) => {
       const p = v as CmmsProviderId, m = cmmsProviderMeta(p);
       setCfg((c) => ({ ...c, provider: p, endpoint: m.defaultEndpoint, authMode: m.defaultAuthMode })); setNote(null);
@@ -120,17 +128,17 @@ export function CmmsScreen(props: CmmsScreenProps) {
     <Sel id="cmms-auth-mode" label="Authentication" v={cfg.authMode} opts={meta.supportedAuthModes.map((m) => [m, AUTH[m]])} set={(v) => put('authMode', v as CmmsAuthMode)} />
     {(cfg.authMode === 'basic' || cfg.authMode === 'maxauth') && <Inp id="cmms-username" label={cfg.provider === 'jira' ? 'Atlassian Email' : 'Username'} v={cfg.username} set={(v) => put('username', v)} ph={cfg.provider === 'jira' ? 'engineer@company.com' : 'service-user'} />}
     {(cfg.authMode === 'basic' || cfg.authMode === 'bearer' || cfg.authMode === 'apikey' || cfg.authMode === 'maxauth') && (
-      <F id="cmms-secret" label={secLbl}><div className="cmms-sec"><input id="cmms-secret" type={showSec ? 'text' : 'password'} value={cfg.secret} onChange={(e) => put('secret', e.target.value)} placeholder="Local-only…" autoComplete="off" /><Button kind="subtle" onClick={() => setShowSec((v) => !v)}>{showSec ? 'Hide' : 'Show'}</Button></div></F>
+      <F id="cmms-secret" label={secLbl}><div className="cmms-sec"><input id="cmms-secret" type={showSec ? 'text' : 'password'} value={cfg.secret} onChange={(e) => put('secret', e.target.value)} placeholder="OS credential store…" autoComplete="off" /><Button kind="subtle" onClick={() => setShowSec((v) => !v)}>{showSec ? 'Hide' : 'Show'}</Button></div></F>
     )}
     {cfg.authMode === 'custom' && <div className="cmms-g2"><Inp id="cmms-custom-header-name" label="Header Name" v={cfg.customHeaderName} set={(v) => put('customHeaderName', v)} ph="X-Api-Key" /><Inp id="cmms-custom-header-val" label="Header Value" type={showSec ? 'text' : 'password'} v={cfg.customHeaderValue} set={(v) => put('customHeaderValue', v)} ph="Secret…" /></div>}
     {cfgErr && <div className="cmms-msg">{cfgErr}</div>}
     {note && <div className={`cmms-msg${note.ok ? ' ok' : ''}`}>{note.text}</div>}
     <div className="cmms-bar">
-      <Button kind="danger" onClick={() => { setCfg(resetCmmsConfig()); setNote({ ok: true, text: 'CMMS credentials cleared.' }); }}>Clear Keys</Button>
+      <Button kind="danger" onClick={() => { void resetCmmsConfigWithSecrets().then((c) => { setCfg(c); setNote({ ok: true, text: 'CMMS credentials cleared.' }); }); }}>Clear Keys</Button>
       <div className="cmms-row">
         <Button kind="subtle" onClick={() => setShowPrev((v) => !v)}>{showPrev ? 'Hide Payload' : 'Payload Preview'}</Button>
         <Button kind="secondary" disabled={busy === 'test' || Boolean(cfgErr)} onClick={onTest}>{busy === 'test' ? 'Testing…' : 'Test Connection'}</Button>
-        <Button kind="primary" onClick={() => { saveCmmsConfig(cfg); setNote({ ok: true, text: 'Saved locally.' }); }}>Save</Button>
+        <Button kind="primary" disabled={Boolean(cfgErr)} onClick={() => { void saveCmmsConfigWithSecrets(cfg).then(() => setNote({ ok: true, text: 'Saved securely.' })); }}>Save</Button>
       </div>
     </div>
     {prev && <div className="cmms-box cmms-col" data-testid="cmms-payload-preview"><span className="cap">{prev.method} {prev.url} ({prev.ref})</span><pre>{JSON.stringify(prev.headers, null, 2)}</pre><span className="cap">JSON Body</span><pre>{prev.body}</pre></div>}

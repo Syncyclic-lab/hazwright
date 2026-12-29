@@ -214,6 +214,7 @@ impl Step<'_> {
         self.places.reserve(removed.len());
         for record in removed {
             let id = record.id.clone();
+            crate::study::delete_record_crc(&self.db, &id)?;
             self.record_change(id, Some(record), None);
         }
         Ok(items)
@@ -259,9 +260,13 @@ fn write(db: &Transaction, id: &str, record: Option<&Record>) -> Result<()> {
             let values: Cow<'_, str> =
                 if r.values.is_empty() { Cow::Borrowed("{}") } else { Cow::Owned(serde_json::to_string(&r.values)?) };
             db.prepare_cached("INSERT OR REPLACE INTO record VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")?
-                .execute(params![r.id, r.kind.as_str(), r.parent, r.item, r.position, r.text, r.detail, values])?
+                .execute(params![r.id, r.kind.as_str(), r.parent, r.item, r.position, r.text, r.detail, values])?;
+            crate::study::upsert_record_crc(db, r)?;
         }
-        None => db.prepare_cached("DELETE FROM record WHERE id = ?1")?.execute([id])?,
+        None => {
+            db.prepare_cached("DELETE FROM record WHERE id = ?1")?.execute([id])?;
+            crate::study::delete_record_crc(db, id)?;
+        }
     };
     Ok(())
 }

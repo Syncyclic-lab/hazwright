@@ -263,4 +263,80 @@ describe('makeInteractiveHtmlReport', () => {
     expect(html).toContain('No LOPA sheets recorded in this study.');
     expect(html).toContain('Generated with Hazwright');
   });
+
+  test('renders Checklists, Bowties, and What-If/DHA Methodologies tabs when present (B3)', async () => {
+    const { BOWTIES_ID } = await import('./bowtie');
+    const { CHECKLISTS_ID } = await import('./checklists');
+    const { METHODOLOGIES_ID, standardMethodology } = await import('./methodologies');
+
+    const entries = buildRealisticStudy();
+    entries.set(CHECKLISTS_ID, entry('setup', {
+      id: CHECKLISTS_ID,
+      detail: JSON.stringify({
+        checklists: [{
+          id: 'chk-1',
+          title: 'Facility Siting Checklist',
+          standard: 'API RP 752',
+          description: 'Control building review',
+          sections: ['Siting'],
+          questions: [{
+            id: 'q1', section: 'Siting', prompt: 'Are blast walls rated?',
+            type: 'yes-no-na', answer: 'yes', status: 'compliant', evidence: 'Report 2026', notes: '', priority: 'low',
+          }],
+        }],
+      }),
+    }));
+    entries.set(BOWTIES_ID, entry('setup', {
+      id: BOWTIES_ID,
+      detail: JSON.stringify({
+        diagrams: [{
+          id: 'bt-1',
+          name: 'Separator Overfill Bowtie',
+          hazard: { title: 'Hydrocarbon Liquid Inventory', description: 'V-101' },
+          topEvent: { title: 'Carryover to Flare', description: 'High level' },
+          threats: [{
+            id: 't1', title: 'LV-101 fails closed', frequency: '0.1 /yr',
+            barriers: [{ id: 'b1', title: 'LSHH-103 Trip', barrierType: 'sis', effectiveness: 'effective', owner: 'I&E', degradationFactors: [] }],
+          }],
+          consequences: [{
+            id: 'c1', title: 'Flare flame-out', severity: '4 Major', riskColor: '#dc2626',
+            barriers: [{ id: 'b2', title: 'Flare KO Drum', barrierType: 'passive', effectiveness: 'effective', owner: 'Ops', degradationFactors: [] }],
+          }],
+        }],
+      }),
+    }));
+    entries.set(METHODOLOGIES_ID, entry('setup', {
+      id: METHODOLOGIES_ID,
+      detail: JSON.stringify({
+        studyMode: 'what-if',
+        assessments: [{
+          id: 'asmt-wi',
+          title: 'Tank Farm What-If Study',
+          schema: standardMethodology('what-if'),
+          createdAt: '2026-12-29',
+          updatedAt: '2026-12-29',
+          groups: [{
+            id: 'g1',
+            name: 'Tank TK-101',
+            description: 'Storage',
+            rows: [{
+              id: 'r1',
+              cells: { question: 'What if breather valve freezes?', consequence: 'Tank vacuum collapse', controls: 'Heat tracing', action: 'Add low-temp alarm' },
+              riskValues: {},
+            }],
+          }],
+        }],
+      }),
+    }));
+
+    const html = makeInteractiveHtmlReport(entries, 'Unit 100', '2026-12-29');
+    expect(html).toContain('data-tab="checklists"');
+    expect(html).toContain('data-tab="bowties"');
+    expect(html).toContain('data-tab="methodologies"');
+    expect(html).toContain('Facility Siting Checklist (API RP 752)');
+    expect(html).toContain('Separator Overfill Bowtie');
+    expect(html).toContain('LSHH-103 Trip');
+    expect(html).toContain('Tank Farm What-If Study');
+    expect(html).toContain('What if breather valve freezes?');
+  });
 });

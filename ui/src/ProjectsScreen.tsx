@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { Entries, Index } from './model';
 import * as P from './projects';
 import { fileName, health } from './recent';
+import { BufferedInput, BufferedTextarea } from './BufferedInput';
 import { Button } from './ui';
 import './projects.scss';
 
@@ -32,12 +33,12 @@ const Section = ({ t, sub, act, children }: { t: string; sub: string; act?: Reac
   <section className="projects-section"><div className="section-head"><div><h3>{t}</h3><p>{sub}</p></div>{act}</div>{children}</section>
 );
 
-const PF = ({ id, l, v, ph, af, area, opts, enter, set }: { id: string; l: string; v: string; ph?: string; af?: boolean; area?: boolean; opts?: readonly { id: string; label: string }[]; enter?: () => void; set: (v: string) => void }) => (
+const PF = ({ id, l, v, ph, af, area, opts, enter, buffered, rk, set }: { id: string; l: string; v: string; ph?: string; af?: boolean; area?: boolean; opts?: readonly { id: string; label: string }[]; enter?: () => void; buffered?: boolean; rk?: string; set: (v: string) => void }) => (
   <div className={`project-field${area ? ' full-width' : ''}`}>
     <label htmlFor={id}>{l}</label>
     {opts ? <select id={id} value={v} onChange={(e) => set(e.target.value)}>{opts.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}</select>
-      : area ? <textarea id={id} value={v} placeholder={ph} onChange={(e) => set(e.target.value)} />
-      : <input id={id} value={v} placeholder={ph} autoFocus={af} onChange={(e) => set(e.target.value)} onKeyDown={enter ? (e) => { if (e.key === 'Enter') enter(); } : undefined} />}
+      : area ? (buffered ? <BufferedTextarea id={id} value={v} placeholder={ph} resetKey={rk} onCommit={set} /> : <textarea id={id} value={v} placeholder={ph} onChange={(e) => set(e.target.value)} />)
+      : (buffered ? <BufferedInput id={id} value={v} placeholder={ph} autoFocus={af} resetKey={rk} onCommit={set} onKeyDown={enter ? (e) => { if (e.key === 'Enter') enter(); } : undefined} /> : <input id={id} value={v} placeholder={ph} autoFocus={af} onChange={(e) => set(e.target.value)} onKeyDown={enter ? (e) => { if (e.key === 'Enter') enter(); } : undefined} />)}
   </div>
 );
 
@@ -146,8 +147,8 @@ export function ProjectsScreen(p: ProjectsScreenProps) {
         </Section>
         <Section t="Project Metadata" sub="Stored in setup:project and synced with Projects Hub.">
           <div className="project-meta-grid">
-            {META.map(([id, lbl, k, ph]) => <PF key={id} id={id} l={lbl} v={cfg[k]} ph={ph} set={(v) => commit({ change: 'metadata', [k]: v })} />)}
-            <PF id="proj-notes" l="Scope & Notes" v={cfg.notes} area ph="Boundaries, standards, key assumptions..." set={(notes) => commit({ change: 'metadata', notes })} />
+            {META.map(([id, lbl, k, ph]) => <PF key={id} id={id} l={lbl} v={cfg[k]} ph={ph} buffered rk={selId || 'live'} set={(v) => commit({ change: 'metadata', [k]: v })} />)}
+            <PF id="proj-notes" l="Scope & Notes" v={cfg.notes} area ph="Boundaries, standards, key assumptions..." buffered rk={selId || 'live'} set={(notes) => commit({ change: 'metadata', notes })} />
           </div>
         </Section>
         {sel && (

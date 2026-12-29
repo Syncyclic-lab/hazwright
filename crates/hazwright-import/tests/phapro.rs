@@ -415,7 +415,10 @@ fn jet4_phapro_relational_database_converts_all_tables_and_lval_memos() {
     pages[8] = build_jet4_tdef_page(0x4E, &cause_cols);
     pages[9] = build_jet4_data_page(
         8,
-        &[build_jet4_row(&cause_cols, &[Val::Long(100), Val::Long(10), Val::InlineMemo("Blocked outlet valve XV-101")])],
+        &[build_jet4_row(
+            &cause_cols,
+            &[Val::Long(100), Val::Long(10), Val::InlineMemo("Blocked outlet valve XV-101")],
+        )],
     );
 
     // Page 18: LVAL page holding consequence memo text
@@ -562,7 +565,7 @@ fn jet3_flat_worksheet_table_imports_via_tabular_pipeline() {
 }
 
 #[test]
-fn uncommon_jet_version_triggers_structured_text_fallback_with_warning() {
+fn uncommon_jet_version_refuses_loose_text_by_default_and_recovers_on_opt_in() {
     let mut pages = vec![vec![0u8; 4096]; 3];
     pages[0][0..4].copy_from_slice(&[0x00, 0x01, 0x00, 0x00]);
     pages[0][4..20].copy_from_slice(b"Standard ACE DB\0");
@@ -579,14 +582,34 @@ fn uncommon_jet_version_triggers_structured_text_fallback_with_warning() {
     let path = dir.path().join("future.accdb");
     std::fs::write(&path, db_bytes).unwrap();
 
-    let prev = preview(&path, None, None).unwrap();
+    // Default refuses loose text recovery with a clear diagnostic message.
+    let err = preview(&path, None, None).unwrap_err();
+    assert!(err.contains("opt-in") && err.contains("text recovery"), "unexpected error: {err}");
+
+    // Explicit opt-in recovers the loose text with warnings.
+    let opt_in = hazwright_import::Plan { allow_text_recovery: true, ..Default::default() };
+    let prev = preview(&path, Some(opt_in.clone()), None).unwrap();
     assert!(prev.rows.iter().any(|r| r.cause.contains("Loss of cooling water to condenser E-201")));
     assert!(prev.report.warnings.iter().any(|w| w.contains("uncommon Jet/ACE") || w.contains("forced text recovery")));
 
     let target = dir.path().join("Future.hazw");
-    let created = create(&path, None, None, &target, "Future").unwrap();
+    let created = create(&path, Some(opt_in), None, &target, "Future").unwrap();
     let report = std::fs::read_to_string(&created.report).unwrap();
     assert!(report.contains("Loss of cooling water to condenser E-201"));
+
+    // Unrecognized binary `.phapro` with printable text also refuses by default and recovers on opt-in.
+    let mut unknown = vec![0u8; 256];
+    let msg = b"High pressure in separator V-900";
+    unknown[64..64 + msg.len()].copy_from_slice(msg);
+    let unknown_path = dir.path().join("mystery.phapro");
+    std::fs::write(&unknown_path, unknown).unwrap();
+
+    let err = preview(&unknown_path, None, None).unwrap_err();
+    assert!(err.contains("opt-in") && err.contains("text recovery"), "unexpected error: {err}");
+
+    let opt_in = hazwright_import::Plan { allow_text_recovery: true, ..Default::default() };
+    let prev = preview(&unknown_path, Some(opt_in), None).unwrap();
+    assert!(prev.rows.iter().any(|r| r.cause.contains("High pressure in separator V-900")));
 }
 
 #[test]
