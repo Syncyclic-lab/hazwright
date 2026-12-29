@@ -1,6 +1,6 @@
 // Study setup, "Risk matrix": the grid as the team draws it, edited in place.
 // Every change is sent on its own and saved at once, so Undo works here too.
-import { Button, Modal } from '@carbon/react';
+import { Button, Dialog } from './ui';
 import { useEffect, useRef, useState } from 'react';
 import { Field } from './Field';
 import type { Entries } from './model';
@@ -50,7 +50,7 @@ export function MatrixEditor({ entries, send, files }: SetupProps) {
     setQuestion({
       heading,
       body:
-        'This replaces the severity levels, likelihood levels, risk ranks and grid. Undo brings them back.' +
+        'This replaces the severity levels, frequency levels, risk ranks and grid. Undo brings them back.' +
         (count ? ` ${causes(count)} rated; check those ratings afterwards.` : ''),
       edit,
       load: !edit,
@@ -70,8 +70,7 @@ export function MatrixEditor({ entries, send, files }: SetupProps) {
           {(['3x3', '4x4', '5x5'] as const).map((template) => (
             <Button
               key={template}
-              size="sm"
-              kind="tertiary"
+              kind="secondary"
               disabled={off}
               onClick={() =>
                 replace(`Start again from a ${template.replace('x', '×')} matrix?`, { change: 'useTemplate', template })
@@ -82,17 +81,16 @@ export function MatrixEditor({ entries, send, files }: SetupProps) {
           ))}
         </span>
         <span className="group">
-          <Button size="sm" kind="ghost" onClick={files.saveMatrix}>
+          <Button kind="subtle" onClick={files.saveMatrix}>
             Save to a file
           </Button>
-          <Button size="sm" kind="ghost" disabled={off} onClick={() => replace('Load a matrix from a file?')}>
+          <Button kind="subtle" disabled={off} onClick={() => replace('Load a matrix from a file?')}>
             Load from a file
           </Button>
         </span>
         <span className="group">
           <Button
-            size="sm"
-            kind="ghost"
+            kind="subtle"
             disabled={off}
             onClick={() => change({ change: 'setSeverityOnRows', on_rows: !matrix.severityOnRows })}
           >
@@ -152,8 +150,7 @@ export function MatrixEditor({ entries, send, files }: SetupProps) {
               </td>
               <td>
                 <Button
-                  size="sm"
-                  kind="ghost"
+                  kind="subtle"
                   disabled={off || matrix.risks.length <= 2}
                   onClick={() => change({ change: 'removeRisk', id: risk.id })}
                 >
@@ -164,12 +161,7 @@ export function MatrixEditor({ entries, send, files }: SetupProps) {
           ))}
         </tbody>
       </table>
-      <Button
-        size="sm"
-        kind="tertiary"
-        disabled={off || matrix.risks.length >= 8}
-        onClick={() => change({ change: 'addRisk' })}
-      >
+      <Button kind="secondary" disabled={off || matrix.risks.length >= 8} onClick={() => change({ change: 'addRisk' })}>
         Add rank
       </Button>
 
@@ -228,7 +220,7 @@ export function MatrixEditor({ entries, send, files }: SetupProps) {
         </tbody>
       </table>
 
-      <h2>What each likelihood level means</h2>
+      <h2>What each frequency level means</h2>
       <table className="list">
         <thead>
           <tr>
@@ -266,20 +258,22 @@ export function MatrixEditor({ entries, send, files }: SetupProps) {
         </tbody>
       </table>
 
-      <Modal
-        open={question !== null}
-        modalHeading={question?.heading ?? ''}
-        primaryButtonText={question?.load ? 'Choose a file' : 'Yes'}
-        secondaryButtonText="Cancel"
-        onRequestClose={() => setQuestion(null)}
-        onRequestSubmit={() => {
-          if (question?.edit) change(question.edit);
-          else if (question?.load) files.loadMatrix();
-          setQuestion(null);
-        }}
-      >
-        <p>{question?.body}</p>
-      </Modal>
+      {question && (
+        <Dialog
+          title={question.heading}
+          primaryText={question.load ? 'Choose a file' : 'Yes'}
+          secondaryText="Cancel"
+          onClose={() => setQuestion(null)}
+          onSecondary={() => setQuestion(null)}
+          onPrimary={() => {
+            if (question.edit) change(question.edit);
+            else if (question.load) files.loadMatrix();
+            setQuestion(null);
+          }}
+        >
+          <p>{question.body}</p>
+        </Dialog>
+      )}
     </div>
   );
 }
@@ -299,6 +293,9 @@ function ColorBox({ label, value, disabled, onCommit }: ColorProps) {
   return <input ref={box} type="color" aria-label={label} title={label} disabled={disabled} defaultValue={value} />;
 }
 type ColorProps = { label: string; value: string; disabled: boolean; onCommit: (value: string) => void };
+
+/** What the screen calls each scale. */
+const AXIS_NAME: Record<Axis, string> = { severity: 'severity', likelihood: 'frequency' };
 
 const setLevel = (axis: Axis, level: Level, field: LevelField, value: string): MatrixEdit => ({
   change: 'setLevel',
@@ -328,13 +325,13 @@ function Grid({ matrix, change, remove }: PartProps) {
       <div>
         <Field
           className="code"
-          label={`Code of ${axis} level ${level.name}`}
+          label={`Code of ${AXIS_NAME[axis]} level ${level.name}`}
           disabled={off}
           value={level.code}
           onCommit={(value) => change(setLevel(axis, level, { name: 'code' }, value))}
         />
         <Field
-          label={`Name of ${axis} level ${level.code}`}
+          label={`Name of ${AXIS_NAME[axis]} level ${level.code}`}
           disabled={off}
           value={level.name}
           onCommit={(value) => change(setLevel(axis, level, { name: 'name' }, value))}
@@ -344,9 +341,9 @@ function Grid({ matrix, change, remove }: PartProps) {
         className="remove"
         disabled={off || levels(axis).length <= 2}
         onClick={() =>
-          remove({ change: 'removeLevel', axis, id: level.id }, `${axis} level ${level.name}`, (_, v) => v === level.id)
+          remove({ change: 'removeLevel', axis, id: level.id }, `${AXIS_NAME[axis]} level ${level.name}`, (_, v) => v === level.id)
         }
-        aria-label={`Remove ${axis} level ${level.name}`}
+        aria-label={`Remove ${AXIS_NAME[axis]} level ${level.name}`}
       >
         Remove
       </button>
@@ -355,12 +352,11 @@ function Grid({ matrix, change, remove }: PartProps) {
 
   const add = (axis: Axis) => (
     <Button
-      size="sm"
-      kind="tertiary"
+      kind="secondary"
       disabled={off || levels(axis).length >= 10}
       onClick={() => change({ change: 'addLevel', axis })}
     >
-      Add {axis} level
+      Add {AXIS_NAME[axis]} level
     </Button>
   );
 
@@ -369,7 +365,7 @@ function Grid({ matrix, change, remove }: PartProps) {
       <div className="grid-scroll">
         <table className="grid">
           <caption>
-            {rowAxis === 'likelihood' ? 'Likelihood down, severity across' : 'Severity down, likelihood across'}
+            {rowAxis === 'likelihood' ? 'Frequency down, severity across' : 'Severity down, frequency across'}
           </caption>
           <thead>
             <tr>
@@ -456,8 +452,7 @@ function Names({
             onCommit={(name) => change({ change: 'setName', list, id: entry.id, name })}
           />
           <Button
-            size="sm"
-            kind="ghost"
+            kind="subtle"
             disabled={off || names.length <= 1}
             onClick={() => remove({ change: 'removeName', list, id: entry.id }, entry.name, uses(entry.id))}
           >
@@ -466,8 +461,7 @@ function Names({
         </div>
       ))}
       <Button
-        size="sm"
-        kind="tertiary"
+        kind="secondary"
         disabled={off || names.length >= max}
         onClick={() => change({ change: 'addName', list })}
       >

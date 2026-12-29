@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use hazwright_core::{Action, Opened, Patch, Study};
-use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 /// The study that is open now, if any.
 struct Current(Mutex<Option<Study>>);
@@ -133,6 +133,22 @@ fn import_matrix(app: AppHandle, current: State<Current>, path: PathBuf) -> Answ
     answer
 }
 
+/// Gives the window Windows 11's "Mica" backdrop: a faint tint of the desktop behind
+/// the bars and side list. It answers `false` where that is not available, and the
+/// screen then keeps its solid colours.
+#[tauri::command]
+fn backdrop(window: tauri::WebviewWindow) -> bool {
+    #[cfg(windows)]
+    {
+        window_vibrancy::apply_mica(&window, Some(false)).is_ok()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+        false
+    }
+}
+
 /// Opens the projector window, on the second screen when there is one.
 /// It is `async` because creating a window inside an ordinary command freezes on Windows.
 #[tauri::command]
@@ -176,12 +192,17 @@ fn main() {
             read_setup,
             export_matrix,
             import_matrix,
-            open_room
+            open_room,
+            backdrop
         ])
         .on_window_event(|window, event| {
             // Closing the main window ends the program, so the projector window goes too.
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
                 window.app_handle().exit(0);
+            }
+            // The status bar says whether the projector window is open.
+            if window.label() == "room" && matches!(event, tauri::WindowEvent::Destroyed) {
+                let _ = window.app_handle().emit("room-closed", ());
             }
         })
         .run(tauri::generate_context!())

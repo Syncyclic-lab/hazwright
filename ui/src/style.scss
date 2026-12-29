@@ -1,87 +1,72 @@
-// Carbon gives us its components and tokens. We load the font ourselves (main.tsx),
-// so nothing is ever fetched from the internet.
-@use '@carbon/react/scss/config' with (
-  $css--font-face: false,
-  $use-akamai-cdn: false
-);
-@use '@carbon/react/scss/reset';
-// Sizes and padding that Carbon's buttons read.
-@use '@carbon/react/scss/layout';
-@use '@carbon/react/scss/theme' as theme;
-@use '@carbon/react/scss/themes';
-@use '@carbon/react/scss/spacing' as *;
-@use '@carbon/react/scss/components/button';
-@use '@carbon/react/scss/components/modal';
-@use '@carbon/react/scss/components/notification';
-
-:root {
-  @include theme.theme(themes.$white);
-}
-
-* {
-  box-sizing: border-box;
-}
-html,
-body,
-#root {
-  height: 100%;
-  margin: 0;
-}
-body {
-  font:
-    14px/1.3 'IBM Plex Sans',
-    system-ui,
-    sans-serif;
-  color: theme.$text-primary;
-  background: theme.$background;
-}
+// The screens' layout. Colours, corners, controls and dialogs are in theme.scss;
+// this file says where things go on the worksheet, the setup screens and the Room view.
+@use './theme';
+@use './spacing' as *;
 
 .app {
   display: flex;
   flex-direction: column;
   height: 100%;
+  background: var(--hw-shell);
 }
 
-// Layout rules, blended from three guides (docs/lessons/11-layout.md):
-// Carbon gives the colours, components and spacing steps; Ant Design the 8 px unit,
-// the fixed side bar and the 24-column grid; Apple the order, alignment and grouping.
+// Layout rules (docs/lessons/11-layout.md and 19-windows-11-look.md): a fixed side
+// list, one left edge for headings, column titles and cell text, and a white work
+// area laid on top of the tinted shell.
 $side-bar: 240px;
-$page-edge: $spacing-06; // one left edge for headings, column titles and cell text
+$page-edge: $spacing-05;
 
-header {
+// ---- The command bar across the top ----
+header.bar {
   display: flex;
   align-items: center;
-  gap: $spacing-05;
-  padding: 0 $spacing-03 0 $page-edge;
+  gap: $spacing-03;
   min-height: $spacing-09;
-  background: #161616;
-  color: #fff;
+  padding: $spacing-02 $spacing-03 $spacing-02 $page-edge;
   white-space: nowrap;
 
-  > span {
+  > strong {
+    font-weight: 600;
+  }
+  // The study's name gives way first when the window is narrow.
+  > span[title] {
     overflow: hidden;
     text-overflow: ellipsis;
+    color: var(--hw-ink-2);
   }
-  // Related buttons sit together; space and a rule separate the groups.
   .group {
     display: flex;
     flex: none;
-    border-left: 1px solid #525252;
-    padding-left: $spacing-03;
+    gap: $spacing-01;
   }
-  .saved {
-    flex: none; // the study's name gives way first, never this
+  .spacer {
     margin-left: auto;
-    color: #c6c6c6;
   }
-  .cds--btn--ghost {
-    color: #fff;
+  .menu > button {
+    border-color: transparent;
+    background: transparent;
+    color: var(--hw-ink);
+    font-size: 14px;
   }
-  .cds--btn--ghost:hover {
-    background: #353535;
+  .menu > button:hover {
+    background: var(--hw-hover);
   }
-  .cds--btn--ghost:disabled {
-    color: #6f6f6f;
+  // Which screen is showing: one segmented control.
+  .views {
+    padding: $spacing-01;
+    border-radius: 6px;
+    background: var(--hw-hover);
+
+    .btn {
+      border-color: transparent;
+      background: transparent;
+    }
+    .btn[aria-current] {
+      border-color: var(--hw-stroke);
+      background: var(--hw-surface);
+      color: var(--hw-accent);
+      font-weight: 600;
+    }
   }
 }
 
@@ -91,34 +76,35 @@ header {
 
   summary {
     cursor: pointer;
-    padding: $spacing-03;
+    padding: $spacing-02 $spacing-03;
+    border-radius: var(--hw-radius);
   }
-  summary:focus-visible {
-    outline: 2px solid #fff;
+  summary:hover {
+    background: var(--hw-hover);
   }
   dl {
     position: absolute;
     z-index: 5;
-    top: 100%;
+    top: calc(100% + #{$spacing-02});
     right: 0;
-    margin: 0;
     padding: $spacing-03 $spacing-05;
-    background: theme.$layer-01;
-    color: theme.$text-primary;
-    box-shadow: 0 2px 6px rgb(0 0 0 / 30%);
+    border-radius: var(--hw-radius-lg);
+    background: var(--hw-flyout);
+    backdrop-filter: blur(20px);
+    box-shadow: var(--hw-shadow-flyout);
   }
   dl > div {
     display: grid;
     grid-template-columns: 128px 160px;
     gap: $spacing-05;
-    padding: $spacing-03 0;
+    padding: $spacing-02 0;
   }
   dd {
-    margin: 0;
-    color: theme.$text-secondary;
+    color: var(--hw-ink-2);
   }
 }
 
+// ---- The side list and the work area ----
 .body {
   flex: 1;
   display: grid;
@@ -128,47 +114,110 @@ header {
   > main {
     overflow: auto;
     padding-bottom: $spacing-13;
+    background: var(--hw-surface);
+    border-top: 1px solid var(--hw-stroke);
+    border-left: 1px solid var(--hw-stroke);
+    border-top-left-radius: var(--hw-radius-lg);
   }
 }
 
-nav {
+.body > nav {
   overflow: auto;
-  background: theme.$layer-01;
   padding-bottom: $spacing-05;
 
   h2 {
-    font-size: 14px;
-    font-weight: 400;
-    color: theme.$text-secondary;
-    padding: $spacing-06 $page-edge $spacing-03;
-    margin: 0;
+    font-size: 12px;
+    color: var(--hw-ink-2);
+    padding: $spacing-05 14px $spacing-02;
   }
-  button {
+  > button {
+    position: relative;
     display: flex;
     justify-content: space-between;
-    gap: $spacing-03;
-    width: 100%;
-    border: 0;
-    background: none;
     align-items: center;
-    min-height: $spacing-07;
-    padding: $spacing-03 $page-edge;
+    gap: $spacing-03;
+    width: calc(100% - 12px);
+    margin: $spacing-01 6px;
+    border: 0;
+    background: transparent;
+    padding: $spacing-02 $spacing-03;
     text-align: left;
-    font: inherit;
-    color: inherit;
-    cursor: pointer;
   }
-  button:hover {
-    background: theme.$layer-hover-01;
+  > button:hover {
+    background: var(--hw-hover);
   }
-  button[aria-current] {
-    background: theme.$layer-selected-01;
-    box-shadow: inset 3px 0 theme.$interactive;
+  > button[aria-current] {
+    background: var(--hw-surface);
+    box-shadow: 0 0 0 1px var(--hw-stroke);
     font-weight: 600;
   }
-  button:focus-visible {
-    outline: 2px solid theme.$focus;
+  // The short blue bar Windows puts beside the place you are.
+  > button[aria-current]::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 25%;
+    bottom: 25%;
+    width: 3px;
+    border-radius: 2px;
+    background: var(--hw-accent);
+  }
+  > button:focus-visible {
     outline-offset: -2px;
+  }
+}
+
+// ---- The status bar ----
+.statusbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: $spacing-05;
+  min-height: 26px;
+  padding: 0 $spacing-03 0 $page-edge;
+  border-top: 1px solid var(--hw-stroke);
+  font-size: 12px;
+  color: var(--hw-ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+
+  .saved::before,
+  .room-state::before {
+    content: '';
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: 6px;
+    border-radius: 50%;
+    background: var(--hw-success);
+  }
+  .saved.bad {
+    color: var(--hw-danger);
+    font-weight: 600;
+  }
+  .saved.bad::before {
+    border-radius: 1px; // a square as well as red, so colour is not the only sign
+    background: var(--hw-danger);
+  }
+  .room-state::before {
+    border: 1px solid var(--hw-stroke-strong);
+    background: transparent;
+  }
+  .room-state.on::before {
+    border-color: var(--hw-success);
+    background: var(--hw-success);
+  }
+  .room-state {
+    margin-left: auto;
+  }
+  button {
+    min-height: 22px;
+    padding: 0 $spacing-03;
+    border: 0;
+    background: transparent;
+  }
+  button:hover {
+    background: var(--hw-hover);
   }
 }
 
@@ -177,13 +226,13 @@ nav {
   grid-template-columns: repeat(24, minmax(0, 1fr));
   align-items: end;
   column-gap: $spacing-03;
-  padding: $spacing-05 $page-edge;
+  padding: $spacing-04 $page-edge $spacing-03;
 
   label {
     display: grid;
     grid-column: span 6;
     font-size: 12px;
-    color: theme.$text-secondary;
+    color: var(--hw-ink-2);
   }
   // Field text lines up under its own label.
   textarea {
@@ -195,16 +244,10 @@ nav {
   .wide {
     grid-column: span 12;
   }
-  .done {
-    grid-column: 1 / -1;
-    padding-top: $spacing-03;
-    color: theme.$text-secondary;
-  }
 }
 
 table {
   width: 100%;
-  border-collapse: collapse;
   table-layout: fixed;
 
   th {
@@ -212,8 +255,12 @@ table {
     top: 0;
     z-index: 1;
     text-align: left;
-    background: theme.$layer-accent-01;
-    padding: $spacing-03;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--hw-ink-2);
+    background: var(--hw-surface-2);
+    border-bottom: 1px solid var(--hw-stroke);
+    padding: 6px $spacing-03;
   }
   // The number column starts on the same edge as the headings above it.
   th:first-child {
@@ -221,11 +268,16 @@ table {
   }
   td {
     vertical-align: top;
-    border-bottom: 1px solid theme.$border-subtle-01;
-    padding: $spacing-03 0;
+    border-bottom: 1px solid var(--hw-stroke);
+    padding: $spacing-01 0;
+    height: var(--hw-row-min);
+    font-size: var(--hw-cell-font);
   }
   tr[data-scenario]:focus-within td {
-    background: #edf5ff;
+    background: var(--hw-row-active);
+  }
+  tr[data-scenario]:focus-within td:first-child {
+    box-shadow: inset 3px 0 var(--hw-accent);
   }
 }
 
@@ -236,19 +288,20 @@ table {
   textarea {
     display: block;
     width: 100%;
+    min-height: var(--hw-row-min);
     field-sizing: content; // as tall as the text, without any script (see fit.ts)
     resize: none;
     overflow: hidden;
     border: 0;
+    border-radius: 0;
     background: transparent;
-    padding: $spacing-03;
-    font: inherit;
-    font-size: 14px;
-    color: theme.$text-primary;
+    padding: var(--hw-cell-pad);
+    font-size: var(--hw-cell-font);
+    line-height: var(--hw-cell-line);
   }
   textarea:focus {
-    background: theme.$background;
-    outline: 2px solid theme.$focus;
+    background: var(--hw-surface);
+    outline: 2px solid var(--hw-focus);
     outline-offset: -2px;
   }
 }
@@ -258,8 +311,9 @@ table {
   align-items: flex-start;
 }
 .shared {
-  padding: $spacing-03 $spacing-02;
-  color: theme.$text-secondary;
+  padding: $spacing-02;
+  color: var(--hw-ink-2);
+  font-size: 12px;
 }
 
 .suggestions {
@@ -270,20 +324,23 @@ table {
   min-width: 100%;
   width: max-content;
   max-width: 420px;
-  background: theme.$layer-01;
-  box-shadow: 0 2px 6px rgb(0 0 0 / 30%);
+  padding: $spacing-02;
+  border-radius: var(--hw-radius-lg);
+  background: var(--hw-flyout);
+  backdrop-filter: blur(20px);
+  box-shadow: var(--hw-shadow-flyout);
 
   li {
-    padding: $spacing-03 $spacing-05;
+    padding: 6px $spacing-04;
+    border-radius: var(--hw-radius);
     cursor: pointer;
   }
   li[aria-selected='true'] {
-    background: theme.$layer-selected-01;
-    box-shadow: inset 3px 0 theme.$interactive;
+    background: var(--hw-selected);
   }
   small {
     display: block;
-    color: theme.$text-secondary;
+    color: var(--hw-ink-2);
   }
 }
 
@@ -291,7 +348,7 @@ table {
   position: fixed;
   inset: 0;
   z-index: 10;
-  background: rgb(0 0 0 / 40%);
+  background: rgb(24 33 45 / 25%);
   display: flex;
   justify-content: center;
   align-items: flex-start;
@@ -299,37 +356,45 @@ table {
 }
 .commands {
   width: min(640px, 90vw);
-  background: theme.$background;
+  overflow: hidden;
+  border-radius: var(--hw-radius-lg);
+  background: var(--hw-flyout);
+  backdrop-filter: blur(30px);
+  box-shadow: var(--hw-shadow-flyout);
 
   input {
     width: 100%;
     border: 0;
-    border-bottom: 1px solid theme.$border-strong-01;
-    padding: $spacing-05;
-    font: inherit;
+    border-bottom: 1px solid var(--hw-stroke);
+    border-radius: 0;
+    background: transparent;
+    padding: $spacing-04 $spacing-05;
     font-size: 16px;
   }
-  input:focus {
-    outline: 2px solid theme.$focus;
-    outline-offset: -2px;
+  input:focus-visible {
+    border-bottom: 2px solid var(--hw-focus);
+    outline: none;
   }
   ul {
     max-height: 50vh;
     overflow: auto;
+    padding: $spacing-02;
   }
   li {
     display: flex;
     justify-content: space-between;
     gap: $spacing-05;
-    padding: $spacing-04 $spacing-05;
+    padding: 6px $spacing-04;
+    border-radius: var(--hw-radius);
     cursor: pointer;
   }
   li[aria-selected='true'] {
-    background: theme.$layer-selected-01;
+    background: var(--hw-selected);
   }
   kbd {
-    color: theme.$text-secondary;
+    color: var(--hw-ink-2);
     font: inherit;
+    font-size: 12px;
   }
 }
 
@@ -341,42 +406,57 @@ table {
   justify-items: start;
 
   h1 {
-    font-size: 32px;
-    font-weight: 400;
+    font-size: 28px;
   }
   .buttons {
     display: flex;
-    gap: $spacing-05;
+    gap: $spacing-03;
   }
+}
+// Before a study is open there is no .app around it, so it fills the window itself.
+main.welcome {
+  min-height: 100%;
+  width: 100%;
+  margin: 0;
+  align-content: center;
+  justify-content: center;
 }
 
 .affected {
-  margin-top: $spacing-05;
+  margin-top: $spacing-04;
   padding-left: $spacing-05;
   list-style: disc;
 }
 
-// Room view: large, dark and readable from the far end of the table.
+// Room view: large, dark and readable from the far end of the table. It only
+// changes the variables, so every control inside it follows.
 .room {
-  @include theme.theme(themes.$g100);
+  color-scheme: dark;
+  --hw-surface: #161b23;
+  --hw-surface-2: #222a36;
+  --hw-stroke: #37404e;
+  --hw-stroke-strong: #6e7889;
+  --hw-ink: #fff;
+  --hw-ink-2: #c3ccd9;
+  --hw-accent: #62abf5;
+  --hw-hover: rgb(255 255 255 / 8%);
+  --hw-focus: #62abf5;
+
   display: flex;
   flex-direction: column;
   height: 100%;
-  background: theme.$background;
-  color: theme.$text-primary;
+  background: var(--hw-surface);
+  color: var(--hw-ink);
   font-size: clamp(18px, 1.8vw, 36px);
 
-  // Ant's top-and-bottom page: a fixed smallest margin, content centred and capped.
+  // A fixed smallest margin, content centred and capped.
   --edge: max(#{$spacing-07}, calc((100vw - 1600px) / 2));
 
-  header {
+  > header {
     display: flex;
     gap: $spacing-07;
-    min-height: 0;
     padding: $spacing-05 var(--edge);
-    background: transparent;
-    border-bottom: 1px solid theme.$border-subtle-00;
-    white-space: normal;
+    border-bottom: 1px solid var(--hw-stroke);
   }
   // The current item on top, never more than half; what came before fills the rest.
   .columns {
@@ -392,7 +472,7 @@ table {
   h2 {
     font-size: 0.6em;
     font-weight: 400;
-    color: theme.$text-secondary;
+    color: var(--hw-ink-2);
     margin: 0 0 $spacing-02;
   }
   section {
@@ -406,7 +486,7 @@ table {
     line-height: 1.2;
   }
   .none {
-    color: theme.$text-secondary;
+    color: var(--hw-ink-2);
   }
   aside p {
     margin-bottom: $spacing-05;
@@ -419,16 +499,11 @@ table {
     grid-template-rows: minmax(0, 1fr);
     gap: $spacing-06;
     padding: $spacing-05 var(--edge);
-    border-top: 1px solid theme.$border-strong-01;
+    border-top: 1px solid var(--hw-stroke-strong);
     font-size: 0.7em;
 
     > * {
       overflow: auto;
-    }
-    // Undo the worksheet's side bar styling, which also applies to a nav.
-    nav {
-      background: transparent;
-      padding: 0;
     }
     nav h2 {
       font-size: 1em;
@@ -440,52 +515,44 @@ table {
     button {
       display: block;
       width: 100%;
+      min-height: 0;
       padding: $spacing-03;
       text-align: left;
-      font: inherit;
-      color: inherit;
       background: transparent;
       border: 0;
       border-left: 3px solid transparent;
-      cursor: pointer;
+    }
+    button:hover {
+      background: var(--hw-hover);
     }
     button[aria-pressed='true'] {
-      background: theme.$layer-01;
-      border-left-color: #4589ff;
+      background: var(--hw-surface-2);
+      border-left-color: var(--hw-accent);
     }
     button.back {
-      background: #0f62fe;
-      color: #fff;
+      background: var(--hw-accent);
+      color: #0b1220;
       margin-bottom: $spacing-03;
     }
     button:focus-visible {
-      outline: 2px solid theme.$focus;
       outline-offset: -2px;
     }
-    table {
-      width: 100%;
-      table-layout: fixed;
-      border-collapse: collapse;
-    }
     th {
-      position: sticky;
-      top: 0;
-      background: theme.$layer-02;
-      text-align: left;
-      font-weight: 600;
+      font-size: 1em;
     }
     th,
     td {
       padding: $spacing-03;
+      font-size: 1em;
       vertical-align: top;
-      border-bottom: 1px solid theme.$border-subtle-01;
+      border-bottom: 1px solid var(--hw-stroke);
       overflow-wrap: anywhere;
     }
     tr[aria-current] td {
-      background: theme.$layer-01;
+      background: var(--hw-surface-2);
     }
     tr[aria-current] td:first-child {
-      box-shadow: inset 3px 0 #4589ff;
+      box-shadow: inset 3px 0 var(--hw-accent);
     }
   }
   .typing {
@@ -493,152 +560,18 @@ table {
     font-size: 0.7em;
     padding: $spacing-05 var(--edge);
     min-height: $spacing-09;
-    background: theme.$layer-01;
+    background: var(--hw-surface-2);
   }
 }
 
-// Which screen is showing.
-header .views .cds--btn[aria-current] {
-  box-shadow: inset 0 -3px theme.$interactive;
-  font-weight: 600;
-}
-
-// A risk rating on the worksheet: it looks like a button before and after it is rated.
-.rate {
-  padding-inline: $spacing-02;
-}
-.rating {
-  width: 100%;
-  min-height: $spacing-07;
-  border: 1px solid transparent;
-  padding: $spacing-02 $spacing-03;
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-}
-.rating.empty {
-  border: 1px dashed theme.$border-strong-01;
-  background: theme.$background;
-  font-weight: 400;
-  color: theme.$link-primary;
-}
-.rating:focus-visible,
-.picker button:focus-visible {
-  outline: 2px solid theme.$focus;
-  outline-offset: 2px;
-}
-
-.picker {
-  max-width: 90vw;
-  max-height: calc(100vh - #{$spacing-12});
-  overflow: auto;
-  padding: $spacing-06;
-  background: theme.$background;
-  outline: none;
-
-  h2 {
-    margin: 0 0 $spacing-03;
-    font-size: 20px;
-    font-weight: 400;
-  }
-  button {
-    border: 0;
-    font: inherit;
-    cursor: pointer;
-  }
-  .tabs {
-    display: flex;
-    flex-wrap: wrap;
-    margin-bottom: $spacing-05;
-    border-bottom: 1px solid theme.$border-subtle-01;
-
-    button {
-      padding: $spacing-03 $spacing-05;
-      background: none;
-    }
-    button[aria-pressed='true'] {
-      box-shadow: inset 0 -3px theme.$interactive;
-      font-weight: 600;
-    }
-    small {
-      margin-left: $spacing-03;
-      color: theme.$text-secondary;
-    }
-  }
-  .pick {
-    width: auto;
-    table-layout: auto;
-
-    th {
-      position: static;
-      background: none;
-      padding: $spacing-02 $spacing-03;
-      font-weight: 400;
-      font-size: 12px;
-      text-align: center;
-    }
-    th[scope='row'] {
-      text-align: right;
-    }
-    td {
-      border: 0;
-      padding: 1px;
-    }
-    td button {
-      width: 100%;
-      min-width: $spacing-12;
-      height: $spacing-08;
-      font-weight: 600;
-    }
-    td button[aria-pressed='true'] {
-      outline: 3px solid theme.$text-primary;
-      outline-offset: -3px;
-    }
-  }
-  .chosen {
-    max-width: 480px;
-  }
-  .buttons {
-    display: flex;
-    justify-content: flex-end;
-    gap: $spacing-03;
-
-    button {
-      padding: $spacing-04 $spacing-06;
-    }
-    .plain {
-      background: theme.$layer-01;
-    }
-    .main {
-      background: theme.$interactive;
-      color: #fff;
-    }
-  }
-}
 .hint {
-  color: theme.$text-secondary;
+  color: var(--hw-ink-2);
 }
 
-// Settings boxes look like Carbon fields, so it is plain that they can be changed.
+// Settings boxes: the shared input look from theme.scss, filling their space.
 .field {
   width: 100%;
   min-width: 0;
-  min-height: $spacing-07;
-  border: 0;
-  border-bottom: 1px solid theme.$border-strong-01;
-  padding: $spacing-02 $spacing-03;
-  background: theme.$layer-01;
-  font: inherit;
-  color: theme.$text-primary;
-
-  &:focus {
-    outline: 2px solid theme.$focus;
-    outline-offset: -2px;
-  }
-  &:disabled {
-    border-bottom-color: transparent;
-    color: theme.$text-secondary;
-  }
 }
 
 .matrix {
@@ -656,7 +589,7 @@ header .views .cds--btn[aria-current] {
   }
   .lead {
     margin: $spacing-02 0 $spacing-05;
-    color: theme.$text-secondary;
+    color: var(--hw-ink-2);
   }
   .toolbar,
   .toolbar .group,
@@ -707,11 +640,11 @@ header .views .cds--btn[aria-current] {
     caption {
       text-align: left;
       padding-bottom: $spacing-02;
-      color: theme.$text-secondary;
+      color: var(--hw-ink-2);
     }
     td {
       min-width: $spacing-10;
-      border: 2px solid theme.$background;
+      border: 2px solid var(--hw-surface);
       vertical-align: middle;
     }
     // Our own arrow: the system's would paint a grey box over the rank colour.
@@ -733,7 +666,7 @@ header .views .cds--btn[aria-current] {
       cursor: default;
     }
     select:focus-visible {
-      outline: 3px solid theme.$focus;
+      outline: 3px solid var(--hw-focus);
     }
     option {
       background: #fff;
@@ -760,11 +693,11 @@ header .views .cds--btn[aria-current] {
       font: inherit;
       font-size: 12px;
       font-weight: 400;
-      color: theme.$link-primary;
+      color: var(--hw-accent);
       cursor: pointer;
     }
     .remove:disabled {
-      color: theme.$text-disabled;
+      color: var(--hw-ink-disabled);
       cursor: default;
     }
   }
@@ -773,7 +706,7 @@ header .views .cds--btn[aria-current] {
 
     th,
     td {
-      border-bottom: 1px solid theme.$border-subtle-01;
+      border-bottom: 1px solid var(--hw-stroke);
     }
     .narrow {
       width: 1%;
@@ -817,9 +750,11 @@ header .views .cds--btn[aria-current] {
   display: flex;
   align-items: center;
   gap: $spacing-03;
-  padding: $spacing-03 $page-edge;
-  border-left: 3px solid #da1e28;
-  background: #fff1f1;
+  margin: $spacing-03 $spacing-03 0;
+  padding: $spacing-03 $spacing-04;
+  border: 1px solid var(--hw-danger);
+  border-radius: var(--hw-radius);
+  background: var(--hw-danger-tint);
   p {
     flex: 1;
     overflow-wrap: anywhere;
@@ -834,22 +769,11 @@ header .views .cds--btn[aria-current] {
 // Buttons with words on them, wherever something can be done.
 .plain,
 .menu > button {
-  font: inherit;
   font-size: 13px;
-  color: theme.$link-primary;
-  background: transparent;
-  border: 1px solid theme.$border-subtle-01;
-  padding: $spacing-02 $spacing-03;
-  cursor: pointer;
+  color: var(--hw-accent);
+  min-height: 24px;
+  padding: $spacing-01 $spacing-03;
   white-space: nowrap;
-}
-.plain:hover,
-.menu > button:hover {
-  background: theme.$layer-hover-01;
-}
-.plain:focus-visible,
-.menu button:focus-visible {
-  outline: 2px solid theme.$focus;
 }
 
 .menu {
@@ -859,47 +783,31 @@ header .views .cds--btn[aria-current] {
   ul {
     position: absolute;
     z-index: 6;
-    top: 100%;
+    top: calc(100% + #{$spacing-01});
     left: 0;
     min-width: max-content;
-    background: theme.$layer-01;
-    box-shadow: 0 2px 6px rgb(0 0 0 / 30%);
+    padding: $spacing-02;
+    border-radius: var(--hw-radius-lg);
+    background: var(--hw-flyout);
+    backdrop-filter: blur(20px);
+    box-shadow: var(--hw-shadow-flyout);
+    color: var(--hw-ink);
   }
   ul button {
     display: block;
     width: 100%;
-    min-height: $spacing-07;
-    padding: $spacing-03 $spacing-05;
+    padding: $spacing-02 $spacing-04;
     border: 0;
-    background: none;
-    font: inherit;
+    background: transparent;
     text-align: left;
-    cursor: pointer;
   }
   ul button:hover:not(:disabled) {
-    background: theme.$layer-hover-01;
-  }
-  ul button:disabled {
-    color: theme.$text-disabled;
-    cursor: default;
+    background: var(--hw-hover);
   }
 }
 
-nav .add {
-  padding: $spacing-03 $page-edge;
-
-  // The list buttons above are styled as rows. These two are ordinary buttons.
-  button {
-    display: inline-block;
-    width: auto;
-    min-height: 0;
-    padding: $spacing-02 $spacing-03;
-    color: theme.$link-primary;
-  }
-  > .plain,
-  .menu > button {
-    border: 1px solid theme.$border-strong-01;
-  }
+.body > nav .add {
+  padding: $spacing-02 14px;
 }
 
 .heading .summary {
@@ -909,7 +817,8 @@ nav .add {
   align-items: center;
   gap: $spacing-03;
   padding-top: $spacing-03;
-  color: theme.$text-secondary;
+  font-size: 12px;
+  color: var(--hw-ink-2);
 
   > span {
     margin-right: auto;
@@ -918,13 +827,16 @@ nav .add {
 
 // Every box that can be typed in looks like one, without pointing at it.
 table.sheet tbody td {
-  border: 1px solid theme.$border-subtle-01;
+  border: 1px solid var(--hw-stroke);
+}
+table.sheet tbody td:first-child {
+  border-left: 0;
 }
 table.sheet tbody td:not(.row-actions):hover {
-  background: theme.$layer-hover-01;
+  background: var(--hw-row-active);
 }
 table.sheet td.row-actions {
-  padding: $spacing-03;
+  padding: $spacing-02 $spacing-03;
   text-align: center;
 
   // The number sits above its button, so neither is squeezed.
@@ -937,32 +849,23 @@ table.sheet td.row-actions {
 }
 select.choice-box {
   width: 100%;
+  min-height: var(--hw-row-min);
   border: 0;
-  background: transparent;
-  padding: $spacing-03;
-  font: inherit;
-  color: theme.$text-primary;
+  border-radius: 0;
+  background-color: transparent;
+  font-size: var(--hw-cell-font);
 }
-select.choice-box:focus {
-  outline: 2px solid theme.$focus;
+select.choice-box:focus-visible {
   outline-offset: -2px;
 }
 
 .add-deviation {
   display: grid;
-  gap: $spacing-05;
+  gap: $spacing-04;
 
   label {
     display: grid;
     gap: $spacing-02;
-  }
-  select,
-  input {
-    font: inherit;
-    min-height: $spacing-08;
-    padding: $spacing-02 $spacing-03;
-    border: 1px solid theme.$border-strong-01;
-    background: theme.$field-01;
   }
 }
 
@@ -976,16 +879,7 @@ select.choice-box:focus {
   }
   p {
     margin: 0 0 $spacing-03;
-    color: theme.$text-secondary;
-  }
-  input:not([type='checkbox']),
-  select,
-  textarea {
-    font: inherit;
-    padding: $spacing-02 $spacing-03;
-    border: 1px solid theme.$border-strong-01;
-    background: theme.$field-01;
-    color: theme.$text-primary;
+    color: var(--hw-ink-2);
   }
   .row {
     display: flex;
@@ -996,11 +890,11 @@ select.choice-box:focus {
 }
 .column-editor li {
   padding: $spacing-02 0;
-  border-bottom: 1px solid theme.$border-subtle-01;
+  border-bottom: 1px solid var(--hw-stroke);
 
   .type {
     width: 88px;
-    color: theme.$text-secondary;
+    color: var(--hw-ink-2);
   }
 }
 .confirm {
@@ -1009,14 +903,15 @@ select.choice-box:focus {
   align-items: center;
   gap: $spacing-03;
   padding: $spacing-03;
-  border-left: 3px solid #da1e28;
-  background: #fff1f1;
+  border: 1px solid var(--hw-danger);
+  border-radius: var(--hw-radius);
+  background: var(--hw-danger-tint);
 }
 .choices {
   display: grid;
   gap: $spacing-02;
   margin: $spacing-02 0;
-  color: theme.$text-secondary;
+  color: var(--hw-ink-2);
 
   textarea {
     width: min(360px, 100%);
@@ -1038,20 +933,4 @@ select.choice-box:focus {
   display: flex;
   flex-wrap: wrap;
   gap: $spacing-05;
-}
-
-// The File menu sits on the dark header.
-header .menu > button {
-  color: #fff;
-  border-color: #525252;
-}
-header .menu > button:hover {
-  background: #353535;
-}
-header .menu ul {
-  color: theme.$text-primary;
-}
-// Room for the study's name on a 1366 px laptop.
-header .cds--btn--primary {
-  padding-right: $spacing-04;
 }

@@ -6,6 +6,7 @@ import { Cell } from './Cell';
 import { shares, type Column, type Width } from './columns';
 import { boxAfterCause, layout, ownText, stageOf, valueKey, type HazopSetup } from './hazop';
 import { Menu } from './Menu';
+import { formatNumber, setupOf, targetFor } from './lopa';
 import { RiskCell } from './RiskCell';
 import {
   causesUsing,
@@ -54,6 +55,8 @@ type Props = {
 /** The narrowest each column may be, in pixels, before the sheet scrolls sideways. */
 const NARROWEST: Record<Width, number> = { narrow: 104, normal: 136, wide: 184 };
 const ACTIONS_WIDTH = 104;
+/** Rating columns are a fixed width, so that a level's name always shows in its box. */
+const RATING_WIDTHS: Record<Width, number> = { narrow: 148, normal: 168, wide: 200 };
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
@@ -62,11 +65,19 @@ export function Sheet(props: Props) {
   const [addingDeviation, setAddingDeviation] = useState(false);
   const deviations = index.childrenOf(node.id);
   const causes = index.childrenOf(deviation.id);
-  const done = deviations.filter((d) => index.childrenOf(d.id).length > 0).length;
   const saved = (cell: string) => (restored?.cell === cell ? restored.text : undefined);
   const all = layout(setup, matrix.stages);
   const columns = all.filter((c) => !c.hidden);
-  const widths = shares(columns);
+  const words = columns.filter((c) => c.type !== 'risk');
+  const wordShares = shares(words);
+  const widthOf = (c: Column) => (c.type === 'risk' ? RATING_WIDTHS[c.width] : `${wordShares[words.indexOf(c)]}%`);
+  const narrowest = (c: Column) => (c.type === 'risk' ? RATING_WIDTHS : NARROWEST)[c.width];
+  const lopaSetup = setupOf(entries);
+  const severities = matrix.severities.map((level) => level.id);
+  const lopaTarget = (severity: string) => {
+    const target = targetFor(lopaSetup, severities, severity);
+    return target === null ? null : formatNumber(target);
+  };
   const count = (kind: ItemKind) =>
     new Set(causes.flatMap((c) => linkedItems(entries, index, c.id, kind).map((l) => l.item.id))).size;
 
@@ -174,6 +185,7 @@ export function Sheet(props: Props) {
               entry={scenario}
               stage={stage}
               onRate={(values) => edits.setValues(scenario.id, values)}
+              lopa={{ target: lopaTarget, open: () => edits.lopa(scenario.id) }}
             />
           );
         }
@@ -252,8 +264,7 @@ export function Sheet(props: Props) {
           <div className="summary">
             <span>
               {plural(causes.length, 'cause')}, {plural(count('safeguard'), 'safeguard')},{' '}
-              {plural(count('recommendation'), 'recommendation')} here. {done} of {deviations.length} deviations started
-              in this node.
+              {plural(count('recommendation'), 'recommendation')} here.
             </span>
             <Menu label="Node" items={placeItems(node, index.nodes, 'node')} />
             <Menu label="This deviation" items={placeItems(deviation, deviations, 'deviation')} />
@@ -261,12 +272,12 @@ export function Sheet(props: Props) {
         </div>
         <table
           className="sheet"
-          style={{ minWidth: ACTIONS_WIDTH + columns.reduce((sum, c) => sum + NARROWEST[c.width], 0) }}
+          style={{ minWidth: ACTIONS_WIDTH + columns.reduce((sum, c) => sum + narrowest(c), 0) }}
         >
           <colgroup>
             <col style={{ width: ACTIONS_WIDTH }} />
-            {columns.map((column, i) => (
-              <col key={column.id} style={{ width: `${widths[i]}%` }} />
+            {columns.map((column) => (
+              <col key={column.id} style={{ width: widthOf(column) }} />
             ))}
           </colgroup>
           <thead>

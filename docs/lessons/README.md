@@ -1,6 +1,6 @@
 # Lessons
 
-Each lesson matches one commit, whose message starts with `Lesson 1:` to `Lesson 15:`.
+Each lesson matches one commit, whose message starts with `Lesson 1:` to `Lesson 20:`.
 To put your folder in the state at the end of lesson 3:
 
 ```
@@ -29,6 +29,8 @@ Lessons 1 to 3 need Rust only. Run `git switch main` to come back.
 16. [Close the last gaps](16-last-gaps.md)
 17. [Look back from the Room view](17-room-history.md)
 18. [Put the sections together](18-putting-it-together.md)
+19. [The Windows 11 look](19-windows-11-look.md)
+20. [Pick severity and frequency, read the risk](20-severity-and-frequency.md)
 
 ## Tools to install first (Windows 10 or 11)
 

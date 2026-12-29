@@ -90,6 +90,7 @@ export const api: (typeof windows)['api'] = {
   pickSetupFile: async () => {
     throw 'Setup files work only in the Windows program.';
   },
+  backdrop: async () => false,
   pickFile: async () => {
     const answer = await ask('Load the sample study again? It replaces the study kept on this phone.');
     return answer === null ? null : 'sample.hazw';
@@ -113,4 +114,5 @@ export const room: (typeof windows)['room'] = {
   onHistory: (handle) => listen(looked, handle),
   ready: async () => asked.forEach((handle) => handle()),
   onReady: (handle) => listen(asked, handle),
+  onClosed: () => Promise.resolve(() => {}), // the phone's Room view is part of the same page
 };

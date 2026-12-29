@@ -1,72 +1,140 @@
-// The risk rating of one entry at one stage: a button that shows it, and a
-// box to choose it. Click a square of the grid, or type the two codes, such
-// as 4 then C.
+// The risk rating of one entry at one stage: pick a severity and a frequency,
+// and the team's matrix gives the rank. The rank is also a button that opens
+// the matrix itself, a second way to choose the same two values.
 //
 // To put a rating on any screen:
 //   <RiskCell matrix={matrixOf(entries)} entry={cause} stage={stage}
 //             onRate={(values) => send({ do: 'setValues', id: cause.id, values })} />
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { Entry } from './model';
 import {
+  chipText,
+  levelLabel,
   likelihoodKey,
   rankAt,
   ratingOf,
-  ratingText,
   severityKey,
   textOn,
   type Level,
   type Matrix,
   type Named,
 } from './risk';
+import './risk.scss';
+
+/** What the matrix shows about LOPA, on screens where a LOPA sheet can be started. */
+export type LopaLink = {
+  /** The target frequency for one severity, in words. */
+  target: (severity: string) => string | null;
+  open: () => void;
+};
 
 type Props = {
   matrix: Matrix;
   entry: Entry;
   stage: Named;
   onRate: (values: Record<string, string>) => void;
+  lopa?: LopaLink;
 };
 
-export function RiskCell({ matrix, entry, stage, onRate }: Props) {
+export function RiskCell(props: Props) {
+  const { matrix, entry, stage, onRate } = props;
   const [open, setOpen] = useState(false);
+  const chip = useRef<HTMLButtonElement>(null);
   const rating = ratingOf(matrix, entry, stage.id);
-  const text = ratingText(rating);
   const risk = rating.worst?.risk;
+  const several = matrix.categories.length > 1;
+
+  const choice = (caption: string, label: string, key: string, levels: Level[], chosen: Level | undefined) => (
+    <label key={key}>
+      <span title={caption}>{caption}</span>
+      <select
+        className="choice-box"
+        aria-label={`${stage.name}: ${label}`}
+        value={chosen?.id ?? ''}
+        onChange={(event) => onRate({ [key]: event.target.value })}
+      >
+        <option value="">—</option>
+        {levels.map((level) => (
+          <option key={level.id} value={level.id}>
+            {levelLabel(level)}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+
   return (
-    <>
+    <div className={several ? 'rating-set several' : 'rating-set'}>
+      {matrix.categories.map((category) =>
+        choice(
+          several ? category.name : 'Sev',
+          several ? `severity for ${category.name}` : 'severity',
+          severityKey(stage.id, category.id),
+          matrix.severities,
+          rating.severities[category.id],
+        ),
+      )}
+      {choice('Freq', 'frequency', likelihoodKey(stage.id), matrix.likelihoods, rating.likelihood)}
       <button
-        className={text ? 'rating' : 'rating empty'}
+        ref={chip}
+        type="button"
+        className={risk ? 'rating' : 'rating empty'}
         style={risk && { background: risk.color, color: textOn(risk.color) }}
-        aria-label={`${stage.name}: ${text || 'not rated'}. Change rating`}
+        aria-label={`${stage.name}: ${risk ? chipText(rating) : 'not rated'}. Open the risk matrix`}
+        aria-haspopup="dialog"
+        title={risk?.action || 'Open the risk matrix'}
         onClick={() => setOpen(true)}
       >
-        {text || 'Rate'}
+        {chipText(rating)}
       </button>
-      {open && <Picker matrix={matrix} entry={entry} stage={stage} onRate={onRate} onClose={() => setOpen(false)} />}
-    </>
+      {open && <Flyout {...props} anchor={chip.current!} onClose={() => setOpen(false)} />}
+    </div>
   );
 }
 
-function Picker({ matrix, entry, stage, onRate, onClose }: Props & { onClose: () => void }) {
+/** Where to put a box of this size so that it sits beside its button and stays on screen. */
+function beside(anchor: DOMRect, width: number, height: number) {
+  const gap = 8;
+  const fits = (value: number, size: number, room: number) => Math.max(gap, Math.min(value, room - size - gap));
+  const left = anchor.left - width - gap >= gap ? anchor.left - width - gap : anchor.right + gap;
+  return { left: fits(left, width, window.innerWidth), top: fits(anchor.top - 48, height, window.innerHeight) };
+}
+
+type FlyoutProps = Props & { anchor: HTMLElement; onClose: () => void };
+
+function Flyout({ matrix, entry, stage, onRate, lopa, anchor, onClose }: FlyoutProps) {
   const [categoryId, setCategoryId] = useState(matrix.categories[0]?.id ?? '');
+  const [pointed, setPointed] = useState<{ severity: Level; likelihood: Level } | null>(null);
+  const [place, setPlace] = useState({ left: 8, top: 8 });
   const category = matrix.categories.find((c) => c.id === categoryId) ?? matrix.categories[0]!;
   const rating = ratingOf(matrix, entry, stage.id);
-  const severity = rating.severities[category.id];
-  const likelihood = rating.likelihood;
+  const chosenSeverity = rating.severities[category.id];
+  const chosenLikelihood = rating.likelihood;
   const lastKey = useRef<'severity' | 'likelihood'>('likelihood');
   const box = useRef<HTMLDivElement>(null);
 
+  useLayoutEffect(() => {
+    const element = box.current!;
+    setPlace(beside(anchor.getBoundingClientRect(), element.offsetWidth, element.offsetHeight));
+  }, [anchor, categoryId]);
+
   // Take the cursor on opening, and give it back to the button on closing.
-  useEffect(() => {
-    const from = document.activeElement as HTMLElement | null;
+  useLayoutEffect(() => {
     box.current?.focus();
-    return () => from?.focus();
-  }, []);
+    return () => anchor.focus();
+  }, [anchor]);
 
   const choose = (values: { severity?: Level; likelihood?: Level }) =>
     onRate({
       ...(values.severity && { [severityKey(stage.id, category.id)]: values.severity.id }),
       ...(values.likelihood && { [likelihoodKey(stage.id)]: values.likelihood.id }),
     });
+
+  const clear = () => {
+    const keys = [likelihoodKey(stage.id), ...matrix.categories.map((c) => severityKey(stage.id, c.id))];
+    onRate(Object.fromEntries(keys.map((key) => [key, ''])));
+  };
 
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (event.key === 'Escape') return onClose();
@@ -76,7 +144,7 @@ function Picker({ matrix, entry, stage, onRate, onClose }: Props & { onClose: ()
     const asLikelihood = matrix.likelihoods.find((l) => l.code.toLowerCase() === key);
     if (!asSeverity && !asLikelihood) return;
     event.preventDefault();
-    // When both scales use the same codes, severity comes first and then likelihood.
+    // When both scales use the same codes, severity comes first and then frequency.
     const severityNext = asSeverity && (!asLikelihood || lastKey.current === 'likelihood');
     lastKey.current = severityNext ? 'severity' : 'likelihood';
     choose(severityNext ? { severity: asSeverity } : { likelihood: asLikelihood });
@@ -88,100 +156,123 @@ function Picker({ matrix, entry, stage, onRate, onClose }: Props & { onClose: ()
   const pair = (row: Level, column: Level) =>
     matrix.severityOnRows ? { severity: row, likelihood: column } : { severity: column, likelihood: row };
 
-  return (
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+  // The panel describes the square being pointed at, or else the one chosen.
+  const severity = pointed?.severity ?? chosenSeverity;
+  const likelihood = pointed?.likelihood ?? chosenLikelihood;
+  const rank = severity && likelihood && rankAt(matrix, likelihood.id, severity.id);
+  const lit = (level: Level) => (level === severity || level === likelihood ? 'lit' : undefined);
+  const target = severity && lopa?.target(severity.id);
+
+  return createPortal(
+    <div className="flyout-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div
         className="picker"
         role="dialog"
         aria-modal="true"
-        aria-label={`Rate risk: ${stage.name}`}
+        aria-label={`Risk matrix: ${stage.name}`}
         tabIndex={-1}
         ref={box}
+        style={place}
         onKeyDown={onKeyDown}
       >
-        <h2>{stage.name}</h2>
-        <p className="hint">
-          Click a square, or type the severity code and the likelihood code.
-          {matrix.categories.length > 1 && ' Likelihood is shared by every category.'}
-        </p>
+        <div className="title">
+          <h2>{stage.name}</h2>
+          <span className="keys-hint">
+            Type the codes: {matrix.severities.at(-1)?.code} then {matrix.likelihoods[0]?.code}
+          </span>
+          <button type="button" className="close" onClick={onClose}>
+            Done
+          </button>
+        </div>
         {matrix.categories.length > 1 && (
           <div className="tabs" role="group" aria-label="Consequence category">
             {matrix.categories.map((c) => (
-              <button key={c.id} aria-pressed={c.id === category.id} onClick={() => setCategoryId(c.id)}>
-                {c.name}
-                <small>{rating.severities[c.id]?.code ?? '–'}</small>
+              <button type="button" key={c.id} aria-pressed={c.id === category.id} onClick={() => setCategoryId(c.id)}>
+                {c.name} <small>{rating.severities[c.id]?.code ?? '–'}</small>
               </button>
             ))}
           </div>
         )}
-        <table className="pick">
-          <tbody>
-            {down.map((row) => (
-              <tr key={row.id}>
-                <th scope="row">
-                  {row.code} {row.name}
-                </th>
-                {across.map((column) => {
-                  const chosen = pair(row, column);
-                  const rank = rankAt(matrix, chosen.likelihood.id, chosen.severity.id)!;
-                  const meaning = chosen.severity.byCategory[category.id];
-                  return (
-                    <td key={column.id}>
-                      <button
-                        style={{ background: rank.color, color: textOn(rank.color) }}
-                        aria-pressed={chosen.severity === severity && chosen.likelihood === likelihood}
-                        aria-label={`${chosen.severity.name}, ${chosen.likelihood.name}: ${rank.name}`}
-                        title={meaning || rank.action}
-                        onClick={() => {
-                          choose(chosen);
-                          if (matrix.categories.length === 1) onClose();
-                        }}
-                      >
-                        {chosen.severity.code}
-                        {chosen.likelihood.code}
-                      </button>
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
-            <tr>
-              <td />
-              {across.map((column) => (
-                <th scope="col" key={column.id}>
-                  {column.code} {column.name}
-                </th>
+        <div className="body-row">
+          <table className="pick" onMouseLeave={() => setPointed(null)}>
+            <tbody>
+              {down.map((row) => (
+                <tr key={row.id}>
+                  <th scope="row" className={lit(row)}>
+                    {levelLabel(row)}
+                  </th>
+                  {across.map((column) => {
+                    const square = pair(row, column);
+                    const here = rankAt(matrix, square.likelihood.id, square.severity.id)!;
+                    return (
+                      <td key={column.id}>
+                        <button
+                          type="button"
+                          style={{ background: here.color, color: textOn(here.color) }}
+                          aria-pressed={square.severity === chosenSeverity && square.likelihood === chosenLikelihood}
+                          aria-label={`${square.severity.name}, ${square.likelihood.name}: ${here.name}`}
+                          onMouseEnter={() => setPointed(square)}
+                          onFocus={() => setPointed(square)}
+                          onClick={() => {
+                            choose(square);
+                            if (matrix.categories.length === 1) onClose();
+                          }}
+                        >
+                          {square.severity.code}
+                          {square.likelihood.code}
+                        </button>
+                      </td>
+                    );
+                  })}
+                </tr>
               ))}
-            </tr>
-          </tbody>
-        </table>
-        <p className="chosen" role="status">
-          {severity ? `${category.name}: ${severity.byCategory[category.id] || severity.name}` : 'Severity not chosen'}
-          {' · '}
-          {likelihood ? likelihood.name : 'Likelihood not chosen'}
-          {rating.worst && ` · ${rating.worst.risk.name}. ${rating.worst.risk.action}`}
-        </p>
-        <div className="buttons">
-          <button
-            className="plain"
-            onClick={() =>
-              onRate(
-                Object.fromEntries(
-                  [likelihoodKey(stage.id), ...matrix.categories.map((c) => severityKey(stage.id, c.id))].map((key) => [
-                    key,
-                    '',
-                  ]),
-                ),
-              )
-            }
-          >
-            Clear rating
-          </button>
-          <button className="main" onClick={onClose}>
-            Done
-          </button>
+              <tr>
+                <td />
+                {across.map((column) => (
+                  <th scope="col" key={column.id} className={lit(column)}>
+                    {levelLabel(column)}
+                  </th>
+                ))}
+              </tr>
+            </tbody>
+          </table>
+          <aside role="status">
+            <p className="result">
+              {rank ? `${severity.code}${likelihood.code} · ${rank.name}` : 'Pick a severity and a frequency'}
+            </p>
+            {severity && (
+              <p>
+                <strong>Severity {levelLabel(severity)}.</strong> {severity.byCategory[category.id]}
+              </p>
+            )}
+            {likelihood && (
+              <p>
+                <strong>Frequency {levelLabel(likelihood)}.</strong> {likelihood.description}
+                {likelihood.perYear !== null && ` About ${likelihood.perYear} per year.`}
+              </p>
+            )}
+            {rank && rank.action && <p>{rank.action}</p>}
+            {lopa && (
+              <div className="lopa-link">
+                {target && <p>LOPA target for this severity: {target} per year.</p>}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    lopa.open();
+                  }}
+                >
+                  Open LOPA for this cause
+                </button>
+              </div>
+            )}
+            <button type="button" onClick={clear}>
+              Clear rating
+            </button>
+          </aside>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

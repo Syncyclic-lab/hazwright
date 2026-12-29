@@ -1,8 +1,8 @@
 // Making a new deviation from the team's own guidewords and parameters,
 // or from the list of one of its node types.
-import { Modal } from '@carbon/react';
 import { useState } from 'react';
 import { deviationName, type HazopSetup } from './hazop';
+import { Dialog } from './ui';
 
 type Props = {
   setup: HazopSetup;
@@ -24,10 +24,10 @@ export function AddDeviation({ setup, taken, onAdd, onClose }: Props) {
     onAdd(name);
     onClose();
   };
-  const pick = (label: string, value: string, options: string[], set: (v: string) => void) => (
+  const pick = (label: string, value: string, options: string[], set: (v: string) => void, first?: boolean) => (
     <label>
       {label}
-      <select value={value} onChange={(e) => set(e.target.value)}>
+      <select data-autofocus={first || undefined} value={value} onChange={(e) => set(e.target.value)}>
         <option value="">Choose…</option>
         {options.map((option) => (
           <option key={option}>{option}</option>
@@ -37,20 +37,26 @@ export function AddDeviation({ setup, taken, onAdd, onClose }: Props) {
   );
 
   return (
-    <Modal
-      open
-      modalHeading="Add a deviation"
-      primaryButtonText="Add deviation"
-      secondaryButtonText="Cancel"
-      primaryButtonDisabled={!name.trim()}
-      onRequestSubmit={add}
-      onRequestClose={onClose}
+    <Dialog
+      title="Add a deviation"
+      primaryText="Add deviation"
+      secondaryText="Cancel"
+      primaryDisabled={!name.trim()}
+      onPrimary={add}
+      onSecondary={onClose}
+      onClose={onClose}
     >
       <div className="add-deviation">
-        {pick('Guideword', guideword, setup.guidewords, (value) => {
-          setGuideword(value);
-          setName(deviationName(value, parameter));
-        })}
+        {pick(
+          'Guideword',
+          guideword,
+          setup.guidewords,
+          (value) => {
+            setGuideword(value);
+            setName(deviationName(value, parameter));
+          },
+          true,
+        )}
         {pick('Parameter', parameter, setup.parameters, (value) => {
           setParameter(value);
           setName(deviationName(guideword, value));
@@ -61,6 +67,6 @@ export function AddDeviation({ setup, taken, onAdd, onClose }: Props) {
           <input value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
         </label>
       </div>
-    </Modal>
+    </Dialog>
   );
 }

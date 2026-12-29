@@ -118,6 +118,18 @@ export function ratingText(rating: Rating): string {
   return severity || likelihood ? `${severity?.code ?? '?'}${likelihood?.code ?? '?'}` : '';
 }
 
+/** A level as the lists show it, such as `4 Major`. */
+export const levelLabel = (level: Level) => `${level.code} ${level.name}`;
+
+/** What the rank button says: the rank, or what is still missing. */
+export function chipText(rating: Rating): string {
+  if (rating.worst) return ratingText(rating);
+  const severity = Object.keys(rating.severities).length > 0;
+  if (severity && !rating.likelihood) return 'Needs frequency';
+  if (rating.likelihood && !severity) return 'Needs severity';
+  return 'Matrix';
+}
+
 /** Black or white, whichever can be read on the colour. */
 export function textOn(color: string): string {
   const channel = (at: number) => {

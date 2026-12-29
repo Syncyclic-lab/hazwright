@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { rankAt, ratingOf, ratingText, textOn, type Level, type Matrix } from './risk';
+import { chipText, rankAt, ratingOf, ratingText, textOn, type Level, type Matrix } from './risk';
 
 const level = (id: string, code: string): Level => ({
   id,
@@ -40,6 +40,12 @@ describe('rating a cause', () => {
     expect(ratingText(rated({ 'risk.before.l': 'l1' }))).toBe('?A');
     expect(ratingText(rated({ 'risk.before.s.people': 's2' }))).toBe('2?');
     expect(ratingText(rated({}))).toBe('');
+  });
+  it('says on the button what is still missing', () => {
+    expect(chipText(rated({ 'risk.before.l': 'l2', 'risk.before.s.people': 's2' }))).toBe('2B High');
+    expect(chipText(rated({ 'risk.before.l': 'l1' }))).toBe('Needs severity');
+    expect(chipText(rated({ 'risk.before.s.people': 's2' }))).toBe('Needs frequency');
+    expect(chipText(rated({}))).toBe('Matrix');
   });
   it('ignores a level that was removed from the matrix', () => {
     expect(ratingText(rated({ 'risk.before.l': 'gone', 'risk.before.s.people': 'gone' }))).toBe('');

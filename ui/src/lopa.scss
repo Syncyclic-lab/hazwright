@@ -1,8 +1,7 @@
-// The LOPA screen and its setup tab. Carbon's colours and spacing, lesson 11's edges.
-@use '@carbon/react/scss/theme' as theme;
-@use '@carbon/react/scss/spacing' as *;
+// The LOPA screen and its setup tab. Colours from theme.scss, lesson 11's edges.
+@use './spacing' as *;
 
-$page-edge: $spacing-06;
+$page-edge: $spacing-05;
 
 .lopa-new {
   display: grid;
@@ -15,7 +14,7 @@ $page-edge: $spacing-06;
     gap: $spacing-02;
     width: 100%;
     font-size: 12px;
-    color: theme.$text-secondary;
+    color: var(--hw-ink-2);
   }
   select {
     width: 100%;
@@ -31,13 +30,13 @@ nav .lopa-link {
     font-weight: 400;
   }
   .met {
-    color: #0e6027;
+    color: var(--hw-success);
   }
   .short {
-    color: #a2191f;
+    color: var(--hw-danger);
   }
   .incomplete {
-    color: theme.$text-secondary;
+    color: var(--hw-ink-2);
   }
 }
 
@@ -49,25 +48,15 @@ nav .lopa-link {
   }
   section {
     padding: $spacing-05 $page-edge;
-    border-bottom: 1px solid theme.$border-subtle-01;
+    border-bottom: 1px solid var(--hw-stroke);
   }
-  // Everything that can be typed in or chosen looks like it can be.
-  input:not([type='checkbox']),
-  select,
+  // Words typed into a LOPA box look like any other box to type in.
   .cell textarea {
-    border: 0;
-    border-bottom: 1px solid theme.$border-strong-01;
-    border-radius: 0;
-    background: theme.$field-01;
-    padding: $spacing-03;
-    min-height: $spacing-07;
-    font: inherit;
-    color: theme.$text-primary;
-  }
-  input:focus,
-  select:focus {
-    outline: 2px solid theme.$focus;
-    outline-offset: -2px;
+    border: 1px solid var(--hw-stroke);
+    border-bottom-color: var(--hw-stroke-strong);
+    border-radius: var(--hw-radius);
+    background: var(--hw-surface);
+    min-height: var(--hw-control-h);
   }
   table {
     margin-bottom: $spacing-03;
@@ -86,7 +75,7 @@ nav .lopa-link {
   }
   .hint {
     margin: $spacing-02 0 $spacing-03;
-    color: theme.$text-secondary;
+    color: var(--hw-ink-2);
   }
 }
 
@@ -109,7 +98,7 @@ nav .lopa-link {
       gap: $spacing-02;
       flex: 0 1 200px;
       font-size: 12px;
-      color: theme.$text-secondary;
+      color: var(--hw-ink-2);
     }
     > label.wide {
       flex: 1 1 400px;
@@ -117,14 +106,14 @@ nav .lopa-link {
     strong {
       font-size: 16px;
       line-height: $spacing-07;
-      color: theme.$text-primary;
+      color: var(--hw-ink);
     }
   }
   .lopa-title label {
     display: grid;
     gap: $spacing-02;
     font-size: 12px;
-    color: theme.$text-secondary;
+    color: var(--hw-ink-2);
   }
   .from {
     margin: $spacing-03 0 0;
@@ -132,7 +121,7 @@ nav .lopa-link {
   .problem {
     margin: $spacing-02 0 0;
     font-size: 12px;
-    color: theme.$text-error;
+    color: var(--hw-danger);
   }
   .usual {
     max-width: 320px;
@@ -145,11 +134,11 @@ nav .lopa-link {
     white-space: nowrap;
   }
   .yes {
-    color: #0e6027;
+    color: var(--hw-success);
     font-weight: 600;
   }
   .no {
-    color: theme.$text-secondary;
+    color: var(--hw-ink-2);
 
     small {
       display: block;
@@ -165,7 +154,7 @@ nav .lopa-link {
     gap: $spacing-05;
     padding: $spacing-03 $spacing-05;
     margin-bottom: $spacing-03;
-    background: #edf5ff;
+    background: var(--hw-row-active);
   }
   .sheet-actions {
     display: flex;
@@ -183,8 +172,8 @@ nav .lopa-link {
     align-items: baseline;
     gap: $spacing-02 $spacing-05;
     padding: $spacing-05 $page-edge;
-    border-left: $spacing-02 solid theme.$border-strong-01;
-    background: theme.$layer-01;
+    border-left: $spacing-02 solid var(--hw-stroke-strong);
+    background: var(--hw-surface-2);
 
     strong {
       font-size: 24px;
@@ -193,19 +182,19 @@ nav .lopa-link {
     small {
       flex-basis: 100%;
       font-size: 12px;
-      color: theme.$text-secondary;
+      color: var(--hw-ink-2);
     }
     .warning {
-      color: theme.$text-primary;
+      color: var(--hw-ink);
     }
   }
   .answer.met {
-    border-left-color: #198038;
-    background: #defbe6;
+    border-left-color: var(--hw-success);
+    background: var(--hw-success-tint);
   }
   .answer.short {
-    border-left-color: #da1e28;
-    background: #fff1f1;
+    border-left-color: var(--hw-danger);
+    background: var(--hw-danger-tint);
   }
 }
 
