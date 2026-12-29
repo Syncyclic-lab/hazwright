@@ -183,7 +183,50 @@ try {
   // What was recorded earlier can be looked back on, without moving the worksheet.
   assert.equal((await driver.findElements(By.css('.recorded tbody tr'))).length, 2);
   await shot('room');
+
+  // Light to start with, dark on request.
+  const look = () => driver.executeScript(() => document.querySelector('.room').dataset.theme);
+  const press = (name) => driver.findElement(By.xpath(`//button[normalize-space()="${name}"]`)).click();
+  assert.equal(await look(), 'light');
+  await press('Dark');
+  await pause();
+  assert.equal(await look(), 'dark');
+  await shot('room-dark');
+  await press('Light');
+
+  // Freeze from the worksheet: the projector holds still while the scribe carries on.
   await driver.switchTo().window(main);
+  const projected = async () => {
+    await driver.switchTo().window(room);
+    await pause();
+    const words = await driver.findElement(By.css('.room')).getText();
+    await driver.switchTo().window(main);
+    return words;
+  };
+  const freeze = async () => {
+    await driver
+      .actions()
+      .keyDown(Key.CONTROL)
+      .keyDown(Key.SHIFT)
+      .sendKeys('p')
+      .keyUp(Key.SHIFT)
+      .keyUp(Key.CONTROL)
+      .perform();
+    await pause();
+  };
+  await freeze();
+  assert.match(await driver.findElement(By.css('.statusbar')).getText(), /Room view frozen/);
+  await addCause();
+  await type('Typed while frozen');
+  assert.doesNotMatch(await projected(), /Typed while frozen/);
+  await shot('frozen-worksheet');
+  await type(Key.ESCAPE);
+  await addCause();
+  await type('Typed after release');
+  await freeze();
+  assert.match(await projected(), /Typed after release/, 'the projector catches up');
+  await driver.executeScript(() => document.querySelector('[aria-label="Add cause"]').focus());
+  await type(Key.ESCAPE);
 
   // Rate a cause: the grid opens from a button, and two keys fill it in.
   const ratings = () => driver.executeScript(() => [...document.querySelectorAll('.rating')].map((b) => b.textContent));

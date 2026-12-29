@@ -1,0 +1,116 @@
+import { describe, expect, it } from 'vitest';
+import { buildIndex, toEntries, type Entry, type RoomData } from './model';
+import { BLANK, discussing, nextScreen, readTheme } from './projector';
+
+const entry = (id: string, kind: Entry['kind'], more: Partial<Entry> = {}): Entry => ({
+  id,
+  kind,
+  parent: null,
+  item: null,
+  position: 0,
+  text: id,
+  detail: '',
+  values: {},
+  ...more,
+});
+
+const column = (id: string, name: string, type: string, hidden = false) => ({
+  id,
+  name,
+  type,
+  choices: [],
+  width: 'normal',
+  hidden,
+  builtin: false,
+});
+
+const matrix = {
+  severities: [{ id: 's1', code: '4', name: 'Major', description: '', byCategory: {}, perYear: null }],
+  likelihoods: [{ id: 'l1', code: 'D', name: 'Likely', description: '', byCategory: {}, perYear: null }],
+  risks: [{ id: 'high', name: 'High', color: '#fed7aa', action: '' }],
+  categories: [{ id: 'people', name: 'People' }],
+  stages: [{ id: 'before', name: 'Before safeguards' }],
+  cells: [['high']],
+  severityOnRows: false,
+  locked: false,
+};
+
+const study = toEntries([
+  entry('setup:matrix', 'setup', { detail: JSON.stringify(matrix) }),
+  entry('setup:hazop', 'setup', {
+    detail: JSON.stringify({
+      columns: [
+        column('cause', 'Initiating cause', 'text'),
+        column('consequence', 'Effect', 'text', true),
+        column('who', 'Owner', 'text'),
+        column('safeguards', 'Safeguards', 'text'),
+      ],
+      nodeFields: [column('pid', 'P&ID', 'text')],
+    }),
+  }),
+  entry('n', 'node', { text: 'Drum', detail: 'Hold liquid', values: { 'col.pid': '400-012' } }),
+  entry('high', 'deviation', { parent: 'n', position: 0, text: 'High level' }),
+  entry('low', 'deviation', { parent: 'n', position: 1, text: 'Low level' }),
+  entry('a', 'scenario', {
+    parent: 'high',
+    position: 0,
+    text: 'Valve shuts',
+    detail: 'Overfill',
+    values: { 'col.who': 'Sam', 'risk.before.l': 'l1', 'risk.before.s.people': 's1' },
+  }),
+  entry('b', 'scenario', { parent: 'high', position: 1, text: 'Pump stops' }),
+  entry('trip', 'safeguard', { text: 'Level trip' }),
+  entry('l', 'link', { parent: 'a', item: 'trip' }),
+]);
+const index = buildIndex(study);
+const show = (scenario: string | null) =>
+  discussing(study, index, 'Study', study.get('n')!, study.get('high')!, scenario);
+
+describe('what the projector is told', () => {
+  it('follows the team’s own columns, names and order, leaving out hidden ones', () => {
+    const data = show('a');
+    expect(data.fields.map((f) => [f.name, f.lines])).toEqual([
+      ['Initiating cause', ['Valve shuts']],
+      ['Before safeguards', ['4D High']],
+      ['Owner', ['Sam']],
+      ['Safeguards', ['Level trip']],
+    ]);
+    expect(data.fields[1]).toMatchObject({ color: '#fed7aa', ink: '#000000' });
+    expect(data.nodeFields).toEqual([{ name: 'P&ID', value: '400-012' }]);
+    expect([data.causeNumber, data.causeCount, data.deviationsDone, data.deviationCount]).toEqual([1, 2, 1, 2]);
+  });
+
+  it('shows the last cause when the scribe is in none, with empty boxes empty', () => {
+    const data = show(null);
+    expect(data.causeId).toBe('b');
+    expect(data.fields.map((f) => f.lines)).toEqual([['Pump stops'], [], [], []]);
+    expect(data.fields[1].color).toBe('#e0e0e0');
+  });
+});
+
+describe('freeze', () => {
+  const data = (cause: string) => ({ causeId: cause }) as RoomData;
+
+  it('holds the picture while the scribe carries on, then catches up', () => {
+    let screen = nextScreen(BLANK, { show: data('a') });
+    screen = nextScreen(screen, 'freeze');
+    screen = nextScreen(screen, { show: data('b') });
+    screen = nextScreen(screen, { history: { columns: ['Cause'], deviations: [], lopa: [] } });
+    expect(screen.held?.data?.causeId).toBe('a');
+    expect(screen.held?.history.columns).toEqual([]);
+    screen = nextScreen(screen, 'freeze');
+    expect(screen.held).toBeNull();
+    expect(screen.live.data?.causeId).toBe('b');
+    expect(screen.live.history.columns).toEqual(['Cause']);
+  });
+
+  it('does nothing before the worksheet has sent anything', () => {
+    expect(nextScreen(BLANK, 'freeze').held).toBeNull();
+  });
+});
+
+describe('readTheme', () => {
+  it('is light unless dark was chosen', () => {
+    expect([null, 'x', 'light', 'dark'].map(readTheme)).toEqual(['light', 'light', 'light', 'dark']);
+  });
+});

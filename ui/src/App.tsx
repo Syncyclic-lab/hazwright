@@ -15,7 +15,6 @@ import {
   applyPatch,
   buildIndex,
   DEFAULT_DEVIATIONS,
-  linkedItems,
   toEntries,
   type Draft,
   type Entries,
@@ -25,7 +24,8 @@ import {
   type Patch,
   type RoomData,
 } from './model';
-import { matrixOf, ratingOf, ratingText, textOn } from './risk';
+import { matrixOf } from './risk';
+import { discussing } from './projector';
 import { latestEvery, replaces, typedText } from './saving';
 import { Setup, TABS } from './Setup';
 import { Sheet, type Edits } from './Sheet';
@@ -40,6 +40,7 @@ const KEY_HELP = [
   ['Ctrl+Z, Ctrl+Y', 'Undo, redo'],
   ['Ctrl+D', 'Copy cause'],
   ['Ctrl+Shift+D', 'Row spacing'],
+  ['Ctrl+Shift+P', 'Freeze Room view'],
   ['Ctrl+K', 'Any command'],
 ];
 
@@ -68,6 +69,7 @@ export function App() {
   const [revision, setRevision] = useState(0);
   const [density, switchDensity] = useDensity();
   const [roomOpen, setRoomOpen] = useState(false);
+  const [roomFrozen, setRoomFrozen] = useState(false);
 
   const index = useMemo(() => buildIndex(study?.entries ?? new Map()), [study?.entries]);
   const node = index.nodes.find((n) => n.id === nodeId) ?? index.nodes[0];
@@ -168,36 +170,7 @@ export function App() {
 
   useEffect(() => {
     if (!study || !node || !deviation) return;
-    const causes = index.childrenOf(deviation.id);
-    const current = causes.find((c) => c.id === typing.current.scenario) ?? causes[causes.length - 1];
-    const words = (kind: 'safeguard' | 'recommendation') =>
-      current ? linkedItems(study.entries, index, current.id, kind).map((l) => l.item.text) : [];
-    const matrix = matrixOf(study.entries);
-    const ratings = matrix.stages.flatMap((stage) => {
-      const rating = current ? ratingOf(matrix, current, stage.id) : undefined;
-      const text = rating ? ratingText(rating) : '';
-      if (!text) return [];
-      const color = rating?.worst?.risk.color ?? '#e0e0e0';
-      return [{ stage: stage.name, text, color, ink: textOn(color) }];
-    });
-    roomData.current = {
-      ratings,
-      title: study.title,
-      node: node.text,
-      intent: node.detail,
-      deviation: deviation.text,
-      cause: current?.text ?? '',
-      consequence: current?.detail ?? '',
-      safeguards: words('safeguard'),
-      recommendations: words('recommendation'),
-      causeNumber: current ? causes.indexOf(current) + 1 : 0,
-      causeCount: causes.length,
-      deviationId: deviation.id,
-      causeId: current?.id ?? '',
-      deviationsDone: deviations.filter((d) => index.childrenOf(d.id).length > 0).length,
-      deviationCount: deviations.length,
-      typing: '',
-    };
+    roomData.current = discussing(study.entries, index, study.title, node, deviation, typing.current.scenario);
     publishRoom();
   });
 
@@ -214,8 +187,14 @@ export function App() {
   }, [publishRoom, soFar]);
 
   useEffect(() => {
-    const listening = room.onClosed(() => setRoomOpen(false));
-    return () => void listening.then((stop) => stop());
+    const listening = Promise.all([
+      room.onFrozen(setRoomFrozen),
+      room.onClosed(() => {
+        setRoomOpen(false);
+        setRoomFrozen(false);
+      }),
+    ]);
+    return () => void listening.then((stops) => stops.forEach((stop) => stop()));
   }, []);
 
   // ---- actions ----
@@ -484,6 +463,12 @@ export function App() {
         { group: 'Workshop and projector', name: 'Open Room view', keywords: 'projector', run: openRoom },
         {
           group: 'Workshop and projector',
+          name: 'Freeze or unfreeze the Room view',
+          keys: 'Ctrl+Shift+P',
+          run: () => room.toggleFreeze(),
+        },
+        {
+          group: 'Workshop and projector',
           name: 'Switch row spacing: compact or comfortable',
           keys: 'Ctrl+Shift+D',
           keywords: 'density',
@@ -530,6 +515,9 @@ export function App() {
         run_('Save a copy');
       } else if (event.ctrlKey && key === 'l') {
         run_('Go to LOPA');
+      } else if (event.ctrlKey && event.shiftKey && key === 'p') {
+        event.preventDefault(); // otherwise Windows offers to print
+        room.toggleFreeze();
       } else if (view !== 'hazop' && !(event.ctrlKey && (key === 'z' || key === 'y'))) {
         return; // away from the worksheet, only Undo and Redo keep their keys
       } else if (event.ctrlKey && key === 'enter') {
@@ -734,6 +722,8 @@ export function App() {
         density={density}
         onDensity={switchDensity}
         roomOpen={roomOpen}
+        frozen={roomFrozen}
+        onFreeze={() => room.toggleFreeze()}
       />
       {rewording && (
         <Dialog

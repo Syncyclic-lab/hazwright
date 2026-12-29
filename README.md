@@ -22,6 +22,7 @@ The installer is not signed yet, so Windows will warn that the publisher is unkn
 | Ctrl+L                   | Go to the LOPA sheets                        |
 | Ctrl+Shift+S             | Save a copy without the edit history         |
 | Ctrl+Shift+D             | Compact or comfortable rows                  |
+| Ctrl+Shift+P             | Freeze or unfreeze the Room view             |
 | Ctrl+Shift+Delete        | Delete the cause                             |
 | Alt+Up, Alt+Down         | Move the cause                               |
 | Alt+PageUp, Alt+PageDown | Previous or next deviation                   |
@@ -43,6 +44,14 @@ columns, add your own words and pick-list columns, add boxes to each node, and e
 node types, guidewords and parameters. **Save or load** puts the whole setup, without any of
 the study's words, in a `.hazsetup` file for the next study. On the sheet, every action has
 a button: **Add cause**, **Actions** on each row, **Add node** and **Add deviation**.
+
+**Room view.** A second window for the projector, light by default with a **Dark** button.
+It shows the cause being discussed in your own columns, with everything recorded so far
+below. **Freeze** (status bar or Ctrl+Shift+P) holds the picture while you tidy up.
+
+**The window.** The bar along the bottom says whether your work is saved, how far the node
+has got and whether the Room view is open. The **rows** button there switches between
+compact and comfortable.
 
 A study is one `.hazw` file (a SQLite database). To send it to someone else, use
 **Save a copy** (Ctrl+K, then type "copy"). The copy leaves out the edit history, so

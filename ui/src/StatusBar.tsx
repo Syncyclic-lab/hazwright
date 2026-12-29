@@ -12,6 +12,9 @@ type Props = {
   density: Density;
   onDensity: () => void;
   roomOpen: boolean;
+  /** The projector is holding one picture, whatever the scribe does. */
+  frozen: boolean;
+  onFreeze: () => void;
 };
 
 const SAVE_WORDS = {
@@ -20,15 +23,22 @@ const SAVE_WORDS = {
   error: 'Check the message above',
 };
 
-export function StatusBar({ save, progress, lopa, density, onDensity, roomOpen }: Props) {
+export function StatusBar({ save, progress, lopa, density, onDensity, roomOpen, frozen, onFreeze }: Props) {
   return (
     <footer className="statusbar">
       <span className={save === 'saved' ? 'saved' : 'saved bad'} role="status">
         {SAVE_WORDS[save]}
       </span>
-      {progress && <span>{progress}</span>}
+      {progress && <span className="progress">{progress}</span>}
       {lopa && <span>{lopa}</span>}
-      <span className={roomOpen ? 'room-state on' : 'room-state'}>Room view {roomOpen ? 'open' : 'closed'}</span>
+      <span className={`room-state${roomOpen ? ' on' : ''}${frozen ? ' frozen' : ''}`}>
+        Room view {frozen ? 'frozen' : roomOpen ? 'open' : 'closed'}
+      </span>
+      {roomOpen && (
+        <button type="button" title="Freeze or release the projector (Ctrl+Shift+P)" onClick={onFreeze}>
+          {frozen ? 'Unfreeze' : 'Freeze'}
+        </button>
+      )}
       <button type="button" title="Change row spacing (Ctrl+Shift+D)" onClick={onDensity}>
         {density === 'compact' ? 'Compact' : 'Comfortable'} rows
       </button>

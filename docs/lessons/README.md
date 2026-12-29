@@ -37,6 +37,8 @@ Lessons 1 to 3 need Rust only. Run `git switch main` to come back.
 22. [The LOPA sum, always in view](22-lopa-workbench.md)
 25. [Setup cards and a sorted command box](25-setup-cards-and-command-box.md)
 
+23. [The projector view, rebuilt](23-projector-view.md)
+
 ## Tools to install first (Windows 10 or 11)
 
 1. Git.
