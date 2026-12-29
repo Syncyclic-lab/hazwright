@@ -1,6 +1,6 @@
-//! Best-effort converter for PHA-Pro files (`.phapro`, `.pha`, `.mdb`, `.accdb`, `.phax`).
-//! Supports Jet 3 / Jet 4 / ACE databases, XML and `.phax` ZIP archives, SQLite databases,
-//! and bounded printable-text recovery fallbacks.
+//! Best-effort converter for PHA-Pro files and exports (`.phapro`, `.pha`, `.mdb`, `.accdb`, `.phax`, `.xml`).
+//! Supports Jet 3 / Jet 4 / ACE databases, XML and `.phax` ZIP archives, and SQLite databases,
+//! plus detection and integrity checking for native OLE compound `.pha` study files.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -8,7 +8,10 @@ use std::fmt::Write as _;
 use std::io::{Cursor, Read};
 use std::path::Path;
 
-use hazwright_core::{HazopSetup, Imported, Kind, LopaSetup, Matrix, Record, clean};
+use hazwright_core::{
+    HazopSetup, Imported, Kind, Level, LopaSetup, Matrix, Named, Record, RiskLevel, clean, match_key,
+};
+use md5::{Digest, Md5};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::reader::Reader as XmlReader;
 
@@ -33,6 +36,9 @@ const MAX_XML_ELEMENTS: usize = 500_000;
 const MAX_SQLITE_TABLES: usize = 256;
 const MAX_SQLITE_ROWS_PER_TABLE: usize = 100_000;
 const MAX_SQLITE_TOTAL_CELLS: usize = 2_000_000;
+const MAX_NATIVE_TABLES: usize = 512;
+const MAX_NATIVE_COLS: usize = 256;
+const MAX_NATIVE_ROWS: usize = 200_000;
 
 #[derive(Debug, Clone)]
 pub struct PhaProData {
@@ -51,6 +57,7 @@ pub enum PhaProPayload {
 
 #[derive(Debug, Clone, Default)]
 pub struct PhaProStudy {
+    pub matrix: Option<Matrix>,
     pub nodes: Vec<PhaNode>,
     pub lopa_sheets: Vec<PhaLopa>,
 }
@@ -74,6 +81,7 @@ pub struct PhaDeviation {
 pub struct PhaScenario {
     pub cause: String,
     pub consequence: String,
+    pub consequence_category: String,
     pub safeguards: Vec<PhaItem>,
     pub recommendations: Vec<PhaItem>,
     pub severity_before: String,
@@ -106,6 +114,786 @@ struct RawTable {
     name: String,
     columns: Vec<String>,
     rows: Vec<Vec<String>>,
+}
+
+/// True for a native PHA-Pro study: an OLE compound file holding CONTENTS and MD5SUMS.
+pub(crate) fn is_native_phapro(bytes: &[u8]) -> bool {
+    cfb::CompoundFile::open(Cursor::new(bytes)).is_ok_and(|file| file.exists("/CONTENTS") && file.exists("/MD5SUMS"))
+}
+
+/// Extracts `/CONTENTS` and verifies its trailing 16-byte MD5 checksum.
+fn extract_verified_contents(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let mut file = cfb::CompoundFile::open(Cursor::new(bytes))
+        .map_err(|_| "That PHA-Pro study file is damaged and could not be opened.".to_owned())?;
+    let mut contents = Vec::new();
+    file.open_stream("/CONTENTS")
+        .map_err(|_| "That PHA-Pro study file is missing its /CONTENTS stream.".to_owned())?
+        .take(100_000_000)
+        .read_to_end(&mut contents)
+        .map_err(|_| "That PHA-Pro study file could not be read.".to_owned())?;
+    let Some(at) = contents.len().checked_sub(16) else {
+        return Err("This PHA-Pro study file is truncated and cannot be read.".into());
+    };
+    if Md5::digest(&contents[..at]).as_slice() != &contents[at..] {
+        return Err("This PHA-Pro study file appears to be damaged (its checksum does not match). \
+                    Export the worksheet to Word, Excel or XML from PHA-Pro and import that copy."
+            .into());
+    }
+    contents.truncate(at);
+    Ok(contents)
+}
+
+// ---- 0. Native PHA-Pro OLE2 (.pha /CONTENTS) deterministic binary reader ----
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NativeColType {
+    Str,
+    F64,
+    Ref,
+    Int,
+    Bool,
+}
+
+#[derive(Debug, Clone)]
+enum NativeVal {
+    Str(String),
+    F64(f64),
+    Ref(u64),
+}
+
+impl NativeVal {
+    fn as_str(&self) -> &str {
+        match self {
+            NativeVal::Str(s) => s.as_str(),
+            _ => "",
+        }
+    }
+    fn as_f64(&self) -> Option<f64> {
+        match self {
+            NativeVal::F64(v) => Some(*v),
+            _ => None,
+        }
+    }
+    fn as_ref_id(&self) -> Option<u64> {
+        match self {
+            NativeVal::Ref(v) => Some(*v),
+            _ => None,
+        }
+    }
+}
+
+struct NativeTable {
+    rows: Vec<(i64, i64, HashMap<usize, NativeVal>)>,
+}
+
+fn builtin_native_col_type(code: u8) -> Option<NativeColType> {
+    match code {
+        0x3B => Some(NativeColType::F64),
+        0xA5 | 0x2B => Some(NativeColType::Ref),
+        0x15 | 0x03 | 0x83 | 0xA1 | 0xE5 | 0x4D | 0x7F => Some(NativeColType::Str),
+        _ => None,
+    }
+}
+
+fn dynamic_native_col_type(tbyte: u8) -> Option<NativeColType> {
+    match tbyte {
+        0x09 | 0xA7 => Some(NativeColType::Str),
+        0x5F => Some(NativeColType::F64),
+        0x1F | 0xDF => Some(NativeColType::Ref),
+        0x3F => Some(NativeColType::Int),
+        0xAD => Some(NativeColType::Bool),
+        _ => None,
+    }
+}
+
+fn read_varint16(buf: &[u8], pos: &mut usize) -> Result<u32, String> {
+    let lo = u16_le(buf, *pos).ok_or_else(|| "Unexpected end of /CONTENTS stream (varint16)".to_owned())?;
+    *pos += 2;
+    if (lo & 0x8000) != 0 {
+        let hi = u16_le(buf, *pos).ok_or_else(|| "Unexpected end of /CONTENTS stream (varint16 hi)".to_owned())?;
+        *pos += 2;
+        Ok(((hi as u32) << 15) | ((lo & 0x7FFF) as u32))
+    } else {
+        Ok(lo as u32)
+    }
+}
+
+fn read_uleb128(buf: &[u8], pos: &mut usize) -> Result<(u64, usize), String> {
+    let mut val = 0u64;
+    let mut shift = 0u32;
+    let mut nbytes = 0usize;
+    loop {
+        if nbytes >= 10 {
+            return Err("ULEB128 overflow in /CONTENTS stream".into());
+        }
+        let b = *buf.get(*pos).ok_or_else(|| "Unexpected end of /CONTENTS stream (ULEB128)".to_owned())?;
+        *pos += 1;
+        val |= ((b & 0x7F) as u64) << shift;
+        nbytes += 1;
+        if (b & 0x80) == 0 {
+            return Ok((val, nbytes));
+        }
+        shift += 7;
+    }
+}
+
+fn read_cstr(buf: &[u8], pos: &mut usize) -> Result<String, String> {
+    let tail = buf.get(*pos..).ok_or_else(|| "Unexpected end of /CONTENTS stream (cstr)".to_owned())?;
+    let rel = tail.iter().position(|&b| b == 0).ok_or_else(|| "Unterminated string in /CONTENTS stream".to_owned())?;
+    let s = String::from_utf8_lossy(&tail[..rel]).into_owned();
+    *pos += rel + 1;
+    Ok(s)
+}
+
+/// Strips PHA-Pro rich-text prefix (`\x01\x19`), inline HTML tags, and basic HTML entities.
+fn strip_phapro_rich_text(raw: &str) -> String {
+    let s = raw.strip_prefix("\x01\x19").unwrap_or(raw);
+    let mut plain = String::with_capacity(s.len());
+    let mut in_tag = false;
+    for ch in s.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' if in_tag => in_tag = false,
+            _ if !in_tag => plain.push(ch),
+            _ => {}
+        }
+    }
+    let decoded = plain
+        .replace("&gt;", ">")
+        .replace("&lt;", "<")
+        .replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&nbsp;", " ");
+    clean(&decoded)
+}
+
+fn parse_native_table0_col_defs(buf: &[u8]) -> Result<HashMap<u64, (NativeColType, String)>, String> {
+    let mut pos = 0x33usize;
+    while let Some(val) = u32_le(buf, pos) {
+        if val == 0 || val > 0x0100_0000 {
+            break;
+        }
+        pos = pos.checked_add(20).ok_or_else(|| "GUID table offset overflow".to_owned())?;
+    }
+    if buf.get(pos..pos + 2) != Some(&[0, 0]) {
+        return Err("Missing Table 0 boundary in /CONTENTS".into());
+    }
+    pos += 6; // skip 00 00 + 4-byte next_id
+    if buf.get(pos..pos + 2) != Some(b"0\0") {
+        return Err("Missing Table 0 header in /CONTENTS".into());
+    }
+    pos += 2;
+    let mut col_defs = HashMap::new();
+    while let Some(&b) = buf.get(pos) {
+        if b == 0 {
+            break;
+        }
+        let (code, _) = read_uleb128(buf, &mut pos)?;
+        let tbyte = *buf.get(pos).ok_or_else(|| "Truncated Table 0 column def".to_owned())?;
+        pos += 1;
+        let name = read_cstr(buf, &mut pos)?;
+        let ctype = dynamic_native_col_type(tbyte).unwrap_or(NativeColType::Str);
+        col_defs.insert(code, (ctype, name));
+    }
+    Ok(col_defs)
+}
+
+fn find_first_numeric_table(buf: &[u8]) -> Option<usize> {
+    let marker = b"\x00\x00EDIT_HISTORY\x00";
+    let eh = buf.windows(marker.len()).position(|w| w == marker)?;
+    let search = &buf[eh..];
+    for i in 0..search.len().saturating_sub(3) {
+        if search[i] == 0 && search[i + 1] == 0 {
+            let mut j = i + 2;
+            while j < search.len() && j < i + 5 && search[j].is_ascii_digit() {
+                j += 1;
+            }
+            if j > i + 2 && search.get(j) == Some(&0) {
+                return Some(eh + i);
+            }
+        }
+    }
+    None
+}
+
+fn parse_native_numeric_tables(buf: &[u8]) -> Result<BTreeMap<String, NativeTable>, String> {
+    let mut col_defs = parse_native_table0_col_defs(buf)?;
+    let mut pos =
+        find_first_numeric_table(buf).ok_or_else(|| "No numeric study tables found after EDIT_HISTORY".to_owned())?;
+    let end = buf.len();
+    let mut cache7: HashMap<u64, u64> = HashMap::new();
+    let mut cache14: HashMap<u64, u64> = HashMap::new();
+    let mut row_id_by_14: HashMap<u64, u64> = HashMap::new();
+    let mut tables: BTreeMap<String, NativeTable> = BTreeMap::new();
+
+    while pos + 3 <= end && tables.len() < MAX_NATIVE_TABLES {
+        if buf[pos] != 0 || buf[pos + 1] != 0 {
+            return Err(format!("Unexpected table framing byte in /CONTENTS at offset 0x{pos:x}"));
+        }
+        pos += 2;
+        if pos >= end || buf[pos] == 0 {
+            break;
+        }
+        let table_id = read_cstr(buf, &mut pos)?;
+
+        let mut col_types: Vec<NativeColType> = Vec::new();
+        while let Some(&b0) = buf.get(pos) {
+            if b0 == 0 {
+                break;
+            }
+            if col_types.len() >= MAX_NATIVE_COLS {
+                return Err(format!("Table {table_id} exceeds {MAX_NATIVE_COLS} columns"));
+            }
+            if (b0 & 1) != 0 {
+                pos += 1;
+                let ctype = builtin_native_col_type(b0)
+                    .ok_or_else(|| format!("Unknown built-in column code 0x{b0:02x} in table {table_id}"))?;
+                col_types.push(ctype);
+            } else {
+                let (code, _) = read_uleb128(buf, &mut pos)?;
+                let ctype = if let Some(&(ct, _)) = col_defs.get(&code) {
+                    ct
+                } else {
+                    let tbyte = *buf.get(pos).ok_or_else(|| "Truncated column type byte".to_owned())?;
+                    pos += 1;
+                    let cname = read_cstr(buf, &mut pos)?;
+                    let ct = dynamic_native_col_type(tbyte)
+                        .ok_or_else(|| format!("Unknown column type 0x{tbyte:02x} for {cname} in table {table_id}"))?;
+                    col_defs.insert(code, (ct, cname));
+                    ct
+                };
+                col_types.push(ctype);
+            }
+        }
+        if buf.get(pos) != Some(&0) {
+            return Err(format!("Unterminated column list in table {table_id}"));
+        }
+        pos += 1;
+
+        let n_cols = col_types.len();
+        let mut row_id: i64 = 0;
+        let mut parent_id: i64 = 0;
+        let mut prev_refs: Vec<u64> = vec![0; n_cols];
+        let mut rows: Vec<(i64, i64, HashMap<usize, NativeVal>)> = Vec::new();
+        // Sentinel usize::MAX represents the "parent" field in MTF ordering.
+        const PARENT_FIELD: usize = usize::MAX;
+        let mut active: HashSet<usize> = HashSet::new();
+        let mut order: Vec<usize> = Vec::new();
+
+        while pos + 2 <= end {
+            if buf[pos] == 0 && buf[pos + 1] == 0 {
+                break;
+            }
+            if rows.len() >= MAX_NATIVE_ROWS {
+                return Err(format!("Table {table_id} exceeds {MAX_NATIVE_ROWS} rows"));
+            }
+            let hdr = read_varint16(buf, &mut pos)?;
+            let has_mask = (hdr & 1) != 0;
+            let is_neg = (hdr & 2) != 0;
+            let delta = (hdr >> 2) as i64;
+            row_id = if is_neg { row_id.wrapping_sub(delta) } else { row_id.wrapping_add(delta) };
+
+            if matches!(table_id.as_str(), "1" | "4" | "13" | "14" | "25") && row_id >= 0 {
+                let rid_u = row_id as u64;
+                row_id_by_14.insert(rid_u & 0x3FFF, rid_u);
+            }
+
+            if rows.is_empty() {
+                if !has_mask {
+                    return Err(format!("Table {table_id}: first row missing field mask"));
+                }
+                let (mask_val, _) = read_uleb128(buf, &mut pos)?;
+                let mut present_cols = Vec::new();
+                let mut absent_cols = Vec::new();
+                for c in 0..n_cols {
+                    let bit = (c + 1 < 64) && ((mask_val & (1u64 << (c + 1))) != 0);
+                    if bit {
+                        present_cols.push(c);
+                    } else {
+                        absent_cols.push(c);
+                    }
+                }
+                active.clear();
+                active.insert(PARENT_FIELD);
+                active.extend(present_cols.iter().copied());
+                order.clear();
+                order.extend(present_cols);
+                order.push(PARENT_FIELD);
+                order.extend(absent_cols);
+
+                let p_raw = read_varint16(buf, &mut pos)? as i64;
+                parent_id = p_raw + 1;
+                prev_refs.fill(parent_id.max(0) as u64);
+            } else {
+                if has_mask {
+                    let (mask_val, _) = read_uleb128(buf, &mut pos)?;
+                    let mut toggled = Vec::new();
+                    for (i, &f) in order.iter().enumerate() {
+                        if i < 64 && (mask_val & (1u64 << i)) != 0 {
+                            if !active.remove(&f) {
+                                active.insert(f);
+                            }
+                            toggled.push(f);
+                        }
+                    }
+                    // Wire order: PARENT_FIELD first, then column indices 0..n_cols.
+                    toggled.sort_by_key(|&f| if f == PARENT_FIELD { (0u8, 0usize) } else { (1u8, f) });
+                    let mut next_order = Vec::with_capacity(order.len());
+                    next_order.extend_from_slice(&toggled);
+                    for f in &order {
+                        if !toggled.contains(f) {
+                            next_order.push(*f);
+                        }
+                    }
+                    order = next_order;
+                }
+                if active.contains(&PARENT_FIELD) {
+                    let p_raw = read_varint16(buf, &mut pos)? as i64;
+                    parent_id = parent_id.wrapping_add(p_raw + 1);
+                }
+            }
+
+            let mut vals: HashMap<usize, NativeVal> = HashMap::new();
+            for (c, &ctype) in col_types.iter().enumerate() {
+                if !active.contains(&c) {
+                    continue;
+                }
+                match ctype {
+                    NativeColType::Str => {
+                        let s = read_cstr(buf, &mut pos)?;
+                        vals.insert(c, NativeVal::Str(s));
+                    }
+                    NativeColType::F64 => {
+                        let raw =
+                            le_bytes::<8>(buf, pos).ok_or_else(|| format!("Truncated f64 in table {table_id}"))?;
+                        pos += 8;
+                        vals.insert(c, NativeVal::F64(f64::from_le_bytes(raw)));
+                    }
+                    NativeColType::Ref => {
+                        let (v, nbytes) = read_uleb128(buf, &mut pos)?;
+                        let shift = (nbytes * 7) as u32;
+                        let val = if nbytes == 1 && cache7.contains_key(&v) {
+                            cache7[&v]
+                        } else if nbytes == 2 && cache14.contains_key(&v) {
+                            cache14[&v]
+                        } else if nbytes == 2 && row_id_by_14.contains_key(&v) {
+                            row_id_by_14[&v]
+                        } else if shift < 64 {
+                            let mask = (1u64 << shift) - 1;
+                            (prev_refs[c] & !mask) | v
+                        } else {
+                            v
+                        };
+                        prev_refs[c] = val;
+                        cache7.insert(val & 0x7F, val);
+                        cache14.insert(val & 0x3FFF, val);
+                        vals.insert(c, NativeVal::Ref(val));
+                    }
+                    NativeColType::Int | NativeColType::Bool => {
+                        return Err(format!("Unsupported column type in numeric table {table_id}"));
+                    }
+                }
+            }
+            rows.push((row_id, parent_id, vals));
+        }
+
+        tables.insert(table_id, NativeTable { rows });
+    }
+
+    Ok(tables)
+}
+
+fn build_native_matrix(tables: &BTreeMap<String, NativeTable>) -> Option<Matrix> {
+    let sev_rows = &tables.get("1")?.rows;
+    let grid_rows = &tables.get("2")?.rows;
+    let like_rows = &tables.get("4")?.rows;
+    let cat_rows = &tables.get("13")?.rows;
+    let rank_rows = &tables.get("14")?.rows;
+    if sev_rows.is_empty()
+        || like_rows.is_empty()
+        || cat_rows.is_empty()
+        || rank_rows.is_empty()
+        || grid_rows.is_empty()
+    {
+        return None;
+    }
+
+    // Categories
+    let mut categories: Vec<Named> = Vec::with_capacity(cat_rows.len());
+    for (i, (_, _, vals)) in cat_rows.iter().enumerate() {
+        let code = clean(vals.get(&0).map(NativeVal::as_str).unwrap_or(""));
+        let desc = strip_phapro_rich_text(vals.get(&1).map(NativeVal::as_str).unwrap_or(""));
+        if code.is_empty() {
+            continue;
+        }
+        let name = if desc.is_empty() { code } else { format!("{code}: {desc}") };
+        categories.push(Named { id: format!("cat{}", i + 1), name });
+    }
+
+    // Severities: sort mildest first (ascending numeric value or code).
+    let mut sev_items: Vec<(i64, f64, String)> = sev_rows
+        .iter()
+        .filter_map(|(rid, _, vals)| {
+            let code = clean(vals.get(&2).map(NativeVal::as_str).unwrap_or(""));
+            if code.is_empty() {
+                return None;
+            }
+            let num = vals.get(&0).and_then(NativeVal::as_f64).or_else(|| code.parse().ok()).unwrap_or(0.0);
+            Some((*rid, num, code))
+        })
+        .collect();
+    sev_items.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let mut sev_idx_by_rid: HashMap<i64, usize> = HashMap::new();
+    let severities: Vec<Level> = sev_items
+        .into_iter()
+        .enumerate()
+        .map(|(i, (rid, _, code))| {
+            sev_idx_by_rid.insert(rid, i);
+            Level { id: format!("s{}", i + 1), name: code.clone(), code, ..Level::default() }
+        })
+        .collect();
+
+    // Likelihoods: sort rarest first (ascending numeric value or code).
+    let mut like_items: Vec<(i64, f64, String, String)> = like_rows
+        .iter()
+        .filter_map(|(rid, _, vals)| {
+            let code = clean(vals.get(&0).map(NativeVal::as_str).unwrap_or(""));
+            if code.is_empty() {
+                return None;
+            }
+            let desc = strip_phapro_rich_text(vals.get(&1).map(NativeVal::as_str).unwrap_or(""));
+            let num = code.parse::<f64>().unwrap_or(0.0);
+            Some((*rid, num, code, desc))
+        })
+        .collect();
+    like_items.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let mut like_idx_by_rid: HashMap<i64, usize> = HashMap::new();
+    let likelihoods: Vec<Level> = like_items
+        .into_iter()
+        .enumerate()
+        .map(|(i, (rid, _, code, description))| {
+            like_idx_by_rid.insert(rid, i);
+            Level { id: format!("l{}", i + 1), name: code.clone(), code, description, ..Level::default() }
+        })
+        .collect();
+
+    // Risk ranks: lowest risk first (reverse of PHA-Pro's A, B, C, D order, or ascending f64 rank if smaller=lower).
+    let palette = ["#24a148", "#f1c21b", "#ff832b", "#da1e28", "#8a3ffc", "#0f62fe", "#007d79", "#6929c4"];
+    let mut rank_items: Vec<(i64, String, String)> = rank_rows
+        .iter()
+        .filter_map(|(rid, _, vals)| {
+            let code = clean(vals.get(&1).map(NativeVal::as_str).unwrap_or(""));
+            if code.is_empty() {
+                return None;
+            }
+            let desc = strip_phapro_rich_text(vals.get(&2).map(NativeVal::as_str).unwrap_or(""));
+            Some((*rid, code, desc))
+        })
+        .collect();
+    rank_items.reverse();
+    let mut rank_id_by_rid: HashMap<i64, String> = HashMap::new();
+    let risks: Vec<RiskLevel> = rank_items
+        .into_iter()
+        .enumerate()
+        .map(|(i, (rid, name, action))| {
+            let id = format!("r{}", i + 1);
+            rank_id_by_rid.insert(rid, id.clone());
+            let color = palette[i.min(palette.len() - 1)].to_owned();
+            RiskLevel { id, name, color, action }
+        })
+        .collect();
+
+    let default_risk = risks.first()?.id.clone();
+    let mut cells = vec![vec![default_risk; severities.len()]; likelihoods.len()];
+    for (_, sid, vals) in grid_rows {
+        let Some(&s_idx) = sev_idx_by_rid.get(sid) else { continue };
+        let Some(lid) = vals.get(&0).and_then(NativeVal::as_ref_id).map(|v| v as i64) else { continue };
+        let Some(&l_idx) = like_idx_by_rid.get(&lid) else { continue };
+        let Some(rr_id) = vals.get(&1).and_then(NativeVal::as_ref_id).map(|v| v as i64) else { continue };
+        let Some(risk_id) = rank_id_by_rid.get(&rr_id) else { continue };
+        cells[l_idx][s_idx] = risk_id.clone();
+    }
+
+    let stages = vec![
+        Named { id: "before".into(), name: "Before safeguards".into() },
+        Named { id: "after".into(), name: "After safeguards".into() },
+    ];
+    let matrix =
+        Matrix { severities, likelihoods, risks, categories, stages, cells, severity_on_rows: false, locked: false };
+    matrix.check().ok().map(|()| matrix)
+}
+
+pub(crate) fn read_native_phapro(bytes: &[u8]) -> Result<Source, String> {
+    let body = extract_verified_contents(bytes)?;
+    let tables = parse_native_numeric_tables(&body).map_err(|err| {
+        format!(
+            "This PHA-Pro study file could not be decoded ({err}). In PHA-Pro, export the worksheet to Word, Excel, \
+             or XML and import that copy."
+        )
+    })?;
+
+    let sev_by_id: HashMap<i64, String> = tables
+        .get("1")
+        .map(|t| {
+            t.rows.iter().map(|(rid, _, v)| (*rid, clean(v.get(&2).map(NativeVal::as_str).unwrap_or("")))).collect()
+        })
+        .unwrap_or_default();
+    let like_by_id: HashMap<i64, String> = tables
+        .get("4")
+        .map(|t| {
+            t.rows.iter().map(|(rid, _, v)| (*rid, clean(v.get(&0).map(NativeVal::as_str).unwrap_or("")))).collect()
+        })
+        .unwrap_or_default();
+    let cat_by_id: HashMap<i64, String> = tables
+        .get("13")
+        .map(|t| {
+            t.rows.iter().map(|(rid, _, v)| (*rid, clean(v.get(&0).map(NativeVal::as_str).unwrap_or("")))).collect()
+        })
+        .unwrap_or_default();
+    let rank_by_id: HashMap<i64, String> = tables
+        .get("14")
+        .map(|t| {
+            t.rows.iter().map(|(rid, _, v)| (*rid, clean(v.get(&1).map(NativeVal::as_str).unwrap_or("")))).collect()
+        })
+        .unwrap_or_default();
+    let rec_by_id: HashMap<i64, String> = tables
+        .get("25")
+        .map(|t| {
+            t.rows
+                .iter()
+                .map(|(rid, _, v)| (*rid, strip_phapro_rich_text(v.get(&0).map(NativeVal::as_str).unwrap_or(""))))
+                .collect()
+        })
+        .unwrap_or_default();
+    let draw_by_id: HashMap<i64, String> = tables
+        .get("10")
+        .map(|t| {
+            t.rows.iter().map(|(rid, _, v)| (*rid, clean(v.get(&0).map(NativeVal::as_str).unwrap_or("")))).collect()
+        })
+        .unwrap_or_default();
+
+    let mut risk_grid: HashMap<(String, String), String> = HashMap::new();
+    if let Some(t2) = tables.get("2") {
+        for (_, sid, vals) in &t2.rows {
+            if let (Some(s_code), Some(lid), Some(rr_id)) = (
+                sev_by_id.get(sid),
+                vals.get(&0).and_then(NativeVal::as_ref_id).map(|v| v as i64),
+                vals.get(&1).and_then(NativeVal::as_ref_id).map(|v| v as i64),
+            ) && let (Some(l_code), Some(r_code)) = (like_by_id.get(&lid), rank_by_id.get(&rr_id))
+            {
+                risk_grid.insert((s_code.clone(), l_code.clone()), r_code.clone());
+            }
+        }
+    }
+
+    let mut node_drawings: HashMap<i64, Vec<String>> = HashMap::new();
+    if let Some(t47) = tables.get("47") {
+        for (_, nid, vals) in &t47.rows {
+            if let Some(did) = vals.get(&0).and_then(NativeVal::as_ref_id).map(|v| v as i64)
+                && let Some(num) = draw_by_id.get(&did)
+                && !num.is_empty()
+            {
+                node_drawings.entry(*nid).or_default().push(num.clone());
+            }
+        }
+    }
+
+    let mut conseq_sgs: HashMap<i64, Vec<PhaItem>> = HashMap::new();
+    if let Some(t50) = tables.get("50") {
+        for (_, cid, vals) in &t50.rows {
+            let text = strip_phapro_rich_text(vals.get(&0).map(NativeVal::as_str).unwrap_or(""));
+            if !text.is_empty() {
+                conseq_sgs.entry(*cid).or_default().push(PhaItem { text, details: Vec::new() });
+            }
+        }
+    }
+
+    let mut conseq_rems: HashMap<i64, Vec<String>> = HashMap::new();
+    if let Some(t54) = tables.get("54") {
+        for (_, cid, vals) in &t54.rows {
+            let text = strip_phapro_rich_text(vals.get(&0).map(NativeVal::as_str).unwrap_or(""));
+            if !text.is_empty() {
+                conseq_rems.entry(*cid).or_default().push(text);
+            }
+        }
+    }
+
+    let mut conseq_recs: HashMap<i64, Vec<PhaItem>> = HashMap::new();
+    if let Some(t53) = tables.get("53") {
+        for (_, cid, vals) in &t53.rows {
+            if let Some(rec_id) = vals.get(&0).and_then(NativeVal::as_ref_id).map(|v| v as i64)
+                && let Some(text) = rec_by_id.get(&rec_id)
+                && !text.is_empty()
+            {
+                conseq_recs.entry(*cid).or_default().push(PhaItem { text: text.clone(), details: Vec::new() });
+            }
+        }
+    }
+
+    // (category, severity, likelihood, risk_rank)
+    let mut conseq_ratings: HashMap<i64, Vec<(String, String, String, String)>> = HashMap::new();
+    if let Some(t52) = tables.get("52") {
+        for (_, cid, vals) in &t52.rows {
+            let l_code = vals
+                .get(&0)
+                .and_then(NativeVal::as_ref_id)
+                .and_then(|id| like_by_id.get(&(id as i64)))
+                .cloned()
+                .unwrap_or_default();
+            let s_code = vals
+                .get(&1)
+                .and_then(NativeVal::as_ref_id)
+                .and_then(|id| sev_by_id.get(&(id as i64)))
+                .cloned()
+                .unwrap_or_default();
+            let cat_code = vals
+                .get(&2)
+                .and_then(NativeVal::as_ref_id)
+                .and_then(|id| cat_by_id.get(&(id as i64)))
+                .cloned()
+                .unwrap_or_default();
+            let rr = if !s_code.is_empty() && !l_code.is_empty() {
+                risk_grid.get(&(s_code.clone(), l_code.clone())).cloned().unwrap_or_default()
+            } else {
+                String::new()
+            };
+            conseq_ratings.entry(*cid).or_default().push((cat_code, s_code, l_code, rr));
+        }
+    }
+
+    let mut cause_conseqs: HashMap<i64, Vec<(i64, String)>> = HashMap::new();
+    if let Some(t51) = tables.get("51") {
+        for (rid, pid, vals) in &t51.rows {
+            let text = strip_phapro_rich_text(vals.get(&0).map(NativeVal::as_str).unwrap_or(""));
+            cause_conseqs.entry(*pid).or_default().push((*rid, text));
+        }
+    }
+
+    let mut dev_causes: HashMap<i64, Vec<PhaScenario>> = HashMap::new();
+    if let Some(t49) = tables.get("49") {
+        for (rid, pid, vals) in &t49.rows {
+            let cause_text = strip_phapro_rich_text(vals.get(&0).map(NativeVal::as_str).unwrap_or(""));
+            let conseqs = cause_conseqs.get(rid).map(Vec::as_slice).unwrap_or(&[]);
+            if conseqs.is_empty() {
+                dev_causes.entry(*pid).or_default().push(PhaScenario { cause: cause_text, ..Default::default() });
+            } else {
+                for (cid, cons_text) in conseqs {
+                    let sgs = conseq_sgs.get(cid).cloned().unwrap_or_default();
+                    let recs = conseq_recs.get(cid).cloned().unwrap_or_default();
+                    let rems = conseq_rems.get(cid).cloned().unwrap_or_default();
+                    let ratings = conseq_ratings.get(cid).map(Vec::as_slice).unwrap_or(&[]);
+                    let mut extra = Vec::new();
+                    if !rems.is_empty() {
+                        extra.push(("Remarks".into(), rems.join("; ")));
+                    }
+                    if ratings.is_empty() {
+                        dev_causes.entry(*pid).or_default().push(PhaScenario {
+                            cause: cause_text.clone(),
+                            consequence: cons_text.clone(),
+                            safeguards: sgs,
+                            recommendations: recs,
+                            extra,
+                            ..Default::default()
+                        });
+                    } else {
+                        for (idx, (cat, sev, like, rr)) in ratings.iter().enumerate() {
+                            dev_causes.entry(*pid).or_default().push(PhaScenario {
+                                cause: cause_text.clone(),
+                                consequence: cons_text.clone(),
+                                consequence_category: cat.clone(),
+                                safeguards: if idx == 0 { sgs.clone() } else { Vec::new() },
+                                recommendations: if idx == 0 { recs.clone() } else { Vec::new() },
+                                severity_after: sev.clone(),
+                                likelihood_after: like.clone(),
+                                risk_after: rr.clone(),
+                                extra: if idx == 0 { extra.clone() } else { Vec::new() },
+                                ..Default::default()
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut node_devs: HashMap<i64, Vec<PhaDeviation>> = HashMap::new();
+    if let Some(t48) = tables.get("48") {
+        for (rid, pid, vals) in &t48.rows {
+            let mut name = strip_phapro_rich_text(vals.get(&0).map(NativeVal::as_str).unwrap_or(""));
+            if name.is_empty() {
+                let param = strip_phapro_rich_text(vals.get(&1).map(NativeVal::as_str).unwrap_or(""));
+                let gw = strip_phapro_rich_text(vals.get(&2).map(NativeVal::as_str).unwrap_or(""));
+                name = clean(&format!("{gw} {param}"));
+            }
+            let scenarios = dev_causes.remove(rid).unwrap_or_default();
+            node_devs.entry(*pid).or_default().push(PhaDeviation { name, notes: Vec::new(), scenarios });
+        }
+    }
+
+    let mut nodes = Vec::new();
+    if let Some(t45) = tables.get("45") {
+        for (rid, _, vals) in &t45.rows {
+            let name = strip_phapro_rich_text(vals.get(&0).map(NativeVal::as_str).unwrap_or(""));
+            let comment = strip_phapro_rich_text(vals.get(&1).map(NativeVal::as_str).unwrap_or(""));
+            let design = strip_phapro_rich_text(vals.get(&2).map(NativeVal::as_str).unwrap_or(""));
+            let mut fields = Vec::new();
+            if let Some(drawings) = node_drawings.get(rid)
+                && !drawings.is_empty()
+            {
+                fields.push(("Drawings / References".into(), drawings.join("; ")));
+            }
+            if !design.is_empty() {
+                fields.push(("Design Conditions/Parameters".into(), design));
+            }
+            if !comment.is_empty() {
+                fields.push(("Node comments".into(), comment));
+            }
+            let deviations = node_devs.remove(rid).unwrap_or_default();
+            nodes.push(PhaNode { name, intent: String::new(), fields, deviations });
+        }
+    }
+
+    if nodes.is_empty() {
+        return Err("This PHA-Pro study file contained no study nodes that Hazwright could decode. In PHA-Pro, \
+                    export the worksheet to Word, Excel, or XML and import that copy."
+            .into());
+    }
+
+    let mut left_out = Vec::new();
+    if let Some(t7) = tables.get("7") {
+        for (_, _, vals) in &t7.rows {
+            let parts: Vec<String> = [3usize, 0, 4, 1, 2]
+                .into_iter()
+                .filter_map(|i| vals.get(&i).map(|v| strip_phapro_rich_text(v.as_str())).filter(|s| !s.is_empty()))
+                .collect();
+            if !parts.is_empty() {
+                left_out.push(("Team members".into(), parts.join(" — ")));
+            }
+        }
+    }
+
+    let matrix = build_native_matrix(&tables);
+    let mut notes =
+        vec![format!("Decoded native PHA-Pro /CONTENTS stream ({} tables, checksum verified).", tables.len())];
+    if let Some(ref m) = matrix {
+        notes.push(format!(
+            "Imported {}×{} risk matrix with {} consequence categories and {} risk ranks.",
+            m.severities.len(),
+            m.likelihoods.len(),
+            m.categories.len(),
+            m.risks.len()
+        ));
+    }
+
+    let study = PhaProStudy { matrix, nodes, lopa_sheets: Vec::new() };
+    Ok(Source::PhaPro(Box::new(PhaProData {
+        format: "PHA-Pro study (.pha)",
+        payload: PhaProPayload::Structured(Box::new(study)),
+        warnings: Vec::new(),
+        notes,
+        left_out,
+    })))
 }
 
 pub(crate) fn is_jet_header(bytes: &[u8]) -> bool {
@@ -512,7 +1300,7 @@ fn decode_row(row: &[u8], def: &JetTableDef, all_bytes: &[u8], spec: &JetSpec) -
     Some(out)
 }
 
-pub(crate) fn read_jet(bytes: &[u8], stem: &str, allow_text_recovery: bool) -> Result<Source, String> {
+pub(crate) fn read_jet(bytes: &[u8], stem: &str) -> Result<Source, String> {
     let (spec, format, unknown_ver) = parse_jet_header(bytes)?;
     if bytes.len() < spec.page_size {
         return Err(
@@ -607,122 +1395,9 @@ pub(crate) fn read_jet(bytes: &[u8], stem: &str, allow_text_recovery: bool) -> R
         return Ok(build_from_raw_tables(raw_tables, format, stem, warnings, notes));
     }
 
-    if !allow_text_recovery {
-        return Err("Structured Jet/ACE tables could not be read from this PHA-Pro file. Loose text recovery is \
-             opt-in and disabled by default so causes are not fabricated from raw bytes; enable text recovery \
-             explicitly to inspect raw strings, or export worksheets to Excel/CSV from PHA-Pro."
-            .into());
-    }
-
-    let recovered = recover_jet_text_fallback(bytes, spec.page_size, num_pages, stem);
-    if !recovered.nodes.is_empty() {
-        warnings.push(
-            "Could not parse structured Jet tables from this PHA-Pro file; Hazwright ran forced text recovery \
-             grouped by data page. Every recovered string is included below and in the import report—review \
-             carefully against the original file."
-                .into(),
-        );
-        let left_out = recovered
-            .nodes
-            .iter()
-            .flat_map(|n| {
-                n.deviations.iter().flat_map(move |d| {
-                    d.scenarios.iter().map(move |s| (format!("Recovered text ({})", n.name), s.cause.clone()))
-                })
-            })
-            .collect();
-        return Ok(Source::PhaPro(Box::new(PhaProData {
-            format,
-            payload: PhaProPayload::Structured(Box::new(recovered)),
-            warnings,
-            notes,
-            left_out,
-        })));
-    }
-    Err("This PHA-Pro database contained no readable tables or text (it may be empty, encrypted, or damaged). \
-         If it is password-protected, remove the password or export worksheets to Excel/CSV."
+    Err("Structured Jet/ACE tables could not be read from this PHA-Pro database (it may be empty, encrypted, or \
+         damaged). Export the worksheets to Word, Excel, or XML from PHA-Pro and import that copy."
         .into())
-}
-
-fn recover_jet_text_fallback(bytes: &[u8], page_size: usize, num_pages: usize, stem: &str) -> PhaProStudy {
-    let (mut grouped, mut seen): (BTreeMap<String, Vec<String>>, HashSet<String>) = (BTreeMap::new(), HashSet::new());
-    for p in 1..num_pages.min(4096) {
-        let Some(page) = page_slice(bytes, page_size, p) else { break };
-        let group = if page.first() == Some(&0x01) {
-            format!("{stem} — Table page {}", u32_le(page, 4).unwrap_or(0))
-        } else {
-            format!("{stem} — Page {p}")
-        };
-        for s in extract_printable_strings(page) {
-            if seen.insert(s.clone()) {
-                grouped.entry(group.clone()).or_default().push(s);
-            }
-        }
-    }
-    PhaProStudy {
-        nodes: grouped
-            .into_iter()
-            .filter(|(_, strings)| !strings.is_empty())
-            .map(|(name, strings)| PhaNode {
-                name,
-                deviations: vec![PhaDeviation {
-                    name: "Recovered text (review required)".into(),
-                    scenarios: strings
-                        .into_iter()
-                        .take(500)
-                        .map(|cause| PhaScenario { cause, ..Default::default() })
-                        .collect(),
-                    ..Default::default()
-                }],
-                ..Default::default()
-            })
-            .collect(),
-        lopa_sheets: Vec::new(),
-    }
-}
-
-fn extract_printable_strings(page: &[u8]) -> Vec<String> {
-    let printable = |b: u8| (0x20..=0x7E).contains(&b);
-    let keep = |s: &str, min: usize| {
-        s.len() >= min
-            && s.bytes().any(|b| b.is_ascii_alphabetic())
-            && !["MSys", "Standard Jet", "Standard ACE"].iter().any(|p| s.starts_with(p))
-    };
-    let (mut found, mut i, mut j) = (Vec::new(), 0, 0);
-    while i + 1 < page.len() {
-        if printable(page[i]) && page[i + 1] == 0 {
-            let mut s = String::new();
-            while i + 1 < page.len() && printable(page[i]) && page[i + 1] == 0 {
-                s.push(char::from(page[i]));
-                i += 2;
-            }
-            let t = clean(&s);
-            if keep(&t, 4) {
-                found.push(t);
-            }
-        } else {
-            i += 1;
-        }
-    }
-    while j < page.len() {
-        if printable(page[j]) {
-            let start = j;
-            while j < page.len() && printable(page[j]) {
-                j += 1;
-            }
-            if j - start >= 6
-                && let Ok(raw) = std::str::from_utf8(&page[start..j])
-            {
-                let t = clean(raw);
-                if keep(&t, 6) {
-                    found.push(t);
-                }
-            }
-        } else {
-            j += 1;
-        }
-    }
-    found
 }
 
 // ---- 2. SQLite-backed .phapro / .pha reader ----
@@ -936,7 +1611,7 @@ pub(crate) fn read_xml(text: &str, stem: &str) -> Result<Source, String> {
     Ok(Source::PhaPro(Box::new(convert_xml_tree(&parse_xml_tree(text)?, "PHA-Pro XML", stem)?)))
 }
 
-pub(crate) fn read_zip(bytes: Vec<u8>, stem: &str, allow_text_recovery: bool) -> Result<Source, String> {
+pub(crate) fn read_zip(bytes: Vec<u8>, stem: &str) -> Result<Source, String> {
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes))
         .map_err(|_| "That archive is damaged and cannot be read.".to_owned())?;
     if archive.len() > MAX_ZIP_ENTRIES {
@@ -964,7 +1639,7 @@ pub(crate) fn read_zip(bytes: Vec<u8>, stem: &str, allow_text_recovery: bool) ->
             return Err("That archive unpacks to more than 50 MB, which is too large to import safely.".into());
         }
         if is_jet_header(&buf) {
-            let mut source = read_jet(&buf, stem, allow_text_recovery)?;
+            let mut source = read_jet(&buf, stem)?;
             if let Source::PhaPro(ref mut data) = source {
                 data.format = "PHA-Pro archive (embedded Jet database)";
                 data.notes.push(format!("Unpacked Jet database entry: {name}"));
@@ -1026,7 +1701,7 @@ fn convert_xml_tree(root: &XmlNode, format: &'static str, stem: &str) -> Result<
     }
 
     let (mut sg_lib, mut rec_lib) = (HashMap::new(), HashMap::new());
-    collect_xml_libraries(root, &mut sg_lib, &mut rec_lib);
+    collect_xml_libraries(root, &mut sg_lib, &mut rec_lib, &mut left_out);
     let (mut study, mut flat_headers, mut flat_rows) = (PhaProStudy::default(), Vec::new(), Vec::new());
     walk_xml_study(root, &sg_lib, &rec_lib, &mut study, &mut flat_headers, &mut flat_rows, &mut left_out, stem);
 
@@ -1091,13 +1766,18 @@ fn xml_to_raw_tables(root: &XmlNode) -> Vec<RawTable> {
         .collect()
 }
 
-fn collect_xml_libraries(el: &XmlNode, sg_lib: &mut HashMap<String, PhaItem>, rec_lib: &mut HashMap<String, PhaItem>) {
+fn collect_xml_libraries(
+    el: &XmlNode,
+    sg_lib: &mut HashMap<String, PhaItem>,
+    rec_lib: &mut HashMap<String, PhaItem>,
+    left_out: &mut Vec<(String, String)>,
+) {
     match el.name.to_ascii_lowercase().as_str() {
         "safeguards" | "safeguardlibrary" | "existing_safeguards" => {
             for c in &el.children {
                 let id = c.field(&["ID", "SafeguardID", "id", "key"]);
                 if !id.is_empty() {
-                    sg_lib.insert(id, xml_to_item(c, true));
+                    sg_lib.insert(id, xml_to_item(c, true, left_out));
                 }
             }
         }
@@ -1105,7 +1785,7 @@ fn collect_xml_libraries(el: &XmlNode, sg_lib: &mut HashMap<String, PhaItem>, re
             for c in &el.children {
                 let id = c.field(&["ID", "RecommendationID", "RecID", "id", "key"]);
                 if !id.is_empty() {
-                    rec_lib.insert(id, xml_to_item(c, false));
+                    rec_lib.insert(id, xml_to_item(c, false, left_out));
                 }
             }
         }
@@ -1115,8 +1795,19 @@ fn collect_xml_libraries(el: &XmlNode, sg_lib: &mut HashMap<String, PhaItem>, re
                     c.name.to_ascii_lowercase().as_str(),
                     "node" | "nodes" | "deviation" | "cause" | "consequence"
                 ) {
-                    collect_xml_libraries(c, sg_lib, rec_lib);
+                    collect_xml_libraries(c, sg_lib, rec_lib, left_out);
                 }
+            }
+        }
+    }
+}
+
+fn record_unknown_xml_children(el: &XmlNode, known: &[&str], left_out: &mut Vec<(String, String)>) {
+    for child in &el.children {
+        if !known.iter().any(|k| child.name.eq_ignore_ascii_case(k)) {
+            let summary = child.summary();
+            if !summary.is_empty() {
+                left_out.push((format!("Unrecognized XML element <{}>", child.name), summary));
             }
         }
     }
@@ -1134,12 +1825,12 @@ fn walk_xml_study(
     stem: &str,
 ) {
     match el.name.to_ascii_lowercase().as_str() {
-        "node" | "studynode" | "processnode" => study.nodes.push(parse_xml_node(el, sg_lib, rec_lib)),
+        "node" | "studynode" | "processnode" => study.nodes.push(parse_xml_node(el, sg_lib, rec_lib, left_out)),
         "deviation" | "nodedeviation" => {
             if study.nodes.is_empty() {
                 study.nodes.push(PhaNode { name: stem.to_owned(), ..Default::default() });
             }
-            study.nodes.last_mut().unwrap().deviations.push(parse_xml_deviation(el, sg_lib, rec_lib));
+            study.nodes.last_mut().unwrap().deviations.push(parse_xml_deviation(el, sg_lib, rec_lib, left_out));
         }
         "cause" | "scenario" => {
             if study.nodes.is_empty() {
@@ -1149,7 +1840,7 @@ fn walk_xml_study(
             if node.deviations.is_empty() {
                 node.deviations.push(PhaDeviation { name: "Not stated".into(), ..Default::default() });
             }
-            node.deviations.last_mut().unwrap().scenarios.extend(parse_xml_cause(el, sg_lib, rec_lib));
+            node.deviations.last_mut().unwrap().scenarios.extend(parse_xml_cause(el, sg_lib, rec_lib, left_out));
         }
         "worksheet" | "hazopworksheet" | "phaworksheet" => {
             if el.children.iter().any(|c| {
@@ -1192,15 +1883,56 @@ fn leaf_or_field(el: &XmlNode, keys: &[&str]) -> String {
     if v.is_empty() && el.children.is_empty() { el.text.trim().to_owned() } else { v }
 }
 
-fn parse_xml_node(el: &XmlNode, sg_lib: &HashMap<String, PhaItem>, rec_lib: &HashMap<String, PhaItem>) -> PhaNode {
-    let name = leaf_or_field(el, &["Name", "Description", "NodeName", "NodeDescription", "Title", "Number"]);
+fn parse_xml_node(
+    el: &XmlNode,
+    sg_lib: &HashMap<String, PhaItem>,
+    rec_lib: &HashMap<String, PhaItem>,
+    left_out: &mut Vec<(String, String)>,
+) -> PhaNode {
+    const KNOWN: &[&str] = &[
+        "name",
+        "description",
+        "nodename",
+        "nodedescription",
+        "title",
+        "node",
+        "number",
+        "intent",
+        "intention",
+        "designintent",
+        "design_intent",
+        "boundary",
+        "boundaries",
+        "designconditions",
+        "design_conditions",
+        "designconditionsparameters",
+        "operatingconditions",
+        "operating_conditions",
+        "drawings",
+        "drawing",
+        "drawingreference",
+        "pid",
+        "p_id",
+        "comments",
+        "comment",
+        "notes",
+        "nodecomments",
+        "equipmentid",
+        "deviation",
+        "nodedeviation",
+        "deviations",
+        "cause",
+        "scenario",
+    ];
+    let name = leaf_or_field(el, &["Name", "Description", "NodeName", "NodeDescription", "Title", "Node", "Number"]);
     let intent = el.field(&["Intent", "Intention", "DesignIntent", "Design_Intent"]);
     let fields = [
         ("Boundary", &["Boundary", "Boundaries"][..]),
-        ("Design conditions", &["DesignConditions", "Design_Conditions"]),
+        ("Design conditions", &["DesignConditions", "Design_Conditions", "DesignConditionsParameters"]),
         ("Operating conditions", &["OperatingConditions", "Operating_Conditions"]),
-        ("Drawings", &["Drawings", "Drawing", "PID", "P_ID"]),
-        ("Node comments", &["Comments", "Notes", "NodeComments"]),
+        ("Drawings", &["Drawings", "Drawing", "DrawingReference", "PID", "P_ID"]),
+        ("Node comments", &["Comments", "Comment", "Notes", "NodeComments"]),
+        ("Equipment", &["EquipmentID"]),
     ]
     .into_iter()
     .filter_map(|(label, keys)| {
@@ -1212,16 +1944,17 @@ fn parse_xml_node(el: &XmlNode, sg_lib: &HashMap<String, PhaItem>, rec_lib: &Has
     let (mut deviations, mut direct_causes) = (Vec::new(), Vec::new());
     for child in &el.children {
         match child.name.to_ascii_lowercase().as_str() {
-            "deviation" | "nodedeviation" => deviations.push(parse_xml_deviation(child, sg_lib, rec_lib)),
+            "deviation" | "nodedeviation" => deviations.push(parse_xml_deviation(child, sg_lib, rec_lib, left_out)),
             "deviations" => child
                 .children
                 .iter()
                 .filter(|g| matches!(g.name.to_ascii_lowercase().as_str(), "deviation" | "nodedeviation"))
-                .for_each(|g| deviations.push(parse_xml_deviation(g, sg_lib, rec_lib))),
-            "cause" | "scenario" => direct_causes.extend(parse_xml_cause(child, sg_lib, rec_lib)),
+                .for_each(|g| deviations.push(parse_xml_deviation(g, sg_lib, rec_lib, left_out))),
+            "cause" | "scenario" => direct_causes.extend(parse_xml_cause(child, sg_lib, rec_lib, left_out)),
             _ => {}
         }
     }
+    record_unknown_xml_children(el, KNOWN, left_out);
     if !direct_causes.is_empty() {
         deviations.push(PhaDeviation { name: "Not stated".into(), scenarios: direct_causes, ..Default::default() });
     }
@@ -1232,7 +1965,29 @@ fn parse_xml_deviation(
     el: &XmlNode,
     sg_lib: &HashMap<String, PhaItem>,
     rec_lib: &HashMap<String, PhaItem>,
+    left_out: &mut Vec<(String, String)>,
 ) -> PhaDeviation {
+    const KNOWN: &[&str] = &[
+        "name",
+        "deviation",
+        "description",
+        "title",
+        "number",
+        "guideword",
+        "guide_word",
+        "parameter",
+        "processparameter",
+        "comments",
+        "comment",
+        "notes",
+        "designintent",
+        "cause",
+        "scenario",
+        "initiatingevent",
+        "causes",
+        "scenarios",
+        "consequence",
+    ];
     let mut name = el.field(&["Name", "Deviation", "Description", "Title"]);
     let (gw, param) =
         (el.field(&["GuideWord", "Guide_Word", "Guideword"]), el.field(&["Parameter", "ProcessParameter"]));
@@ -1241,19 +1996,22 @@ fn parse_xml_deviation(
     } else if name.is_empty() && el.children.is_empty() {
         name = el.text.trim().to_owned();
     }
-    let comment = el.field(&["Comments", "Notes", "DesignIntent"]);
+    let comment = el.field(&["Comments", "Comment", "Notes", "DesignIntent"]);
     let notes = if comment.is_empty() { Vec::new() } else { vec![comment] };
     let mut scenarios = Vec::new();
     for child in &el.children {
         match child.name.to_ascii_lowercase().as_str() {
-            "cause" | "scenario" | "initiatingevent" => scenarios.extend(parse_xml_cause(child, sg_lib, rec_lib)),
-            "causes" | "scenarios" => {
-                child.children.iter().for_each(|g| scenarios.extend(parse_xml_cause(g, sg_lib, rec_lib)))
+            "cause" | "scenario" | "initiatingevent" => {
+                scenarios.extend(parse_xml_cause(child, sg_lib, rec_lib, left_out))
             }
-            "consequence" => scenarios.push(parse_xml_consequence("", child, sg_lib, rec_lib)),
+            "causes" | "scenarios" => {
+                child.children.iter().for_each(|g| scenarios.extend(parse_xml_cause(g, sg_lib, rec_lib, left_out)))
+            }
+            "consequence" => scenarios.push(parse_xml_consequence("", child, sg_lib, rec_lib, left_out)),
             _ => {}
         }
     }
+    record_unknown_xml_children(el, KNOWN, left_out);
     PhaDeviation { name, notes, scenarios }
 }
 
@@ -1261,19 +2019,22 @@ fn collect_xml_items<'a>(
     children: &'a [XmlNode],
     sg_lib: &HashMap<String, PhaItem>,
     rec_lib: &HashMap<String, PhaItem>,
+    left_out: &mut Vec<(String, String)>,
 ) -> (Vec<&'a XmlNode>, Vec<PhaItem>, Vec<PhaItem>) {
     let (mut cons, mut sgs, mut recs) = (Vec::new(), Vec::new(), Vec::new());
     for child in children {
         match child.name.to_ascii_lowercase().as_str() {
             "consequence" | "effect" => cons.push(child),
             "consequences" | "effects" => cons.extend(child.children.iter()),
-            "safeguard" | "control" | "ipl" => push_xml_item(child, true, sg_lib, &mut sgs),
+            "safeguard" | "control" | "ipl" => push_xml_item(child, true, sg_lib, &mut sgs, left_out),
             "safeguards" | "controls" | "ipls" => {
-                child.children.iter().for_each(|g| push_xml_item(g, true, sg_lib, &mut sgs))
+                child.children.iter().for_each(|g| push_xml_item(g, true, sg_lib, &mut sgs, left_out))
             }
-            "recommendation" | "action" | "actionitem" => push_xml_item(child, false, rec_lib, &mut recs),
+            "recommendation" | "hazoprecommendation" | "action" | "actionitem" => {
+                push_xml_item(child, false, rec_lib, &mut recs, left_out)
+            }
             "recommendations" | "actions" | "actionitems" => {
-                child.children.iter().for_each(|g| push_xml_item(g, false, rec_lib, &mut recs))
+                child.children.iter().for_each(|g| push_xml_item(g, false, rec_lib, &mut recs, left_out))
             }
             _ => {}
         }
@@ -1281,8 +2042,17 @@ fn collect_xml_items<'a>(
     (cons, sgs, recs)
 }
 
-fn xml_scenario_with_risks(el: &XmlNode, cause: String, consequence: String) -> PhaScenario {
-    PhaScenario {
+fn xml_scenario_with_risks(
+    el: &XmlNode,
+    cause: String,
+    consequence: String,
+    left_out: &mut Vec<(String, String)>,
+) -> PhaScenario {
+    const RISK_KNOWN: &[&str] = &["severity", "likelihood", "riskranking"];
+    let nested = |group: &str, key: &str| {
+        el.children.iter().find(|c| c.name.eq_ignore_ascii_case(group)).map(|g| g.field(&[key])).unwrap_or_default()
+    };
+    let mut sc = PhaScenario {
         cause,
         consequence,
         severity_before: el.field(&["InitialSeverity", "SeverityBefore", "UnmitigatedSeverity", "S_Before"]),
@@ -1292,33 +2062,138 @@ fn xml_scenario_with_risks(el: &XmlNode, cause: String, consequence: String) -> 
         likelihood_after: el.field(&["Likelihood", "ResidualLikelihood", "MitigatedLikelihood", "L"]),
         risk_after: el.field(&["Risk", "RiskRank", "ResidualRisk", "MitigatedRisk", "RR"]),
         ..Default::default()
+    };
+    for (slot, group, key) in [
+        (&mut sc.severity_before, "BeforeRiskReduction", "Severity"),
+        (&mut sc.likelihood_before, "BeforeRiskReduction", "Likelihood"),
+        (&mut sc.risk_before, "BeforeRiskReduction", "RiskRanking"),
+        (&mut sc.severity_after, "AfterRiskReduction", "Severity"),
+        (&mut sc.likelihood_after, "AfterRiskReduction", "Likelihood"),
+        (&mut sc.risk_after, "AfterRiskReduction", "RiskRanking"),
+    ] {
+        if slot.is_empty() {
+            *slot = nested(group, key);
+        }
     }
+    for group in ["BeforeRiskReduction", "AfterRiskReduction"] {
+        if let Some(g) = el.children.iter().find(|c| c.name.eq_ignore_ascii_case(group)) {
+            record_unknown_xml_children(g, RISK_KNOWN, left_out);
+        }
+    }
+    sc
 }
+
+const RISK_FIELD_TAGS: &[&str] = &[
+    "initialseverity",
+    "severitybefore",
+    "unmitigatedseverity",
+    "s_before",
+    "initiallikelihood",
+    "likelihoodbefore",
+    "unmitigatedlikelihood",
+    "l_before",
+    "initialrisk",
+    "riskbefore",
+    "unmitigatedrisk",
+    "rr_before",
+    "severity",
+    "residualseverity",
+    "mitigatedseverity",
+    "s",
+    "likelihood",
+    "residuallikelihood",
+    "mitigatedlikelihood",
+    "l",
+    "risk",
+    "riskrank",
+    "residualrisk",
+    "mitigatedrisk",
+    "rr",
+    "beforeriskreduction",
+    "afterriskreduction",
+];
+
+const ITEM_CONTAINER_TAGS: &[&str] = &[
+    "consequence",
+    "effect",
+    "consequences",
+    "effects",
+    "safeguard",
+    "control",
+    "ipl",
+    "safeguards",
+    "controls",
+    "ipls",
+    "recommendation",
+    "hazoprecommendation",
+    "action",
+    "actionitem",
+    "recommendations",
+    "actions",
+    "actionitems",
+];
 
 fn parse_xml_cause(
     el: &XmlNode,
     sg_lib: &HashMap<String, PhaItem>,
     rec_lib: &HashMap<String, PhaItem>,
+    left_out: &mut Vec<(String, String)>,
 ) -> Vec<PhaScenario> {
     let cause_text = leaf_or_field(el, &["Description", "Cause", "Name", "Text", "Title"]);
     let freq = el.field(&["Frequency", "Freq", "InitiatingFrequency"]);
-    let (consequence_els, cause_sgs, cause_recs) = collect_xml_items(&el.children, sg_lib, rec_lib);
+    let cause_cat = el.field(&["CauseCategory"]);
+    let lopa_flag = el.field(&["IsThereLOPAScenario"]);
+    let (consequence_els, cause_sgs, cause_recs) = collect_xml_items(&el.children, sg_lib, rec_lib, left_out);
+
+    let known: Vec<&str> = [
+        "description",
+        "cause",
+        "name",
+        "text",
+        "title",
+        "number",
+        "frequency",
+        "freq",
+        "initiatingfrequency",
+        "causecategory",
+        "istherelopascenario",
+        "consequencecategory",
+    ]
+    .into_iter()
+    .chain(ITEM_CONTAINER_TAGS.iter().copied())
+    .chain(RISK_FIELD_TAGS.iter().copied())
+    .collect();
+    record_unknown_xml_children(el, &known, left_out);
+
     if consequence_els.is_empty() {
-        let mut sc = xml_scenario_with_risks(el, cause_text, el.field(&["Consequence", "Effect"]));
+        let mut sc = xml_scenario_with_risks(el, cause_text, el.field(&["Consequence", "Effect"]), left_out);
+        sc.consequence_category = el.field(&["ConsequenceCategory"]);
         (sc.safeguards, sc.recommendations) = (cause_sgs, cause_recs);
         if !freq.is_empty() {
             sc.extra.push(("Cause frequency".into(), freq));
+        }
+        if !cause_cat.is_empty() {
+            sc.extra.push(("Cause category".into(), cause_cat));
+        }
+        if !lopa_flag.is_empty() && !lopa_flag.eq_ignore_ascii_case("false") && lopa_flag != "0" {
+            sc.extra.push(("LOPA scenario".into(), lopa_flag));
         }
         return vec![sc];
     }
     consequence_els
         .into_iter()
         .map(|cons_el| {
-            let mut sc = parse_xml_consequence(&cause_text, cons_el, sg_lib, rec_lib);
+            let mut sc = parse_xml_consequence(&cause_text, cons_el, sg_lib, rec_lib, left_out);
             sc.safeguards.extend(cause_sgs.iter().cloned());
             sc.recommendations.extend(cause_recs.iter().cloned());
             if !freq.is_empty() {
                 sc.extra.push(("Cause frequency".into(), freq.clone()));
+            }
+            if !cause_cat.is_empty() {
+                sc.extra.push(("Cause category".into(), cause_cat.clone()));
+            }
+            if !lopa_flag.is_empty() && !lopa_flag.eq_ignore_ascii_case("false") && lopa_flag != "0" {
+                sc.extra.push(("LOPA scenario".into(), lopa_flag.clone()));
             }
             sc
         })
@@ -1330,23 +2205,47 @@ fn parse_xml_consequence(
     el: &XmlNode,
     sg_lib: &HashMap<String, PhaItem>,
     rec_lib: &HashMap<String, PhaItem>,
+    left_out: &mut Vec<(String, String)>,
 ) -> PhaScenario {
     let cons_text = leaf_or_field(el, &["Description", "Consequence", "Name", "Text", "Title"]);
-    let (_, safeguards, recommendations) = collect_xml_items(&el.children, sg_lib, rec_lib);
-    let mut sc = xml_scenario_with_risks(el, cause_text.to_owned(), cons_text);
+    let (_, safeguards, recommendations) = collect_xml_items(&el.children, sg_lib, rec_lib, left_out);
+    let mut sc = xml_scenario_with_risks(el, cause_text.to_owned(), cons_text, left_out);
     (sc.safeguards, sc.recommendations) = (safeguards, recommendations);
-    for (label, keys) in
-        [("Consequence category", &["Category", "ConsequenceType", "Type"][..]), ("Comments", &["Comments", "Notes"])]
-    {
-        let v = el.field(keys);
-        if !v.is_empty() {
-            sc.extra.push((label.into(), v));
-        }
+    sc.consequence_category = el.field(&["ConsequenceCategory", "Category", "ConsequenceType", "Type"]);
+    let comments = el.field(&["Comments", "Comment", "Notes"]);
+    if !comments.is_empty() {
+        sc.extra.push(("Comments".into(), comments));
     }
+    let known: Vec<&str> = [
+        "description",
+        "consequence",
+        "name",
+        "text",
+        "title",
+        "number",
+        "consequencecategory",
+        "category",
+        "consequencetype",
+        "type",
+        "comments",
+        "comment",
+        "notes",
+    ]
+    .into_iter()
+    .chain(ITEM_CONTAINER_TAGS.iter().copied())
+    .chain(RISK_FIELD_TAGS.iter().copied())
+    .collect();
+    record_unknown_xml_children(el, &known, left_out);
     sc
 }
 
-fn push_xml_item(el: &XmlNode, is_sg: bool, lib: &HashMap<String, PhaItem>, out: &mut Vec<PhaItem>) {
+fn push_xml_item(
+    el: &XmlNode,
+    is_sg: bool,
+    lib: &HashMap<String, PhaItem>,
+    out: &mut Vec<PhaItem>,
+    left_out: &mut Vec<(String, String)>,
+) {
     let ref_id = el.field(&["IDRef", "RefID", "SafeguardID", "RecommendationID", "RecID"]);
     if !ref_id.is_empty()
         && let Some(item) = lib.get(&ref_id)
@@ -1354,17 +2253,17 @@ fn push_xml_item(el: &XmlNode, is_sg: bool, lib: &HashMap<String, PhaItem>, out:
         out.push(item.clone());
         return;
     }
-    let item = xml_to_item(el, is_sg);
+    let item = xml_to_item(el, is_sg, left_out);
     if !item.text.is_empty() {
         out.push(item);
     }
 }
 
-fn xml_to_item(el: &XmlNode, is_sg: bool) -> PhaItem {
+fn xml_to_item(el: &XmlNode, is_sg: bool, left_out: &mut Vec<(String, String)>) -> PhaItem {
     let keys: &[&str] = if is_sg {
         &["Description", "Safeguard", "Name", "Text", "Title"]
     } else {
-        &["Description", "Recommendation", "Action", "Name", "Text", "Title"]
+        &["Description", "Recommendation", "Recommendations", "Action", "Name", "Text", "Title"]
     };
     let mut text = el.field(keys);
     if text.is_empty() && !el.text.trim().is_empty() {
@@ -1372,6 +2271,7 @@ fn xml_to_item(el: &XmlNode, is_sg: bool) -> PhaItem {
     }
     let pairs: &[(&str, &[&str])] = if is_sg {
         &[
+            ("category", &["SafeguardCategory", "Category"]),
             ("type", &["Type", "SafeguardType"]),
             ("IPL", &["IsIPL", "IPL"]),
             ("PFD", &["PFD", "Pfd"]),
@@ -1379,9 +2279,12 @@ fn xml_to_item(el: &XmlNode, is_sg: bool) -> PhaItem {
         ]
     } else {
         &[
-            ("responsible", &["Responsible", "Owner", "AssignedTo", "ResponsibleParty"]),
-            ("priority", &["Priority"]),
-            ("status", &["Status"]),
+            ("responsible", &["Responsible", "Responsibility", "Owner", "AssignedTo", "ResponsibleParty"]),
+            ("priority", &["Priority", "RecommendationPriority"]),
+            ("status", &["Status", "RecommendationStatus"]),
+            ("category", &["RecommendationCategory", "Category"]),
+            ("percent complete", &["PercentComplete"]),
+            ("actions taken", &["ActionsTaken"]),
             ("due", &["DueDate", "TargetDate"]),
         ]
     };
@@ -1392,6 +2295,13 @@ fn xml_to_item(el: &XmlNode, is_sg: bool) -> PhaItem {
             (!v.is_empty() && !v.eq_ignore_ascii_case("false")).then(|| format!("{label}: {v}"))
         })
         .collect();
+    let mut known: Vec<&str> =
+        vec!["id", "key", "number", "idref", "refid", "safeguardid", "recommendationid", "recid"];
+    known.extend(keys.iter().copied());
+    for (_, k) in pairs {
+        known.extend(k.iter().copied());
+    }
+    record_unknown_xml_children(el, &known, left_out);
     PhaItem { text, details }
 }
 
@@ -1723,6 +2633,7 @@ fn assemble_relational_study(
             let sc = PhaScenario {
                 cause: inline_cause,
                 consequence: cons_text,
+                consequence_category: cat,
                 safeguards: take_items(&sg_by_parent, &mut sg_used, &id),
                 recommendations: take_items(&rec_by_parent, &mut rec_used, &id),
                 severity_before: resolve(cell(row, sb)),
@@ -1731,7 +2642,7 @@ fn assemble_relational_study(
                 severity_after: resolve(cell(row, sa)),
                 likelihood_after: resolve(cell(row, la)),
                 risk_after: resolve(cell(row, ra)),
-                extra: if cat.is_empty() { Vec::new() } else { vec![("Consequence category".into(), cat)] },
+                extra: Vec::new(),
             };
             if !parent_id.is_empty() {
                 cons_by_parent.entry(parent_id.clone()).or_default().push(sc.clone());
@@ -1973,55 +2884,14 @@ fn assemble_relational_study(
 
 // ---- 5. Fallback & structured conversion -> Hazwright Outcome ----
 
-pub(crate) fn read_unknown_phapro(
-    bytes: &[u8],
-    ext: &str,
-    stem: &str,
-    allow_text_recovery: bool,
-) -> Result<Source, String> {
+pub(crate) fn read_unknown_phapro(bytes: &[u8], ext: &str) -> Result<Source, String> {
     if bytes.len() < 32 {
         return Err(format!("That .{ext} file is truncated or damaged ({} bytes) and could not be read.", bytes.len()));
     }
-    if !allow_text_recovery {
-        return Err(format!(
-            "That .{ext} file did not match a readable structured Jet, SQLite, XML, or ZIP PHA-Pro format. \
-             Loose text recovery is opt-in and disabled by default; enable text recovery explicitly to attempt \
-             raw string extraction, or export worksheets to Excel/CSV from PHA-Pro."
-        ));
-    }
-    let strings = extract_printable_strings(bytes);
-    if strings.is_empty() {
-        return Err(format!(
-            "That .{ext} file is not a recognized Jet, SQLite, XML, or ZIP PHA-Pro format, and no readable text \
-             could be recovered. Export the worksheets to Excel or CSV from PHA-Pro and import that copy."
-        ));
-    }
-    let study = PhaProStudy {
-        nodes: vec![PhaNode {
-            name: format!("{stem} (recovered)"),
-            deviations: vec![PhaDeviation {
-                name: "Recovered text (review required)".into(),
-                scenarios: strings
-                    .iter()
-                    .take(500)
-                    .map(|s| PhaScenario { cause: s.clone(), ..Default::default() })
-                    .collect(),
-                ..Default::default()
-            }],
-            ..Default::default()
-        }],
-        lopa_sheets: Vec::new(),
-    };
-    Ok(Source::PhaPro(Box::new(PhaProData {
-        format: "PHA-Pro (forced text recovery)",
-        payload: PhaProPayload::Structured(Box::new(study)),
-        warnings: vec![format!(
-            "This .{ext} file did not match a standard Jet, SQLite, or XML PHA-Pro header. Hazwright extracted \
-             readable text as a best-effort fallback—verify every entry against the original file."
-        )],
-        notes: vec!["Forced text recovery ran on an unrecognized PHA-Pro binary container.".into()],
-        left_out: strings.into_iter().map(|s| ("Recovered raw text".into(), s)).collect(),
-    })))
+    Err(format!(
+        "That .{ext} file did not match a readable structured Jet, SQLite, XML, or ZIP PHA-Pro format. \
+         Export the worksheets to Word, Excel, or XML from PHA-Pro and import that copy."
+    ))
 }
 
 pub(crate) fn convert_structured(
@@ -2038,9 +2908,11 @@ pub(crate) fn convert_structured(
     report.notes.extend(data.notes.iter().cloned());
     data.left_out.iter().for_each(|(title, line)| report.leave_out(title, line.clone()));
 
-    let before_stage = (matrix.stages.len() > 1).then(|| matrix.stages.first().map(|s| s.id.as_str())).flatten();
-    let after_stage = matrix.stages.get(1).or(matrix.stages.first()).map(|s| s.id.as_str());
-    let first_cat = matrix.categories.first().map(|c| c.id.as_str());
+    let active_matrix = study.matrix.as_ref().unwrap_or(matrix);
+    let before_stage =
+        (active_matrix.stages.len() > 1).then(|| active_matrix.stages.first().map(|s| s.id.as_str())).flatten();
+    let after_stage = active_matrix.stages.get(1).or(active_matrix.stages.first()).map(|s| s.id.as_str());
+    let first_cat = active_matrix.categories.first().map(|c| c.id.as_str());
 
     for (ni, node) in study.nodes.iter().enumerate() {
         let node_name = if node.name.trim().is_empty() { format!("Node {}", ni + 1) } else { node.name.clone() };
@@ -2049,7 +2921,7 @@ pub(crate) fn convert_structured(
         let node_id = build.add(node_rec);
         for (label, value) in &node.fields {
             if !value.trim().is_empty() {
-                let key = node_fields.by_name("phapro", label);
+                let key = node_fields.by_name("phapro_node", label);
                 build.value(&node_id, &key, value);
             }
         }
@@ -2074,6 +2946,25 @@ pub(crate) fn convert_structured(
                         }
                     }
                 }
+                let matched_cat = if !sc.consequence_category.trim().is_empty() {
+                    let key = match_key(&sc.consequence_category);
+                    active_matrix
+                        .categories
+                        .iter()
+                        .find(|c| {
+                            let name = match_key(&c.name);
+                            !key.is_empty()
+                                && name.strip_prefix(&key).is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
+                        })
+                        .map(|c| c.id.as_str())
+                } else {
+                    None
+                };
+                if !sc.consequence_category.trim().is_empty() && matched_cat.is_none() {
+                    let key = columns.by_name("phapro", "Consequence category");
+                    build.value(&sc_id, &key, &sc.consequence_category);
+                }
+                let sev_cat = matched_cat.or(first_cat);
                 for (value, is_sev, stage_id, fallback_label) in [
                     (&sc.severity_before, true, before_stage, "Severity before, in PHA-Pro"),
                     (&sc.likelihood_before, false, before_stage, "Likelihood before, in PHA-Pro"),
@@ -2083,8 +2974,8 @@ pub(crate) fn convert_structured(
                     if value.trim().is_empty() {
                         continue;
                     }
-                    let levels = if is_sev { &matrix.severities } else { &matrix.likelihoods };
-                    let target_key = match (stage_id, is_sev, first_cat) {
+                    let levels = if is_sev { &active_matrix.severities } else { &active_matrix.likelihoods };
+                    let target_key = match (stage_id, is_sev, sev_cat) {
                         (Some(st), true, Some(cat)) => Some(format!("risk.{st}.s.{cat}")),
                         (Some(st), false, _) => Some(format!("risk.{st}.l")),
                         _ => None,
@@ -2146,5 +3037,5 @@ pub(crate) fn convert_structured(
     let hazop = merge_hazop_extras(base_hazop, columns.0, node_fields.0, review_column, false);
     report.counts = crate::count(&records);
     let lopa = (report.counts.lopa > 0).then(|| LopaSetup { checks: imported_lopa_checks(), ..base_lopa.clone() });
-    Outcome { imported: Imported { matrix: None, hazop: Some(hazop), lopa, records }, report }
+    Outcome { imported: Imported { matrix: study.matrix.clone(), hazop: Some(hazop), lopa, records }, report }
 }

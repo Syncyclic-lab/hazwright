@@ -21,6 +21,8 @@ pub enum Role {
     Consequence,
     Safeguards,
     Recommendations,
+    /// Which consequence category the severity on this row is for.
+    Category,
     SeverityBefore,
     LikelihoodBefore,
     RiskBefore,
@@ -67,6 +69,7 @@ const HEADINGS: &[(Base, &[&str])] = &[
             "safeguard",
             "safeguards",
             "existing safeguards",
+            "effective safeguards",
             "current safeguards",
             "safeguards / controls",
             "existing controls",
@@ -90,9 +93,13 @@ const HEADINGS: &[(Base, &[&str])] = &[
             "actions required",
         ],
     ),
+    (Base::Plain(Role::Category), &["cat", "consequence category", "consequencecategory"]),
     (Base::Severity, &["s", "sev", "severity", "consequence severity"]),
     (Base::Likelihood, &["l", "lh", "likelihood", "frequency", "freq", "f"]),
-    (Base::Risk, &["r", "rr", "risk", "risk rank", "risk ranking", "risk rating", "risk level"]),
+    (
+        Base::Risk,
+        &["r", "rr", "risk", "risk rank", "riskrank", "risk ranking", "riskranking", "risk rating", "risk level"],
+    ),
 ];
 
 /// Before or after safeguards, when the heading says so.
@@ -295,5 +302,37 @@ mod tests {
     fn a_list_of_actions_is_not_a_worksheet() {
         assert!(!score(&row(&["No.", "Recommendation", "Responsible", "Status"])).1);
         assert!(score(&row(&["Cause", "Consequence"])).1);
+    }
+
+    #[test]
+    fn phapro_headings_and_repeated_risk_ranking_are_known() {
+        use Role::*;
+        let headings = row(&[
+            "Cause",
+            "Consequence",
+            "Effective Safeguards",
+            "CAT",
+            "Severity",
+            "Likelihood",
+            "RiskRanking",
+            "Severity",
+            "Likelihood",
+            "RiskRanking",
+        ]);
+        assert_eq!(
+            guess(&headings, &[]),
+            [
+                Cause,
+                Consequence,
+                Safeguards,
+                Category,
+                SeverityBefore,
+                LikelihoodBefore,
+                RiskBefore,
+                Severity,
+                Likelihood,
+                Risk,
+            ]
+        );
     }
 }

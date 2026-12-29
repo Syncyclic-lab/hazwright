@@ -34,7 +34,6 @@ export function Import({ onDone, onCancel }: Props) {
   const [asTemplate, setAsTemplate] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [expDismissed, setExpDismissed] = useState(false);
   /** Only the answer to the latest question is shown. */
   const asked = useRef(0);
 
@@ -129,12 +128,7 @@ export function Import({ onDone, onCancel }: Props) {
       <header>
         <h1>Import an existing PHA</h1>
         {source && <span className="file">{source.split(/[\\/]/).pop()}</span>}
-        {preview && (
-          <span className="badge quiet">
-            {preview.format}
-            {/pha-?pro/i.test(preview.format) ? ' (Experimental)' : ''}
-          </span>
-        )}
+        {preview && <span className="badge quiet">{preview.format}</span>}
         <span className="spacer" />
         <Button onClick={onCancel}>Cancel</Button>
         {source && <Button onClick={pick}>Choose another file</Button>}
@@ -145,13 +139,6 @@ export function Import({ onDone, onCancel }: Props) {
         )}
       </header>
       {error && <Message kind="error" text={error} onClose={() => setError('')} />}
-      {!expDismissed && preview && /pha-?pro/i.test(preview.format) && (
-        <Message
-          kind="info"
-          text="Experimental PHA-Pro import: this converter has not yet been validated on production PHA-Pro files. Review all imported nodes, causes, and warnings carefully before using the study."
-          onClose={() => setExpDismissed(true)}
-        />
-      )}
 
       <main>
         {!preview && (
@@ -165,9 +152,9 @@ export function Import({ onDone, onCancel }: Props) {
                 <strong>Open-PHA:</strong> choose the .opha file.
               </li>
               <li>
-                <strong>PHA-Pro (Experimental):</strong> choose a .phapro, .pha, .mdb, .accdb, or .phax file to preview
-                an experimental conversion. <em>Note: PHA-Pro import has not yet been validated on production PHA-Pro
-                files — review the preview and import report carefully, or export to Excel/CSV from PHA-Pro first.</em>
+                <strong>PHA-Pro:</strong> choose a native .pha file directly (reads the risk matrix, nodes, deviations,
+                causes, consequences, safeguards, recommendations, and ratings), or import a PHA-Pro Word, Excel, CSV,
+                or XML export.
               </li>
               <li>
                 <strong>PHAWorks and other tools:</strong> export the worksheets to Excel, Word, CSV, or HTML, then

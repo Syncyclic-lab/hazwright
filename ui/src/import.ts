@@ -40,6 +40,7 @@ export const ROLES = [
   ['consequence', 'Consequence'],
   ['safeguards', 'Safeguards'],
   ['recommendations', 'Recommendations'],
+  ['category', 'Consequence category'],
   ['severityBefore', 'Severity, before safeguards'],
   ['likelihoodBefore', 'Frequency, before safeguards'],
   ['riskBefore', 'Risk rank, before safeguards'],

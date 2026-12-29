@@ -565,7 +565,7 @@ fn jet3_flat_worksheet_table_imports_via_tabular_pipeline() {
 }
 
 #[test]
-fn uncommon_jet_version_refuses_loose_text_by_default_and_recovers_on_opt_in() {
+fn unreadable_jet_and_unknown_phapro_refuse_without_text_scraping() {
     let mut pages = vec![vec![0u8; 4096]; 3];
     pages[0][0..4].copy_from_slice(&[0x00, 0x01, 0x00, 0x00]);
     pages[0][4..20].copy_from_slice(b"Standard ACE DB\0");
@@ -582,22 +582,10 @@ fn uncommon_jet_version_refuses_loose_text_by_default_and_recovers_on_opt_in() {
     let path = dir.path().join("future.accdb");
     std::fs::write(&path, db_bytes).unwrap();
 
-    // Default refuses loose text recovery with a clear diagnostic message.
     let err = preview(&path, None, None).unwrap_err();
-    assert!(err.contains("opt-in") && err.contains("text recovery"), "unexpected error: {err}");
+    assert!(err.contains("Export the worksheets"), "unexpected error: {err}");
 
-    // Explicit opt-in recovers the loose text with warnings.
-    let opt_in = hazwright_import::Plan { allow_text_recovery: true, ..Default::default() };
-    let prev = preview(&path, Some(opt_in.clone()), None).unwrap();
-    assert!(prev.rows.iter().any(|r| r.cause.contains("Loss of cooling water to condenser E-201")));
-    assert!(prev.report.warnings.iter().any(|w| w.contains("uncommon Jet/ACE") || w.contains("forced text recovery")));
-
-    let target = dir.path().join("Future.hazw");
-    let created = create(&path, Some(opt_in), None, &target, "Future").unwrap();
-    let report = std::fs::read_to_string(&created.report).unwrap();
-    assert!(report.contains("Loss of cooling water to condenser E-201"));
-
-    // Unrecognized binary `.phapro` with printable text also refuses by default and recovers on opt-in.
+    // Unrecognized binary `.phapro` with printable text is also refused cleanly.
     let mut unknown = vec![0u8; 256];
     let msg = b"High pressure in separator V-900";
     unknown[64..64 + msg.len()].copy_from_slice(msg);
@@ -605,11 +593,400 @@ fn uncommon_jet_version_refuses_loose_text_by_default_and_recovers_on_opt_in() {
     std::fs::write(&unknown_path, unknown).unwrap();
 
     let err = preview(&unknown_path, None, None).unwrap_err();
-    assert!(err.contains("opt-in") && err.contains("text recovery"), "unexpected error: {err}");
+    assert!(err.contains("Export the worksheets"), "unexpected error: {err}");
+}
 
-    let opt_in = hazwright_import::Plan { allow_text_recovery: true, ..Default::default() };
-    let prev = preview(&unknown_path, Some(opt_in), None).unwrap();
-    assert!(prev.rows.iter().any(|r| r.cause.contains("High pressure in separator V-900")));
+#[test]
+fn native_phapro_ole_file_is_detected_before_excel_and_verified() {
+    use md5::{Digest, Md5};
+    use std::io::{Cursor, Write};
+
+    let build_ole = |body: &[u8], corrupt_md5: bool| -> Vec<u8> {
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut comp = cfb::CompoundFile::create(&mut cursor).unwrap();
+            let mut digest = Md5::digest(body).to_vec();
+            if corrupt_md5 {
+                digest[0] ^= 0xFF;
+            }
+            let mut contents = comp.create_stream("/CONTENTS").unwrap();
+            contents.write_all(body).unwrap();
+            contents.write_all(&digest).unwrap();
+            let mut md5sums = comp.create_stream("/MD5SUMS").unwrap();
+            md5sums.write_all(&1u32.to_le_bytes()).unwrap();
+        }
+        cursor.into_inner()
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+
+    let unparseable_path = dir.path().join("study.pha");
+    std::fs::write(&unparseable_path, build_ole(b"PHA-Pro study stream payload", false)).unwrap();
+    let err = preview(&unparseable_path, None, None).unwrap_err();
+    assert!(
+        err.contains("PHA-Pro study file") && !err.contains("password-protected"),
+        "expected native PHA-Pro error, got: {err}"
+    );
+
+    let damaged_path = dir.path().join("damaged.pha");
+    std::fs::write(&damaged_path, build_ole(b"PHA-Pro study stream payload", true)).unwrap();
+    let err = preview(&damaged_path, None, None).unwrap_err();
+    assert!(err.contains("damaged") && err.contains("checksum"), "expected checksum damage error, got: {err}");
+}
+
+#[test]
+fn native_phapro_binary_study_decodes_matrix_and_worksheet_deterministically() {
+    use md5::{Digest, Md5};
+    use std::io::{Cursor, Write};
+
+    fn push_varint16(out: &mut Vec<u8>, val: u32) {
+        if val < 0x8000 {
+            out.extend_from_slice(&(val as u16).to_le_bytes());
+        } else {
+            let lo = (val & 0x7FFF) as u16 | 0x8000;
+            let hi = (val >> 15) as u16;
+            out.extend_from_slice(&lo.to_le_bytes());
+            out.extend_from_slice(&hi.to_le_bytes());
+        }
+    }
+
+    fn push_uleb(out: &mut Vec<u8>, mut val: u64) {
+        loop {
+            let mut b = (val & 0x7F) as u8;
+            val >>= 7;
+            if val != 0 {
+                b |= 0x80;
+            }
+            out.push(b);
+            if val == 0 {
+                break;
+            }
+        }
+    }
+
+    fn push_ref_full(out: &mut Vec<u8>, val: u64) {
+        // Force 3-byte ULEB128 so it bypasses cache7/cache14 and sets exact 21-bit ID.
+        out.push(((val & 0x7F) as u8) | 0x80);
+        out.push((((val >> 7) & 0x7F) as u8) | 0x80);
+        out.push(((val >> 14) & 0x7F) as u8);
+    }
+
+    fn push_cstr(out: &mut Vec<u8>, s: &str) {
+        out.extend_from_slice(s.as_bytes());
+        out.push(0);
+    }
+
+    fn push_row0_hdr(out: &mut Vec<u8>, row_id: u32, col_mask: u64, parent_id: u32) {
+        push_varint16(out, (row_id << 2) | 1);
+        push_uleb(out, col_mask);
+        push_varint16(out, parent_id - 1);
+    }
+
+    fn push_next_row_same_mask(out: &mut Vec<u8>, delta_id: u32, delta_parent: Option<u32>) {
+        push_varint16(out, delta_id << 2);
+        if let Some(dp) = delta_parent {
+            push_varint16(out, dp - 1);
+        }
+    }
+
+    // Build a sanitized synthetic /CONTENTS stream following the exact PHA-Pro binary spec.
+    let mut body = vec![0u8; 0x33];
+    // Table 0 boundary: 00 00 + 4B next_id + "0\0" + empty col defs (00)
+    body.extend_from_slice(&[0, 0, 0, 0, 0, 0, b'0', 0, 0]);
+    // EDIT_HISTORY marker
+    body.extend_from_slice(b"\x00\x00EDIT_HISTORY\x00\x00");
+
+    // Table 1: Severities (cols: 0=f64 num [0x3b], 1=str [0x03], 2=str code [0x15])
+    body.extend_from_slice(b"\x00\x001\x00\x3b\x03\x15\x00");
+    // Row 0: id=100, parent=1, cols 0 and 2 present -> mask = (1<<1)|(1<<3) = 0b1010
+    push_row0_hdr(&mut body, 100, 0b1010, 1);
+    body.extend_from_slice(&2.0f64.to_le_bytes());
+    push_cstr(&mut body, "2");
+    // Row 1: id=101, parent=2 (same mask -> parent active, delta_parent=1)
+    push_next_row_same_mask(&mut body, 1, Some(1));
+    body.extend_from_slice(&1.0f64.to_le_bytes());
+    push_cstr(&mut body, "1");
+
+    // Table 4: Likelihoods (cols: 0=str code [0x15], 1=str desc [0x03])
+    body.extend_from_slice(b"\x00\x004\x00\x15\x03\x00");
+    push_row0_hdr(&mut body, 200, 0b110, 1);
+    push_cstr(&mut body, "2");
+    push_cstr(&mut body, "\x01\x19<b>Frequent &gt;1/yr</b>");
+    push_next_row_same_mask(&mut body, 1, Some(1));
+    push_cstr(&mut body, "1");
+    push_cstr(&mut body, "Rare");
+
+    // Table 13: Consequence Categories (cols: 0=str code [0x15], 1=str desc [0x03])
+    body.extend_from_slice(b"\x00\x0013\x00\x15\x03\x00");
+    push_row0_hdr(&mut body, 300, 0b110, 1);
+    push_cstr(&mut body, "SAF");
+    push_cstr(&mut body, "Safety");
+    push_next_row_same_mask(&mut body, 1, Some(1));
+    push_cstr(&mut body, "ENV");
+    push_cstr(&mut body, "Environment");
+
+    // Table 14: Risk Rankings (cols: 0=f64 [0x3b], 1=str code [0x15], 2=str desc [0x03])
+    body.extend_from_slice(b"\x00\x0014\x00\x3b\x15\x03\x00");
+    push_row0_hdr(&mut body, 400, 0b1100, 1);
+    push_cstr(&mut body, "High");
+    push_cstr(&mut body, "\x01\x19<b>Immediate action</b>");
+    push_next_row_same_mask(&mut body, 1, Some(1));
+    push_cstr(&mut body, "Low");
+    push_cstr(&mut body, "Acceptable");
+
+    // Table 2: Risk Matrix Grid (2x2) (cols: 0=ref like [0xa5], 1=ref rank [0x2b])
+    body.extend_from_slice(b"\x00\x002\x00\xa5\x2b\x00");
+    // (S=2 [100], L=2 [200]) -> High [400]
+    push_row0_hdr(&mut body, 500, 0b110, 100);
+    push_ref_full(&mut body, 200);
+    push_ref_full(&mut body, 400);
+    // (S=1 [101], L=1 [201]) -> Low [401]
+    push_next_row_same_mask(&mut body, 1, Some(1));
+    push_ref_full(&mut body, 201);
+    push_ref_full(&mut body, 401);
+
+    // Table 10: Drawings (cols: 0=str num [0x15])
+    body.extend_from_slice(b"\x00\x0010\x00\x15\x00");
+    push_row0_hdr(&mut body, 600, 0b10, 1);
+    push_cstr(&mut body, "PID-100");
+
+    // Table 25: Recommendations Library (cols: 0=str [0x15])
+    body.extend_from_slice(b"\x00\x0025\x00\x15\x00");
+    push_row0_hdr(&mut body, 700, 0b10, 1);
+    push_cstr(&mut body, "Install flow switch");
+
+    // Table 45: Nodes (cols: 0=name [0x15], 1=comment [0x83], 2=design [0x03])
+    body.extend_from_slice(b"\x00\x0045\x00\x15\x83\x03\x00");
+    push_row0_hdr(&mut body, 800, 0b1110, 1);
+    push_cstr(&mut body, "Node 1: Transfer Pump");
+    push_cstr(&mut body, "Previous incident note");
+    push_cstr(&mut body, "Ambient, 50 psig");
+
+    // Table 47: Node Drawings (parent=800, col 0=ref drawing [0xa5])
+    body.extend_from_slice(b"\x00\x0047\x00\xa5\x00");
+    push_row0_hdr(&mut body, 850, 0b10, 800);
+    push_ref_full(&mut body, 600);
+
+    // Table 48: Deviations (parent=800, cols: 0=dev [0x15])
+    body.extend_from_slice(b"\x00\x0048\x00\x15\x00");
+    push_row0_hdr(&mut body, 900, 0b10, 800);
+    push_cstr(&mut body, "No Flow");
+
+    // Table 49: Causes (parent=900, cols: 0=cause [0x15])
+    body.extend_from_slice(b"\x00\x0049\x00\x15\x00");
+    push_row0_hdr(&mut body, 1000, 0b10, 900);
+    push_cstr(&mut body, "Outlet valve closed");
+
+    // Table 51: Consequences (parent=1000, cols: 0=consequence [0x15])
+    body.extend_from_slice(b"\x00\x0051\x00\x15\x00");
+    push_row0_hdr(&mut body, 1100, 0b10, 1000);
+    push_cstr(&mut body, "Seal leak to sump");
+
+    // Table 50: Safeguards (parent=1100, cols: 0=safeguard [0x15])
+    body.extend_from_slice(b"\x00\x0050\x00\x15\x00");
+    push_row0_hdr(&mut body, 1200, 0b10, 1100);
+    push_cstr(&mut body, "High pressure trip");
+
+    // Table 53: RecLinks (parent=1100, cols: 0=ref rec [0xa5])
+    body.extend_from_slice(b"\x00\x0053\x00\xa5\x00");
+    push_row0_hdr(&mut body, 1300, 0b10, 1100);
+    push_ref_full(&mut body, 700);
+
+    // Table 54: Remarks (parent=1100, cols: 0=remark [0x15])
+    body.extend_from_slice(b"\x00\x0054\x00\x15\x00");
+    push_row0_hdr(&mut body, 1400, 0b10, 1100);
+    push_cstr(&mut body, "Verify PSV sizing");
+
+    // Table 52: RiskRatings (parent=1100, cols: 0=like [0xa5], 1=sev [0x2b], 2=cat [0xa5])
+    body.extend_from_slice(b"\x00\x0052\x00\xa5\x2b\xa5\x00");
+    push_row0_hdr(&mut body, 1500, 0b1110, 1100);
+    push_ref_full(&mut body, 200); // L=2
+    push_ref_full(&mut body, 100); // S=2
+    push_ref_full(&mut body, 301); // ENV
+
+    // Table 7: TeamMembers (cols: 0=last [0x15], 1=company [0x03], 2=exp [0x83], 3=first [0xa1], 4=title [0x4d])
+    body.extend_from_slice(b"\x00\x007\x00\x15\x03\x83\xa1\x4d\x00");
+    push_row0_hdr(&mut body, 1600, 0b10010, 1);
+    push_cstr(&mut body, "Smith");
+    push_cstr(&mut body, "Alex");
+
+    // EOF terminator 00 00 00
+    body.extend_from_slice(&[0, 0, 0]);
+
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut comp = cfb::CompoundFile::create(&mut cursor).unwrap();
+        let digest = Md5::digest(&body);
+        let mut contents = comp.create_stream("/CONTENTS").unwrap();
+        contents.write_all(&body).unwrap();
+        contents.write_all(&digest).unwrap();
+        let mut md5sums = comp.create_stream("/MD5SUMS").unwrap();
+        md5sums.write_all(&1u32.to_le_bytes()).unwrap();
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let pha_path = dir.path().join("synthetic.pha");
+    std::fs::write(&pha_path, cursor.into_inner()).unwrap();
+
+    let prev = preview(&pha_path, None, None).unwrap();
+    assert_eq!(prev.format, "PHA-Pro study (.pha)");
+    assert_eq!(prev.rows.len(), 1);
+    assert_eq!(prev.rows[0].node, "Node 1: Transfer Pump");
+    assert_eq!(prev.rows[0].deviation, "No Flow");
+    assert_eq!(prev.rows[0].cause, "Outlet valve closed");
+    assert_eq!(prev.rows[0].consequence, "Seal leak to sump");
+    assert_eq!(prev.rows[0].safeguards, ["High pressure trip"]);
+    assert_eq!(prev.rows[0].recommendations, ["Install flow switch"]);
+    assert!(
+        prev.report.left_out.iter().any(|g| g.title == "Team members" && g.lines.iter().any(|l| l.contains("Alex"))),
+        "team members must be recorded in left_out: {:?}",
+        prev.report.left_out
+    );
+
+    let target = dir.path().join("Synthetic.hazw");
+    let created = create(&pha_path, None, None, &target, "Synthetic").unwrap();
+    let node = created.opened.records.iter().find(|r| r.kind == Kind::Node).unwrap();
+    assert!(node.values.values().any(|v| v == "PID-100"), "drawing missing: {:?}", node.values);
+    assert!(node.values.values().any(|v| v == "Ambient, 50 psig"), "design missing: {:?}", node.values);
+    assert!(node.values.values().any(|v| v == "Previous incident note"), "comment missing: {:?}", node.values);
+
+    let scenario = created.opened.records.iter().find(|r| r.kind == Kind::Scenario).unwrap();
+    assert_eq!(scenario.values.get("risk.after.s.cat2").map(String::as_str), Some("s2"));
+    assert_eq!(scenario.values.get("risk.after.l").map(String::as_str), Some("l2"));
+    assert!(scenario.values.values().any(|v| v == "Verify PSV sizing"), "remark missing: {:?}", scenario.values);
+
+    let matrix_rec = created.opened.records.iter().find(|r| r.id == "setup:matrix").unwrap();
+    let matrix: hazwright_core::Matrix = serde_json::from_str(&matrix_rec.detail).unwrap();
+    assert_eq!(matrix.severities.len(), 2);
+    assert_eq!(matrix.likelihoods.len(), 2);
+    assert_eq!(matrix.categories.len(), 2);
+    assert_eq!(matrix.risks.len(), 2);
+    assert_eq!(matrix.cells[1][1], "r2"); // (L=2, S=2) -> High (r2)
+    assert_eq!(matrix.cells[0][0], "r1"); // (L=1, S=1) -> Low (r1)
+}
+
+#[test]
+fn phapro_study_xml_profile_imports_all_fields_categories_and_records_unknowns() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Study>
+  <Node>
+    <Number>1</Number>
+    <Node>Feed Pump P-101</Node>
+    <DesignConditionsParameters>100 psig, 65 F</DesignConditionsParameters>
+    <EquipmentID>P-101A/B</EquipmentID>
+    <DrawingReference>P&amp;ID-101</DrawingReference>
+    <Comment>Reviewed during 2022 revalidation</Comment>
+    <Session>Day 1 AM</Session>
+    <Deviation>
+      <Number>1</Number>
+      <Deviation>No Flow</Deviation>
+      <Comment>Check pump deadhead</Comment>
+      <Cause>
+        <Number>1</Number>
+        <Cause>Discharge valve closed</Cause>
+        <CauseCategory>Human Error</CauseCategory>
+          <Consequence>
+            <Number>1</Number>
+            <Consequence>Seal leak and environmental spill</Consequence>
+            <ConsequenceCategory>ENV</ConsequenceCategory>
+            <BeforeRiskReduction>
+              <Severity>4</Severity>
+              <Likelihood>C</Likelihood>
+              <RiskRanking>High</RiskRanking>
+            </BeforeRiskReduction>
+            <AfterRiskReduction>
+              <Severity>3</Severity>
+              <Likelihood>B</Likelihood>
+              <RiskRanking>Medium</RiskRanking>
+            </AfterRiskReduction>
+            <Safeguard>
+              <Safeguard>Low flow trip FSL-101</Safeguard>
+              <SafeguardCategory>Instrumented</SafeguardCategory>
+            </Safeguard>
+            <HAZOPRecommendation>
+              <Recommendations>Install car seal on discharge valve</Recommendations>
+              <Responsibility>Operations</Responsibility>
+              <RecommendationPriority>High</RecommendationPriority>
+              <RecommendationStatus>Open</RecommendationStatus>
+            </HAZOPRecommendation>
+            <UnmappedCustomTag>Keep me in report</UnmappedCustomTag>
+          </Consequence>
+        </Cause>
+      </Deviation>
+    </Node>
+  </Study>"#;
+
+    let dir = tempfile::tempdir().unwrap();
+    let base = Study::create(&dir.path().join("base.hazw"), "base").unwrap();
+    let mut setup_val: serde_json::Value = serde_json::from_str(&base.setup_file().unwrap()).unwrap();
+    setup_val["sections"]["matrix"]["categories"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"id": "env", "name": "ENV: Environment"}));
+    let setup = serde_json::to_string(&setup_val).unwrap();
+    let xml_path = dir.path().join("study_profile.xml");
+    std::fs::write(&xml_path, xml).unwrap();
+
+    let prev = preview(&xml_path, None, Some(&setup)).unwrap();
+    assert_eq!(prev.rows.len(), 1);
+    assert_eq!(prev.rows[0].node, "Feed Pump P-101");
+    assert_eq!(prev.rows[0].deviation, "No Flow");
+    assert_eq!(prev.rows[0].cause, "Discharge valve closed");
+    assert_eq!(prev.rows[0].consequence, "Seal leak and environmental spill");
+    assert_eq!(prev.rows[0].safeguards, ["Low flow trip FSL-101"]);
+    assert_eq!(prev.rows[0].recommendations, ["Install car seal on discharge valve"]);
+    assert!(
+        prev.rows[0].other.iter().any(|o| o.contains("Human Error")),
+        "CauseCategory missing: {:?}",
+        prev.rows[0].other
+    );
+    assert!(
+        prev.rows[0].other.iter().any(|o| o.contains("Instrumented")),
+        "SafeguardCategory missing: {:?}",
+        prev.rows[0].other
+    );
+    assert!(
+        prev.rows[0].other.iter().any(|o| o.contains("Operations") && o.contains("High") && o.contains("Open")),
+        "HAZOPRecommendation details missing: {:?}",
+        prev.rows[0].other
+    );
+    assert!(
+        prev.report
+            .left_out
+            .iter()
+            .any(|g| g.title.contains("Session") && g.lines.iter().any(|l| l.contains("Day 1 AM"))),
+        "unrecognized <Session> must be in left_out: {:?}",
+        prev.report.left_out
+    );
+    assert!(
+        prev.report
+            .left_out
+            .iter()
+            .any(|g| g.title.contains("UnmappedCustomTag") && g.lines.iter().any(|l| l.contains("Keep me in report"))),
+        "unrecognized <UnmappedCustomTag> must be in left_out: {:?}",
+        prev.report.left_out
+    );
+
+    let target = dir.path().join("StudyProfile.hazw");
+    let created = create(&xml_path, None, Some(&setup), &target, "StudyProfile").unwrap();
+    let node = created.opened.records.iter().find(|r| r.kind == Kind::Node).unwrap();
+    assert!(node.values.values().any(|v| v == "100 psig, 65 F"), "DesignConditionsParameters missing");
+    assert!(node.values.values().any(|v| v == "P-101A/B"), "EquipmentID missing");
+    assert!(node.values.values().any(|v| v == "P&ID-101"), "DrawingReference missing");
+    assert!(node.values.values().any(|v| v == "Reviewed during 2022 revalidation"), "Comment missing");
+
+    let scenario = created.opened.records.iter().find(|r| r.kind == Kind::Scenario).unwrap();
+    assert!(
+        scenario.values.contains_key("risk.before.s.env"),
+        "BeforeRiskReduction severity should route to env category: {:?}",
+        scenario.values
+    );
+    assert!(
+        scenario.values.contains_key("risk.after.s.env"),
+        "AfterRiskReduction severity should route to env category: {:?}",
+        scenario.values
+    );
+    assert!(scenario.values.contains_key("risk.before.l"), "BeforeRiskReduction likelihood missing");
+    assert!(scenario.values.contains_key("risk.after.l"), "AfterRiskReduction likelihood missing");
 }
 
 #[test]

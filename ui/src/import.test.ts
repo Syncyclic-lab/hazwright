@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countsText, setHeaderRow, setRole, suggestedName, type ImportPlan, type TableView } from './import';
+import { countsText, ROLES, setHeaderRow, setRole, suggestedName, type ImportPlan, type TableView } from './import';
 
 const table = (headings: string[]): TableView => ({ name: '', headings, top: [], samples: [], rows: 0 });
 const plan: ImportPlan = {
@@ -14,6 +14,14 @@ describe('matching columns', () => {
     const tables = [table(['A', 'B']), table(['A', 'C']), table(['A', 'B'])];
     const next = setRole(plan, tables, 0, 1, 'cause');
     expect(next.tables.map((t) => t.roles[1])).toEqual(['cause', 'keep', 'cause']);
+  });
+
+  it('offers Consequence category right after Recommendations', () => {
+    const recIdx = ROLES.findIndex(([role]) => role === 'recommendations');
+    expect(ROLES[recIdx + 1]).toEqual(['category', 'Consequence category']);
+    const tables = [table(['Cause', 'Cat']), table(['Cause', 'Cat']), table(['Other', 'Col'])];
+    const next = setRole(plan, tables, 0, 1, 'category');
+    expect(next.tables.map((t) => t.roles[1])).toEqual(['category', 'category', 'keep']);
   });
 
   it('asks for a new guess when the heading row moves', () => {

@@ -123,9 +123,22 @@ fn tables(xml: &str) -> Result<Vec<Table>, quick_xml::Error> {
                 }
                 "tbl" => {
                     if let Some(table) = open.pop() {
-                        let mut rows = if open.is_empty() { std::mem::take(&mut before) } else { Vec::new() };
-                        rows.extend(table.rows);
-                        done.push(Table { name: format!("Table {}", done.len() + 1), rows });
+                        if let Some(parent) = open.last_mut()
+                            && is_numbered_list_table(&table.rows)
+                        {
+                            for row in table.rows {
+                                if row.len() == 2 {
+                                    let (num, text) = (row[0].trim(), row[1].trim());
+                                    if !num.is_empty() || !text.is_empty() {
+                                        parent.cell.push(format!("{num} {text}").trim().to_owned());
+                                    }
+                                }
+                            }
+                        } else {
+                            let mut rows = if open.is_empty() { std::mem::take(&mut before) } else { Vec::new() };
+                            rows.extend(table.rows);
+                            done.push(Table { name: format!("Table {}", done.len() + 1), rows });
+                        }
                     }
                 }
                 _ => {}
@@ -138,6 +151,26 @@ fn tables(xml: &str) -> Result<Vec<Table>, quick_xml::Error> {
         done.push(Table { name: "Text after the last table".into(), rows: before });
     }
     Ok(done)
+}
+
+/// A nested 2-column table where every non-empty row is a numbered list item
+/// such as `["1.", "Pump trips"]` (used by PHA-Pro Word exports).
+fn is_numbered_list_table(rows: &[Vec<String>]) -> bool {
+    let mut any = false;
+    for row in rows {
+        if row.iter().all(|c| c.trim().is_empty()) {
+            continue;
+        }
+        if row.len() != 2 {
+            return false;
+        }
+        let Some(digits) = row[0].trim().strip_suffix('.') else { return false };
+        if !(1..=3).contains(&digits.len()) || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+        any = true;
+    }
+    any
 }
 
 /// Notes how a cell is merged.

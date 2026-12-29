@@ -10,17 +10,21 @@ it, with the old column layout.
 
 ## 0. What can be read
 
-No file made by PHA-Pro or PHAWorks was on hand, and their project files have no
-published layout. So Hazwright reads their **exports**, and only Open-PHA directly.
+Hazwright reads native **PHA-Pro** (`.pha`) and **Open-PHA** (`.opha`) studies directly—including
+their risk matrix, nodes, deviations, causes, consequences, safeguards, recommendations, and
+ratings—and reads worksheet exports from PHA-Pro (Word, Excel, CSV, XML) and PHAWorks or other
+tools (Excel, Word, CSV, HTML).
 
-| File                                       | How it is read          | Tried on                                                   |
-| ------------------------------------------ | ----------------------- | ---------------------------------------------------------- |
-| Open-PHA study (`.opha`, not encrypted)    | Directly                | Public sample studies, which are thinly filled in          |
-| Excel (`.xlsx`, `.xlsm`), CSV, Word        | Column matching         | Made-up files only                                         |
-| Web page (`.html`), Excel 2003 XML         | Column matching         | Made-up files only                                         |
-| `.xls`, `.xlsb`, `.ods`                    | Column matching         | Not tried                                                  |
-| PHA-Pro and PHAWorks project files, PDF    | Not read                | Export to one of the formats above                         |
-| Encrypted or password-protected files      | Not opened, on purpose  | Turn protection off in the program that made the file      |
+| File                                       | How it is read                       | Tried on                                                                        |
+| ------------------------------------------ | ------------------------------------ | ------------------------------------------------------------------------------- |
+| PHA-Pro study (`.pha`)                     | Directly (OLE `/CONTENTS` + MD5)     | Real PHA-Pro studies (nodes, deviations, causes, safeguards, recs, risk matrix) |
+| Open-PHA study (`.opha`, not encrypted)    | Directly                             | Public sample studies, which are thinly filled in                               |
+| Word (`.docx`)                             | Column matching                      | Real PHA-Pro worksheet exports and made-up files                                |
+| Excel (`.xlsx`, `.xlsm`), CSV, XML         | Column matching / PHA-Pro XML        | Made-up files only                                                              |
+| Web page (`.html`), Excel 2003 XML         | Column matching                      | Made-up files only                                                              |
+| `.xls`, `.xlsb`, `.ods`                    | Column matching                      | Not tried                                                                       |
+| PHAWorks project files, PDF                | Not read                             | Export to one of the formats above                                              |
+| Encrypted or password-protected files      | Not opened, on purpose               | Turn protection off in the program that made the file                           |
 
 Ratings and LOPA from Open-PHA were tried on a made-up study only, because the public
 samples leave them empty. **Always compare the new study with the original.**
@@ -95,9 +99,9 @@ differ, the file's ranks are kept in a column beside it.
 The layout follows the source: its headings and their order, and a **Review** column
 (still valid, changed, no longer applies, new) for the revalidation.
 
-## 5. Open-PHA (`openpha.rs`)
+## 5. Open-PHA and PHA-Pro (`openpha.rs`, `phapro.rs`)
 
-A `.opha` file is JSON, so no columns need matching. This module walks nodes,
+A `.opha` file is JSON, so no columns need matching. `openpha.rs` walks nodes,
 deviations, causes and consequences, then builds the risk matrix from the study's own
 likelihoods, severities and ranks, and LOPA sheets where the study asked for LOPA.
 
@@ -105,6 +109,14 @@ It also lists every field it did not use, including fields it has never heard of
 newer version of Open-PHA cannot lose words unnoticed.
 
 An encrypted file is refused with a message. Hazwright does not try to decrypt it.
+
+A native PHA-Pro `.pha` file is an OLE2 compound file holding `/CONTENTS` and `/MD5SUMS`,
+detected before Excel `.xls` on the `D0 CF 11 E0` signature. `phapro.rs` checks the
+`/CONTENTS` MD5 trailer, decodes the study's linked tables via `LINKAGE`, and imports
+the risk matrix (severities, likelihoods, consequence categories, ranks, and grid cells),
+nodes (with drawings, design conditions, and comments), deviations, causes, consequences,
+safeguards, recommendations, remarks, and category-routed ratings. It also reads PHA-Pro
+XML exports, recording any unrecognised elements in the import report.
 
 ## 6. Say what happened (`report.rs`, `lib.rs`)
 

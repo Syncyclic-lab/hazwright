@@ -21,6 +21,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # SQLite-backed .phapro/.pha databases (already in workspace via hazwright-core).
 rusqlite = { version = "0.44", features = ["bundled"] }
+# Native PHA-Pro .pha OLE compound files and stream integrity checksums.
+cfb = "0.10"
+md-5 = "0.10"
 
 [dev-dependencies]
 tempfile = "3"

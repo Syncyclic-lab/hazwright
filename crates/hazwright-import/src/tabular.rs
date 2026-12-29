@@ -193,6 +193,8 @@ enum Banner {
     Deviation(String),
     Guideword(String),
     Parameter(String),
+    /// A detail of the node: the id of its box, the heading and the words.
+    Field(&'static str, &'static str, String),
     Other,
 }
 
@@ -210,6 +212,18 @@ fn banner_cell(cell: &str, next: Option<&str>) -> Option<(Banner, bool)> {
         Some((label, value)) => (label.trim().to_lowercase(), value.trim().to_owned()),
         None => (lower.clone(), String::new()),
     };
+    let field = match label.as_str() {
+        "drawings / references" | "drawing references" => Some(("node_drawings", "Drawings / References")),
+        "design conditions/parameters" | "design conditions / parameters" => {
+            Some(("node_design", "Design Conditions/Parameters"))
+        }
+        _ => None,
+    };
+    if let Some((id, name)) = field {
+        // The words stay with their own label, even when there are none.
+        let value = value.trim_end_matches([';', ' ']).to_owned();
+        return Some((Banner::Field(id, name, value), false));
+    }
     let make: fn(String) -> Banner = match label.as_str() {
         "node" | "study node" | "node name" | "node description" | "node no" | "node no." | "node number" => {
             Banner::Node
@@ -267,9 +281,17 @@ struct Layout {
     columns: Vec<Wanted>,
     /// New columns by heading, so sheets with the same heading share one.
     by_name: HashMap<String, usize>,
+    /// Boxes beside a node's name: id and heading.
+    node_fields: Vec<(&'static str, &'static str)>,
 }
 
 impl Layout {
+    fn node_field(&mut self, id: &'static str, name: &'static str) {
+        if !self.node_fields.iter().any(|(have, _)| *have == id) {
+            self.node_fields.push((id, name));
+        }
+    }
+
     fn builtin(&mut self, id: &str, name: &str) {
         if !self.columns.iter().any(|c| c.id == id) {
             self.columns.push(Wanted { id: id.into(), name: name.into(), longest: 0 });
@@ -298,6 +320,8 @@ struct Context {
     parameter: String,
     /// The cause that rows without a cause of their own belong to.
     cause: Option<(String, String, String)>, // id, cause, consequence
+    /// Details of the node: box id, heading, words.
+    fields: Vec<(&'static str, &'static str, String)>,
 }
 
 impl Context {
@@ -329,6 +353,11 @@ impl Context {
                     self.parameter = word;
                     let dev = composed(&self.guideword, &self.parameter);
                     self.set_deviation(&dev);
+                }
+                Banner::Field(id, name, words) => {
+                    if !words.is_empty() {
+                        self.fields.push((id, name, words));
+                    }
                 }
                 Banner::Other => {}
             }
@@ -365,6 +394,48 @@ fn entries(text: &str, split: bool) -> Vec<String> {
     }
 }
 
+/// A line without the entry number some programs write in front, such as "3. ".
+fn unnumbered(line: &str) -> Option<&str> {
+    let line = line.trim_start();
+    let digits = line.len() - line.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    if !(1..=3).contains(&digits) {
+        return None;
+    }
+    let rest = line[digits..].strip_prefix('.')?;
+    rest.starts_with(char::is_whitespace).then(|| rest.trim_start())
+}
+
+/// The entries of a numbered box. A line without a number carries on the one above.
+fn numbered_entries(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        match (unnumbered(line), out.last_mut()) {
+            (Some(rest), _) => out.push(rest.to_owned()),
+            (None, Some(last)) => {
+                last.push(' ');
+                last.push_str(line);
+            }
+            (None, None) => out.push(line.to_owned()),
+        }
+    }
+    out.iter().map(|one| clean(one)).filter(|one| !one.is_empty()).collect()
+}
+
+/// Whether the program that wrote this table numbered its entries.
+fn is_numbered(table: &Table, roles: &[Role], start: usize) -> bool {
+    let Some(at) = roles.iter().position(|r| *r == Role::Cause) else { return false };
+    // Lines about the node, printed again between the rows, are not causes.
+    let causes: Vec<&String> = table
+        .rows
+        .iter()
+        .skip(start)
+        .filter(|r| banner(r).is_none())
+        .filter_map(|r| r.get(at))
+        .filter(|c| !c.trim().is_empty())
+        .collect();
+    !causes.is_empty() && causes.iter().filter(|c| unnumbered(c).is_some()).count() * 5 >= causes.len() * 4
+}
+
 /// The level a written rating plainly means, or nothing. No guessing by position.
 pub(crate) fn matching_level(value: &str, levels: &[hazwright_core::Level]) -> Option<String> {
     let find = |word: &str| {
@@ -387,6 +458,8 @@ struct Reader<'a> {
     matrix: &'a Matrix,
     choices: &'a RatingChoices,
     split: bool,
+    /// The table being read numbers its entries.
+    numbered: bool,
     build: Builder,
     layout: Layout,
     report: Report,
@@ -415,6 +488,8 @@ struct Row {
     own: Vec<(String, String)>,
     /// Name of the value on the cause, and the id of the level.
     rating: Vec<(String, String)>,
+    /// The id of the consequence category the severity is for.
+    category: Option<String>,
     /// Heading and words of a risk rank, and whether it is the one before safeguards.
     rank: Vec<(String, String, bool)>,
 }
@@ -444,6 +519,24 @@ impl Reader<'_> {
     fn sort(&mut self, cells: &[String], headings: &[String], roles: &[Role], place: &str) -> Row {
         let mut row = Row::default();
         let has_deviation = roles.contains(&Role::Deviation);
+        let numbered = self.numbered;
+        let one = |words: &str| {
+            if numbered { numbered_entries(words).join(" ") } else { clean(words) }
+        };
+        // The category decides where the severity goes, so it is read first.
+        if let Some(words) = roles.iter().position(|r| *r == Role::Category).and_then(|at| cells.get(at)) {
+            let key = match_key(words);
+            row.category = self
+                .matrix
+                .categories
+                .iter()
+                .find(|c| {
+                    let name = match_key(&c.name);
+                    !key.is_empty()
+                        && name.strip_prefix(&key).is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
+                })
+                .map(|c| c.id.clone());
+        }
         for (i, cell) in cells.iter().enumerate() {
             let words = cell.trim();
             if words.is_empty() {
@@ -464,7 +557,7 @@ impl Reader<'_> {
             match role {
                 Role::Node => row.node = words.into(),
                 Role::NodeIntent => row.intent = words.into(),
-                Role::Deviation => row.deviation = words.into(),
+                Role::Deviation => row.deviation = one(words),
                 Role::Guideword if !has_deviation => row.guideword = words.into(),
                 Role::Parameter if !has_deviation => row.parameter = words.into(),
                 Role::Guideword | Role::Parameter | Role::Keep => row.own.push((heading.into(), words.into())),
@@ -472,11 +565,20 @@ impl Reader<'_> {
                     if words.contains('\n') {
                         self.long_causes += 1;
                     }
-                    row.cause = clean(words);
+                    row.cause = one(words);
                 }
-                Role::Consequence => row.consequence = clean(words),
+                Role::Consequence => row.consequence = one(words),
+                Role::Safeguards if numbered && self.split => row.safeguards.extend(numbered_entries(words)),
                 Role::Safeguards => row.safeguards.extend(entries(words, self.split)),
+                Role::Recommendations if numbered && self.split => {
+                    row.recommendations.extend(numbered_entries(words));
+                }
                 Role::Recommendations => row.recommendations.extend(entries(words, self.split)),
+                Role::Category => {
+                    if row.category.is_none() {
+                        row.own.push((heading.into(), words.into()));
+                    }
+                }
                 Role::Skip => {
                     let title = format!("Column “{heading}” (left out by choice)");
                     self.report.leave_out(&title, format!("{place}: {words}"));
@@ -487,7 +589,11 @@ impl Reader<'_> {
                         if matches!(role, Role::SeverityBefore | Role::Severity) { "severity" } else { "likelihood" };
                     let level = self.rate(axis, words);
                     let key = stage(before).and_then(|stage| match axis {
-                        "severity" => self.matrix.categories.first().map(|c| format!("risk.{stage}.s.{}", c.id)),
+                        "severity" => row
+                            .category
+                            .clone()
+                            .or_else(|| self.matrix.categories.first().map(|c| c.id.clone()))
+                            .map(|c| format!("risk.{stage}.s.{c}")),
                         _ => Some(format!("risk.{stage}.l")),
                     });
                     match (key, level) {
@@ -519,7 +625,8 @@ impl Reader<'_> {
         };
         let level = |key: String| row.rating.iter().find(|(k, _)| *k == key).map(|(_, id)| id.clone());
         let likelihood = level(format!("risk.{}.l", stage.id));
-        let severity = self.matrix.categories.first().and_then(|c| level(format!("risk.{}.s.{}", stage.id, c.id)));
+        let category = row.category.clone().or_else(|| self.matrix.categories.first().map(|c| c.id.clone()));
+        let severity = category.and_then(|c| level(format!("risk.{}.s.{c}", stage.id)));
         let (Some(likelihood), Some(severity)) = (likelihood, severity) else { return false };
         let row_at = self.matrix.likelihoods.iter().position(|l| l.id == likelihood);
         let column_at = self.matrix.severities.iter().position(|s| s.id == severity);
@@ -569,6 +676,14 @@ impl Reader<'_> {
                 *detail = intent;
             } else if !detail.contains(&intent) {
                 *detail = format!("{detail}; {intent}");
+            }
+        }
+        for (id, name, words) in &context.fields {
+            self.layout.node_field(id, name);
+            // The same line is printed again at the head of every page.
+            let key = format!("col.{id}");
+            if !self.build.get(&node).values.get(&key).is_some_and(|there| there.contains(words.as_str())) {
+                self.build.value(&node, &key, words);
             }
         }
         if context.deviation.is_empty() {
@@ -647,6 +762,7 @@ pub fn convert(input: Input) -> (Outcome, Vec<RatingValue>) {
         matrix: input.matrix,
         choices: input.choices,
         split: input.split_lines,
+        numbered: false,
         build: Builder::default(),
         layout: Layout::default(),
         report: Report::default(),
@@ -681,6 +797,13 @@ pub fn convert(input: Input) -> (Outcome, Vec<RatingValue>) {
         let headings = headings(table, plan.header_row);
         reader.note_columns(table, &headings, &plan.roles);
         let start = plan.header_row.map_or(0, |at| at + 1);
+        reader.numbered = is_numbered(table, &plan.roles, start);
+        if reader.numbered {
+            let note = "Entry numbers such as “1.” were taken off the words.".to_owned();
+            if !reader.report.notes.contains(&note) {
+                reader.report.notes.push(note);
+            }
+        }
         // Above the headings are titles, and often the node's name.
         for (at, row) in table.rows.iter().enumerate().take(start.saturating_sub(1)) {
             match banner(row) {
@@ -868,7 +991,13 @@ fn hazop_setup(base: &HazopSetup, layout: &Layout, review_column: bool) -> Hazop
         columns.push(review(&columns));
     }
     distinct_names(&mut columns);
-    HazopSetup { columns, ..base.clone() }
+    let mut node_fields = base.node_fields.clone();
+    for &(id, name) in &layout.node_fields {
+        if !node_fields.iter().any(|f| f.id == id) {
+            node_fields.push(Column { id: id.into(), name: name.into(), ..Column::default() });
+        }
+    }
+    HazopSetup { columns, node_fields, ..base.clone() }
 }
 
 /// For going through an old study: is each cause still right?
@@ -902,5 +1031,98 @@ pub(crate) fn distinct_names(columns: &mut [Column]) {
             n += 1;
         }
         column.name = name;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The shape of a PHA-Pro Word worksheet, with made-up words.
+    #[test]
+    fn a_numbered_worksheet_with_categories_keeps_everything() {
+        let row = |cells: &[&str]| cells.iter().map(|c| (*c).to_owned()).collect::<Vec<_>>();
+        let table = Table {
+            name: "Table 1".into(),
+            rows: vec![
+                row(&["Node: 1. Test pump"]),
+                row(&["Drawings / References: D-1;", "Design Conditions/Parameters: cold"]),
+                row(&["Deviations", "Causes", "Consequences", "Effective Safeguards", "CAT", "S", "L"]),
+                row(&[
+                    "1. No flow",
+                    "1. Valve shut",
+                    "1. Pump damage",
+                    "1. Flow alarm\n2. Operator rounds",
+                    "ENV",
+                    "2",
+                    "3",
+                ]),
+                row(&["Drawings / References: D-1;", "Design Conditions/Parameters: cold"]),
+                row(&["1. No flow", "2. Pipe blocked", "1. Pump damage", "1. Flow alarm", "", "", ""]),
+            ],
+        };
+        let categories = vec![
+            hazwright_core::Named { id: "pub".into(), name: "SAF".into() },
+            hazwright_core::Named { id: "env".into(), name: "ENV: Environment".into() },
+        ];
+        let matrix = Matrix { categories, ..Matrix::default() };
+        let tables = [table];
+        let plans = plan(&tables, true);
+        let (outcome, _) = convert(Input {
+            tables: &tables,
+            plans: &plans,
+            document: true,
+            stem: "test",
+            matrix: &matrix,
+            setup: &HazopSetup::default(),
+            choices: &RatingChoices::default(),
+            split_lines: true,
+            review_column: false,
+        });
+        let records = &outcome.imported.records;
+        let of = |kind: Kind| records.iter().filter(|r| r.kind == kind).collect::<Vec<_>>();
+        let words = |kind: Kind| of(kind).iter().map(|r| r.text.clone()).collect::<Vec<_>>();
+        assert_eq!(words(Kind::Deviation), ["No flow"]);
+        assert_eq!(words(Kind::Scenario), ["Valve shut", "Pipe blocked"]);
+        assert_eq!(words(Kind::Safeguard), ["Flow alarm", "Operator rounds"]);
+        assert_eq!(of(Kind::Link).len(), 3);
+        assert!(of(Kind::Scenario)[0].values.contains_key("risk.after.s.env"));
+        let node = of(Kind::Node)[0];
+        assert_eq!(node.values.get("col.node_drawings").map(String::as_str), Some("D-1"));
+        assert_eq!(node.values.get("col.node_design").map(String::as_str), Some("cold"));
+    }
+
+    /// Repeated RiskRanking columns stay separate as before and after safeguards (E4).
+    #[test]
+    fn repeated_risk_ranking_columns_stay_separate_before_and_after() {
+        let row = |cells: &[&str]| cells.iter().map(|c| (*c).to_owned()).collect::<Vec<_>>();
+        let table = Table {
+            name: "Sheet1".into(),
+            rows: vec![
+                row(&["Cause", "Consequence", "RiskRanking", "Safeguards", "RiskRanking"]),
+                row(&["Valve fails closed", "Overpressure", "TEST-B", "PSV-101", "TEST-A"]),
+            ],
+        };
+        let matrix = Matrix::default();
+        let tables = [table];
+        let plans = plan(&tables, false);
+        assert_eq!(plans[0].roles, [Role::Cause, Role::Consequence, Role::RiskBefore, Role::Safeguards, Role::Risk]);
+        let (outcome, _) = convert(Input {
+            tables: &tables,
+            plans: &plans,
+            document: false,
+            stem: "test",
+            matrix: &matrix,
+            setup: &HazopSetup::default(),
+            choices: &RatingChoices::default(),
+            split_lines: true,
+            review_column: false,
+        });
+        let scenario = outcome.imported.records.iter().find(|r| r.kind == Kind::Scenario).unwrap();
+        let cols = &outcome.imported.hazop.as_ref().unwrap().columns;
+        let before_col = cols.iter().find(|c| c.name == "Risk rank before, as written").unwrap();
+        let after_col = cols.iter().find(|c| c.name == "Risk rank, as written").unwrap();
+        assert_eq!(scenario.values.get(&format!("col.{}", before_col.id)).map(String::as_str), Some("TEST-B"));
+        assert_eq!(scenario.values.get(&format!("col.{}", after_col.id)).map(String::as_str), Some("TEST-A"));
     }
 }

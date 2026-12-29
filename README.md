@@ -22,9 +22,11 @@ A new study asks what to start from: a standard template or a blank one for HAZO
 (equipment deviations, IEC 61882 guidewords, procedures) and for LOPA (harm to people, loss of
 containment, SIL determination), or one of your own setup files.
 
-**Updating an old study.** **Import an existing PHA** reads Open-PHA studies, PHA-Pro files/exports,
-or exports from other programs in Excel, Word, CSV or HTML. You check how it was read before the new
-study is made, and anything left out is listed in a report beside it.
+**Updating an old study.** **Import an existing PHA** reads native PHA-Pro (`.pha`) and Open-PHA
+(`.opha`) studies directly—including their risk matrix, nodes, deviations, causes, consequences,
+safeguards, recommendations, and ratings—as well as PHA-Pro Word, Excel, CSV, and XML exports and
+worksheet exports from other programs in Excel, Word, CSV, or HTML. You check how it was read before
+the new study is made, and anything left out is listed in a report beside it.
 [Lesson 29](docs/lessons/29-import.md) says which formats have been tried on real files.
 
 | Key                      | What it does                                 |

@@ -358,6 +358,63 @@ fn nested_word_table_does_not_steal_outer_paragraphs() {
 }
 
 #[test]
+fn nested_numbered_list_word_table_flattens_into_parent_cell() {
+    let dir = tempfile::tempdir().unwrap();
+    let xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:tbl>
+      <w:tr>
+        <w:tc><w:p><w:r><w:t>Deviations</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>Causes</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>Effective Safeguards</w:t></w:r></w:p></w:tc>
+      </w:tr>
+      <w:tr>
+        <w:tc>
+          <w:tbl>
+            <w:tr>
+              <w:tc><w:p><w:r><w:t>1.</w:t></w:r></w:p></w:tc>
+              <w:tc><w:p><w:r><w:t>No flow</w:t></w:r></w:p></w:tc>
+            </w:tr>
+          </w:tbl>
+        </w:tc>
+        <w:tc>
+          <w:tbl>
+            <w:tr>
+              <w:tc><w:p><w:r><w:t>1.</w:t></w:r></w:p></w:tc>
+              <w:tc><w:p><w:r><w:t>Valve shut</w:t></w:r></w:p></w:tc>
+            </w:tr>
+          </w:tbl>
+        </w:tc>
+        <w:tc>
+          <w:tbl>
+            <w:tr>
+              <w:tc><w:p><w:r><w:t>1.</w:t></w:r></w:p></w:tc>
+              <w:tc><w:p><w:r><w:t>Flow alarm</w:t></w:r></w:p></w:tc>
+            </w:tr>
+            <w:tr>
+              <w:tc><w:p><w:r><w:t>2.</w:t></w:r></w:p></w:tc>
+              <w:tc><w:p><w:r><w:t>Operator rounds</w:t></w:r></w:p></w:tc>
+            </w:tr>
+          </w:tbl>
+        </w:tc>
+      </w:tr>
+    </w:tbl>
+  </w:body>
+</w:document>"#;
+    let docx = store_zip(&[("word/document.xml", xml.as_bytes())]);
+    let path = dir.path().join("phapro_nested.docx");
+    std::fs::write(&path, docx).unwrap();
+
+    let prev = preview(&path, None, None).unwrap();
+    assert_eq!(prev.tables.len(), 1);
+    assert_eq!(prev.rows.len(), 1);
+    assert_eq!(prev.rows[0].deviation, "No flow");
+    assert_eq!(prev.rows[0].cause, "Valve shut");
+    assert_eq!(prev.rows[0].safeguards, ["Flow alarm", "Operator rounds"]);
+}
+
+#[test]
 fn delimiter_detection_works_for_csv_tsv_and_semicolon() {
     let dir = tempfile::tempdir().unwrap();
     let cases = [
