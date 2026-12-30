@@ -217,6 +217,7 @@ export function App() {
   const [note, setNote] = useState('');
   const [noteUndo, setNoteUndo] = useState(false);
   const recoveryNoteRef = useRef('');
+  const historyNoteRef = useRef('');
   const [unsaved, setUnsaved] = useState<Unsaved[]>([]);
   const [density, switchDensity] = useDensity();
   const [activeScenarioId, setActiveScenarioId] = useState<string | null>(null);
@@ -360,22 +361,29 @@ export function App() {
     [receive],
   );
 
-  const clearRecoveryNotice = useCallback(() => {
+  const clearTransientNotice = useCallback(() => {
     const rec = recoveryNoteRef.current;
-    if (!rec) return;
+    const hist = historyNoteRef.current;
+    if (!rec && !hist) return;
     recoveryNoteRef.current = '';
-    setNote((cur) => (cur === rec ? '' : cur.replace(rec, '').trim()));
+    historyNoteRef.current = '';
+    setNote((cur) => {
+      let next = cur;
+      if (rec) next = next === rec ? '' : next.replace(rec, '').trim();
+      if (hist && next === hist) next = '';
+      return next;
+    });
   }, []);
 
   const send = useCallback(
     (action: Action, after?: (patch: Patch) => void) => {
       setRestored(null);
-      clearRecoveryNotice();
+      clearTransientNotice();
       draftCopy.cancel();
       typing.current = { scenario: typing.current.scenario, cell: null, text: '' };
       run(() => applyInQueue(action, after));
     },
-    [applyInQueue, clearRecoveryNotice, draftCopy, run],
+    [applyInQueue, clearTransientNotice, draftCopy, run],
   );
 
   const updateSection = useCallback(
@@ -895,8 +903,17 @@ export function App() {
   const history = (way: 'undo' | 'redo') => {
     const { cell } = flush();
     run(async () => {
-      receive(await (way === 'undo' ? api.undo() : api.redo()));
+      const label = way === 'undo' ? studyRef.current?.undo : studyRef.current?.redo;
+      const patch = await (way === 'undo' ? api.undo() : api.redo());
+      receive(patch);
       if (way === 'undo') setNoteUndo(false);
+      if (patch.changes.length > 0 && label) {
+        const msg = way === 'undo' ? `Undid: ${label}` : `Redid: ${label}`;
+        recoveryNoteRef.current = '';
+        historyNoteRef.current = msg;
+        setNote(msg);
+        setNoteUndo(false);
+      }
       focusNext.current = cell;
     });
   };
