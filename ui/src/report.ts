@@ -13,7 +13,26 @@ export type SectionKind =
   | 'lopa'
   | 'recommendations'
   | 'safeguards'
-  | 'signoff';
+  | 'signoff'
+  | 'attendance'
+  | 'parkinglot'
+  | 'moc'
+  | 'sce'
+  | 'attachments'
+  | 'checklists'
+  | 'bowties'
+  | 'methodologies';
+
+export const APPENDIX_SECTIONS: readonly Section[] = [
+  { id: 'attendance', kind: 'attendance', title: 'Team Attendance & Qualification Matrix', text: '', on: true, newPage: true },
+  { id: 'parkinglot', kind: 'parkinglot', title: 'Parking Lot & PSI Gaps', text: '', on: true, newPage: true },
+  { id: 'moc', kind: 'moc', title: 'Management of Change (MOC) Register', text: '', on: true, newPage: true },
+  { id: 'sce', kind: 'sce', title: 'Safety-Critical Equipment (SCE) Register', text: '', on: true, newPage: true },
+  { id: 'attachments', kind: 'attachments', title: 'Attachments & Appendices', text: '', on: true, newPage: true },
+  { id: 'checklists', kind: 'checklists', title: 'Compliance Checklists', text: '', on: true, newPage: true },
+  { id: 'bowties', kind: 'bowties', title: 'Bowtie Analyses', text: '', on: true, newPage: true },
+  { id: 'methodologies', kind: 'methodologies', title: 'Risk Assessments', text: '', on: true, newPage: true },
+];
 
 export type Section = { id: string; kind: SectionKind; title: string; text: string; on: boolean; newPage: boolean };
 /** Millimetres. */
@@ -89,7 +108,13 @@ function parsed<T>(entry: Entry | undefined, fallback: T): T {
   }
 }
 
-export const reportOf = (entries: Entries): ReportSetup => parsed(entries.get(REPORT_ID), EMPTY);
+export function reportOf(entries: Entries): ReportSetup {
+  const setup = parsed(entries.get(REPORT_ID), EMPTY);
+  if (!setup.sections.length) return setup;
+  const existing = new Set(setup.sections.map((s) => s.kind));
+  const missing = APPENDIX_SECTIONS.filter((s) => !existing.has(s.kind));
+  return missing.length ? { ...setup, sections: [...setup.sections, ...missing] } : setup;
+}
 export const detailsOf = (entries: Entries): Record<string, string> => parsed(entries.get(DETAILS_ID), {});
 
 export function pictureOf(entries: Entries, id: string): Picture | undefined {

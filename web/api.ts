@@ -6,7 +6,7 @@ import type { Opened, Patch, RoomData } from '../ui/src/model';
 import * as engine from './pkg/hazwright_web';
 import wasm from './pkg/hazwright_web_bg.wasm?url';
 import { fillSample } from './sample';
-import { ask, setState } from './state';
+import { ask, getState, setState } from './state';
 import * as storage from './storage';
 
 export type { Action } from '../ui/src/api';
@@ -70,6 +70,20 @@ export const api: (typeof windows)['api'] = {
     throw 'Encrypted study files work only in the Windows program.';
   },
   openRoom: async () => setState({ roomOpen: true }),
+  toggleRoom: async () => {
+    const next = !getState().roomOpen;
+    setState({ roomOpen: next });
+    return next;
+  },
+  setRoomFullscreen: async (fullscreen: boolean) => {
+    if (fullscreen) {
+      await document.documentElement.requestFullscreen?.().catch(() => {});
+    } else if (document.fullscreenElement) {
+      await document.exitFullscreen?.().catch(() => {});
+    }
+    return Boolean(document.fullscreenElement);
+  },
+  getRoomFullscreen: async () => Boolean(document.fullscreenElement),
   pickReportFile: async (suggested) => suggested,
   pickExportFile: async (suggested) => suggested,
   // A browser downloads it.

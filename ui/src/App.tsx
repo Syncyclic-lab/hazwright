@@ -245,12 +245,12 @@ const HEADER_MODULES: { key?: ModuleKey; view: View; label: string }[] = [
   { key: 'hazop', view: 'hazop', label: 'HAZOP' },
   { key: 'lopa', view: 'lopa', label: 'LOPA' },
   { key: 'pid', view: 'pid', label: 'P&ID' },
+  { key: 'checklists', view: 'checklists', label: 'Checklists' },
   { view: 'report', label: 'Report' },
 ];
 
 const TOOL_ITEMS: { view: View; label: string; shortLabel: string; registersTab?: RegisterTab }[] = [
   { view: 'bowtie', label: 'Bowtie', shortLabel: 'Bowtie' },
-  { view: 'checklists', label: 'Checklists', shortLabel: 'Checklists' },
   { view: 'methodologies', label: 'Methods', shortLabel: 'Methods' },
   { view: 'registers', label: 'Registers & SCE', shortLabel: 'Registers', registersTab: 'recommendations' },
   { view: 'revalidation', label: 'Revalidation & MOC', shortLabel: 'Revalidation' },
@@ -266,8 +266,58 @@ const baseFileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 const created = (patch: Patch, kind: Entry['kind']) => patch.changes.find((c) => !c.before && c.after?.kind === kind)?.after;
 
 export function mapGovParkingCategory(cat: ParkingCategory): ParkingLotCategory {
-  if (cat === 'data-needed' || cat === 'action') return 'psi-gap';
+  if (cat === 'question') return 'question';
+  if (cat === 'data-needed') return 'psi-gap';
+  if (cat === 'action') return 'action';
+  if (cat === 'follow-up') return 'follow-up';
   return 'off-topic';
+}
+
+function KeysPopover() {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: globalThis.MouseEvent) => {
+      if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [open]);
+
+  return (
+    <div ref={box} className="keys">
+      <Button
+        kind="subtle"
+        className="keys-trigger"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+      >
+        Keys
+      </Button>
+      {open && (
+        <div className="keys-popover" role="dialog" aria-label="Keyboard shortcuts">
+          <dl>
+            {KEY_HELP.map(([keys, does]) => (
+              <div key={keys}>
+                <dt>{keys}</dt>
+                <dd>{does}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function sameTagCatalog(a: TagCatalogEntry[], b: TagCatalogEntry[]) {
@@ -395,6 +445,7 @@ export async function buildLegacyGovernanceMigration(entries: Entries): Promise<
       title: item.text.trim(),
       detail: item.resolution?.trim() ?? '',
       ...(item.nodeId ? { nodeId: item.nodeId } : {}),
+      ...(item.deviationId ? { deviationId: item.deviationId } : {}),
       owner: item.owner?.trim() ?? '',
       resolved: item.status === 'resolved' || item.status === 'promoted',
       createdAt: item.createdAt || new Date().toISOString(),
@@ -1527,7 +1578,12 @@ export function App() {
     });
   };
 
-  const openRoom = () => run(api.openRoom);
+  const toggleRoom = () =>
+    run(async () => {
+      const opened = await api.toggleRoom();
+      setRoomOpen(opened);
+      if (!opened) setRoomFrozen(false);
+    });
   const openSetup = (tab?: string) => { setSetupTab(tab); goView('setup'); };
 
   const files = useMemo(() => ({
@@ -1697,7 +1753,7 @@ export function App() {
         cmd('Workshop and projector', 'Quick parking lot', openPanel(() => setQuickParkingOpen(true)), 'Ctrl+Shift+N', 'note question follow up issue'),
         cmd('Workshop and projector', 'Toggle Parking lot drawer', openPanel(() => setPsiDrawerOpen((o) => !o)), 'Ctrl+Shift+Q', 'psi gap parking lot assumption redline drawer'),
         cmd('Workshop and projector', 'Daily summary', openPanel(() => setWrapUpOpen(true)), undefined, '4:30 pm wrap up daily summary brief plant manager email attendance'),
-        cmd('Workshop and projector', 'Open Room view', openRoom, undefined, 'projector'),
+        cmd('Workshop and projector', roomOpen ? 'Close Room view' : 'Open Room view', toggleRoom, undefined, 'projector'),
         cmd('Workshop and projector', 'Freeze or unfreeze the Room view', () => room.toggleFreeze(), 'Ctrl+Shift+P'),
         cmd('Workshop and projector', 'Switch row spacing: compact or comfortable', switchDensity, 'Ctrl+Shift+D', 'density'),
         ...TABS.map((tab) => cmd('Study setup', `Study setup: ${tab.name}`, () => openSetup(tab.id))),
@@ -2104,12 +2160,17 @@ export function App() {
           />
         </span>
         <Button kind="subtle" aria-pressed={aiOpen} title="AI Assistant (Ctrl+Shift+A)" onClick={() => setAiOpen((o) => !o)}>AI</Button>
-        <details className="keys">
-          <summary>Keys</summary>
-          <dl>{KEY_HELP.map(([keys, does]) => <div key={keys}><dt>{keys}</dt><dd>{does}</dd></div>)}</dl>
-        </details>
+        <KeysPopover />
         <Button title="Commands (Ctrl+K)" onClick={() => setCommandsOpen(true)}>Commands</Button>
-        <Button kind="primary" onClick={openRoom}>Room view</Button>
+        <Button
+          kind="primary"
+          className="room-btn"
+          aria-pressed={roomOpen}
+          title={roomOpen ? 'Close Room view' : 'Open Room view'}
+          onClick={toggleRoom}
+        >
+          Room view
+        </Button>
       </header>
       <SessionStampBar
         data={sessionsData}
@@ -2308,6 +2369,7 @@ export function App() {
                     title: item.text,
                     detail: item.resolution || '',
                     nodeId: item.nodeId || undefined,
+                    deviationId: item.deviationId || undefined,
                     owner: item.owner || '',
                     createdAt: item.createdAt || new Date().toISOString(),
                   }),
@@ -2324,9 +2386,13 @@ export function App() {
         )}
         {psiDrawerOpen && (
           <LazyPsiDrawer
-            open={psiDrawerOpen} data={sessionsData} entries={study.entries} activeNodeId={node?.id ?? null}
+            open={psiDrawerOpen} data={sessionsData} entries={study.entries} activeNodeId={node?.id ?? null} activeDeviationId={deviation?.id ?? null}
             onChange={handleSessionsChange} onClose={() => setPsiDrawerOpen(false)}
-            onSelectNode={(id) => { goNode(id); setPsiDrawerOpen(false); }}
+            onSelectNode={(nid, did) => {
+              if (did) goDeviation(did, nid);
+              else goNode(nid);
+              setPsiDrawerOpen(false);
+            }}
           />
         )}
         {(aiOpen || aiEverOpened) && (

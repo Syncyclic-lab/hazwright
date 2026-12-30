@@ -13,10 +13,33 @@ export const REQUIRED_OSHA_DISCIPLINES: readonly AttendeeDiscipline[] = DEFAULT_
 
 export type SessionAttendee = { id: string; name: string; role: string; discipline: AttendeeDiscipline; qualifications: string; company?: string };
 export type WorkshopSession = { id: string; label: string; date: string; startTime: string; endTime?: string; notes?: string; attendees: SessionAttendee[]; touchedNodeIds: string[] };
-export type ParkingLotCategory = 'psi-gap' | 'off-topic' | 'assumption' | 'redline';
-export const PARKING_LOT_CATEGORIES: readonly ParkingLotCategory[] = ['psi-gap', 'off-topic', 'assumption', 'redline'] as const;
-export const PARKING_LOT_CATEGORY_LABELS: Record<ParkingLotCategory, string> = { 'psi-gap': 'PSI Gap', 'off-topic': 'Off-Topic', assumption: 'Assumption', redline: 'P&ID Redline' };
-export type ParkingLotItem = { id: string; category: ParkingLotCategory; title: string; detail: string; nodeId?: string; owner: string; resolved: boolean; createdAt: string; resolvedAt?: string; sessionId?: string };
+export type ParkingLotCategory = 'question' | 'psi-gap' | 'action' | 'follow-up' | 'assumption' | 'redline' | 'off-topic';
+export const PARKING_LOT_CATEGORIES: readonly ParkingLotCategory[] = ['question', 'psi-gap', 'action', 'follow-up', 'assumption', 'redline', 'off-topic'] as const;
+export const PARKING_LOT_CATEGORY_LABELS: Record<ParkingLotCategory, string> = {
+  question: 'Question',
+  'psi-gap': 'PSI Gap',
+  action: 'Action',
+  'follow-up': 'Follow-up',
+  assumption: 'Assumption',
+  redline: 'P&ID Redline',
+  'off-topic': 'Off-Topic',
+};
+export type ParkingLotItem = {
+  id: string;
+  category: ParkingLotCategory;
+  title: string;
+  detail: string;
+  nodeId?: string;
+  deviationId?: string;
+  scenarioId?: string;
+  cellKey?: string;
+  promotedItemId?: string;
+  owner: string;
+  resolved: boolean;
+  createdAt: string;
+  resolvedAt?: string;
+  sessionId?: string;
+};
 export type SessionLogData = { activeSessionId: string | null; sessions: WorkshopSession[]; parkingLot: ParkingLotItem[]; requiredDisciplines?: AttendeeDiscipline[] };
 export const EMPTY_SESSION_LOG: SessionLogData = { activeSessionId: null, sessions: [], parkingLot: [] };
 
@@ -57,10 +80,15 @@ function cleanPark(r: unknown): ParkingLotItem | null {
   if (!isO(r)) return null;
   const title = tr(r.title);
   if (!title) return null;
-  const nodeId = str(r.nodeId), resolvedAt = str(r.resolvedAt), sessionId = str(r.sessionId);
+  const nodeId = str(r.nodeId), deviationId = str(r.deviationId), scenarioId = str(r.scenarioId), cellKey = str(r.cellKey), promotedItemId = str(r.promotedItemId), resolvedAt = str(r.resolvedAt), sessionId = str(r.sessionId);
   return {
     id: str(r.id) || newId(), category: asC(r.category), title, detail: str(r.detail),
-    ...(nodeId ? { nodeId } : {}), owner: str(r.owner), resolved: Boolean(r.resolved),
+    ...(nodeId ? { nodeId } : {}),
+    ...(deviationId ? { deviationId } : {}),
+    ...(scenarioId ? { scenarioId } : {}),
+    ...(cellKey ? { cellKey } : {}),
+    ...(promotedItemId ? { promotedItemId } : {}),
+    owner: str(r.owner), resolved: Boolean(r.resolved),
     createdAt: str(r.createdAt) || new Date().toISOString(), ...(resolvedAt ? { resolvedAt } : {}), ...(sessionId ? { sessionId } : {}),
   };
 }
@@ -206,20 +234,65 @@ export const removeAttendeeFromSession = (d: SessionLogData, sid: string, aid: s
 export const stampNodeInActiveSession = (d: SessionLogData, nid: string): SessionLogData =>
   !nid || !d.activeSessionId ? d : mapS(d, d.activeSessionId, (s) => (s.touchedNodeIds.includes(nid) ? s : { ...s, touchedNodeIds: [...s.touchedNodeIds, nid] }));
 
-export type AddParkingLotInput = { id?: string; category: ParkingLotCategory; title: string; detail?: string; nodeId?: string; owner?: string; sessionId?: string; createdAt?: string };
+export type AddParkingLotInput = {
+  id?: string;
+  category: ParkingLotCategory;
+  title: string;
+  detail?: string;
+  nodeId?: string;
+  deviationId?: string;
+  scenarioId?: string;
+  cellKey?: string;
+  promotedItemId?: string;
+  owner?: string;
+  sessionId?: string;
+  createdAt?: string;
+};
 export function addParkingLotItem(d: SessionLogData, i: AddParkingLotInput): SessionLogData {
   const title = i.title.trim();
   if (!title) return d;
   const sid = i.sessionId ?? d.activeSessionId;
-  return { ...d, parkingLot: [{ id: i.id ?? newId(), category: i.category, title, detail: (i.detail ?? '').trim(), ...(i.nodeId ? { nodeId: i.nodeId } : {}), owner: (i.owner ?? '').trim(), resolved: false, createdAt: i.createdAt ?? new Date().toISOString(), ...(sid ? { sessionId: sid } : {}) }, ...d.parkingLot] };
+  return {
+    ...d,
+    parkingLot: [
+      {
+        id: i.id ?? newId(),
+        category: i.category,
+        title,
+        detail: (i.detail ?? '').trim(),
+        ...(i.nodeId ? { nodeId: i.nodeId } : {}),
+        ...(i.deviationId ? { deviationId: i.deviationId } : {}),
+        ...(i.scenarioId ? { scenarioId: i.scenarioId } : {}),
+        ...(i.cellKey ? { cellKey: i.cellKey } : {}),
+        ...(i.promotedItemId ? { promotedItemId: i.promotedItemId } : {}),
+        owner: (i.owner ?? '').trim(),
+        resolved: false,
+        createdAt: i.createdAt ?? new Date().toISOString(),
+        ...(sid ? { sessionId: sid } : {}),
+      },
+      ...d.parkingLot,
+    ],
+  };
 }
 const mapP = (d: SessionLogData, id: string, fn: (i: ParkingLotItem) => ParkingLotItem): SessionLogData => {
   let hit = false;
   const parkingLot = d.parkingLot.map((i) => (i.id === id ? ((hit = true), fn(i)) : i));
   return hit ? { ...d, parkingLot } : d;
 };
-export const updateParkingLotItem = (d: SessionLogData, id: string, p: Partial<Pick<ParkingLotItem, 'category' | 'title' | 'detail' | 'nodeId' | 'owner'>>): SessionLogData =>
-  mapP(d, id, (i) => { const n: ParkingLotItem = { ...i, ...p }; if (!n.nodeId) delete n.nodeId; return n; });
+export const updateParkingLotItem = (
+  d: SessionLogData,
+  id: string,
+  p: Partial<Pick<ParkingLotItem, 'category' | 'title' | 'detail' | 'nodeId' | 'deviationId' | 'scenarioId' | 'cellKey' | 'promotedItemId' | 'owner'>>,
+): SessionLogData =>
+  mapP(d, id, (i) => {
+    const n: ParkingLotItem = { ...i, ...p };
+    if (!n.nodeId) delete n.nodeId;
+    if (!n.deviationId) delete n.deviationId;
+    if (!n.scenarioId) delete n.scenarioId;
+    if (!n.cellKey) delete n.cellKey;
+    if (!n.promotedItemId) delete n.promotedItemId;
+    return n;
+  });
 export const toggleParkingLotResolved = (d: SessionLogData, id: string, at: string = new Date().toISOString()): SessionLogData =>
   mapP(d, id, (i) => { if (!i.resolved) return { ...i, resolved: true, resolvedAt: at }; const n = { ...i, resolved: false }; delete n.resolvedAt; return n; });
 export const deleteParkingLotItem = (d: SessionLogData, id: string): SessionLogData => { const f = d.parkingLot.filter((i) => i.id !== id); return f.length === d.parkingLot.length ? d : { ...d, parkingLot: f }; };

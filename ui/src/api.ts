@@ -115,6 +115,22 @@ export const api = {
   recoverDamagedCopy: (source: string, target: string, passphrase?: string) =>
     invoke<void>('recover_damaged_copy', { source, target, passphrase: passphrase ?? null }),
   openRoom: () => invoke<void>('open_room'),
+  toggleRoom: () => invoke<boolean>('toggle_room'),
+  setRoomFullscreen: async (fullscreen: boolean): Promise<boolean> => {
+    if (!isTauriRuntime()) {
+      if (fullscreen) {
+        await document.documentElement.requestFullscreen?.().catch(() => {});
+      } else if (document.fullscreenElement) {
+        await document.exitFullscreen?.().catch(() => {});
+      }
+      return Boolean(document.fullscreenElement);
+    }
+    return invoke<boolean>('set_room_fullscreen', { fullscreen });
+  },
+  getRoomFullscreen: async (): Promise<boolean> => {
+    if (!isTauriRuntime()) return Boolean(document.fullscreenElement);
+    return invoke<boolean>('get_room_fullscreen');
+  },
   pickReportFile: (suggested: string) =>
     save({ filters: [{ name: 'PDF', extensions: ['pdf'] }], defaultPath: suggested }),
   /** The bytes go as they are; the file name travels beside them. */

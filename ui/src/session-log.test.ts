@@ -565,4 +565,37 @@ describe('buildDailyWrapUp', () => {
       consequence: 'Relief valve lifts to flare',
     });
   });
+
+  it('preserves question, action, follow-up categories and deviationId on parking lot items (#28a)', () => {
+    let data = EMPTY_SESSION_LOG;
+    data = addParkingLotItem(data, {
+      id: 'p-q',
+      category: 'question',
+      title: 'Verify high level trip setpoint',
+      nodeId: 'n1',
+      deviationId: 'd-high-level',
+      owner: 'Dana',
+    });
+    data = addParkingLotItem(data, {
+      id: 'p-a',
+      category: 'action',
+      title: 'Pull relief basis calculation',
+      nodeId: 'n1',
+      deviationId: 'd-high-pressure',
+    });
+    const roundTripped = parseSessionLog(serializeSessionLog(data));
+    const q = roundTripped.parkingLot.find((i) => i.id === 'p-q');
+    const a = roundTripped.parkingLot.find((i) => i.id === 'p-a');
+    expect(q).toMatchObject({
+      category: 'question',
+      nodeId: 'n1',
+      deviationId: 'd-high-level',
+      owner: 'Dana',
+    });
+    expect(a).toMatchObject({
+      category: 'action',
+      nodeId: 'n1',
+      deviationId: 'd-high-pressure',
+    });
+  });
 });
