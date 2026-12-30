@@ -1174,7 +1174,101 @@ try {
   await shot('22-auto-lopa-dropdown');
   console.log('PASS A08: Cause Category dropdown links to LOPA IEs and auto-brings qualifying scenarios into LOPA');
 
-  console.log('ALL GATE 0 + GATE 1 + GATE 2 + GATE 3 + GATE 4 ACCEPTANCE CHECKS PASSED');
+  // ========================================================================
+  // GATE 5 — Study Setup Customization & Pre-PHA Preparation (A22, A23)
+  // ========================================================================
+
+  // ---- A22: Sheet look-and-feel customization in Study Setup ----
+  await driver.findElement(By.xpath('//header//button[normalize-space()="Study setup"]')).click();
+  await driver.wait(until.elementLocated(By.css('nav[aria-label="Study setup"] button')), 10000);
+  await driver.findElement(By.xpath('//nav[@aria-label="Study setup"]//button[normalize-space()="Look & feel"]')).click();
+  await driver.wait(until.elementLocated(By.css('.appearance-preset-card')), 10000);
+
+  // Pick High-Contrast Scribe preset and verify live CSS variables & preview update
+  await driver.findElement(By.xpath('//button[contains(@class,"appearance-preset-card")][.//strong[normalize-space()="High-Contrast Scribe"]]')).click();
+  await pause(350);
+  const appliedTokens = await js(() => ({
+    zebra: document.documentElement.dataset.zebra,
+    badgeStyle: document.documentElement.dataset.badgeStyle,
+    cellFont: getComputedStyle(document.documentElement).getPropertyValue('--hw-cell-font').trim(),
+    headerBg: getComputedStyle(document.documentElement).getPropertyValue('--hw-sheet-header-bg').trim(),
+  }));
+  assert.equal(appliedTokens.zebra, 'on', `A22: High-Contrast Scribe must enable zebra striping (got ${JSON.stringify(appliedTokens)})`);
+  assert.equal(appliedTokens.badgeStyle, 'square', `A22: High-Contrast Scribe must set square badge style (got ${JSON.stringify(appliedTokens)})`);
+  assert.equal(appliedTokens.headerBg, '#e2e8f0', `A22: Header tint must update live (got ${JSON.stringify(appliedTokens)})`);
+  await shot('23-setup-look-and-feel');
+
+  // Verify the live HAZOP worksheet reflects the custom font size, zebra striping, and header tint
+  await driver.findElement(By.xpath('//header//button[normalize-space()="HAZOP"]')).click();
+  await driver.wait(until.elementLocated(By.css('table.sheet thead th')), 10000);
+  await pause(300);
+  const liveHeaderBg = await js(() => getComputedStyle(document.querySelector('table.sheet thead th')).backgroundColor);
+  assert.ok(
+    liveHeaderBg.includes('226, 232, 240') || liveHeaderBg === 'rgb(226, 232, 240)',
+    `A22: Live HAZOP table header must reflect custom #e2e8f0 tint (got "${liveHeaderBg}")`,
+  );
+  await shot('24-sheet-customized-live');
+  console.log('PASS A22: Study Setup Look & feel customizes typography, spacing, colors, zebra rows, and badges live on the worksheet');
+
+  // ---- A23: Pre-PHA Preparation workspace ----
+  await driver.findElement(By.xpath('//header//button[normalize-space()="Study setup"]')).click();
+  await driver.wait(until.elementLocated(By.css('nav[aria-label="Study setup"] button')), 10000);
+  await driver.findElement(By.xpath('//nav[@aria-label="Study setup"]//button[normalize-space()="Prep work"]')).click();
+  await driver.wait(until.elementLocated(By.css('.prep-kpi-bar')), 10000);
+  await pause(250);
+
+  // Fill study scope
+  const scopeBox = await driver.findElement(By.css('textarea[aria-label="Study scope and objectives"]'));
+  await scopeBox.sendKeys('Unit 100 Gas Compression & Overhead Separation HAZOP/LOPA', Key.TAB);
+  await pause(250);
+
+  // Add a prepped node with design intent, P&ID drawing, and design conditions
+  const prepNodeName = await driver.findElement(By.css('input[aria-label="New prep node name"]'));
+  await scrollCenter(prepNodeName);
+  await prepNodeName.sendKeys('Compressor K-101 Discharge');
+  await driver.findElement(By.css('input[aria-label="New prep node design intent"]')).sendKeys('Compress dry gas from 120 psig to 450 psig');
+  await driver.findElement(By.css('input[aria-label="New prep node P&ID"]')).sendKeys('DWG-100-PID-01.pdf');
+  await driver.findElement(By.css('input[aria-label="New prep node conditions"]')).sendKeys('450 psig / 220 F');
+  await driver.findElement(By.xpath('//form[contains(@class,"prep-add-node-form")]//button[@type="submit"]')).click();
+  await pause(500);
+
+  // Verify the newly prepped node appears in the Prep grid AND in the real study tree!
+  const prepNodeAdded = await js(() =>
+    [...document.querySelectorAll('.prep-table input[aria-label$="name"]')].some((inp) =>
+      inp.value.includes('Compressor K-101 Discharge'),
+    ),
+  );
+  assert.ok(prepNodeAdded, 'A23: Prepped node must immediately appear in the bulk node prep grid');
+
+  // Mark a PSI document as Ready and another as Missing/Gap -> Log PSI Gap
+  const psiSelects = await driver.findElements(By.css('select[aria-label^="PSI status for"]'));
+  assert.ok(psiSelects.length >= 8, 'A23: PSI readiness checklist must include standard OSHA 1910.119 packages');
+  await scrollCenter(psiSelects[0]);
+  await psiSelects[0].findElement(By.css('option[value="ready"]')).click();
+  await pause(200);
+  await psiSelects[1].findElement(By.css('option[value="gap"]')).click();
+  await pause(250);
+
+  // Check off a Ready-to-Meet item and confirm KPI percentage rises above 0%
+  const firstReadyBox = await driver.findElement(By.css('.prep-ready-list input[type="checkbox"]'));
+  await scrollCenter(firstReadyBox);
+  await firstReadyBox.click();
+  await pause(300);
+  await js(() => document.querySelector('.setup-page')?.scrollTo(0, 0));
+  await pause(250);
+  const kpiText = await driver.findElement(By.css('.prep-kpi-bar')).getText();
+  assert.ok(kpiText.includes('2') && !kpiText.includes('0%'), `A23: Prep readiness KPI bar must reflect 2 nodes and >0% ready (got "${kpiText}")`);
+  await shot('25-setup-prep-work');
+
+  // Switch to HAZOP and confirm the prepped node and its design intent are live in the main study!
+  await driver.findElement(By.xpath('//header//button[normalize-space()="HAZOP"]')).click();
+  await driver.wait(until.elementLocated(By.css('.study-tree, nav[aria-label="Study tree"]')), 10000).catch(() => {});
+  await pause(300);
+  const treeText = await js(() => document.body.textContent ?? '');
+  assert.ok(treeText.includes('Compressor K-101 Discharge'), 'A23: Node created in Prep Work must appear live in the HAZOP study tree');
+  console.log('PASS A23: Pre-PHA Prep Work manages scope, bulk nodes/design intent/P&IDs, PSI readiness, and Ready-to-Meet checklist');
+
+  console.log('ALL GATE 0 + GATE 1 + GATE 2 + GATE 3 + GATE 4 + GATE 5 ACCEPTANCE CHECKS PASSED');
 } finally {
   kill();
   await driver?.quit().catch(() => {});

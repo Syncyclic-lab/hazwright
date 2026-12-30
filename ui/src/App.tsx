@@ -2,6 +2,7 @@
 // and applies the small patch that comes back.
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
 import { api, room, type Action, type ScenarioItemInput } from './api';
+import { APPEARANCE_ID, appearanceOf, applyAppearanceToDocument } from './appearance';
 import { evaluateAutoLopa } from './auto-lopa';
 import type { AiSuggestion, AiTaskId } from './ai';
 import type { BowtieDiagram } from './bowtie';
@@ -11,6 +12,7 @@ import { newId } from './columns';
 import { Commands, type Command } from './Commands';
 import { useDensity } from './density';
 import { DropHint, useFileDrop } from './drop';
+import { fit } from './fit';
 import { governanceOf, type ParkingCategory } from './governance';
 import { setupOf } from './hazop';
 import { NOTHING, recorded } from './lookback';
@@ -638,6 +640,13 @@ export function App() {
   const setup = useMemo(() => setupOf(entries), [hazopEntry]);
   const matrixEntry = entries.get('setup:matrix');
   const matrix = useMemo(() => matrixOf(entries), [matrixEntry]);
+  const appearanceEntry = entries.get(APPEARANCE_ID);
+  const appearance = useMemo(() => appearanceOf(entries), [appearanceEntry]);
+
+  useEffect(() => {
+    applyAppearanceToDocument(appearance, density);
+    document.querySelectorAll<HTMLElement>('.cell textarea').forEach(fit);
+  }, [appearance, density]);
 
   const liveAudit = useMemo(() => (study && view === 'quality' ? auditStudy(study.entries, index, formulasApproved) : null), [study, view, index, formulasApproved]);
   useEffect(() => {
@@ -2325,7 +2334,7 @@ export function App() {
         </div>
       ))}
       {view === 'setup' ? (
-        <Setup first={setupTab} entries={study.entries} send={send} files={files} />
+        <Setup first={setupTab} entries={study.entries} send={send} files={files} onOpenPidStudio={() => goView('pid')} />
       ) : view === 'report' ? (
         <ReportScreen entries={study.entries} title={study.title} send={send} onExportStudy={saveCopy} onOpenQuality={() => goView('quality')} />
       ) : view === 'lopa' ? (

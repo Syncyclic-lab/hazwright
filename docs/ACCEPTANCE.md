@@ -68,8 +68,8 @@ Every item below is written as a concrete **pass / fail** behaviour in the runni
 
 ## Gate 5 — Study Setup Customization & Pre-PHA Preparation Workspace
 
-- [ ] **A22 — Sheet look-and-feel customization in Study Setup**: Study Setup lets users customize font family, text size, row padding/height, header/zebra colors, and badge styling live on the worksheet.
-- [ ] **A23 — Pre-PHA Preparation workspace**: Study Setup includes a dedicated Prep Work tab for scope/boundaries, bulk node setup (name, type, design intent, design conditions, P&IDs), PSI readiness checklist, prior PHA actions/incidents/MOCs, team roster, and a "Ready to meet" checklist.
+- [x] **A22 — Sheet look-and-feel customization in Study Setup**: Study Setup lets users customize font family, text size, row padding/height, header/zebra colors, and badge styling live on the worksheet.
+- [x] **A23 — Pre-PHA Preparation workspace**: Study Setup includes a dedicated Prep Work tab for scope/boundaries, bulk node setup (name, type, design intent, design conditions, P&IDs), PSI readiness checklist, prior PHA actions/incidents/MOCs, team roster, and a "Ready to meet" checklist.
 
 ---
 

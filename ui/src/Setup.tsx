@@ -2,18 +2,21 @@
 // opened from the header. Each part of the program adds one tab.
 import { useEffect, useState } from 'react';
 import type { Action } from './api';
+import { AppearanceTab } from './AppearanceTab';
 import { HazopTab } from './HazopTab';
 import { lopaTab } from './LopaSetup';
 import { MatrixEditor } from './MatrixEditor';
-import type { Entries } from './model';
+import type { Entries, Patch } from './model';
+import { PrepWorkTab } from './PrepWorkTab';
 import { SetupFileTab } from './SetupFileTab';
 import './setup.scss';
 
 /** What every tab is given. It reads settings from `entries` and changes them with `send`. */
 export type SetupProps = {
   entries: Entries;
-  send: (action: Action) => void;
+  send: (action: Action, after?: (patch: Patch) => void) => void;
   files: { saveMatrix: () => void; loadMatrix: () => void };
+  onOpenPidStudio?: () => void;
 };
 
 type Tab = { id: string; name: string; about: string; Tab: (props: SetupProps) => React.ReactNode };
@@ -27,6 +30,18 @@ export const TABS: Tab[] = [
   },
   { id: 'hazop', name: 'HAZOP', about: 'Build your own version of the worksheet.', Tab: HazopTab },
   lopaTab,
+  {
+    id: 'appearance',
+    name: 'Look & feel',
+    about: 'Customize worksheet typography, row spacing, colors, grid lines, and badge styling live.',
+    Tab: AppearanceTab,
+  },
+  {
+    id: 'prep',
+    name: 'Prep work',
+    about: 'Pre-PHA preparation: scope, bulk nodes & design intent, P&IDs, PSI checklist, prior PHA items, and team readiness.',
+    Tab: PrepWorkTab,
+  },
   { id: 'file', name: 'Save or load', about: 'Set up once, then use it in every new study.', Tab: SetupFileTab },
 ];
 
