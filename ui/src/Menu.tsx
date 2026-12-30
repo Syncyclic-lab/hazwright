@@ -55,9 +55,9 @@ export function ContextMenu(props: { x: number; y: number; items: MenuItem[]; on
   );
 }
 
-type Props = { label: string; name?: string; caret?: boolean; items: MenuItem[] };
+type Props = { label: string; name?: string; caret?: boolean; buttonTabIndex?: number; items: MenuItem[] };
 
-export function Menu({ label, name, caret = true, items }: Props) {
+export function Menu({ label, name, caret = true, buttonTabIndex, items }: Props) {
   const [open, setOpen] = useState(false);
   return (
     <div
@@ -67,6 +67,7 @@ export function Menu({ label, name, caret = true, items }: Props) {
     >
       <button
         type="button"
+        tabIndex={buttonTabIndex}
         aria-label={name}
         aria-haspopup="menu"
         aria-expanded={open}

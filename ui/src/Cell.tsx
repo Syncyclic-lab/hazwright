@@ -18,6 +18,13 @@ type Props = {
   tagCatalog?: TagCatalogEntry[];
   preferredNodeId?: string;
   shared?: { count: number; causes: () => string[] };
+  managedSelection?: boolean;
+  selected?: boolean;
+  editing?: boolean;
+  onSelectCell?: () => void;
+  onStartEdit?: () => void;
+  onExitEdit?: () => void;
+  onNavigateGrid?: (dir: 'up' | 'down' | 'left' | 'right') => void;
   onCommit: (text: string, everywhere: boolean) => void;
   onDraft: (cell: string, text: string | null) => void;
   onFocusText: (text: string) => void;
@@ -50,15 +57,17 @@ export const Cell = memo(
     const [focused, setFocused] = useState(false);
     const [everywhere, setEverywhere] = useState(false);
     const [sharedTitle, setSharedTitle] = useState<string>();
+    const wrap = useRef<HTMLDivElement>(null);
     const box = useRef<HTMLTextAreaElement>(null);
     const saved = useRef(props.value);
     const skipBlur = useRef(false);
+    const isEditing = !props.managedSelection || Boolean(props.editing);
     const dirty = text !== props.value;
-    const list = focused && dirty && props.suggestions ? props.suggestions(text) : [];
+    const list = focused && isEditing && dirty && props.suggestions ? props.suggestions(text) : [];
 
     const activeTagToken = useMemo(
-      () => (!focused || list.length > 0 || tagDismissed || !props.tagCatalog?.length ? null : extractActiveTagToken(text, cursorPos)),
-      [focused, list.length, tagDismissed, props.tagCatalog, text, cursorPos],
+      () => (!focused || !isEditing || list.length > 0 || tagDismissed || !props.tagCatalog?.length ? null : extractActiveTagToken(text, cursorPos)),
+      [focused, isEditing, list.length, tagDismissed, props.tagCatalog, text, cursorPos],
     );
 
     const tagList = useMemo(() => {
@@ -114,6 +123,55 @@ export const Cell = memo(
       setEverywhere(false);
     };
 
+    const enterEdit = (selectEnd = true) => {
+      props.onSelectCell?.();
+      props.onStartEdit?.();
+      requestAnimationFrame(() => {
+        const el = box.current;
+        if (!el) return;
+        el.focus();
+        if (selectEnd) {
+          const end = el.value.length;
+          el.setSelectionRange(end, end);
+        }
+      });
+    };
+
+    const onWrapperKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (e.target !== wrap.current) return;
+      if (e.key === 'Enter' || e.key === 'F2') {
+        e.preventDefault();
+        enterEdit(true);
+      } else if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        e.preventDefault();
+        if (box.current) step(box.current, e.shiftKey ? -1 : 1);
+      } else if (e.key === 'ArrowUp' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        props.onNavigateGrid?.('up');
+      } else if (e.key === 'ArrowDown' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        props.onNavigateGrid?.('down');
+      } else if (e.key === 'ArrowLeft' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        props.onNavigateGrid?.('left');
+      } else if (e.key === 'ArrowRight' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        props.onNavigateGrid?.('right');
+      } else if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        // Typing a character directly on a selected cell opens edit mode without losing that keystroke.
+        e.preventDefault();
+        const nextText = `${text}${e.key}`;
+        setText(nextText);
+        setChoice(-1);
+        setTagChoice(-1);
+        setTagDismissed(false);
+        setCursorPos(nextText.length);
+        props.onDraft(props.cell, nextText);
+        props.onFocusText(nextText);
+        enterEdit(true);
+      }
+    };
+
     const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
       if (e.nativeEvent.isComposing) return;
       if (props.shared && e.ctrlKey && e.key.toLowerCase() === 'e') {
@@ -131,9 +189,16 @@ export const Cell = memo(
       } else if (e.key === 'ArrowUp' && tagList.length && tagChoice >= 0) {
         e.preventDefault();
         setTagChoice((c) => c - 1);
-      } else if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey && tagList.length) {
+      } else if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) {
         e.preventDefault();
-        insertTag(tagList[Math.max(0, tagChoice)]!.tag);
+        if (!e.shiftKey && tagList.length) {
+          insertTag(tagList[Math.max(0, tagChoice)]!.tag);
+          return;
+        }
+        const picked = choice >= 0 ? list[choice]?.text : undefined;
+        commit(picked ?? text);
+        skipBlur.current = true;
+        step(e.currentTarget, e.shiftKey ? -1 : 1);
       } else if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && tagList.length && tagChoice >= 0) {
         e.preventDefault();
         insertTag(tagList[tagChoice]!.tag);
@@ -156,18 +221,56 @@ export const Cell = memo(
           setTagDismissed(true);
           return;
         }
-        setText(props.value);
+        if (props.isAdd) {
+          setText(props.value);
+          setChoice(-1);
+          setTagChoice(-1);
+          setTagDismissed(true);
+          setEverywhere(false);
+          skipBlur.current = true;
+          props.onDraft(props.cell, null);
+          props.onFocusText('');
+          e.currentTarget.blur();
+          return;
+        }
+        // A02: Escape exits text editing while maintaining all typed text and highlighting the cell.
+        commit(text);
+        skipBlur.current = true;
         setChoice(-1);
         setTagChoice(-1);
         setTagDismissed(true);
         setEverywhere(false);
         props.onDraft(props.cell, null);
+        props.onSelectCell?.();
+        props.onExitEdit?.();
+        if (wrap.current) wrap.current.focus();
+        else e.currentTarget.blur();
       }
     };
 
+    const className = [
+      'cell',
+      props.shared ? 'is-shared' : '',
+      props.selected ? 'is-cell-selected' : '',
+      props.managedSelection && isEditing && focused ? 'is-cell-editing' : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
     return (
-      <div className={props.shared ? 'cell is-shared' : 'cell'}>
-        {focused && props.shared && (
+      <div
+        ref={wrap}
+        className={className}
+        data-cell-box={props.cell}
+        data-selected={props.selected ? 'true' : undefined}
+        data-editing={props.managedSelection && isEditing && focused ? 'true' : undefined}
+        tabIndex={-1}
+        onKeyDown={onWrapperKeyDown}
+        onDoubleClick={() => {
+          if (props.managedSelection) enterEdit(true);
+        }}
+      >
+        {focused && isEditing && props.shared && (
           <div className="scope" role="group" aria-label="Where a change applies">
             {[false, true].map((all) => (
               <button
@@ -195,7 +298,22 @@ export const Cell = memo(
           aria-label={props.label}
           placeholder={props.placeholder}
           value={text}
-          spellCheck={focused}
+          readOnly={Boolean(props.managedSelection && !isEditing)}
+          spellCheck={focused && isEditing}
+          onMouseDown={(e) => {
+            if (props.managedSelection && !isEditing && e.button === 0) {
+              if (e.detail >= 2) {
+                enterEdit(true);
+                return;
+              }
+              e.preventDefault();
+              props.onSelectCell?.();
+              wrap.current?.focus();
+            }
+          }}
+          onDoubleClick={() => {
+            if (props.managedSelection) enterEdit(true);
+          }}
           onChange={(e) => {
             const val = e.target.value;
             setText(val);
@@ -212,6 +330,8 @@ export const Cell = memo(
             setFocused(true);
             setTagDismissed(false);
             setCursorPos(e.currentTarget.selectionStart ?? text.length);
+            props.onSelectCell?.();
+            if (props.managedSelection && !isEditing) props.onStartEdit?.();
             props.onFocusText(text);
           }}
           onBlur={(e) => {
@@ -221,7 +341,10 @@ export const Cell = memo(
               skipBlur.current = false;
               return;
             }
-            if (document.activeElement !== e.currentTarget) commit(text);
+            if (document.activeElement !== e.currentTarget) {
+              commit(text);
+              if (props.managedSelection) props.onExitEdit?.();
+            }
           }}
           onKeyDown={onKeyDown}
         />
@@ -269,6 +392,9 @@ export const Cell = memo(
     a.isAdd === b.isAdd &&
     a.placeholder === b.placeholder &&
     a.preferredNodeId === b.preferredNodeId &&
+    a.managedSelection === b.managedSelection &&
+    a.selected === b.selected &&
+    a.editing === b.editing &&
     (a.shared?.count ?? 0) === (b.shared?.count ?? 0) &&
     a.tagCatalog === b.tagCatalog,
 );

@@ -706,3 +706,96 @@ fn random_cause_actions_keep_every_cause_with_a_consequence() {
     assert_eq!(b.sorted(), end);
     b.check();
 }
+
+#[test]
+fn move_consequence_reorders_and_moves_between_causes_with_undo() {
+    let mut b = Bench::new();
+    let high = b.deviation("High level");
+    let p1 = b.run(Action::AddScenario {
+        deviation: high.clone(),
+        after: None,
+        cause: "Cause A".into(),
+        consequence: Some("Cons A1".into()),
+        values: values(&[("risk.before.l", "l3")]),
+        items: vec![ScenarioItem { kind: Kind::Safeguard, text: "PSV-1".into(), values: Values::new() }],
+        cause_values: Values::new(),
+        more: vec![ConsequenceSpec { consequence: Some("Cons A2".into()), values: Values::new(), items: Vec::new() }],
+    });
+    let cause_a =
+        p1.changes.iter().find_map(|c| c.after.as_ref().filter(|r| r.kind == Kind::Cause)).unwrap().id.clone();
+    let p2 = b.run(Action::AddScenario {
+        deviation: high,
+        after: Some(cause_a.clone()),
+        cause: "Cause B".into(),
+        consequence: Some("Cons B1".into()),
+        values: Values::new(),
+        items: Vec::new(),
+        cause_values: Values::new(),
+        more: Vec::new(),
+    });
+    let cause_b =
+        p2.changes.iter().find_map(|c| c.after.as_ref().filter(|r| r.kind == Kind::Cause)).unwrap().id.clone();
+    let a_kids = b.children(&cause_a);
+    let a1 = a_kids[0].id.clone();
+    let a2 = a_kids[1].id.clone();
+
+    // 1. Reorder within same cause: move A2 to index 0
+    let snap1 = b.sorted();
+    b.run(Action::MoveConsequence { id: a2.clone(), target_cause: cause_a.clone(), position: 0 });
+    assert_eq!(b.children(&cause_a).iter().map(|r| r.detail.as_str()).collect::<Vec<_>>(), vec!["Cons A2", "Cons A1"]);
+    b.undo_redo(&snap1);
+
+    // 2. Move A1 across to Cause B at index 0 (preserving its rating and safeguard link)
+    let snap2 = b.sorted();
+    b.run(Action::MoveConsequence { id: a1.clone(), target_cause: cause_b.clone(), position: 0 });
+    assert_eq!(b.children(&cause_a).iter().map(|r| r.detail.as_str()).collect::<Vec<_>>(), vec!["Cons A2"]);
+    assert_eq!(b.children(&cause_b).iter().map(|r| r.detail.as_str()).collect::<Vec<_>>(), vec!["Cons A1", "Cons B1"]);
+    assert_eq!(b.get(&a1).values.get("risk.before.l").map(String::as_str), Some("l3"));
+    assert_eq!(b.children(&a1).len(), 1);
+    b.check();
+    b.undo_redo(&snap2);
+
+    // 3. Move last remaining consequence A2 out of Cause A -> Cause A retains a blank placeholder consequence
+    let snap3 = b.sorted();
+    b.run(Action::MoveConsequence { id: a2.clone(), target_cause: cause_b.clone(), position: 99 });
+    assert_eq!(b.children(&cause_a).len(), 1);
+    assert_eq!(b.children(&cause_a)[0].detail, "");
+    assert_eq!(
+        b.children(&cause_b).iter().map(|r| r.detail.as_str()).collect::<Vec<_>>(),
+        vec!["Cons A1", "Cons B1", "Cons A2"]
+    );
+    b.check();
+    b.undo_redo(&snap3);
+}
+
+#[test]
+fn copy_scenario_to_copies_into_another_cause_and_deviation() {
+    let mut b = Bench::new();
+    let high = b.deviation("High level");
+    let low = b.deviation("Low level");
+    let p1 = b.run(Action::AddScenario {
+        deviation: high,
+        after: None,
+        cause: "Valve fails open".into(),
+        consequence: Some("Drum overfills".into()),
+        values: values(&[("risk.before.l", "l4")]),
+        items: vec![ScenarioItem { kind: Kind::Safeguard, text: "LSHH-101".into(), values: Values::new() }],
+        cause_values: Values::new(),
+        more: Vec::new(),
+    });
+    let s1 = p1.changes[0].after.as_ref().unwrap().id.clone();
+    let p2 = b.run(add(&low, None, "Drain left open"));
+    let target_cause =
+        p2.changes.iter().find_map(|c| c.after.as_ref().filter(|r| r.kind == Kind::Cause)).unwrap().id.clone();
+
+    let before = b.sorted();
+    let copied = b.run(Action::CopyScenarioTo { id: s1, target_cause: target_cause.clone(), after: None });
+    let new_s =
+        copied.changes.iter().find_map(|c| c.after.as_ref().filter(|r| r.kind == Kind::Scenario)).unwrap().id.clone();
+    assert_eq!(b.children(&target_cause).len(), 2);
+    assert_eq!(b.get(&new_s).detail, "Drum overfills");
+    assert_eq!(b.get(&new_s).values.get("risk.before.l").map(String::as_str), Some("l4"));
+    assert_eq!(b.children(&new_s).len(), 1);
+    b.check();
+    b.undo_redo(&before);
+}

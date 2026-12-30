@@ -10,6 +10,8 @@ import {
   useRef,
   useState,
   type ClipboardEvent,
+  type DragEvent,
+  type KeyboardEvent,
   type MouseEvent,
   type MutableRefObject,
 } from 'react';
@@ -34,6 +36,12 @@ import { RiskCell } from './RiskCell';
 import { lopaPills, NO_LOPA, type Pill } from './row';
 import { RowHead, SubRowStrip } from './RowHead';
 import {
+  buildProceedingPasteActions,
+  captureProceedingSlice,
+  columnIdFromCell,
+  type ProceedingSlice,
+} from './scenario-copy';
+import {
   buildConsequenceCatalog,
   buildSheetRows,
   sameSafeguardsActions,
@@ -47,6 +55,16 @@ import './hazop-rows.scss';
 
 type Stage = Matrix['stages'][number];
 
+export type CopiedConsequence = { id: string; label: string; causeId: string };
+export type SelectedSheetCell = {
+  cell: string;
+  causeId: string;
+  scenarioId: string;
+  deviationId: string;
+  columnId: string;
+  ref: string;
+};
+
 export type Edits = {
   setText: (id: string, field: 'text' | 'detail', value: string) => void;
   setValue: (id: string, key: string, value: string) => void;
@@ -57,6 +75,9 @@ export type Edits = {
   editItem: (link: Entry, item: Entry, text: string, everywhere: boolean) => void;
   copyCause: (causeId: string) => void;
   copyScenario: (scenarioId: string) => void;
+  copyScenarioTo?: (scenarioId: string, targetCause: string, after?: string | null) => void;
+  moveConsequence?: (scenarioId: string, targetCause: string, position: number) => void;
+  selectScenario?: (scenarioId: string | null, deviationId?: string) => void;
   lopa: (scenarioId: string) => void;
   move: (id: string, by: number) => void;
   remove: (id: string) => void;
@@ -77,6 +98,12 @@ type Props = {
   restored: Draft | null;
   edits: Edits;
   tagCatalog?: TagCatalogEntry[];
+  viewAllDeviations?: boolean;
+  onToggleViewAllDeviations?: () => void;
+  copiedConsequence?: CopiedConsequence | null;
+  onCopyConsequence?: (item: CopiedConsequence | null) => void;
+  copiedSlice?: ProceedingSlice | null;
+  onCopySlice?: (slice: ProceedingSlice | null) => void;
   onOpenBowtieFromScenario?: (scenarioId: string) => void;
   onSetDeviationStatus?: (deviationId: string, status: DeviationStatus) => void;
   onOpenMergeDuplicates?: () => void;
@@ -92,6 +119,7 @@ const leave = () => (document.activeElement as HTMLElement | null)?.blur();
 
 type LinkedRowItem = { link: Entry; item: Entry; uses: number };
 type SubRowLinked = { safeguards: LinkedRowItem[]; recommendations: LinkedRowItem[] };
+type DragDropHint = { causeId: string; scenarioId: string; edge: 'before' | 'after' };
 
 type LiveCtx = {
   entries: Entries;
@@ -100,6 +128,12 @@ type LiveCtx = {
   deviationId: string;
   consequenceCatalog: ConsequenceCatalog;
   onOpenBowtie?: (scenarioId: string) => void;
+  copiedConsequence: CopiedConsequence | null;
+  setCopiedConsequence: (item: CopiedConsequence | null) => void;
+  copiedSlice: ProceedingSlice | null;
+  copyProceeding: (causeId: string, scenarioId: string, columnId: string, ref: string) => void;
+  pasteProceeding: (causeId: string, scenarioId: string) => void;
+  openMoveDialog: (scenarioId: string, sourceCauseId: string, label: string) => void;
 };
 
 const placeItems = (id: string, at: number, count: number, what: string, edits: Edits) =>
@@ -111,15 +145,24 @@ const placeItems = (id: string, at: number, count: number, what: string, edits: 
 
 function causeMenu(
   causeId: string,
+  deviationId: string,
   lastScenarioId: string,
   at: number,
   count: number,
   ctxRef: MutableRefObject<LiveCtx>,
 ): MenuItem[] {
-  const { edits, deviationId } = ctxRef.current;
+  const { edits, copiedConsequence } = ctxRef.current;
   const [up, down, remove] = placeItems(causeId, at, count, 'cause', edits);
   return [
     { name: '+ Consequence', keys: 'Ctrl+Shift+Enter', run: () => edits.addConsequence(causeId, lastScenarioId) },
+    ...(copiedConsequence && edits.copyScenarioTo
+      ? [
+          {
+            name: `Paste consequence (“${copiedConsequence.label.slice(0, 28)}”)`,
+            run: () => edits.copyScenarioTo!(copiedConsequence.id, causeId, lastScenarioId),
+          },
+        ]
+      : []),
     { name: 'Add cause below', run: () => edits.addCause(deviationId, causeId, '', (_s, c) => `${c ?? _s}:text`) },
     { name: 'Copy cause', keys: 'Ctrl+D', run: () => edits.copyCause(causeId) },
     { ...up, keys: 'Alt+Up' },
@@ -130,20 +173,54 @@ function causeMenu(
 
 function subRowContextMenu(
   causeId: string,
+  deviationId: string,
   causeAt: number,
   causeCount: number,
   scenarioId: string,
   subAt: number,
   subCount: number,
+  subRef: string,
+  columnId: string,
   ctxRef: MutableRefObject<LiveCtx>,
   hasBowtie: boolean,
 ): MenuItem[] {
-  const { edits, deviationId } = ctxRef.current;
+  const { edits, copiedConsequence, setCopiedConsequence, copiedSlice, copyProceeding, pasteProceeding, openMoveDialog, entries } =
+    ctxRef.current;
   const [cUp, cDown, cDel] = placeItems(causeId, causeAt, causeCount, 'cause', edits);
   const [sUp, sDown, sDel] = placeItems(scenarioId, subAt, subCount, 'consequence', edits);
+  const scenarioText = entries.get(scenarioId)?.detail.trim() || subRef;
   return [
+    {
+      name: 'Copy this cell & proceeding →',
+      keys: 'Ctrl+Shift+C',
+      run: () => copyProceeding(causeId, scenarioId, columnId, subRef),
+    },
+    ...(copiedSlice
+      ? [
+          {
+            name: `Paste proceeding (${copiedSlice.startColumnName} →)`,
+            keys: 'Ctrl+Shift+V',
+            run: () => pasteProceeding(causeId, scenarioId),
+          },
+        ]
+      : []),
     { name: '+ Consequence', keys: 'Ctrl+Shift+Enter', run: () => edits.addConsequence(causeId, scenarioId) },
-    { name: 'Copy consequence', run: () => edits.copyScenario(scenarioId) },
+    {
+      name: 'Copy consequence (to paste elsewhere)',
+      run: () => setCopiedConsequence({ id: scenarioId, label: scenarioText, causeId }),
+    },
+    ...(copiedConsequence && edits.copyScenarioTo
+      ? [
+          {
+            name: 'Paste copied consequence here',
+            run: () => edits.copyScenarioTo!(copiedConsequence.id, causeId, scenarioId),
+          },
+        ]
+      : []),
+    { name: 'Duplicate consequence in this cause', run: () => edits.copyScenario(scenarioId) },
+    ...(edits.moveConsequence
+      ? [{ name: 'Move consequence to cause…', run: () => openMoveDialog(scenarioId, causeId, scenarioText) }]
+      : []),
     { ...sUp, keys: 'Alt+Shift+Up' },
     { ...sDown, keys: 'Alt+Shift+Down' },
     { ...sDel },
@@ -158,9 +235,15 @@ function subRowContextMenu(
 
 type CauseGroupProps = {
   group: SheetCauseGroup;
+  deviationId: string;
   causeIndex: number;
   totalCauses: number;
   isSelected: boolean;
+  selectedCellId: string | null;
+  editingCellId: string | null;
+  hasCopiedConsequence: boolean;
+  dragScenarioId: string | null;
+  dropHint: DragDropHint | null;
   pillsByScenario: Map<string, Pill>;
   linkedByScenario: Map<string, SubRowLinked>;
   restored: Draft | null;
@@ -176,8 +259,16 @@ type CauseGroupProps = {
   liveUsage: Pick<Map<string, number>, 'get'>;
   consequenceUsage: Pick<Map<string, number>, 'get'>;
   ctxRef: MutableRefObject<LiveCtx>;
+  onSelectCell: (sel: SelectedSheetCell) => void;
+  onStartEdit: (cell: string) => void;
+  onExitEdit: () => void;
+  onNavigateGrid: (fromCell: string, dir: 'up' | 'down' | 'left' | 'right') => void;
+  onDragStartScenario: (scenarioId: string) => void;
+  onDragOverScenario: (event: DragEvent<HTMLTableRowElement>, causeId: string, scenarioId: string) => void;
+  onDropScenario: (event: DragEvent<HTMLTableRowElement>, targetCauseId: string, targetScenarioId: string, targetIndex: number) => void;
+  onDragEndScenario: () => void;
   onToggleRow: (causeId: string, shiftKey: boolean) => void;
-  onContextMenu: (event: MouseEvent, causeId: string, scenarioId: string) => void;
+  onContextMenu: (event: MouseEvent, causeId: string, deviationId: string, scenarioId: string, subRef: string, colId: string) => void;
 };
 
 function sameLinked(a: LinkedRowItem[], b: LinkedRowItem[]) {
@@ -191,13 +282,31 @@ function sameLinked(a: LinkedRowItem[], b: LinkedRowItem[]) {
 }
 
 function sameCauseGroupProps(a: CauseGroupProps, b: CauseGroupProps): boolean {
+  const dropMatches = (d: DragDropHint | null, causeId: string) => (d && d.causeId === causeId ? `${d.scenarioId}:${d.edge}` : '');
+  const cellInGroup = (cellId: string | null, g: SheetCauseGroup, linkedMap: Map<string, SubRowLinked>) => {
+    if (!cellId) return '';
+    if (cellId.startsWith(`${g.cause.id}:`)) return cellId;
+    for (const r of g.rows) {
+      if (cellId.startsWith(`${r.scenario.id}:`) || cellId.endsWith(`:${r.scenario.id}`)) return cellId;
+      const lnk = linkedMap.get(r.scenario.id);
+      if (lnk?.safeguards.some((x) => cellId === `${x.link.id}:${x.item.id}` || cellId.startsWith(`${x.link.id}:`))) return cellId;
+      if (lnk?.recommendations.some((x) => cellId === `${x.link.id}:${x.item.id}` || cellId.startsWith(`${x.link.id}:`))) return cellId;
+    }
+    return '';
+  };
   if (
     a.group.cause !== b.group.cause ||
     a.group.causeRef !== b.group.causeRef ||
     a.group.span !== b.group.span ||
+    a.deviationId !== b.deviationId ||
     a.causeIndex !== b.causeIndex ||
     a.totalCauses !== b.totalCauses ||
     a.isSelected !== b.isSelected ||
+    a.hasCopiedConsequence !== b.hasCopiedConsequence ||
+    a.dragScenarioId !== b.dragScenarioId ||
+    dropMatches(a.dropHint, a.group.cause.id) !== dropMatches(b.dropHint, b.group.cause.id) ||
+    cellInGroup(a.selectedCellId, a.group, a.linkedByScenario) !== cellInGroup(b.selectedCellId, b.group, b.linkedByScenario) ||
+    cellInGroup(a.editingCellId, a.group, a.linkedByScenario) !== cellInGroup(b.editingCellId, b.group, b.linkedByScenario) ||
     a.restored !== b.restored ||
     a.columns !== b.columns ||
     a.mergedColIds !== b.mergedColIds ||
@@ -228,9 +337,15 @@ function sameCauseGroupProps(a: CauseGroupProps, b: CauseGroupProps): boolean {
 const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
   const {
     group,
+    deviationId,
     causeIndex,
     totalCauses,
     isSelected,
+    selectedCellId,
+    editingCellId,
+    hasCopiedConsequence,
+    dragScenarioId,
+    dropHint,
     pillsByScenario,
     linkedByScenario,
     restored,
@@ -246,6 +361,14 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
     liveUsage,
     consequenceUsage,
     ctxRef,
+    onSelectCell,
+    onStartEdit,
+    onExitEdit,
+    onNavigateGrid,
+    onDragStartScenario,
+    onDragOverScenario,
+    onDropScenario,
+    onDragEndScenario,
     onToggleRow,
     onContextMenu,
   } = p;
@@ -258,7 +381,8 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
   const [cUp, cDown, cDel] = placeItems(cause.id, causeIndex, totalCauses, 'cause', ctxRef.current.edits);
 
   const renderMergedBox = (column: Column) => {
-    const firstScenario = rows[0]!.scenario;
+    const firstRow = rows[0]!;
+    const firstScenario = firstRow.scenario;
     const onFocusCause = (t: string) => ctxRef.current.edits.typing(firstScenario.id, t);
     if (column.id === 'cause') {
       const cellName = `${cause.id}:text`;
@@ -272,6 +396,15 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
             restored={saved(cellName)}
             tagCatalog={tagCatalog}
             preferredNodeId={nodeId}
+            managedSelection
+            selected={selectedCellId === cellName}
+            editing={editingCellId === cellName}
+            onSelectCell={() =>
+              onSelectCell({ cell: cellName, causeId: cause.id, scenarioId: firstScenario.id, deviationId, columnId: 'cause', ref: firstRow.ref })
+            }
+            onStartEdit={() => onStartEdit(cellName)}
+            onExitEdit={onExitEdit}
+            onNavigateGrid={(dir) => onNavigateGrid(cellName, dir)}
             onCommit={(t) => ctxRef.current.edits.setText(cause.id, 'text', t)}
             onDraft={onDraft}
             onFocusText={onFocusCause}
@@ -291,6 +424,23 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
             >
               + Consequence
             </button>
+            {hasCopiedConsequence && ctxRef.current.edits.copyScenarioTo && (
+              <button
+                type="button"
+                className="plain paste-consequence-btn"
+                tabIndex={-1}
+                aria-label={`Paste copied consequence into cause ${causeRef}`}
+                title="Paste copied consequence into this cause"
+                onMouseDown={hold}
+                onClick={() => {
+                  leave();
+                  const copied = ctxRef.current.copiedConsequence;
+                  if (copied) ctxRef.current.edits.copyScenarioTo?.(copied.id, cause.id, lastScenarioId);
+                }}
+              >
+                Paste cons.
+              </button>
+            )}
             <div className="cause-bar-extra" role="toolbar" aria-label={`Quick actions for cause ${causeRef}`}>
               <button
                 type="button"
@@ -301,7 +451,7 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
                 onMouseDown={hold}
                 onClick={() => {
                   leave();
-                  ctxRef.current.edits.addCause(ctxRef.current.deviationId, cause.id, '', (_s, c) => `${c ?? _s}:text`);
+                  ctxRef.current.edits.addCause(deviationId, cause.id, '', (_s, c) => `${c ?? _s}:text`);
                 }}
               >
                 + Below
@@ -383,6 +533,15 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
           restored={saved(cellName)}
           tagCatalog={tagCatalog}
           preferredNodeId={nodeId}
+          managedSelection
+          selected={selectedCellId === cellName}
+          editing={editingCellId === cellName}
+          onSelectCell={() =>
+            onSelectCell({ cell: cellName, causeId: cause.id, scenarioId: firstScenario.id, deviationId, columnId: column.id, ref: firstRow.ref })
+          }
+          onStartEdit={() => onStartEdit(cellName)}
+          onExitEdit={onExitEdit}
+          onNavigateGrid={(dir) => onNavigateGrid(cellName, dir)}
           onCommit={(t) => ctxRef.current.edits.setValue(cause.id, key, t)}
           onDraft={onDraft}
           onFocusText={onFocusCause}
@@ -395,6 +554,9 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
         data-cell={cellName}
         aria-label={column.name}
         value={ownText(column, cause) ? val : ''}
+        onFocus={() =>
+          onSelectCell({ cell: cellName, causeId: cause.id, scenarioId: firstScenario.id, deviationId, columnId: column.id, ref: firstRow.ref })
+        }
         onChange={(e) => ctxRef.current.edits.setValue(cause.id, key, e.target.value)}
       >
         <option value="">—</option>
@@ -408,7 +570,7 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
   };
 
   return (
-    <tbody className="cause-group" data-cause={cause.id}>
+    <tbody className="cause-group" data-cause={cause.id} data-deviation={deviationId}>
       {rows.map((sub, k) => {
         const s = sub.scenario;
         const linked = linkedByScenario.get(s.id) ?? { safeguards: [], recommendations: [] };
@@ -419,27 +581,43 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
 
         const renderSubCell = (
           cellName: string,
+          columnId: string,
           label: string,
           value: string,
           onCommit: (t: string, everywhere: boolean) => void,
           shared?: { count: number; causes: () => string[] },
-        ) => (
-          <Cell
-            key={cellName}
-            cell={cellName}
-            label={label}
-            value={value}
-            restored={saved(cellName)}
-            tagCatalog={tagCatalog}
-            preferredNodeId={nodeId}
-            shared={shared}
-            onCommit={onCommit}
-            onDraft={onDraft}
-            onFocusText={onFocusScenario}
-          />
-        );
+          stablePrefix?: string,
+        ) => {
+          const isSel = selectedCellId === cellName || Boolean(stablePrefix && selectedCellId?.startsWith(`${stablePrefix}:`));
+          const isEd = editingCellId === cellName || Boolean(stablePrefix && editingCellId?.startsWith(`${stablePrefix}:`));
+          return (
+            <Cell
+              key={cellName}
+              cell={cellName}
+              label={label}
+              value={value}
+              restored={saved(cellName)}
+              tagCatalog={tagCatalog}
+              preferredNodeId={nodeId}
+              shared={shared}
+              managedSelection
+              selected={isSel}
+              editing={isEd}
+              onSelectCell={() =>
+                onSelectCell({ cell: cellName, causeId: cause.id, scenarioId: s.id, deviationId, columnId, ref: sub.ref })
+              }
+              onStartEdit={() => onStartEdit(cellName)}
+              onExitEdit={onExitEdit}
+              onNavigateGrid={(dir) => onNavigateGrid(cellName, dir)}
+              onCommit={onCommit}
+              onDraft={onDraft}
+              onFocusText={onFocusScenario}
+            />
+          );
+        };
 
         const renderItems = (kind: ItemKind, items: LinkedRowItem[]) => {
+          const colId = kind === 'safeguard' ? 'safeguards' : 'recommendations';
           const addCell = `add:${kind}:${s.id}`;
           const showSameAbove = kind === 'safeguard' && k > 0 && items.length === 0 && prevSafeguards.length > 0;
           return (
@@ -447,6 +625,7 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
               {showSameAbove && (
                 <button
                   type="button"
+                  tabIndex={-1}
                   className="plain same-sg-btn"
                   onMouseDown={hold}
                   onClick={() => {
@@ -464,10 +643,12 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
                 <div className="item" key={link.id}>
                   {renderSubCell(
                     `${link.id}:${item.id}`,
+                    colId,
                     `${kind} wording`,
                     item.text,
                     (text, everywhere) => ctxRef.current.edits.editItem(link, item, text, everywhere),
                     uses > 1 ? { count: uses, causes: () => causesUsing(ctxRef.current.entries, item.id) } : undefined,
+                    link.id,
                   )}
                   {uses > 1 && <span className="shared" title="Shared with other consequences">×{uses}</span>}
                 </div>
@@ -483,6 +664,15 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
                 usage={liveUsage}
                 tagCatalog={tagCatalog}
                 preferredNodeId={nodeId}
+                managedSelection
+                selected={selectedCellId === addCell}
+                editing={editingCellId === addCell}
+                onSelectCell={() =>
+                  onSelectCell({ cell: addCell, causeId: cause.id, scenarioId: s.id, deviationId, columnId: colId, ref: sub.ref })
+                }
+                onStartEdit={() => onStartEdit(addCell)}
+                onExitEdit={onExitEdit}
+                onNavigateGrid={(dir) => onNavigateGrid(addCell, dir)}
                 suggestions={(typed) => {
                   const { index } = ctxRef.current;
                   return suggest(index.items[kind], typed, index.usage, new Set(items.map((l) => l.item.id)));
@@ -500,6 +690,21 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
             const cellName = `${s.id}:detail`;
             return (
               <div className="consequence-wrap">
+                <span
+                  className="consequence-drag"
+                  draggable
+                  aria-label={`Drag consequence ${sub.ref}`}
+                  title="Drag to reorder in this cause or move to another cause"
+                  onDragStart={(e) => {
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/hazwright-scenario', s.id);
+                    e.dataTransfer.setData('text/plain', s.detail || sub.ref);
+                    onDragStartScenario(s.id);
+                  }}
+                  onDragEnd={onDragEndScenario}
+                >
+                  ⋮⋮
+                </span>
                 {sub.letter && (
                   <span className="sub-no" title={sub.ref}>
                     {sub.letter}.
@@ -516,6 +721,15 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
                   suggestions={(typed) => suggestConsequences(ctxRef.current.consequenceCatalog, typed, s.detail)}
                   tagCatalog={tagCatalog}
                   preferredNodeId={nodeId}
+                  managedSelection
+                  selected={selectedCellId === cellName}
+                  editing={editingCellId === cellName}
+                  onSelectCell={() =>
+                    onSelectCell({ cell: cellName, causeId: cause.id, scenarioId: s.id, deviationId, columnId: 'consequence', ref: sub.ref })
+                  }
+                  onStartEdit={() => onStartEdit(cellName)}
+                  onExitEdit={onExitEdit}
+                  onNavigateGrid={(dir) => onNavigateGrid(cellName, dir)}
                   onCommit={(t) => ctxRef.current.edits.setText(s.id, 'detail', t)}
                   onDraft={onDraft}
                   onFocusText={onFocusScenario}
@@ -533,6 +747,9 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
                 entry={s}
                 stage={stage}
                 cell={`${s.id}:risk:${stage.id}`}
+                onSelectCell={(riskCell) =>
+                  onSelectCell({ cell: riskCell, causeId: cause.id, scenarioId: s.id, deviationId, columnId: column.id, ref: sub.ref })
+                }
                 onRate={(values) => ctxRef.current.edits.setValues(s.id, values)}
                 lopa={{ target: lopaTarget, open: () => ctxRef.current.edits.lopa(s.id) }}
               />
@@ -542,7 +759,7 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
           const key = valueKey(column.id);
           const val = s.values[key] ?? '';
           if (column.type !== 'list') {
-            return renderSubCell(cellName, column.name, val, (t) => ctxRef.current.edits.setValue(s.id, key, t));
+            return renderSubCell(cellName, column.id, column.name, val, (t) => ctxRef.current.edits.setValue(s.id, key, t));
           }
           return (
             <select
@@ -550,6 +767,9 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
               data-cell={cellName}
               aria-label={column.name}
               value={ownText(column, s) ? val : ''}
+              onFocus={() =>
+                onSelectCell({ cell: cellName, causeId: cause.id, scenarioId: s.id, deviationId, columnId: column.id, ref: sub.ref })
+              }
               onChange={(e) => ctxRef.current.edits.setValue(s.id, key, e.target.value)}
             >
               <option value="">—</option>
@@ -563,24 +783,40 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
         };
 
         const [sUp, sDown, sDel] = placeItems(s.id, k, span, 'consequence', ctxRef.current.edits);
-        const rowClass = [isSelected ? 'is-selected' : '', k > 0 ? 'is-subrow' : '', span > 1 ? 'has-subrows' : '']
-          .filter(Boolean)
-          .join(' ') || undefined;
+        const dropEdge = dropHint?.scenarioId === s.id ? dropHint.edge : null;
+        const rowClass =
+          [
+            isSelected ? 'is-selected' : '',
+            k > 0 ? 'is-subrow' : '',
+            span > 1 ? 'has-subrows' : '',
+            dragScenarioId === s.id ? 'is-dragging' : '',
+            dropEdge === 'before' ? 'drop-before' : '',
+            dropEdge === 'after' ? 'drop-after' : '',
+          ]
+            .filter(Boolean)
+            .join(' ') || undefined;
 
         return (
           <tr
             key={s.id}
             data-scenario={s.id}
             data-cause={cause.id}
+            data-deviation={deviationId}
             data-ref={sub.ref}
             className={rowClass}
-            onContextMenu={(e) => onContextMenu(e, cause.id, s.id)}
+            onDragOver={(e) => onDragOverScenario(e, cause.id, s.id)}
+            onDrop={(e) => onDropScenario(e, cause.id, s.id, k)}
+            onContextMenu={(e) => {
+              const colEl = (e.target as HTMLElement).closest<HTMLElement>('td[data-col]');
+              onContextMenu(e, cause.id, deviationId, s.id, sub.ref, colEl?.dataset.col ?? 'consequence');
+            }}
           >
             {k === 0 && (
               <>
                 <td className="row-select" rowSpan={span > 1 ? span : undefined}>
                   <input
                     type="checkbox"
+                    tabIndex={-1}
                     aria-label={`Select cause ${causeRef}`}
                     checked={isSelected}
                     onChange={(e) => onToggleRow(cause.id, (e.nativeEvent as globalThis.MouseEvent).shiftKey)}
@@ -589,7 +825,7 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
                 <RowHead
                   number={causeRef}
                   rowSpan={span}
-                  menu={causeMenu(cause.id, lastScenarioId, causeIndex, totalCauses, ctxRef)}
+                  menu={causeMenu(cause.id, deviationId, lastScenarioId, causeIndex, totalCauses, ctxRef)}
                 />
               </>
             )}
@@ -600,6 +836,7 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
                   <td
                     key={col.id}
                     rowSpan={span > 1 ? span : undefined}
+                    data-col={col.id}
                     data-label={col.name}
                     className={col.id === 'cause' ? 'cause-cell' : 'cause-side-cell'}
                   >
@@ -609,15 +846,16 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
               }
               const isStripCol = colIdx === stripColIndex;
               const isUnderStrip = colIdx === stripColIndex || colIdx === stripColIndex + 1;
-              const tdClass = [
-                col.type === 'risk' ? 'rate' : '',
-                isStripCol ? 'sub-strip-cell' : '',
-                isUnderStrip ? 'under-strip' : '',
-              ]
-                .filter(Boolean)
-                .join(' ') || undefined;
+              const tdClass =
+                [
+                  col.type === 'risk' ? 'rate' : '',
+                  isStripCol ? 'sub-strip-cell' : '',
+                  isUnderStrip ? 'under-strip' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ') || undefined;
               return (
-                <td key={col.id} data-label={col.name} className={tdClass}>
+                <td key={col.id} data-col={col.id} data-label={col.name} className={tdClass}>
                   {renderSubBox(col)}
                   {isStripCol && (
                     <SubRowStrip
@@ -629,7 +867,12 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
                         {
                           label: 'Copy',
                           name: 'Copy consequence',
-                          run: () => ctxRef.current.edits.copyScenario(s.id),
+                          run: () =>
+                            ctxRef.current.setCopiedConsequence({
+                              id: s.id,
+                              label: s.detail.trim() || sub.ref,
+                              causeId: cause.id,
+                            }),
                         },
                         { ...sUp, label: '↑', keys: 'Alt+Shift+Up' },
                         { ...sDown, label: '↓', keys: 'Alt+Shift+Down' },
@@ -654,26 +897,33 @@ export function Sheet(props: Props) {
   const devAt = deviations.findIndex((d) => d.id === deviation.id);
   const saved = (cell: string) => (restored?.cell === cell ? restored.text : undefined);
 
-  const consequenceCatalog = useMemo(() => buildConsequenceCatalog(entries), [entries]);
-
-  const ctxRef = useRef<LiveCtx>({
-    entries,
-    index,
-    edits,
-    deviationId: deviation.id,
-    consequenceCatalog,
-    onOpenBowtie: props.onOpenBowtieFromScenario,
-  });
-  ctxRef.current = {
-    entries,
-    index,
-    edits,
-    deviationId: deviation.id,
-    consequenceCatalog,
-    onOpenBowtie: props.onOpenBowtieFromScenario,
+  const [localViewAll, setLocalViewAll] = useState(false);
+  const viewAll = props.onToggleViewAllDeviations ? Boolean(props.viewAllDeviations) : localViewAll;
+  const toggleViewAll = () => {
+    if (props.onToggleViewAllDeviations) props.onToggleViewAllDeviations();
+    else setLocalViewAll((v) => !v);
   };
-  const liveUsage = useMemo(() => ({ get: (id: string) => ctxRef.current.index.usage.get(id) }), []);
-  const consequenceUsage = useMemo(() => ({ get: (id: string) => ctxRef.current.consequenceCatalog.usage.get(id) }), []);
+
+  const [localCopiedConsequence, setLocalCopiedConsequence] = useState<CopiedConsequence | null>(null);
+  const [localCopiedSlice, setLocalCopiedSlice] = useState<ProceedingSlice | null>(null);
+  const copiedConsequence = props.onCopyConsequence ? (props.copiedConsequence ?? null) : localCopiedConsequence;
+  const setCopiedConsequence = props.onCopyConsequence ?? setLocalCopiedConsequence;
+  const copiedSlice = props.onCopySlice ? (props.copiedSlice ?? null) : localCopiedSlice;
+  const setCopiedSlice = props.onCopySlice ?? setLocalCopiedSlice;
+
+  const [selectedCell, setSelectedCell] = useState<SelectedSheetCell | null>(null);
+  const [editingCell, setEditingCell] = useState<string | null>(null);
+  const [dragScenarioId, setDragScenarioId] = useState<string | null>(null);
+  const [dropHint, setDropHint] = useState<DragDropHint | null>(null);
+  const [moveDialog, setMoveDialog] = useState<{
+    scenarioId: string;
+    sourceCauseId: string;
+    label: string;
+    targetCauseId: string;
+  } | null>(null);
+
+  const tableRef = useRef<HTMLTableElement | null>(null);
+  const consequenceCatalog = useMemo(() => buildConsequenceCatalog(entries), [entries]);
 
   const all = useMemo(() => layout(setup, matrix.stages), [setup, matrix.stages]);
   const columns = useMemo(() => all.filter((c) => !c.hidden), [all]);
@@ -684,10 +934,127 @@ export function Sheet(props: Props) {
   }, [columns, mergedColIds]);
   const reviewCol = useMemo(() => all.find((c) => c.id === 'review' && c.type === 'list'), [all]);
 
-  const groups = useMemo(
-    () => buildSheetRows(index, entries, nodeAt + 1, devAt + 1, deviation.id),
-    [index, entries, nodeAt, devAt, deviation.id],
+  const sections = useMemo(() => {
+    if (viewAll) {
+      return deviations.map((d, i) => ({
+        deviation: d,
+        devIndex: i,
+        groups: buildSheetRows(index, entries, nodeAt + 1, i + 1, d.id),
+      }));
+    }
+    return [
+      {
+        deviation,
+        devIndex: devAt,
+        groups: buildSheetRows(index, entries, nodeAt + 1, devAt + 1, deviation.id),
+      },
+    ];
+  }, [viewAll, deviations, deviation, devAt, index, entries, nodeAt]);
+
+  const groupEntries = useMemo(
+    () =>
+      sections.flatMap((sec) =>
+        sec.groups.map((group, causeIndex) => ({
+          group,
+          deviationId: sec.deviation.id,
+          causeIndex,
+          totalCauses: sec.groups.length,
+        })),
+      ),
+    [sections],
   );
+  const groups = useMemo(() => groupEntries.map((x) => x.group), [groupEntries]);
+
+  const copyProceeding = useCallback(
+    (causeId: string, scenarioId: string, columnId: string, refLabel: string) => {
+      const slice = captureProceedingSlice(
+        ctxRef.current.entries,
+        ctxRef.current.index,
+        columns,
+        matrix,
+        causeId,
+        scenarioId,
+        columnId,
+        refLabel,
+      );
+      if (slice) setCopiedSlice(slice);
+    },
+    [columns, matrix, setCopiedSlice],
+  );
+
+  const pasteProceeding = useCallback(
+    (targetCauseId: string, targetScenarioId: string) => {
+      if (!copiedSlice) return;
+      const actions = buildProceedingPasteActions(
+        copiedSlice,
+        targetCauseId,
+        targetScenarioId,
+        ctxRef.current.entries,
+        ctxRef.current.index,
+      );
+      if (actions.length) {
+        ctxRef.current.edits.batch(`paste from ${copiedSlice.startColumnName} onward`, actions);
+      }
+    },
+    [copiedSlice],
+  );
+
+  const allNodeCauses = useMemo(
+    () =>
+      deviations.flatMap((d, di) =>
+        buildSheetRows(index, entries, nodeAt + 1, di + 1, d.id).map((g) => ({
+          causeId: g.cause.id,
+          deviationId: d.id,
+          deviationName: d.text || `Deviation ${di + 1}`,
+          label: `${g.causeRef} ${g.cause.text.trim() || '(Blank cause)'}`,
+        })),
+      ),
+    [deviations, index, entries, nodeAt],
+  );
+
+  const openMoveDialog = useCallback(
+    (scenarioId: string, sourceCauseId: string, label: string) => {
+      const other = allNodeCauses.find((c) => c.causeId !== sourceCauseId);
+      setMoveDialog({
+        scenarioId,
+        sourceCauseId,
+        label,
+        targetCauseId: other?.causeId ?? sourceCauseId,
+      });
+    },
+    [allNodeCauses],
+  );
+
+  const ctxRef = useRef<LiveCtx>({
+    entries,
+    index,
+    edits,
+    deviationId: deviation.id,
+    consequenceCatalog,
+    onOpenBowtie: props.onOpenBowtieFromScenario,
+    copiedConsequence,
+    setCopiedConsequence,
+    copiedSlice,
+    copyProceeding,
+    pasteProceeding,
+    openMoveDialog,
+  });
+  ctxRef.current = {
+    entries,
+    index,
+    edits,
+    deviationId: deviation.id,
+    consequenceCatalog,
+    onOpenBowtie: props.onOpenBowtieFromScenario,
+    copiedConsequence,
+    setCopiedConsequence,
+    copiedSlice,
+    copyProceeding,
+    pasteProceeding,
+    openMoveDialog,
+  };
+  const liveUsage = useMemo(() => ({ get: (id: string) => ctxRef.current.index.usage.get(id) }), []);
+  const consequenceUsage = useMemo(() => ({ get: (id: string) => ctxRef.current.consequenceCatalog.usage.get(id) }), []);
 
   const { colWidths, tableWidth, stageByCol } = useMemo(() => {
     const words = columns.filter((c) => c.type !== 'risk');
@@ -728,13 +1095,21 @@ export function Sheet(props: Props) {
   const lopaTarget = useCallback((sev: string) => lopaTargets.get(sev) ?? null, [lopaTargets]);
 
   const pills = useMemo(() => lopaPills(summarize(entries, index)), [entries, index]);
-  const [rightClick, setRightClick] = useState<{ x: number; y: number; causeId: string; scenarioId: string } | null>(null);
+  const [rightClick, setRightClick] = useState<{
+    x: number;
+    y: number;
+    causeId: string;
+    deviationId: string;
+    scenarioId: string;
+    subRef: string;
+    colId: string;
+  } | null>(null);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [anchorRow, setAnchorRow] = useState<string | null>(null);
   const [pastePlan, setPastePlan] = useState<CausePastePlan | null>(null);
 
   const causeIds = useMemo(() => groups.map((g) => g.cause.id), [groups]);
-  const causeIndexById = useMemo(() => new Map(groups.map((g, i) => [g.cause.id, i])), [groups]);
+  const groupEntryById = useMemo(() => new Map(groupEntries.map((ge) => [ge.group.cause.id, ge])), [groupEntries]);
   const selectedIds = useMemo(() => (selected.size ? causeIds.filter((id) => selected.has(id)) : []), [causeIds, selected]);
   const allSelected = groups.length > 0 && selectedIds.length === groups.length;
 
@@ -742,12 +1117,138 @@ export function Sheet(props: Props) {
     setSelected(new Set());
     setAnchorRow(null);
     setPastePlan(null);
-  }, [deviation.id]);
+    setRightClick(null);
+    if (!viewAll) {
+      setSelectedCell(null);
+      setEditingCell(null);
+    }
+  }, [deviation.id, node.id, viewAll]);
 
   const anchorRef = useRef<string | null>(null);
   anchorRef.current = anchorRow;
   const causeIdsRef = useRef(causeIds);
   causeIdsRef.current = causeIds;
+
+  const selectCell = useCallback((sel: SelectedSheetCell) => {
+    setSelectedCell(sel);
+    setEditingCell((prev) => (prev === sel.cell ? prev : null));
+    ctxRef.current.edits.selectScenario?.(sel.scenarioId, sel.deviationId);
+  }, []);
+
+  const startEdit = useCallback((cell: string) => {
+    setEditingCell(cell);
+  }, []);
+
+  const exitEdit = useCallback(() => {
+    setEditingCell(null);
+  }, []);
+
+  const focusCellTarget = useCallback((el: HTMLElement) => {
+    const tr = el.closest<HTMLElement>('tr[data-scenario]');
+    const td = el.closest<HTMLElement>('td[data-col]');
+    const dataCellEl = el.matches('[data-cell]') ? el : el.querySelector<HTMLElement>('[data-cell]');
+    const cellName = el.dataset.cellBox ?? dataCellEl?.dataset.cell ?? '';
+    if (tr && cellName) {
+      const causeId = tr.dataset.cause ?? '';
+      const scenarioId = tr.dataset.scenario ?? '';
+      const devId = tr.dataset.deviation ?? ctxRef.current.deviationId;
+      const refLabel = tr.dataset.ref ?? '';
+      const columnId = td?.dataset.col ?? columnIdFromCell(cellName);
+      selectCell({ cell: cellName, causeId, scenarioId, deviationId: devId, columnId, ref: refLabel });
+    }
+    el.focus();
+  }, [selectCell]);
+
+  const navigateGrid = useCallback(
+    (fromCell: string, dir: 'up' | 'down' | 'left' | 'right') => {
+      const table = tableRef.current;
+      if (!table) return;
+      const currentEl =
+        table.querySelector<HTMLElement>(`[data-cell-box="${CSS.escape(fromCell)}"]`) ??
+        table.querySelector<HTMLElement>(`[data-cell="${CSS.escape(fromCell)}"]`);
+      if (!currentEl) return;
+
+      if (dir === 'left' || dir === 'right') {
+        const targets = Array.from(
+          table.querySelectorAll<HTMLElement>('tbody tr[data-scenario] [data-cell-box], tbody tr[data-scenario] select[data-cell], tbody tr[data-scenario] input[data-cell]'),
+        );
+        const idx = targets.indexOf(currentEl);
+        if (idx < 0) return;
+        const next = targets[idx + (dir === 'right' ? 1 : -1)];
+        if (next) focusCellTarget(next);
+        return;
+      }
+
+      const rows = Array.from(table.querySelectorAll<HTMLTableRowElement>('tbody tr[data-scenario]'));
+      const curRow = currentEl.closest<HTMLTableRowElement>('tr[data-scenario]');
+      const curTd = currentEl.closest<HTMLElement>('td[data-col]');
+      if (!curRow) return;
+      const rowIdx = rows.indexOf(curRow);
+      const nextRow = rows[rowIdx + (dir === 'down' ? 1 : -1)];
+      if (!nextRow) return;
+      const colId = curTd?.dataset.col;
+      const matchInCol = colId
+        ? nextRow.querySelector<HTMLElement>(`td[data-col="${CSS.escape(colId)}"] [data-cell-box], td[data-col="${CSS.escape(colId)}"] [data-cell]`)
+        : null;
+      const fallback = nextRow.querySelector<HTMLElement>('[data-cell-box], [data-cell]');
+      const target = matchInCol ?? fallback;
+      if (target) focusCellTarget(target);
+    },
+    [focusCellTarget],
+  );
+
+  const onDragStartScenario = useCallback((scenarioId: string) => {
+    setDragScenarioId(scenarioId);
+    setDropHint(null);
+  }, []);
+
+  const onDragOverScenario = useCallback(
+    (event: DragEvent<HTMLTableRowElement>, causeId: string, scenarioId: string) => {
+      if (!dragScenarioId && !event.dataTransfer.types.includes('text/x-hazwright-scenario')) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+      const rect = event.currentTarget.getBoundingClientRect();
+      const edge: 'before' | 'after' = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+      setDropHint((prev) =>
+        prev && prev.causeId === causeId && prev.scenarioId === scenarioId && prev.edge === edge
+          ? prev
+          : { causeId, scenarioId, edge },
+      );
+    },
+    [dragScenarioId],
+  );
+
+  const onDropScenario = useCallback(
+    (event: DragEvent<HTMLTableRowElement>, targetCauseId: string, targetScenarioId: string, targetIndex: number) => {
+      event.preventDefault();
+      const sourceId = dragScenarioId || event.dataTransfer.getData('text/x-hazwright-scenario');
+      const rect = event.currentTarget.getBoundingClientRect();
+      const edge: 'before' | 'after' =
+        dropHint && dropHint.scenarioId === targetScenarioId
+          ? dropHint.edge
+          : event.clientY < rect.top + rect.height / 2
+            ? 'before'
+            : 'after';
+      setDragScenarioId(null);
+      setDropHint(null);
+      if (!sourceId || sourceId === targetScenarioId || !ctxRef.current.edits.moveConsequence) return;
+      let pos = edge === 'after' ? targetIndex + 1 : targetIndex;
+      const sourceEntry = ctxRef.current.entries.get(sourceId);
+      if (sourceEntry?.parent === targetCauseId) {
+        const siblings = ctxRef.current.index.childrenOf(targetCauseId);
+        const sourceIndex = siblings.findIndex((x) => x.id === sourceId);
+        if (sourceIndex >= 0 && sourceIndex < pos) pos -= 1;
+        if (sourceIndex === pos) return;
+      }
+      ctxRef.current.edits.moveConsequence(sourceId, targetCauseId, Math.max(0, pos));
+    },
+    [dragScenarioId, dropHint],
+  );
+
+  const onDragEndScenario = useCallback(() => {
+    setDragScenarioId(null);
+    setDropHint(null);
+  }, []);
 
   const toggleRow = useCallback((id: string, shiftKey: boolean) => {
     if (shiftKey && anchorRef.current) {
@@ -759,11 +1260,36 @@ export function Sheet(props: Props) {
     }
   }, []);
 
-  const openRowMenu = useCallback((event: MouseEvent, causeId: string, scenarioId: string) => {
-    if ((event.target as HTMLElement).closest('textarea, input, select')) return;
-    event.preventDefault();
-    setRightClick({ x: event.clientX, y: event.clientY, causeId, scenarioId });
-  }, []);
+  const openRowMenu = useCallback(
+    (event: MouseEvent, causeId: string, devId: string, scenarioId: string, subRef: string, colId: string) => {
+      const target = event.target as HTMLElement;
+      if (target.closest('textarea:not([readonly]), input:not([type="checkbox"]), select')) return;
+      event.preventDefault();
+      setRightClick({ x: event.clientX, y: event.clientY, causeId, deviationId: devId, scenarioId, subRef, colId });
+    },
+    [],
+  );
+
+  const handleSheetKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (!(event.ctrlKey || event.metaKey) || !event.shiftKey) return;
+    const key = event.key.toLowerCase();
+    if (key !== 'c' && key !== 'v') return;
+    const target = event.target as HTMLElement | null;
+    const tr = target?.closest<HTMLElement>('tr[data-scenario]');
+    const td = target?.closest<HTMLElement>('td[data-col]');
+    const causeId = selectedCell?.causeId ?? tr?.dataset.cause ?? '';
+    const scenarioId = selectedCell?.scenarioId ?? tr?.dataset.scenario ?? '';
+    const refLabel = selectedCell?.ref ?? tr?.dataset.ref ?? '';
+    const colId = selectedCell?.columnId ?? td?.dataset.col ?? 'consequence';
+    if (!causeId || !scenarioId) return;
+    if (key === 'c') {
+      event.preventDefault();
+      copyProceeding(causeId, scenarioId, colId, refLabel);
+    } else if (key === 'v' && copiedSlice) {
+      event.preventDefault();
+      pasteProceeding(causeId, scenarioId);
+    }
+  };
 
   const handlePaste = (event: ClipboardEvent<HTMLDivElement>) => {
     const text = event.clipboardData?.getData('text/plain') ?? '';
@@ -773,6 +1299,7 @@ export function Sheet(props: Props) {
     const cellAttr = targetEl?.closest<HTMLElement>('[data-cell]')?.dataset.cell ?? '';
     const anchorCauseId = targetEl?.closest<HTMLElement>('[data-cause]')?.dataset.cause ?? null;
     const anchorScenarioId = targetEl?.closest<HTMLElement>('[data-scenario]')?.dataset.scenario ?? null;
+    const anchorDevId = targetEl?.closest<HTMLElement>('[data-deviation]')?.dataset.deviation ?? deviation.id;
     const startColumnId = cellAttr.endsWith(':detail')
       ? 'consequence'
       : cellAttr.startsWith('add:safeguard:')
@@ -783,7 +1310,7 @@ export function Sheet(props: Props) {
             ? cellAttr.slice(cellAttr.indexOf(':col:') + 5)
             : 'cause';
     const plan = planCausePaste(text, {
-      deviationId: deviation.id,
+      deviationId: anchorDevId,
       columns,
       startColumnId,
       matrix,
@@ -863,26 +1390,30 @@ export function Sheet(props: Props) {
         onChange={(e) => ctxRef.current.edits.setValue(entry.id, key, e.target.value)}
       >
         <option value="">—</option>
-        {column.choices.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        {column.choices.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.name}
+          </option>
+        ))}
       </select>
     );
   };
 
-  const addBox = `add:cause:${deviation.id}`;
-  const addCause = () => {
-    const typed = document.querySelector<HTMLTextAreaElement>(`[data-cell="${CSS.escape(addBox)}"]`);
+  const addCauseIn = (devId: string) => {
+    const box = `add:cause:${devId}`;
+    const typed = document.querySelector<HTMLTextAreaElement>(`[data-cell="${CSS.escape(box)}"]`);
     if (typed?.dataset.dirty && typed.value.trim()) {
       if (document.activeElement === typed) typed.blur();
-      else edits.addCause(deviation.id, null, typed.value.trim(), (s, c) => boxAfterCause(all, s, c));
+      else edits.addCause(devId, null, typed.value.trim(), (s, c) => boxAfterCause(all, s, c));
     } else if (typed) {
       typed.focus();
       typed.scrollIntoView({ block: 'nearest' });
     }
   };
 
-  const setDeviationStatus = (status: DeviationStatus) => {
-    if (props.onSetDeviationStatus) props.onSetDeviationStatus(deviation.id, status);
-    else edits.setValue(deviation.id, DEVIATION_STATUS_KEY, status);
+  const setDeviationStatus = (devId: string, status: DeviationStatus) => {
+    if (props.onSetDeviationStatus) props.onSetDeviationStatus(devId, status);
+    else edits.setValue(devId, DEVIATION_STATUS_KEY, status);
   };
 
   const devStatus = deviationStatusOf(deviation);
@@ -893,17 +1424,15 @@ export function Sheet(props: Props) {
   const folds = [`${node.id}:detail`, ...nodeFields.map((f) => `${node.id}:col:${f.id}`)];
   const hasBowtie = Boolean(props.onOpenBowtieFromScenario);
 
-  const rightClickGroupIdx = rightClick ? causeIndexById.get(rightClick.causeId) : undefined;
-  const rightClickGroup = rightClickGroupIdx !== undefined ? groups[rightClickGroupIdx] : undefined;
-  const rightClickSubIdx = rightClick && rightClickGroup
-    ? rightClickGroup.rows.findIndex((r) => r.scenario.id === rightClick.scenarioId)
-    : -1;
+  const rightClickEntry = rightClick ? groupEntryById.get(rightClick.causeId) : undefined;
+  const rightClickSubIdx =
+    rightClick && rightClickEntry ? rightClickEntry.group.rows.findIndex((r) => r.scenario.id === rightClick.scenarioId) : -1;
 
   const deviationMenuItems: MenuItem[] = [
     ...(props.onOpenMergeDuplicates ? [{ name: 'Merge rows with the same cause', run: props.onOpenMergeDuplicates }] : []),
-    { name: 'No causes', disabled: devStatus === 'reviewed-none', run: () => setDeviationStatus('reviewed-none') },
-    { name: 'Not applicable', disabled: devStatus === 'not-applicable', run: () => setDeviationStatus('not-applicable') },
-    ...(devStatus !== '' ? [{ name: 'Reopen deviation', run: () => setDeviationStatus('') }] : []),
+    { name: 'No causes', disabled: devStatus === 'reviewed-none', run: () => setDeviationStatus(deviation.id, 'reviewed-none') },
+    { name: 'Not applicable', disabled: devStatus === 'not-applicable', run: () => setDeviationStatus(deviation.id, 'not-applicable') },
+    ...(devStatus !== '' ? [{ name: 'Reopen deviation', run: () => setDeviationStatus(deviation.id, '') }] : []),
     ...placeItems(deviation.id, devAt, deviations.length, 'deviation', edits),
   ];
 
@@ -912,25 +1441,107 @@ export function Sheet(props: Props) {
     if (clear) clearSelection();
   };
 
+  const selectedColName = selectedCell
+    ? columns.find((c) => c.id === selectedCell.columnId)?.name ?? selectedCell.columnId
+    : '';
+
+  const showCellBar = Boolean(selectedCell || copiedSlice || copiedConsequence);
+
   return (
-    <main className="workbench">
+    <main className="workbench" onKeyDown={handleSheetKeyDown}>
       <NodeBanner
         number={nodeAt + 1}
         count={index.nodes.length}
         name={headerCell(`${node.id}:text`, 'Node name', node.text, (t) => ctxRef.current.edits.setText(node.id, 'text', t))}
         intent={headerCell(`${node.id}:detail`, 'Design intent', node.detail, (t) => ctxRef.current.edits.setText(node.id, 'detail', t))}
         fields={nodeFields.map((f) => ({ id: f.id, name: f.name, box: headerOwn(f, node, `${node.id}:col:${f.id}`) }))}
-        deviation={headerCell(`${deviation.id}:text`, 'Deviation', deviation.text, (t) => ctxRef.current.edits.setText(deviation.id, 'text', t))}
+        deviation={
+          viewAll ? (
+            <span className="banner-all-devs">All {deviations.length} deviations</span>
+          ) : (
+            headerCell(`${deviation.id}:text`, 'Deviation', deviation.text, (t) => ctxRef.current.edits.setText(deviation.id, 'text', t))
+          )
+        }
         tally={tallyText}
         nodeMenu={<Menu label="Node" items={[...placeItems(node.id, nodeAt, index.nodes.length, 'node', edits)]} />}
-        deviationMenu={<Menu label="This deviation" items={deviationMenuItems} />}
+        deviationMenu={viewAll ? null : <Menu label="This deviation" items={deviationMenuItems} />}
+        deviationExtra={
+          <Button
+            kind="subtle"
+            className="all-devs-toggle"
+            aria-pressed={viewAll}
+            title={viewAll ? 'Return to single deviation view' : 'View all deviations for this node on one sheet'}
+            onClick={toggleViewAll}
+          >
+            {viewAll ? `All deviations (${deviations.length})` : 'All deviations'}
+          </Button>
+        }
         preview={preview}
         mustOpen={folds.includes(restored?.cell ?? '')}
       />
+      {showCellBar && (
+        <div className="cell-action-bar" role="toolbar" aria-label="Cell and scenario copy tools">
+          {selectedCell && (
+            <>
+              <span className="cell-action-loc">
+                {selectedCell.ref} · {selectedColName}
+              </span>
+              <Button
+                kind="subtle"
+                onClick={() => copyProceeding(selectedCell.causeId, selectedCell.scenarioId, selectedCell.columnId, selectedCell.ref)}
+              >
+                Copy cell &amp; proceeding →
+              </Button>
+              {copiedSlice && (
+                <Button kind="primary" onClick={() => pasteProceeding(selectedCell.causeId, selectedCell.scenarioId)}>
+                  Paste proceeding ({copiedSlice.startColumnName} →)
+                </Button>
+              )}
+            </>
+          )}
+          {!selectedCell && copiedSlice && (
+            <span className="cell-action-clip">
+              Copied from {copiedSlice.sourceRef} ({copiedSlice.startColumnName} →) — select a row to paste
+            </span>
+          )}
+          {copiedConsequence && (
+            <>
+              <span className="cell-action-clip">
+                Copied consequence: “{copiedConsequence.label.slice(0, 28)}
+                {copiedConsequence.label.length > 28 ? '…' : ''}”
+              </span>
+              {selectedCell && edits.copyScenarioTo && (
+                <Button
+                  kind="primary"
+                  onClick={() => edits.copyScenarioTo!(copiedConsequence.id, selectedCell.causeId, selectedCell.scenarioId)}
+                >
+                  Paste consequence into {selectedCell.ref}
+                </Button>
+              )}
+              <Button kind="subtle" onClick={() => edits.copyScenario(copiedConsequence.id)}>
+                Duplicate in source cause
+              </Button>
+            </>
+          )}
+          {(copiedSlice || copiedConsequence) && (
+            <Button
+              kind="subtle"
+              onClick={() => {
+                setCopiedSlice(null);
+                setCopiedConsequence(null);
+              }}
+            >
+              Clear clipboard
+            </Button>
+          )}
+        </div>
+      )}
       {selectedIds.length > 0 && (
         <div className="bulk-bar" role="toolbar" aria-label="Bulk actions for selected causes">
           <strong>{selectedIds.length} selected</strong>
-          <Button kind="subtle" onClick={clearSelection}>Clear</Button>
+          <Button kind="subtle" onClick={clearSelection}>
+            Clear
+          </Button>
           {reviewCol && (
             <select
               aria-label="Set review status for selected causes"
@@ -947,27 +1558,42 @@ export function Sheet(props: Props) {
               }
             >
               <option value="">Set {reviewCol.name}…</option>
-              {reviewCol.choices.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              {reviewCol.choices.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
             </select>
           )}
-          <Button kind="subtle" onClick={() => runBulk('copy selected causes', planBulkCopy(causeIds, selectedIds, entries), true)}>Copy</Button>
-          <Button kind="subtle" onClick={() => runBulk('move selected causes up', planBulkMove(causeIds, selectedIds, -1))}>Move up</Button>
-          <Button kind="subtle" onClick={() => runBulk('move selected causes down', planBulkMove(causeIds, selectedIds, 1))}>Move down</Button>
-          <Button kind="subtle" className="bulk-danger" onClick={() => edits.bulkDelete(selectedIds, causeIds, clearSelection)}>Delete</Button>
+          <Button kind="subtle" onClick={() => runBulk('copy selected causes', planBulkCopy(causeIds, selectedIds, entries), true)}>
+            Copy
+          </Button>
+          <Button kind="subtle" onClick={() => runBulk('move selected causes up', planBulkMove(causeIds, selectedIds, -1))}>
+            Move up
+          </Button>
+          <Button kind="subtle" onClick={() => runBulk('move selected causes down', planBulkMove(causeIds, selectedIds, 1))}>
+            Move down
+          </Button>
+          <Button kind="subtle" className="bulk-danger" onClick={() => edits.bulkDelete(selectedIds, causeIds, clearSelection)}>
+            Delete
+          </Button>
         </div>
       )}
       <div className="sheet-scroll" onPaste={handlePaste}>
-        <table className="sheet" style={{ minWidth: tableWidth + 28 }}>
+        <table ref={tableRef} className="sheet" style={{ minWidth: tableWidth + 28 }}>
           <colgroup>
             <col style={{ width: 28 }} />
             <col style={{ width: HEAD_WIDTH }} />
-            {columns.map((c, i) => <col key={c.id} style={{ width: colWidths[i] }} />)}
+            {columns.map((c, i) => (
+              <col key={c.id} style={{ width: colWidths[i] }} />
+            ))}
           </colgroup>
           <thead>
             <tr>
               <th className="row-select">
                 <input
                   type="checkbox"
+                  tabIndex={-1}
                   aria-label="Select all causes"
                   checked={allSelected}
                   disabled={!groups.length}
@@ -975,85 +1601,131 @@ export function Sheet(props: Props) {
                 />
               </th>
               <th>No.</th>
-              {columns.map((c) => <th key={c.id}>{c.name}</th>)}
-            </tr>
-          </thead>
-          {groups.map((group, causeIndex) => {
-            const groupRestored =
-              restored &&
-              (restored.cell.startsWith(`${group.cause.id}:`) ||
-                group.rows.some(({ scenario: s }) => {
-                  const linked = linkedByScenario.get(s.id);
-                  return (
-                    restored.cell.startsWith(`${s.id}:`) ||
-                    restored.cell.endsWith(`:${s.id}`) ||
-                    linked?.safeguards.some(({ link, item }) => restored.cell === `${link.id}:${item.id}`) ||
-                    linked?.recommendations.some(({ link, item }) => restored.cell === `${link.id}:${item.id}`)
-                  );
-                }))
-                ? restored
-                : null;
-            return (
-              <CauseGroupRows
-                key={group.cause.id}
-                group={group}
-                causeIndex={causeIndex}
-                totalCauses={groups.length}
-                isSelected={selected.has(group.cause.id)}
-                pillsByScenario={pills}
-                linkedByScenario={linkedByScenario}
-                restored={groupRestored}
-                columns={columns}
-                mergedColIds={mergedColIds}
-                stripColIndex={stripColIndex}
-                stageByCol={stageByCol}
-                matrix={matrix}
-                lopaTarget={lopaTarget}
-                nodeId={node.id}
-                tagCatalog={props.tagCatalog}
-                hasBowtie={hasBowtie}
-                liveUsage={liveUsage}
-                consequenceUsage={consequenceUsage}
-                ctxRef={ctxRef}
-                onToggleRow={toggleRow}
-                onContextMenu={openRowMenu}
-              />
-            );
-          })}
-          <tbody className="add-cause-body">
-            <tr>
-              <td className="row-select" />
-              <td className="row-head">
-                <div className="row-strip">
-                  <button type="button" className="plain" onMouseDown={hold} onClick={addCause}>+ Add cause</button>
-                </div>
-              </td>
-              {columns.map((col, i) => (
-                <td key={col.id} data-label={col.name} className={i < 2 ? 'under-strip' : undefined}>
-                  {col.id === 'cause' && (
-                    <Cell
-                      key={addBox}
-                      isAdd
-                      cell={addBox}
-                      label="Add cause"
-                      placeholder="Type a new cause"
-                      value=""
-                      restored={saved(addBox)}
-                      tagCatalog={props.tagCatalog}
-                      preferredNodeId={node.id}
-                      onCommit={(t) =>
-                        t.trim() && ctxRef.current.edits.addCause(deviation.id, null, t, (s, c) => boxAfterCause(all, s, c))
-                      }
-                      onDraft={(c, t) => ctxRef.current.edits.draft(c, t)}
-                      onFocusText={(t) => ctxRef.current.edits.typing(null, t)}
-                    />
-                  )}
-                </td>
+              {columns.map((c) => (
+                <th key={c.id}>{c.name}</th>
               ))}
             </tr>
-          </tbody>
+          </thead>
+          {sections.map((sec) => {
+            const secDev = sec.deviation;
+            const secAddBox = `add:cause:${secDev.id}`;
+            const secStatus = deviationStatusOf(secDev);
+            return [
+              viewAll && (
+                <tbody key={`band:${secDev.id}`} className="deviation-band" data-deviation-band={secDev.id}>
+                  <tr>
+                    <td colSpan={columns.length + 2}>
+                      <div className="dev-band-row">
+                        <strong className="dev-band-title">
+                          {nodeAt + 1}.{sec.devIndex + 1} {secDev.text || 'Unnamed deviation'}
+                        </strong>
+                        <span className="dev-band-meta">
+                          {secStatus
+                            ? DEVIATION_STATUS_LABELS[secStatus]
+                            : causeCountLabel(
+                                sec.groups.filter((g) => !g.isBlank).length,
+                                sec.groups.reduce((sum, g) => sum + (g.isBlank ? 0 : g.rows.length), 0),
+                              )}
+                        </span>
+                      </div>
+                    </td>
+                  </tr>
+                </tbody>
+              ),
+              ...sec.groups.map((group, causeIndex) => {
+                const groupRestored =
+                  restored &&
+                  (restored.cell.startsWith(`${group.cause.id}:`) ||
+                    group.rows.some(({ scenario: s }) => {
+                      const linked = linkedByScenario.get(s.id);
+                      return (
+                        restored.cell.startsWith(`${s.id}:`) ||
+                        restored.cell.endsWith(`:${s.id}`) ||
+                        linked?.safeguards.some(({ link, item }) => restored.cell === `${link.id}:${item.id}`) ||
+                        linked?.recommendations.some(({ link, item }) => restored.cell === `${link.id}:${item.id}`)
+                      );
+                    }))
+                    ? restored
+                    : null;
+                return (
+                  <CauseGroupRows
+                    key={group.cause.id}
+                    group={group}
+                    deviationId={secDev.id}
+                    causeIndex={causeIndex}
+                    totalCauses={sec.groups.length}
+                    isSelected={selected.has(group.cause.id)}
+                    selectedCellId={selectedCell?.cell ?? null}
+                    editingCellId={editingCell}
+                    hasCopiedConsequence={Boolean(copiedConsequence)}
+                    dragScenarioId={dragScenarioId}
+                    dropHint={dropHint}
+                    pillsByScenario={pills}
+                    linkedByScenario={linkedByScenario}
+                    restored={groupRestored}
+                    columns={columns}
+                    mergedColIds={mergedColIds}
+                    stripColIndex={stripColIndex}
+                    stageByCol={stageByCol}
+                    matrix={matrix}
+                    lopaTarget={lopaTarget}
+                    nodeId={node.id}
+                    tagCatalog={props.tagCatalog}
+                    hasBowtie={hasBowtie}
+                    liveUsage={liveUsage}
+                    consequenceUsage={consequenceUsage}
+                    ctxRef={ctxRef}
+                    onSelectCell={selectCell}
+                    onStartEdit={startEdit}
+                    onExitEdit={exitEdit}
+                    onNavigateGrid={navigateGrid}
+                    onDragStartScenario={onDragStartScenario}
+                    onDragOverScenario={onDragOverScenario}
+                    onDropScenario={onDropScenario}
+                    onDragEndScenario={onDragEndScenario}
+                    onToggleRow={toggleRow}
+                    onContextMenu={openRowMenu}
+                  />
+                );
+              }),
+              <tbody key={`add:${secDev.id}`} className="add-cause-body">
+                <tr>
+                  <td className="row-select" />
+                  <td className="row-head">
+                    <div className="row-strip">
+                      <button type="button" tabIndex={-1} className="plain" onMouseDown={hold} onClick={() => addCauseIn(secDev.id)}>
+                        + Add cause
+                      </button>
+                    </div>
+                  </td>
+                  {columns.map((col, i) => (
+                    <td key={col.id} data-label={col.name} className={i < 2 ? 'under-strip' : undefined}>
+                      {col.id === 'cause' && (
+                        <Cell
+                          key={secAddBox}
+                          isAdd
+                          cell={secAddBox}
+                          label={viewAll ? `Add cause to ${secDev.text || 'deviation'}` : 'Add cause'}
+                          placeholder="Type a new cause"
+                          value=""
+                          restored={saved(secAddBox)}
+                          tagCatalog={props.tagCatalog}
+                          preferredNodeId={node.id}
+                          onCommit={(t) =>
+                            t.trim() && ctxRef.current.edits.addCause(secDev.id, null, t, (s, c) => boxAfterCause(all, s, c))
+                          }
+                          onDraft={(c, t) => ctxRef.current.edits.draft(c, t)}
+                          onFocusText={(t) => ctxRef.current.edits.typing(null, t)}
+                        />
+                      )}
+                    </td>
+                  ))}
+                </tr>
+              </tbody>,
+            ];
+          })}
         </table>
-        {realCauses === 0 && (
+        {!viewAll && realCauses === 0 && (
           <div className={devStatus ? 'empty-deviation-bar resolved' : 'empty-deviation-bar'} role="region" aria-label="Deviation status">
             {devStatus ? (
               <>
@@ -1061,39 +1733,90 @@ export function Sheet(props: Props) {
                   Marked as <strong>{DEVIATION_STATUS_LABELS[devStatus]}</strong>.
                 </span>
                 {devStatus !== 'reviewed-none' && (
-                  <Button kind="subtle" onClick={() => setDeviationStatus('reviewed-none')}>No causes</Button>
+                  <Button kind="subtle" onClick={() => setDeviationStatus(deviation.id, 'reviewed-none')}>
+                    No causes
+                  </Button>
                 )}
                 {devStatus !== 'not-applicable' && (
-                  <Button kind="subtle" onClick={() => setDeviationStatus('not-applicable')}>Not applicable</Button>
+                  <Button kind="subtle" onClick={() => setDeviationStatus(deviation.id, 'not-applicable')}>
+                    Not applicable
+                  </Button>
                 )}
-                <Button kind="subtle" onClick={() => setDeviationStatus('')}>Reopen</Button>
+                <Button kind="subtle" onClick={() => setDeviationStatus(deviation.id, '')}>
+                  Reopen
+                </Button>
               </>
             ) : (
               <>
                 <span>No causes recorded for this deviation.</span>
-                <Button kind="subtle" onClick={() => setDeviationStatus('reviewed-none')}>No causes</Button>
-                <Button kind="subtle" onClick={() => setDeviationStatus('not-applicable')}>Not applicable</Button>
+                <Button kind="subtle" onClick={() => setDeviationStatus(deviation.id, 'reviewed-none')}>
+                  No causes
+                </Button>
+                <Button kind="subtle" onClick={() => setDeviationStatus(deviation.id, 'not-applicable')}>
+                  Not applicable
+                </Button>
               </>
             )}
           </div>
         )}
       </div>
-      {rightClick && rightClickGroup && rightClickGroupIdx !== undefined && rightClickSubIdx >= 0 && (
+      {rightClick && rightClickEntry && rightClickSubIdx >= 0 && (
         <ContextMenu
           x={rightClick.x}
           y={rightClick.y}
           items={subRowContextMenu(
             rightClick.causeId,
-            rightClickGroupIdx,
-            groups.length,
+            rightClick.deviationId,
+            rightClickEntry.causeIndex,
+            rightClickEntry.totalCauses,
             rightClick.scenarioId,
             rightClickSubIdx,
-            rightClickGroup.rows.length,
+            rightClickEntry.group.rows.length,
+            rightClick.subRef,
+            rightClick.colId,
             ctxRef,
             hasBowtie,
           )}
           onClose={() => setRightClick(null)}
         />
+      )}
+      {moveDialog && (
+        <Dialog
+          title="Move consequence to cause"
+          primaryText="Move consequence"
+          secondaryText="Cancel"
+          primaryDisabled={!moveDialog.targetCauseId || moveDialog.targetCauseId === moveDialog.sourceCauseId}
+          onPrimary={() => {
+            const dlg = moveDialog;
+            setMoveDialog(null);
+            const targetSiblings = index.childrenOf(dlg.targetCauseId);
+            edits.moveConsequence?.(dlg.scenarioId, dlg.targetCauseId, targetSiblings.length);
+          }}
+          onSecondary={() => setMoveDialog(null)}
+          onClose={() => setMoveDialog(null)}
+        >
+          <div className="passphrase-dialog">
+            <p>
+              Choose the destination cause for <strong>“{moveDialog.label}”</strong>:
+            </p>
+            <label>
+              <span>Destination cause</span>
+              <select
+                className="field"
+                data-autofocus
+                value={moveDialog.targetCauseId}
+                onChange={(e) => setMoveDialog((d) => (d ? { ...d, targetCauseId: e.target.value } : null))}
+              >
+                {allNodeCauses.map((c) => (
+                  <option key={c.causeId} value={c.causeId}>
+                    {c.deviationName} — {c.label}
+                    {c.causeId === moveDialog.sourceCauseId ? ' (current)' : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </Dialog>
       )}
       {pastePlan && (
         <Dialog
@@ -1117,11 +1840,20 @@ export function Sheet(props: Props) {
               <p className="paste-warn">Clipboard exceeded the paste safety limit; only the first {pastePlan.rows.length} rows will be pasted.</p>
             )}
             {pastePlan.warnings.length > 0 && (
-              <ul className="paste-warn">{pastePlan.warnings.slice(0, 5).map((w, i) => <li key={i}>{w}</li>)}</ul>
+              <ul className="paste-warn">
+                {pastePlan.warnings.slice(0, 5).map((w, i) => (
+                  <li key={i}>{w}</li>
+                ))}
+              </ul>
             )}
             <table className="paste-sample">
               <thead>
-                <tr><th>Cause</th><th>Consequence</th><th>Safeguards</th><th>Recommendations</th></tr>
+                <tr>
+                  <th>Cause</th>
+                  <th>Consequence</th>
+                  <th>Safeguards</th>
+                  <th>Recommendations</th>
+                </tr>
               </thead>
               <tbody>
                 {pastePlan.rows.slice(0, 5).map((r, i) => (
@@ -1141,3 +1873,4 @@ export function Sheet(props: Props) {
     </main>
   );
 }
+

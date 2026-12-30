@@ -48,6 +48,7 @@ export type Action =
     }
   | ({ do: 'addConsequence'; cause: string; after?: string | null } & ConsequenceInput)
   | { do: 'copyScenario'; id: string }
+  | { do: 'copyScenarioTo'; id: string; targetCause: string; after?: string | null }
   | { do: 'copyCause'; id: string }
   | { do: 'mergeCauses'; into: string; from: string[] }
   | { do: 'setText'; id: string; field: 'text' | 'detail'; value: string }
@@ -78,7 +79,8 @@ export type Action =
   | { do: 'addItem'; scenario: string; kind: ItemKind; text: string }
   | { do: 'editItem'; link: string; text: string; everywhere: boolean }
   | { do: 'delete'; id: string }
-  | { do: 'move'; id: string; by: number };
+  | { do: 'move'; id: string; by: number }
+  | { do: 'moveConsequence'; id: string; targetCause: string; position: number };
 
 const filters = [{ name: 'Hazwright study', extensions: ['hazw'] }];
 const setupFilters = [{ name: 'Hazwright setup', extensions: ['hazsetup'] }];

@@ -365,7 +365,267 @@ try {
   await shot('08-report-sections-reordered');
   console.log('PASS A21: Appendix sections are controllable, toggleable, and reorderable');
 
-  console.log('ALL GATE 0 ACCEPTANCE CHECKS PASSED');
+  // ==================== GATE 1 ACCEPTANCE CHECKS (A01 - A07) ====================
+  await driver.findElement(By.xpath('//header//button[normalize-space()="HAZOP"]')).click();
+  await driver.wait(until.elementLocated(By.css('table.sheet tbody tr[data-scenario]')), 10000);
+  await pause(400);
+
+  // ---- A01: Tab steps cleanly Consequence -> Severity -> Frequency -> Safeguards (skipping buttons) ----
+  await js(() => {
+    const el = document.querySelector('tbody tr[data-scenario] textarea[aria-label="Consequence"]');
+    el.focus();
+  });
+  await pause(150);
+  await driver.actions().sendKeys(Key.TAB).perform();
+  await pause(120);
+  const tab1 = await js(() => document.activeElement?.getAttribute('aria-label') ?? '');
+  assert.match(tab1, /^Before safeguards severity/i, `A01: first Tab from Consequence must land on Severity (got "${tab1}")`);
+  await driver.actions().sendKeys(Key.TAB).perform();
+  await pause(120);
+  const tab2 = await js(() => document.activeElement?.getAttribute('aria-label') ?? '');
+  assert.match(tab2, /^Before safeguards frequency/i, `A01: second Tab must land on Frequency (got "${tab2}")`);
+  await driver.actions().sendKeys(Key.TAB).perform();
+  await pause(120);
+  const tab3 = await js(() => document.activeElement?.getAttribute('aria-label') ?? '');
+  assert.match(
+    tab3,
+    /safeguard/i,
+    `A01: third Tab must skip rating/LOPA/BowTie buttons and land on Safeguards (got "${tab3}")`,
+  );
+  console.log('PASS A01: Keyboard Tab skips buttons from Consequence -> Severity -> Frequency -> Safeguards');
+
+  // ---- A03 & A02: Single-click highlights + updates Room view; double-click edits; Escape keeps text ----
+  const secondConsEl = await driver.findElement(By.css('tbody tr[data-scenario]:nth-of-type(2) textarea[aria-label="Consequence"]'));
+  await driver.actions().move({ origin: secondConsEl }).click().perform();
+  await pause(250);
+  const singleState = await js(() => {
+    const ta = document.querySelector('tbody tr[data-scenario]:nth-of-type(2) textarea[aria-label="Consequence"]');
+    const wrap = ta?.closest('.cell');
+    return {
+      readOnly: ta?.readOnly,
+      selected: wrap?.getAttribute('data-selected'),
+      barVisible: Boolean(document.querySelector('.cell-action-bar')),
+    };
+  });
+  assert.equal(singleState.readOnly, true, 'A03: single-click must NOT open text edit mode');
+  assert.equal(singleState.selected, 'true', 'A03: single-click must highlight the cell');
+  assert.equal(singleState.barVisible, true, 'A03: cell action bar appears when a cell is selected');
+
+  // Verify single-click updates Room view live
+  await driver.findElement(By.css('header.bar .room-btn')).click();
+  await driver.wait(
+    () => js(() => document.querySelector('header.bar .room-btn')?.getAttribute('aria-pressed') === 'true'),
+    15000,
+  );
+  await pause(400);
+  // Single-click the second cause's consequence row
+  const cause2ConsEl = await driver.findElement(
+    By.css('tbody:nth-of-type(2) tr[data-scenario] textarea[aria-label="Consequence"]'),
+  );
+  const cause2Text = await js(() =>
+    document.querySelector('tbody:nth-of-type(2) tr[data-scenario] textarea[aria-label="Cause"]')?.value ?? '',
+  );
+  await driver.actions().move({ origin: cause2ConsEl }).click().perform();
+  await pause(450);
+  const handlesRoom = await driver.getAllWindowHandles();
+  if (handlesRoom.length >= 2) {
+    const roomHandle2 = handlesRoom.find((h) => h !== mainHandle);
+    await driver.switchTo().window(roomHandle2);
+    await driver.wait(
+      async () => {
+        const big = await js(() => document.querySelector('.room .big')?.textContent ?? '');
+        return cause2Text && big.includes(cause2Text.slice(0, 15));
+      },
+      10000,
+      `A03: Room view must update immediately when single-clicking another row (expected "${cause2Text}")`,
+    );
+    await driver.switchTo().window(mainHandle);
+    await pause(250);
+  }
+  await driver.findElement(By.css('header.bar .room-btn')).click();
+  await driver.wait(
+    () => js(() => document.querySelector('header.bar .room-btn')?.getAttribute('aria-pressed') === 'false'),
+    15000,
+  );
+  await pause(250);
+
+  // Double-click opens edit mode, typing + Escape keeps text & highlights cell (A02 + A03)
+  const firstConsEl = await driver.findElement(By.css('tbody tr[data-scenario] textarea[aria-label="Consequence"]'));
+  const origConsText = await js(() =>
+    document.querySelector('tbody tr[data-scenario] textarea[aria-label="Consequence"]').value,
+  );
+  await driver.actions().move({ origin: firstConsEl }).doubleClick().perform();
+  await pause(200);
+  const editingAfterDbl = await js(() => {
+    const ta = document.querySelector('tbody tr[data-scenario] textarea[aria-label="Consequence"]');
+    return { readOnly: ta.readOnly, isActive: document.activeElement === ta };
+  });
+  assert.equal(editingAfterDbl.readOnly, false, 'A03: double-click must open text edit mode');
+  assert.equal(editingAfterDbl.isActive, true, 'A03: double-click must focus the textarea');
+
+  await driver.actions().sendKeys(' [kept]', Key.ESCAPE).perform();
+  await pause(450);
+  const afterEsc = await js(() => {
+    const ta = document.querySelector('tbody tr[data-scenario] textarea[aria-label="Consequence"]');
+    return {
+      value: ta.value,
+      readOnly: ta.readOnly,
+      selected: ta.closest('.cell')?.getAttribute('data-selected'),
+    };
+  });
+  assert.equal(afterEsc.value, `${origConsText} [kept]`, 'A02: Escape must maintain typed text');
+  assert.equal(afterEsc.readOnly, true, 'A02: Escape must exit text edit mode');
+  assert.equal(afterEsc.selected, 'true', 'A02: Escape must leave cell highlighted');
+  await shot('09-cell-selected-escape');
+  await chord(Key.CONTROL, 'z');
+  await pause(400);
+  console.log('PASS A02 & A03: Single-click selects & syncs Room view, double-click edits, Escape preserves text');
+
+  // ---- A04: Copy consequence and paste into a DIFFERENT cause ----
+  const causeIdsBefore = await js(() =>
+    [...document.querySelectorAll('tbody[data-cause]')].map((tb) => ({
+      id: tb.getAttribute('data-cause'),
+      count: tb.querySelectorAll('tr[data-scenario]').length,
+    })),
+  );
+  assert.ok(causeIdsBefore.length >= 2, 'sample study has at least 2 causes');
+  // Click Copy consequence button on row 1
+  await js(() => {
+    const row = document.querySelector('tbody tr[data-scenario]');
+    row.querySelector('button[aria-label="Copy consequence"]').click();
+  });
+  await pause(250);
+  // Single-click a cell on Cause 2 and click Paste consequence into ...
+  const cause2Cell = await driver.findElement(
+    By.css(`tbody[data-cause="${causeIdsBefore[1].id}"] tr[data-scenario] textarea[aria-label="Consequence"]`),
+  );
+  await driver.actions().move({ origin: cause2Cell }).click().perform();
+  await pause(200);
+  await driver.findElement(By.xpath('//div[contains(@class,"cell-action-bar")]//button[starts-with(normalize-space(), "Paste consequence into")]')).click();
+  await pause(500);
+  const cause2AfterPaste = await js((cid) => {
+    const rows = [...document.querySelectorAll(`tbody[data-cause="${cid}"] tr[data-scenario]`)];
+    return rows.map((r) => r.querySelector('textarea[aria-label="Consequence"]').value);
+  }, causeIdsBefore[1].id);
+  assert.equal(cause2AfterPaste.length, causeIdsBefore[1].count + 1, 'A04: copied consequence pasted into Cause 2');
+  assert.equal(cause2AfterPaste.at(-1), origConsText, 'A04: pasted consequence text matches source');
+  await chord(Key.CONTROL, 'z');
+  await pause(400);
+  await driver.findElement(By.xpath('//div[contains(@class,"cell-action-bar")]//button[normalize-space()="Clear clipboard"]')).click().catch(() => {});
+  console.log('PASS A04: Copy consequence pastes into a different target cause');
+
+  // ---- A05: Drag consequences within a cause AND across to another cause ----
+  const c1Id = causeIdsBefore[0].id;
+  const c2Id = causeIdsBefore[1].id;
+  const c1BeforeTexts = await js((cid) =>
+    [...document.querySelectorAll(`tbody[data-cause="${cid}"] tr[data-scenario] textarea[aria-label="Consequence"]`)].map((t) => t.value),
+    c1Id,
+  );
+  assert.ok(c1BeforeTexts.length >= 2, 'Cause 1 has at least 2 consequences');
+  // Drag first consequence of Cause 1 below second consequence of Cause 1
+  await js((cid) => {
+    const rows = [...document.querySelectorAll(`tbody[data-cause="${cid}"] tr[data-scenario]`)];
+    const srcId = rows[0].getAttribute('data-scenario');
+    const handle = rows[0].querySelector('.consequence-drag');
+    const targetRow = rows[1];
+    const rect = targetRow.getBoundingClientRect();
+    const dt = new DataTransfer();
+    dt.setData('text/x-hazwright-scenario', srcId);
+    handle.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    targetRow.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, clientY: rect.bottom - 2, dataTransfer: dt }));
+    targetRow.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, clientY: rect.bottom - 2, dataTransfer: dt }));
+    handle.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: dt }));
+  }, c1Id);
+  await pause(500);
+  const c1Reordered = await js((cid) =>
+    [...document.querySelectorAll(`tbody[data-cause="${cid}"] tr[data-scenario] textarea[aria-label="Consequence"]`)].map((t) => t.value),
+    c1Id,
+  );
+  assert.equal(c1Reordered[0], c1BeforeTexts[1], 'A05: dragging reordered consequences within Cause 1');
+  assert.equal(c1Reordered[1], c1BeforeTexts[0], 'A05: first consequence moved after second');
+
+  // Drag the second consequence from Cause 1 across to Cause 2
+  await js((srcCauseId, dstCauseId) => {
+    const srcRow = [...document.querySelectorAll(`tbody[data-cause="${srcCauseId}"] tr[data-scenario]`)][1];
+    const srcId = srcRow.getAttribute('data-scenario');
+    const handle = srcRow.querySelector('.consequence-drag');
+    const dstRow = document.querySelector(`tbody[data-cause="${dstCauseId}"] tr[data-scenario]`);
+    const rect = dstRow.getBoundingClientRect();
+    const dt = new DataTransfer();
+    dt.setData('text/x-hazwright-scenario', srcId);
+    handle.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    dstRow.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, clientY: rect.bottom - 2, dataTransfer: dt }));
+    dstRow.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, clientY: rect.bottom - 2, dataTransfer: dt }));
+    handle.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: dt }));
+  }, c1Id, c2Id);
+  await pause(500);
+  const countsAfterCrossDrag = await js((id1, id2) => ({
+    c1: document.querySelectorAll(`tbody[data-cause="${id1}"] tr[data-scenario]`).length,
+    c2: document.querySelectorAll(`tbody[data-cause="${id2}"] tr[data-scenario]`).length,
+  }), c1Id, c2Id);
+  assert.equal(countsAfterCrossDrag.c1, c1BeforeTexts.length - 1, 'A05: Cause 1 lost the moved consequence');
+  assert.equal(countsAfterCrossDrag.c2, causeIdsBefore[1].count + 1, 'A05: Cause 2 received the moved consequence');
+  await shot('10-consequence-moved');
+  // Undo both moves
+  await chord(Key.CONTROL, 'z');
+  await pause(350);
+  await chord(Key.CONTROL, 'z');
+  await pause(400);
+  console.log('PASS A05: Drag consequences within same cause and across causes with Undo');
+
+  // ---- A06: Copy cell & proceeding columns and paste into another deviation ----
+  const row1Cons = await driver.findElement(By.css('tbody tr[data-scenario] textarea[aria-label="Consequence"]'));
+  await driver.actions().move({ origin: row1Cons }).click().perform();
+  await pause(200);
+  await driver.findElement(By.xpath('//div[contains(@class,"cell-action-bar")]//button[contains(normalize-space(), "Copy cell & proceeding")]')).click();
+  await pause(200);
+
+  // Switch to Low level deviation and add a cause
+  await driver.findElement(By.xpath('//nav//button[contains(@class,"tree-deviation")][.//span[normalize-space()="Low level"]]')).click();
+  await pause(400);
+  await js(() => document.querySelector('[aria-label="Add cause"]').focus());
+  await driver.actions().sendKeys('Pump P-101 trips', Key.ENTER).perform();
+  await pause(500);
+  // Select the new row's Consequence cell and paste proceeding
+  const lowCons = await driver.findElement(By.css('tbody tr[data-scenario] textarea[aria-label="Consequence"]'));
+  await driver.actions().move({ origin: lowCons }).click().perform();
+  await pause(200);
+  await driver.findElement(By.xpath('//div[contains(@class,"cell-action-bar")]//button[starts-with(normalize-space(), "Paste proceeding")]')).click();
+  await pause(500);
+  const pastedCheck = await js(() => {
+    const row = document.querySelector('tbody tr[data-scenario]');
+    return {
+      consequence: row?.querySelector('textarea[aria-label="Consequence"]')?.value ?? '',
+      rating: row?.querySelector('.rating')?.textContent?.trim() ?? '',
+      safeguards: [...(row?.querySelectorAll('textarea[aria-label="safeguard wording"]') ?? [])].map((t) => t.value),
+    };
+  });
+  assert.equal(pastedCheck.consequence, origConsText, 'A06: Consequence text pasted into Low level deviation');
+  assert.equal(pastedCheck.rating, '4D High', 'A06: Risk rating pasted into Low level deviation');
+  assert.ok(pastedCheck.safeguards.some((s) => s.includes('LSHH-103')), `A06: Safeguards pasted (got ${JSON.stringify(pastedCheck.safeguards)})`);
+  await shot('11-proceeding-pasted');
+  console.log('PASS A06: Copy cell & proceeding pastes across deviations');
+
+  // ---- A07: View all deviations at once from the main page ----
+  const allDevsBtn = await driver.findElement(By.css('button.all-devs-toggle'));
+  await allDevsBtn.click();
+  await pause(450);
+  const allDevsState = await js(() => ({
+    pressed: document.querySelector('button.all-devs-toggle')?.getAttribute('aria-pressed'),
+    bands: [...document.querySelectorAll('tbody.deviation-band strong')].map((el) => el.textContent.trim()),
+    causeValues: [...document.querySelectorAll('tbody tr[data-scenario] textarea[aria-label="Cause"]')].map((t) => t.value),
+  }));
+  assert.equal(allDevsState.pressed, 'true', 'A07: All deviations toggle is pressed');
+  assert.ok(allDevsState.bands.length >= 3, `A07: expected all 3 deviation bands, got ${JSON.stringify(allDevsState.bands)}`);
+  assert.ok(
+    allDevsState.causeValues.some((v) => v.includes('Pump P-101 trips')) &&
+      allDevsState.causeValues.some((v) => v.includes('Outlet valve') || v.includes('Level transmitter')),
+    `A07: causes from multiple deviations must render together (got ${JSON.stringify(allDevsState.causeValues)})`,
+  );
+  await shot('12-all-deviations-view');
+  console.log('PASS A07: All deviations view renders every deviation together on the main sheet');
+
+  console.log('ALL GATE 0 + GATE 1 ACCEPTANCE CHECKS PASSED');
 } finally {
   kill();
   await driver?.quit().catch(() => {});

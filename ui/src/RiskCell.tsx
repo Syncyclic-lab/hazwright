@@ -55,10 +55,11 @@ type Props = {
   cell?: string;
   onRate: (values: Record<string, string>) => void;
   lopa?: LopaLink;
+  onSelectCell?: (cell: string) => void;
 };
 
 export function RiskCell(props: Props) {
-  const { matrix, entry, stage, cell, onRate } = props;
+  const { matrix, entry, stage, cell, onRate, onSelectCell } = props;
   const [open, setOpen] = useState(false);
   const chip = useRef<HTMLButtonElement>(null);
   const rating = ratingOf(matrix, entry, stage.id);
@@ -71,17 +72,21 @@ export function RiskCell(props: Props) {
 
   return (
     <div className={several ? 'rating-set several' : 'rating-set'}>
-      {matrix.categories.map((category, at) => (
-        <LevelBox
-          key={category.id}
-          cell={at === 0 ? name : `${name}:s:${category.id}`}
-          caption={several ? category.name : 'Sev'}
-          label={`${stage.name} severity: ${category.name}`}
-          levels={matrix.severities}
-          chosen={rating.severities[category.id]}
-          onSet={(id) => onRate({ [severityKey(stage.id, category.id)]: id })}
-        />
-      ))}
+      {matrix.categories.map((category, at) => {
+        const boxCell = at === 0 ? name : `${name}:s:${category.id}`;
+        return (
+          <LevelBox
+            key={category.id}
+            cell={boxCell}
+            caption={several ? category.name : 'Sev'}
+            label={`${stage.name} severity: ${category.name}`}
+            levels={matrix.severities}
+            chosen={rating.severities[category.id]}
+            onSet={(id) => onRate({ [severityKey(stage.id, category.id)]: id })}
+            onSelect={onSelectCell ? () => onSelectCell(boxCell) : undefined}
+          />
+        );
+      })}
       <LevelBox
         cell={`${name}:l`}
         caption="Freq"
@@ -89,17 +94,22 @@ export function RiskCell(props: Props) {
         levels={matrix.likelihoods}
         chosen={rating.likelihood}
         onSet={(id) => onRate({ [likelihoodKey(stage.id)]: id })}
+        onSelect={onSelectCell ? () => onSelectCell(`${name}:l`) : undefined}
       />
       <button
         ref={chip}
         type="button"
+        tabIndex={-1}
         className={risk ? 'rating' : 'rating empty'}
         style={risk && { background: risk.color, color: textOn(risk.color) }}
         aria-label={`${stage.name}: ${risk ? chipText(rating) : 'not rated'}. Open the risk matrix`}
         aria-haspopup="dialog"
         aria-expanded={open}
         title={tooltip}
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          onSelectCell?.(name);
+          setOpen(true);
+        }}
         onKeyDown={(event) => {
           if (event.ctrlKey || event.metaKey || event.altKey) return;
           if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'ArrowDown') {
@@ -131,12 +141,13 @@ type BoxProps = {
   chosen: Level | undefined;
   /** A level's id, or '' to clear. */
   onSet: (id: string) => void;
+  onSelect?: () => void;
 };
 
 /** The list's choices: "Clear" first, as the empty choice of a plain list, then the levels. */
 type Choice = { id: string; text: string; level?: Level };
 
-function LevelBox({ cell, caption, label, levels, chosen, onSet }: BoxProps) {
+function LevelBox({ cell, caption, label, levels, chosen, onSet, onSelect }: BoxProps) {
   const [draft, setDraft] = useState<string | null>(null);
   const [listOpen, setListOpen] = useState(false);
   const [active, setActive] = useState(-1);
@@ -243,7 +254,9 @@ function LevelBox({ cell, caption, label, levels, chosen, onSet }: BoxProps) {
       if (settle()) step(event.currentTarget, 1);
       else requestAnimationFrame(() => input.current?.select());
     } else if (event.key === 'Tab' && plain && !event.altKey) {
-      settle();
+      event.preventDefault();
+      if (settle()) step(event.currentTarget, event.shiftKey ? -1 : 1);
+      else requestAnimationFrame(() => input.current?.select());
     } else if (event.key === 'Escape' && (listOpen || draft !== null || message)) {
       event.preventDefault();
       event.stopPropagation();
@@ -282,7 +295,10 @@ function LevelBox({ cell, caption, label, levels, chosen, onSet }: BoxProps) {
           placeholder="—"
           title={tip}
           value={draft ?? shown}
-          onFocus={(event) => event.currentTarget.select()}
+          onFocus={(event) => {
+            onSelect?.();
+            event.currentTarget.select();
+          }}
           onClick={() => {
             if (!listOpen) {
               setListOpen(true);

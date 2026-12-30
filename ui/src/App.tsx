@@ -51,7 +51,8 @@ import {
 } from './session-log';
 import { SessionStampBar } from './SessionStampBar';
 import { Setup, TABS } from './Setup';
-import { Sheet, type Edits } from './Sheet';
+import type { ProceedingSlice } from './scenario-copy';
+import { Sheet, type CopiedConsequence, type Edits } from './Sheet';
 import {
   buildMergeAction, computeDeleteImpact, planDuplicateCauseMerges, resolveActiveRowTarget,
 } from './sheet-model';
@@ -352,6 +353,8 @@ export function resolveNodeIdBeforeAction(entries: Entries, action: Action): str
     case 'editItem': return enclosingNodeId(entries, action.link);
     case 'setText': case 'setValues': case 'copyScenario': case 'copyCause': case 'move': case 'delete':
       return enclosingNodeId(entries, action.id);
+    case 'copyScenarioTo': case 'moveConsequence':
+      return enclosingNodeId(entries, action.targetCause) ?? enclosingNodeId(entries, action.id);
     case 'batch':
       for (const sub of action.actions) {
         const found = resolveNodeIdBeforeAction(entries, sub);
@@ -369,6 +372,8 @@ export function undoLabelForAction(action: Action): string {
     case 'addScenario': return 'add cause';
     case 'addConsequence': return 'add consequence';
     case 'copyScenario': return 'copy consequence';
+    case 'copyScenarioTo': return 'paste consequence';
+    case 'moveConsequence': return 'move consequence';
     case 'copyCause': return 'copy cause';
     case 'mergeCauses': return 'merge causes';
     case 'setText': return 'edit text';
@@ -579,6 +584,10 @@ export function App() {
   const [density, switchDensity] = useDensity();
   const [roomOpen, setRoomOpen] = useState(false);
   const [roomFrozen, setRoomFrozen] = useState(false);
+  const [activeScenarioId, setActiveScenarioId] = useState<string | null>(null);
+  const [allDeviationsView, setAllDeviationsView] = useState(false);
+  const [copiedConsequence, setCopiedConsequence] = useState<CopiedConsequence | null>(null);
+  const [copiedSlice, setCopiedSlice] = useState<ProceedingSlice | null>(null);
   const [idleAudit, setIdleAudit] = useState<AuditResult | null>(null);
   const [tagCatalog, setTagCatalog] = useState<TagCatalogEntry[]>(EMPTY_TAGS);
 
@@ -748,6 +757,9 @@ export function App() {
     setPromote(null);
     setDeleteConfirm(null);
     setMergeDialog(null);
+    setActiveScenarioId(null);
+    setCopiedConsequence(null);
+    setCopiedSlice(null);
     setNoteUndo(false);
   }, []);
 
@@ -866,10 +878,18 @@ export function App() {
     if (!roomOpen) return;
     void room.showHistory(study ? recorded(study.entries, index) : NOTHING);
     if (study && node && deviation) {
-      roomData.current = discussing(study.entries, index, study.title, node, deviation, typing.current.scenario);
+      const targetScenario = activeScenarioId ?? typing.current.scenario;
+      let targetDev = deviation;
+      if (targetScenario) {
+        const sc = study.entries.get(targetScenario);
+        const parent = sc?.parent ? study.entries.get(sc.parent) : undefined;
+        const dev = parent?.kind === 'cause' && parent.parent ? study.entries.get(parent.parent) : parent;
+        if (dev?.kind === 'deviation') targetDev = dev;
+      }
+      roomData.current = discussing(study.entries, index, study.title, node, targetDev, targetScenario);
       room.show({ ...roomData.current, typing: typing.current.text });
     }
-  }, [roomOpen, roomTick, study, index, node, deviation]);
+  }, [roomOpen, roomTick, study, index, node, deviation, activeScenarioId]);
 
   useEffect(() => {
     const listening = Promise.all([
@@ -902,6 +922,8 @@ export function App() {
     setView('hazop');
     if (inNode) setNodeId(inNode);
     setDeviationId(id);
+    setAllDeviationsView(false);
+    setActiveScenarioId(null);
     setRestored(null);
     typing.current = { scenario: null, text: '' };
     const hasCauses = id ? causeGroups(index, id).length > 0 : false;
@@ -1632,6 +1654,27 @@ export function App() {
         if (added) focusNext.current = `${added.id}:detail`;
       });
     },
+    copyScenarioTo: (id, targetCause, after = null) => {
+      flush();
+      send({ do: 'copyScenarioTo', id, targetCause, after }, (p) => {
+        const added = created(p, 'scenario');
+        if (added) {
+          setActiveScenarioId(added.id);
+          focusNext.current = `${added.id}:detail`;
+        }
+      });
+    },
+    moveConsequence: (id, targetCause, position) => {
+      flush();
+      send({ do: 'moveConsequence', id, targetCause, position }, () => {
+        setActiveScenarioId(id);
+      });
+    },
+    selectScenario: (scenarioId, devId) => {
+      typing.current = { scenario: scenarioId, text: '' };
+      setActiveScenarioId(scenarioId);
+      if (devId && devId !== deviationRef.current?.id) setDeviationId(devId);
+    },
     move: (id, by) => {
       const { cell } = flush();
       send({ do: 'move', id, by }, () => (focusNext.current = cell ?? `${id}:text`));
@@ -2244,6 +2287,12 @@ export function App() {
                 <Sheet
                   entries={study.entries} index={index} node={node} deviation={deviation} setup={setup}
                   matrix={matrix} restored={restored} edits={edits} tagCatalog={tagCatalog}
+                  viewAllDeviations={allDeviationsView}
+                  onToggleViewAllDeviations={() => setAllDeviationsView((v) => !v)}
+                  copiedConsequence={copiedConsequence}
+                  onCopyConsequence={setCopiedConsequence}
+                  copiedSlice={copiedSlice}
+                  onCopySlice={setCopiedSlice}
                   onOpenBowtieFromScenario={handleOpenBowtieFromScenario}
                   onSetDeviationStatus={handleSetDeviationStatus}
                   onOpenMergeDuplicates={openMergeDuplicates}
@@ -2305,6 +2354,10 @@ export function App() {
                     <Sheet
                       entries={study.entries} index={index} node={slotNode} deviation={slotDev} setup={setup}
                       matrix={matrix} restored={restored} edits={edits} tagCatalog={tagCatalog}
+                      copiedConsequence={copiedConsequence}
+                      onCopyConsequence={setCopiedConsequence}
+                      copiedSlice={copiedSlice}
+                      onCopySlice={setCopiedSlice}
                       onOpenBowtieFromScenario={handleOpenBowtieFromScenario}
                       onSetDeviationStatus={handleSetDeviationStatus}
                       onOpenMergeDuplicates={openMergeDuplicates}

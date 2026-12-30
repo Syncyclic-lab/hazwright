@@ -98,6 +98,15 @@ pub enum Action {
     CopyScenario {
         id: String,
     },
+    /// Copies a scenario (one consequence) into `targetCause`, after `after` or at the end.
+    /// Safeguards and recommendations stay shared, not duplicated.
+    CopyScenarioTo {
+        id: String,
+        #[serde(rename = "targetCause")]
+        target_cause: String,
+        #[serde(default)]
+        after: Option<String>,
+    },
     /// Copies a cause below itself, with all its scenarios and their links.
     CopyCause {
         id: String,
@@ -186,6 +195,13 @@ pub enum Action {
         id: String,
         by: i64,
     },
+    /// Moves a consequence (scenario) to `position` under `targetCause` (same cause or another cause).
+    MoveConsequence {
+        id: String,
+        #[serde(rename = "targetCause")]
+        target_cause: String,
+        position: usize,
+    },
     /// Applies multiple actions atomically as one undoable step.
     Batch {
         label: String,
@@ -209,7 +225,8 @@ impl Action {
             Action::AddDeviation { .. } => "add deviation",
             Action::AddScenario { .. } => "add cause",
             Action::AddConsequence { .. } => "add consequence",
-            Action::CopyScenario { .. } => "copy scenario",
+            Action::CopyScenario { .. } => "copy consequence",
+            Action::CopyScenarioTo { .. } => "paste consequence",
             Action::CopyCause { .. } => "copy cause",
             Action::MergeCauses { .. } => "merge causes",
             Action::SetText { .. } => "edit text",
@@ -242,6 +259,7 @@ impl Action {
             Action::EditItem { .. } => "reword here",
             Action::Delete { .. } => "delete",
             Action::Move { .. } => "move",
+            Action::MoveConsequence { .. } => "move consequence",
             Action::Batch { .. } => "batch edit",
         }
     }
@@ -317,6 +335,14 @@ fn apply_in_step(step: &mut Step, action: Action) -> Result<()> {
             let copy = Record { id: Record::new(Kind::Scenario, None, "").id, ..source };
             let copy_id = copy.id.clone();
             insert_new(step, copy, Some(&id))?;
+            copy_links(step, &id, &copy_id)
+        }
+        Action::CopyScenarioTo { id, target_cause, after } => {
+            let source = expect(step, &id, Kind::Scenario)?;
+            expect_kind(step, &target_cause, Kind::Cause)?;
+            let copy = Record { id: Record::new(Kind::Scenario, None, "").id, parent: Some(target_cause), ..source };
+            let copy_id = copy.id.clone();
+            insert_new(step, copy, after.as_deref())?;
             copy_links(step, &id, &copy_id)
         }
         Action::CopyCause { id } => {
@@ -419,8 +445,43 @@ fn apply_in_step(step: &mut Step, action: Action) -> Result<()> {
             group.insert(to, moved);
             renumber_existing(step, group)
         }
+        Action::MoveConsequence { id, target_cause, position } => move_consequence(step, &id, &target_cause, position),
         Action::Batch { .. } => Err(Error::Rule("A batch cannot contain another batch.")),
     }
+}
+
+fn move_consequence(step: &mut Step, id: &str, target_cause: &str, position: usize) -> Result<()> {
+    let source = expect(step, id, Kind::Scenario)?;
+    expect_kind(step, target_cause, Kind::Cause)?;
+    let old_cause = source.parent.clone().ok_or(Error::MissingRecord)?;
+
+    if old_cause == target_cause {
+        let mut group = step.list("parent", target_cause)?;
+        let from = group.iter().position(|r| r.id == id).ok_or(Error::MissingRecord)?;
+        let moved = group.remove(from);
+        let to = position.min(group.len());
+        group.insert(to, moved);
+        return renumber_existing(step, group);
+    }
+
+    // Reparent to the target cause at the requested index.
+    let mut target_group = step.list("parent", target_cause)?;
+    let moved = Record { parent: Some(target_cause.to_owned()), position: -1, ..source.clone() };
+    step.replace(source, moved.clone())?;
+    let to = position.min(target_group.len());
+    target_group.insert(to, moved);
+    renumber_existing(step, target_group)?;
+
+    // Keep the old cause consistent: renumber remaining consequences, or keep one blank consequence
+    // so a written cause never violates the at-least-one-consequence invariant.
+    let remaining = step.list("parent", &old_cause)?;
+    if remaining.is_empty() {
+        let blank = Record::new(Kind::Scenario, Some(&old_cause), "");
+        step.insert_new(blank)?;
+    } else {
+        renumber_existing(step, remaining)?;
+    }
+    Ok(())
 }
 
 fn cleaned_values(values: Values) -> Values {
