@@ -496,4 +496,44 @@ describe('the PDF', () => {
     expect(Math.round(p1.width)).toBe(792);
     expect(Math.round(p1.height)).toBe(612);
   });
+
+  test('LOPA report blocks include tag independence warnings when a tag is double-counted across two counted layers', () => {
+    const entries = study({ sections: [section('lopa')] });
+    const sheet = entry('lopa', {
+      text: 'Tank Overpressure',
+      values: { 'lopa.event': 'Control valve fails open', 'lopa.frequency': '0.1', 'lopa.severity': 's1' },
+    });
+    const lay1 = entry('layer', {
+      parent: sheet.id,
+      text: 'Primary credit for PSV-101',
+      values: { 'lopa.pfd': '0.01' },
+    });
+    const lay2 = entry('layer', {
+      parent: sheet.id,
+      text: 'Backup relief PSV-101',
+      values: { 'lopa.pfd': '0.01' },
+    });
+    entries.set(sheet.id, sheet).set(lay1.id, lay1).set(lay2.id, lay2);
+    entries.set(
+      'setup:lopa',
+      entry('setup', {
+        id: 'setup:lopa',
+        detail: JSON.stringify({
+          events: [],
+          layers: [],
+          modifiers: [],
+          checks: [],
+          requireChecks: false,
+          showModifiers: false,
+          names: { modifiers: 'Modifiers', layers: 'Protection layers' },
+          targets: { s1: 0.0001 },
+          columns: [],
+        }),
+      }),
+    );
+    const made = texts(blocksOf(entries, 'Study', 'today'));
+    expect(made).toContain('Target met.');
+    expect(made).toContain('double-counted');
+    expect(made).toContain('PSV-101');
+  });
 });

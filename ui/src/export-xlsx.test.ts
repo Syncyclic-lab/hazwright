@@ -876,4 +876,59 @@ describe('makeWorkbook (.xlsx)', () => {
       'Recommendations',
     ]);
   });
+
+  test('LOPA sheet Warnings cell includes tag independence warnings when a tag is double-counted', () => {
+    const setting = (id: string, detail: unknown) => entry('setup', { id, detail: JSON.stringify(detail) });
+    const matrix = {
+      severities: [{ id: 's1', code: '4', name: 'Major', description: '', byCategory: {}, perYear: null }],
+      likelihoods: [{ id: 'l1', code: 'C', name: 'Possible', description: '', byCategory: {}, perYear: 0.01 }],
+      risks: [{ id: 'high', name: 'High', color: '#fed7aa', action: '' }],
+      categories: [{ id: 'people', name: 'People' }],
+      stages: [{ id: 'before', name: 'Before safeguards' }],
+      cells: [['high']],
+      severityOnRows: false,
+      locked: false,
+    };
+    const lopaSetup = {
+      events: [],
+      layers: [],
+      modifiers: [],
+      checks: [{ id: 'ind', name: 'Independent' }],
+      requireChecks: true,
+      showModifiers: false,
+      numbers: 'probability',
+      names: { modifiers: 'Modifiers', layers: 'Protection layers' },
+      targets: { s1: 0.0001 },
+      columns: [],
+    };
+    const sheet = entry('lopa', {
+      text: 'Overpressure Scenario',
+      values: { 'lopa.event': 'Control valve fails open', 'lopa.frequency': '0.1', 'lopa.severity': 's1' },
+    });
+    const lay1 = entry('layer', {
+      parent: sheet.id,
+      text: 'Primary credit for PSV-101',
+      values: { 'lopa.pfd': '0.01', 'lopa.check.ind': '1' },
+    });
+    const lay2 = entry('layer', {
+      parent: sheet.id,
+      text: 'Backup relief PSV-101',
+      values: { 'lopa.pfd': '0.01', 'lopa.check.ind': '1' },
+    });
+    const entries = toEntries([
+      setting('setup:matrix', matrix),
+      setting('setup:lopa', lopaSetup),
+      sheet,
+      lay1,
+      lay2,
+    ]);
+    const bytes = makeWorkbook(entries, 'LOPA Independence Export', '2026-12-30');
+    const files = unzipSync(bytes);
+    const shared = readSharedStrings(parseXmlStrict('xl/sharedStrings.xml', files['xl/sharedStrings.xml']!));
+    const lopaRows = readSheetRows(parseXmlStrict('xl/worksheets/sheet4.xml', files['xl/worksheets/sheet4.xml']!), shared);
+    const warnIdx = lopaRows[0]!.indexOf('Warnings');
+    expect(warnIdx).toBeGreaterThan(-1);
+    expect(lopaRows[1]![warnIdx]).toContain('double-counted');
+    expect(lopaRows[1]![warnIdx]).toContain('PSV-101');
+  });
 });

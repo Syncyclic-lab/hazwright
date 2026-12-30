@@ -8,6 +8,7 @@ import { linkedItems, type Entries, type Entry, type ItemKind } from './model';
 import { buildXlsx, cellRef, computeColWidths, normHex, sanitizeSheetName, SS_NS, XML_DECL, type XlsxCell, type XlsxCellValue, type XlsxSheet } from './ooxml';
 import { columnText, lettered, read, reportColumns, studyCountLabel } from './report-content';
 import { rankAt, ratingOf, textOn, type Matrix, type RiskLevel } from './risk';
+import { auditLopaSheetTagIndependence } from './tags';
 
 export { sanitizeSheetName };
 
@@ -192,6 +193,8 @@ function buildLopaSheet(name: string, study: Study, entries: Entries): XlsxSheet
     const layers = rowsOf(index, sheet.id, 'layer').map((l) => { const g = layerInput(l, setup); if (notCounted(g, setup)) return ''; const pfd = asChance(g.pfd); return pfd === null ? l.text : `${l.text} (${factor ? `RRF ${times(1 / pfd)}` : `PFD ${scientific(pfd)}`})`; }).filter(Boolean).join('\n');
     const mods = setup.showModifiers ? rowsOf(index, sheet.id, 'modifier').map((m) => { const raw = m.values[KEY.chance] ?? '', ch = asChance(raw); return ch === null ? (raw ? `${m.text} (${raw})` : m.text) : `${m.text} (${factor ? `RRF ${times(1 / ch)}` : scientific(ch)})`; }).join('\n') : '';
     const vt = verdict.state === 'met' ? 'Target met' : verdict.state === 'short' ? `Short by ${times(verdict.factor)}` : `Not finished: ${verdict.reason}`;
+    const tagWarnings = auditLopaSheetTagIndependence(sheet, from?.text ?? '', index, setup);
+    const allWarnings = [...(verdict.state === 'incomplete' ? [] : verdict.warnings), ...tagWarnings.map((w) => w.message)];
     rows.push([
       xc(i + 1, bi), xc(sheet.text, bt), xc(from?.cause ? (refs.get(from.cause.id) ?? '') : '', bt), xc(sheet.detail, bt),
       xc(sev ? `${sev.code} ${sev.name}` : '', bt), xc(sheet.values[KEY.event] ?? '', bt),
@@ -199,7 +202,7 @@ function buildLopaSheet(name: string, study: Study, entries: Entries): XlsxSheet
       xc(fmtNum(verdict.state === 'incomplete' ? null : verdict.mitigated, setup), ns),
       xc(vt, verdict.state === 'met' ? S.met : verdict.state === 'short' ? S.short : S.muted),
       xc(verdict.state === 'short' ? silFor(verdict.factor) : '', verdict.state === 'short' ? S.short : bt),
-      xc(verdict.state === 'incomplete' ? '' : verdict.warnings.join('\n'), bt), ...extra.map((c) => xc(ownText(c, sheet), bt)),
+      xc(allWarnings.join('\n'), tagWarnings.length > 0 ? S.short : bt), ...extra.map((c) => xc(ownText(c, sheet), bt)),
     ]);
   });
   return { name, rows, colWidths: computeColWidths(rows, [9, 24, 15, 28, 16, 22, 18, 18, 30, 24, 22, 22, 16, 24, ...extra.map(() => 18)], 56), freezeHeader: true, autoFilter: true, landscape: report.landscape, paper: report.paper };

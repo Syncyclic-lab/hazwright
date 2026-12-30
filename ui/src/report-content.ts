@@ -17,7 +17,7 @@ import { attachmentsOf, formatAttachmentsForReport, revalidationOf } from './rev
 import { chipText, matrixOf, rankAt, ratingOf, textOn, type Level, type Matrix, type RiskLevel } from './risk';
 import { buildAttendanceMatrix, PARKING_LOT_CATEGORY_LABELS, sessionsOf } from './session-log';
 import { filledCauseGroups } from './study-walk';
-import { buildSceRegister } from './tags';
+import { auditLopaSheetTagIndependence, buildSceRegister } from './tags';
 
 export type Run = { text: string; bold?: boolean; muted?: boolean; color?: string };
 /**
@@ -252,6 +252,9 @@ function lopaBlocks({ entries, index, matrix, refs, sheets }: Study): Block[] {
       txt(ans, { bold: true }),
     );
     if (verdict.state !== 'incomplete') for (const w of verdict.warnings) out.push(txt(`Check: ${w}.`, { muted: true }));
+    for (const tw of auditLopaSheetTagIndependence(sheet, from?.text ?? '', index, setup)) {
+      out.push(txt(`Independence warning: ${tw.message}`, { bold: tw.severity === 'error', muted: tw.severity !== 'error' }));
+    }
     if (factor && sum.mitigated !== null) out.push(txt('Risk reduction factors multiply: a higher number is better.', { muted: true }));
   });
   return out;
