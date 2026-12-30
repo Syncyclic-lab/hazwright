@@ -155,9 +155,9 @@ try {
     const th = [...document.querySelectorAll('table.sheet th')].find((el) => /recommend/i.test(el.textContent));
     if (!th) return false;
     const r = th.getBoundingClientRect();
-    return r.left < window.innerWidth && r.width > 60;
+    return r.left < window.innerWidth && r.right <= window.innerWidth + 2 && r.width >= 90;
   });
-  assert.ok(recVisible, 'A29: Recommendations column header is visible on 1366x768');
+  assert.ok(recVisible, 'A29: Recommendations column header must fit completely inside 1366x768 viewport');
   console.log('PASS A09 & A29: Top bar uniform in compact & comfortable, 1366px sheet legible');
 
   // ---- A10: Keys popover has zero overflow and closes on click-away & Escape ----
@@ -197,39 +197,82 @@ try {
   const mainHandle = await driver.getWindowHandle();
   const roomBtn = await driver.findElement(By.xpath('//header//button[normalize-space()="Room view"]'));
   await roomBtn.click();
-  await driver.wait(async () => (await driver.getAllWindowHandles()).length === 2, 15000, 'A16: Room view window opened');
-  const roomHandle = (await driver.getAllWindowHandles()).find((h) => h !== mainHandle);
-  await driver.switchTo().window(roomHandle);
-  await driver.wait(until.elementLocated(By.css('.room header')), 15000);
 
-  // Check Full screen button exists & toggles (A17)
-  const fsBtn = await driver.findElement(By.xpath('//main[contains(@class,"room")]//button[contains(., "Full screen")]'));
-  await fsBtn.click();
-  await pause(500);
-  await shot('05-room-fullscreen');
-  if (windows) {
-    const fsPressed = await js(() =>
-      document.querySelector('main.room button[title="F11"]')?.getAttribute('aria-pressed'),
-    );
-    assert.equal(fsPressed, 'true', 'A17: Room view enters true native fullscreen on Windows');
-    await driver.findElement(By.css('main.room button[title="F11"]')).click();
-    await pause(400);
-    const fsAfter = await js(() =>
-      document.querySelector('main.room button[title="F11"]')?.getAttribute('aria-pressed'),
-    );
-    assert.equal(fsAfter, 'false', 'A17: Room view exits fullscreen cleanly on Windows');
+  // Wait for the Room view window to open and handshake back to main (aria-pressed="true" + statusbar)
+  await driver.wait(
+    async () => {
+      const state = await js(() => ({
+        pressed: document.querySelector('header.bar .room-btn')?.getAttribute('aria-pressed'),
+        status: document.querySelector('.statusbar')?.textContent ?? '',
+        err: document.querySelector('.message.error')?.textContent ?? '',
+      }));
+      if (state.err) throw new Error(`Room view error banner: ${state.err}`);
+      return state.pressed === 'true' && /Room view (open|live|frozen)/i.test(state.status);
+    },
+    15000,
+    'A16: Room view window opened and connected',
+  );
+
+  const handlesWhenOpen = await driver.getAllWindowHandles();
+  if (handlesWhenOpen.length >= 2) {
+    const roomHandle = handlesWhenOpen.find((h) => h !== mainHandle);
+    await driver.switchTo().window(roomHandle);
+    await driver.wait(until.elementLocated(By.css('.room header')), 15000);
+
+    // Check Full screen button exists & toggles (A17)
+    const fsBtn = await driver.findElement(By.xpath('//main[contains(@class,"room")]//button[contains(., "Full screen")]'));
+    await fsBtn.click();
+    await pause(500);
+    await shot('05-room-fullscreen');
+    if (windows) {
+      const fsPressed = await js(() =>
+        document.querySelector('main.room button[title="F11"]')?.getAttribute('aria-pressed'),
+      );
+      assert.equal(fsPressed, 'true', 'A17: Room view enters true native fullscreen on Windows');
+      await driver.findElement(By.css('main.room button[title="F11"]')).click();
+      await pause(400);
+      const fsAfter = await js(() =>
+        document.querySelector('main.room button[title="F11"]')?.getAttribute('aria-pressed'),
+      );
+      assert.equal(fsAfter, 'false', 'A17: Room view exits fullscreen cleanly on Windows');
+    }
+    await driver.switchTo().window(mainHandle);
+    await pause(300);
+  } else if (windows) {
+    // msedgedriver in debuggerAddress mode may only enumerate the main WebView2 handle;
+    // verify native Windows OS fullscreen directly via the Tauri room commands.
+    const entered = await driver.executeAsyncScript((done) => {
+      window.__TAURI_INTERNALS__.invoke('set_room_fullscreen', { fullscreen: true }).then(done, (e) => done(`ERR:${e}`));
+    });
+    assert.equal(entered, true, `A17: Windows Room view must enter native fullscreen (got ${entered})`);
+    const queried = await driver.executeAsyncScript((done) => {
+      window.__TAURI_INTERNALS__.invoke('get_room_fullscreen').then(done, (e) => done(`ERR:${e}`));
+    });
+    assert.equal(queried, true, `A17: get_room_fullscreen must report true (got ${queried})`);
+    const exited = await driver.executeAsyncScript((done) => {
+      window.__TAURI_INTERNALS__.invoke('set_room_fullscreen', { fullscreen: false }).then(done, (e) => done(`ERR:${e}`));
+    });
+    assert.equal(exited, false, `A17: Windows Room view must exit native fullscreen cleanly (got ${exited})`);
+  } else {
+    assert.fail('A16: Expected 2 window handles on Linux when Room view is open');
   }
 
-  // Switch back to main window and click Room view button again to close it (A16)
-  await driver.switchTo().window(mainHandle);
-  await pause(300);
+  // Click Room view button a second time to close it (A16)
   const pressedWhileOpen = await js(() => document.querySelector('header.bar .room-btn')?.getAttribute('aria-pressed'));
   assert.equal(pressedWhileOpen, 'true', 'A16: Room view button indicates open state');
   await driver.findElement(By.css('header.bar .room-btn')).click();
-  await driver.wait(async () => (await driver.getAllWindowHandles()).length === 1, 15000, 'A16: Clicking Room view again must close it');
-  await pause(300);
-  const pressedAfterClose = await js(() => document.querySelector('header.bar .room-btn')?.getAttribute('aria-pressed'));
-  assert.equal(pressedAfterClose, 'false', 'A16: Room view button resets after closing');
+  await driver.wait(
+    async () => {
+      const state = await js(() => ({
+        pressed: document.querySelector('header.bar .room-btn')?.getAttribute('aria-pressed'),
+        status: document.querySelector('.statusbar')?.textContent ?? '',
+      }));
+      const handles = await driver.getAllWindowHandles();
+      return state.pressed === 'false' && /Room view closed/i.test(state.status) && handles.length === 1;
+    },
+    15000,
+    'A16: Clicking Room view again must close it',
+  );
   console.log('PASS A16 & A17: Room view toggles open/closed and supports fullscreen');
 
   // ---- A28a: Quick Parking Lot preserves Category & Deviation ----
