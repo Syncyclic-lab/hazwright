@@ -38,21 +38,21 @@ Every item below is written as a concrete **pass / fail** behaviour in the runni
 
 ---
 
-## Gate 2 — Room View Overhaul: Live Second View, P&ID/Matrix Splits, Text Sizing & Word-Heavy Layout
+## Gate 2 — Room View Overhaul: Live Second View, P&ID/Matrix Splits, Text Sizing & Word-Heavy Layout (Verified & Merged on `main`)
 
-- [ ] **A11 — Live in-place updates & multi-screen awareness**: Room view live-updates the active field in-place on every keystroke (not just a separate typing strip) and reflects the active module (HAZOP, LOPA, Setup, Checklists) instead of staying stuck on stale HAZOP data.
-- [ ] **A12 — P&ID view & split screen in Room view**: Room view can display the active node's highlighted P&ID full-screen or side-by-side in split screen with the HAZOP/LOPA content.
-- [ ] **A13 — Risk Matrix view & split screen in Room view**: Room view can display the Risk Matrix (highlighting the active scenario's rating) full-screen or in split screen identically to P&IDs.
-- [ ] **A14 — Quick text sizing controls**: Room view provides global and per-section text enlargement/shrinking controls remembered per display.
-- [ ] **A15 — Multi-consequence causes grouped in Room view**: Room view groups consequences under one shared cause header instead of repeating full cause/safeguards/recommendations rows per consequence.
-- [ ] **A15b — Word-heavy scenario mode**: Spotlight mode + follow-cursor auto-scroll keeps word-heavy scenarios readable on a conference room projector.
+- [x] **A11 — Live in-place updates & multi-screen awareness**: Room view live-updates the active field in-place on every keystroke (not just a separate typing strip) and reflects the active module (HAZOP, LOPA, Setup, Checklists) instead of staying stuck on stale HAZOP data.
+- [x] **A12 — P&ID view & split screen in Room view**: Room view can display the active node's highlighted P&ID full-screen or side-by-side in split screen with the HAZOP/LOPA content.
+- [x] **A13 — Risk Matrix view & split screen in Room view**: Room view can display the Risk Matrix (highlighting the active scenario's rating) full-screen or in split screen identically to P&IDs.
+- [x] **A14 — Quick text sizing controls**: Room view provides global and per-section text enlargement/shrinking controls remembered per display.
+- [x] **A15 — Multi-consequence causes grouped in Room view**: Room view groups consequences under one shared cause header instead of repeating full cause/safeguards/recommendations rows per consequence.
+- [x] **A15b — Word-heavy scenario mode**: Spotlight mode + follow-cursor auto-scroll keeps word-heavy scenarios readable on a conference room projector.
 
 ---
 
 ## Gate 3 — Report Builder Overhaul: Editable Blocks, Per-Section Orientation & Highlighted P&IDs
 
-- [ ] **A19 — Reorderable editable blocks & per-section/page orientation**: Users can add, edit, and reposition text/heading/table/page-break blocks freely between sections, and set Portrait vs. Landscape orientation per section/page in both PDF preview/export and Word export.
-- [ ] **A20 — Highlighted P&IDs in Report**: Highlighted/marked-up P&ID drawings can be inserted as report blocks (with their highlights baked in), positioned anywhere, oriented Portrait or Landscape, and exported cleanly to PDF and DOCX.
+- [x] **A19 — Reorderable editable blocks & per-section/page orientation**: Users can add, edit, and reposition text/heading/table/page-break blocks freely between sections, and set Portrait vs. Landscape orientation per section/page in both PDF preview/export and Word export.
+- [x] **A20 — Highlighted P&IDs in Report**: Highlighted/marked-up P&ID drawings can be inserted as report blocks (with their highlights baked in), positioned anywhere, oriented Portrait or Landscape, and exported cleanly to PDF and DOCX.
 
 ---
 

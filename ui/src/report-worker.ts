@@ -4,9 +4,9 @@ import bold from '@ibm/plex-sans/fonts/complete/woff/IBMPlexSans-SemiBold.woff?u
 import italic from '@ibm/plex-sans/fonts/complete/woff/IBMPlexSans-Italic.woff?url';
 import regular from '@ibm/plex-sans/fonts/complete/woff/IBMPlexSans-Regular.woff?url';
 import type { Entries } from './model';
-import { makeReport, type Fonts } from './report-pdf';
+import { makeReport, type Fonts, type ReportImage } from './report-pdf';
 
-export type Ask = { id: number; entries: Entries; title: string; today: string };
+export type Ask = { id: number; entries: Entries; title: string; today: string; images?: Record<string, ReportImage> };
 export type Answer = { id: number; bytes: Uint8Array; pages: number } | { id: number; error: string };
 
 const fetched = (url: string) => fetch(url).then((response) => response.arrayBuffer());
@@ -26,7 +26,7 @@ self.onmessage = async ({ data }: MessageEvent<Ask>) => {
       fonts = undefined;
       throw error;
     }
-    const made = await makeReport(data.entries, data.title, data.today, loadedFonts);
+    const made = await makeReport(data.entries, data.title, data.today, loadedFonts, data.images);
     const answer: Answer = { id: data.id, ...made };
     const transferable: Transferable[] =
       made.bytes.buffer instanceof ArrayBuffer &&

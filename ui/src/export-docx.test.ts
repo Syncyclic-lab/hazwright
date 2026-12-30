@@ -688,4 +688,61 @@ describe('makeDocx (.docx)', () => {
     expect(docXml).toContain('Pipe overpressure');
     expect(docXml).not.toContain('a. Pipe overpressure');
   });
+
+  test('supports mixed Portrait/Landscape sections, custom tables, and embedded highlighted P&ID PNG (Gate 3 A19/A20)', () => {
+    // Valid 1x1 PNG bytes
+    const pngBytes = Uint8Array.from(
+      atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='),
+      (c) => c.charCodeAt(0),
+    );
+    const entries = realisticStudy('probability', {
+      paper: 'letter',
+      landscape: true,
+      sections: [
+        section('text', { id: 'intro-p', title: 'Portrait Narrative', text: 'Centered note', orientation: 'portrait', align: 'center' }),
+        section('table', { id: 'tbl-1', title: 'Design Parameters', text: 'Parameter | Value\n---|---\nMAWP | 150 psig', orientation: 'portrait', newPage: false }),
+        section('pid', { id: 'pid-1', title: 'Highlighted P&IDs', text: 'Marked-up unit P&ID.', orientation: 'landscape', newPage: true, pidDocId: 'doc-1', pidPage: 1 }),
+      ],
+    });
+    const node = [...entries.values()].find((e) => e.kind === 'node')!;
+    entries.set(
+      'setup:pid',
+      entry('setup', {
+        id: 'setup:pid',
+        detail: JSON.stringify({
+          version: 1,
+          documents: [{ id: 'doc-1', name: 'PID-100.pdf', pageCount: 1 }],
+          markups: [{ id: 'm1', docId: 'doc-1', page: 1, kind: 'node-highlight', nodeId: node.id, color: '#2563eb', points: [{ x: 0.1, y: 0.1 }, { x: 0.8, y: 0.2 }], layer: 'nodes', visible: true }],
+          bookmarks: [],
+          quickLinks: [],
+          pins: [],
+          defaultPinMode: 'cause',
+          layers: { nodes: true, flow: true, tags: true, notes: true },
+        }),
+      }),
+    );
+
+    const bytes = makeDocx(entries, 'Mixed Study', '2026-12-30', {
+      'pid:doc-1:1': { png: pngBytes, width: 1200, height: 800 },
+    });
+    const files = unzipSync(bytes);
+    for (const [name, content] of Object.entries(files)) {
+      if (name.endsWith('.xml') || name.endsWith('.rels')) parseXmlStrict(name, content);
+    }
+
+    const docXml = strFromU8(files['word/document.xml']!);
+    const relsXml = strFromU8(files['word/_rels/document.xml.rels']!);
+    const ctXml = strFromU8(files['[Content_Types].xml']!);
+
+    expect(docXml).toContain('w:orient="portrait"');
+    expect(docXml).toContain('w:orient="landscape"');
+    expect(docXml).toContain('<w:jc w:val="center"/>');
+    expect(docXml).toContain('Design Parameters');
+    expect(docXml).toContain('150 psig');
+    expect(docXml).toContain('PID-100.pdf');
+    expect(docXml).toContain('<wp:inline');
+    expect(relsXml).toContain('Target="media/pid_1.png"');
+    expect(ctXml).toContain('Extension="png"');
+    expect(files['word/media/pid_1.png']).toBeDefined();
+  });
 });

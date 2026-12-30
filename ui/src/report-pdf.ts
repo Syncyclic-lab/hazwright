@@ -14,6 +14,7 @@ export const PAPER: Record<Paper, { name: string; width: number; height: number 
 const points = (mm: number) => (mm * 72) / 25.4;
 
 export type Fonts = Record<Style, ArrayBuffer | Uint8Array>;
+export type ReportImage = { png: Uint8Array; width: number; height: number };
 
 export function sizeOf(report: Pick<ReportSetup, 'paper' | 'landscape'>) {
   const { width, height } = PAPER[report.paper];
@@ -40,6 +41,7 @@ export async function makeReport(
   studyTitle: string,
   today: string,
   files: Fonts,
+  images: Record<string, ReportImage> = {},
 ): Promise<{ bytes: Uint8Array; pages: number }> {
   const { report, words } = read(entries, studyTitle, today);
   const pdf = await PDFDocument.create();
@@ -78,6 +80,19 @@ export async function makeReport(
     under = await pdf.embedPdf(source, source.getPageCount() > 1 ? [0, 1] : [0]);
   }
 
+  const embeddedImages = new Map<string, PDFImage>();
+  const imageDims: Record<string, { width: number; height: number }> = {};
+  for (const [key, img] of Object.entries(images)) {
+    if (!img?.png?.length) continue;
+    try {
+      const embedded = await pdf.embedPng(img.png);
+      embeddedImages.set(key, embedded);
+      imageDims[key] = { width: embedded.width || img.width, height: embedded.height || img.height };
+    } catch {
+      // Ignore corrupt/unreadable rasterized image rather than failing the whole report.
+    }
+  }
+
   const { width, height } = sizeOf(report);
   const margins = report.margins;
   const sheet: Sheet = {
@@ -95,18 +110,20 @@ export async function makeReport(
     pageNumbers: report.pageNumbers,
     logo: logo && { width: logo.width, height: logo.height },
   };
-  const pages = paginate(blocksOf(entries, studyTitle, today), sheet, measure);
+  const pages = paginate(blocksOf(entries, studyTitle, today), sheet, measure, imageDims);
 
   const draw = (page: Page) => {
-    const out = pdf.addPage([width, height]);
+    const pw = page.width;
+    const ph = page.height;
+    const out = pdf.addPage([pw, ph]);
     const back = page.cover ? under[0] : (under[1] ?? under[0]);
-    if (back) out.drawPage(back, { x: 0, y: 0, width, height });
+    if (back) out.drawPage(back, { x: 0, y: 0, width: pw, height: ph });
     for (const item of page.items) {
       if (item.kind === 'text') {
         const { x, size } = item;
         out.drawText(drawables[item.style](item.text), {
           x,
-          y: height - item.y,
+          y: ph - item.y,
           size,
           font: fonts[item.style],
           color: colour(item.color),
@@ -114,14 +131,17 @@ export async function makeReport(
       } else if (item.kind === 'rect') {
         out.drawRectangle({
           x: item.x,
-          y: height - item.y - item.h,
+          y: ph - item.y - item.h,
           width: item.w,
           height: item.h,
           ...(item.fill ? { color: colour(item.fill) } : {}),
           ...(item.stroke ? { borderColor: colour(item.stroke), borderWidth: 0.5 } : {}),
         });
+      } else if (item.kind === 'image') {
+        const embedded = embeddedImages.get(item.key);
+        if (embedded) out.drawImage(embedded, { x: item.x, y: ph - item.y - item.h, width: item.w, height: item.h });
       } else if (logo) {
-        out.drawImage(logo, { x: item.x, y: height - item.y - item.h, width: item.w, height: item.h });
+        out.drawImage(logo, { x: item.x, y: ph - item.y - item.h, width: item.w, height: item.h });
       }
     }
   };

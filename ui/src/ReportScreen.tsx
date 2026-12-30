@@ -7,11 +7,13 @@ import { Field } from './Field';
 import { layout, setupOf as hazopOf } from './hazop';
 import { scientific } from './lopa';
 import { buildIndex, type Entries } from './model';
+import { renderReportPidImages, type RenderedReportImage } from './pid-render';
+import { pidStudioOf } from './pid-studio';
 import { auditStudy, qualitySummaryText } from './quality';
 import type { Answer, Ask } from './report-worker';
 import {
-  DETAIL_FIELDS, detailsOf, nodeKey, pictureOf, reportOf,
-  type Margins, type Paper, type ReportEdit, type ReportOption, type ReportSetup, type Section, type Slot,
+  DETAIL_FIELDS, detailsOf, isRepeatableSection, nodeKey, pictureOf, reportOf,
+  type Margins, type Orientation, type Paper, type ReportEdit, type ReportOption, type ReportSetup, type Section, type SectionField, type Slot, type TextAlign,
 } from './report';
 import { matrixOf } from './risk';
 import { buildAttendanceMatrix, formatAttendanceMatrixMarkdown, formatParkingLotAppendix, sessionsOf } from './session-log';
@@ -66,17 +68,17 @@ function useBuilder() {
   }, []);
 
   return useMemo(
-    () => (entries: Entries, title: string) =>
+    () => (entries: Entries, title: string, images?: Record<string, RenderedReportImage>) =>
       new Promise<Made>((resolve, reject) => {
         const id = ++next.current;
         waiting.current.set(id, (a) => ('error' in a ? reject(a.error) : resolve(a)));
-        worker.current!.postMessage({ id, entries, title, today: today() } satisfies Ask);
+        worker.current!.postMessage({ id, entries, title, today: today(), images } satisfies Ask);
       }),
     [],
   );
 }
 
-function Lines({ label, value, onCommit }: { label: string; value: string; onCommit: (text: string) => void }) {
+function Lines({ label, value, onCommit, placeholder }: { label: string; value: string; onCommit: (text: string) => void; placeholder?: string }) {
   const [text, setText] = useState(value);
   const saved = useRef(value);
   useEffect(() => {
@@ -90,6 +92,7 @@ function Lines({ label, value, onCommit }: { label: string; value: string; onCom
       aria-label={label}
       rows={4}
       value={text}
+      placeholder={placeholder}
       data-dirty={text !== value || undefined}
       onChange={(e) => setText(e.target.value)}
       onBlur={(e) => {
@@ -166,20 +169,22 @@ export function ReportScreen({ entries, title, send, onExportStudy, onOpenQualit
     let stale = false;
     setDrawing(true);
     const timer = setTimeout(() => {
-      build(entries, title).then(
-        (next) => {
+      void (async () => {
+        try {
+          const images = await renderReportPidImages(entries);
+          if (stale) return;
+          const next = await build(entries, title, images);
           if (stale) return;
           setMade(next);
           setMadeFor(entries);
           setDrawing(false);
           setProblem('');
-        },
-        (reason) => {
+        } catch (reason) {
           if (stale) return;
           setDrawing(false);
           setProblem(`The report could not be built: ${reason}`);
-        },
-      );
+        }
+      })();
     }, 350);
     return () => {
       stale = true;
@@ -211,7 +216,8 @@ export function ReportScreen({ entries, title, send, onExportStudy, onOpenQualit
       if (!drawing && made && madeFor === cur) built = made;
       else {
         setSaid('Building the PDF…');
-        built = await build(cur, title);
+        const images = await renderReportPidImages(cur);
+        built = await build(cur, title, images);
       }
       await api.savePdf(path, built.bytes);
       setSaid(`Saved ${built.pages} ${built.pages === 1 ? 'page' : 'pages'} to ${path}.`);
@@ -236,8 +242,8 @@ export function ReportScreen({ entries, title, send, onExportStudy, onOpenQualit
 
   const exportDocx = () =>
     exportOoxml(' report.docx', 'Word document', 'docx', 'Building the Word document…', async (cur) => {
-      const { makeDocx } = await import('./export-docx');
-      return makeDocx(cur, title, today());
+      const [{ makeDocx }, images] = await Promise.all([import('./export-docx'), renderReportPidImages(cur)]);
+      return makeDocx(cur, title, today(), images);
     });
 
   const exportHtml = () =>
@@ -378,21 +384,55 @@ export function ReportScreen({ entries, title, send, onExportStudy, onOpenQualit
 
         <section>
           <h2>Sections</h2>
+          <div className="report-insert-bar" role="toolbar" aria-label="Insert report block">
+            <Button kind="subtle" onClick={() => edit({ change: 'addBlock', kind: 'text', title: 'New text block' })}>+ Text</Button>
+            <Button kind="subtle" onClick={() => edit({ change: 'addBlock', kind: 'table', title: 'Custom table' })}>+ Table</Button>
+            <Button kind="subtle" onClick={() => edit({ change: 'addBlock', kind: 'pid', title: 'Highlighted P&ID', orientation: 'landscape' })}>+ Highlighted P&ID</Button>
+            <Button kind="subtle" onClick={() => edit({ change: 'addBlock', kind: 'pagebreak', title: 'Page break' })}>+ Page break</Button>
+          </div>
           <ul className="report-sections drag-list">
-            {report.sections.map((section, i) => (
-              <li key={section.id}>
-                <DragHandle name={section.title} index={i} count={report.sections.length} onMove={(from, to) => edit({ change: 'moveSection', id: report.sections[from]!.id, to })} />
-                <input
-                  type="checkbox"
-                  aria-label={`Include ${section.title}`}
-                  checked={section.on}
-                  onChange={(e) => edit({ change: 'setSection', id: section.id, field: 'on', value: String(e.target.checked) })}
-                />
-                <SectionChoices entries={entries} report={report} section={section} edit={edit} />
-              </li>
-            ))}
+            {report.sections.map((section, i) => {
+              const orientBadge =
+                section.orientation === 'portrait'
+                  ? 'Portrait'
+                  : section.orientation === 'landscape'
+                    ? 'Landscape'
+                    : '';
+              const kindBadge =
+                section.kind === 'pid'
+                  ? 'P&ID'
+                  : section.kind === 'table'
+                    ? 'Table'
+                    : section.kind === 'pagebreak'
+                      ? 'Break'
+                      : '';
+              return (
+                <li key={section.id} data-section-id={section.id} data-section-kind={section.kind}>
+                  <DragHandle name={section.title} index={i} count={report.sections.length} onMove={(from, to) => edit({ change: 'moveSection', id: report.sections[from]!.id, to })} />
+                  <input
+                    type="checkbox"
+                    aria-label={`Include ${section.title}`}
+                    checked={section.on}
+                    onChange={(e) => edit({ change: 'setSection', id: section.id, field: 'on', value: String(e.target.checked) })}
+                  />
+                  <SectionChoices
+                    entries={entries}
+                    report={report}
+                    section={section}
+                    index={i}
+                    count={report.sections.length}
+                    edit={edit}
+                  />
+                  {(kindBadge || orientBadge) && (
+                    <span className="report-sec-badges" aria-hidden="true">
+                      {kindBadge && <span className={`report-sec-badge${section.kind === 'pid' ? ' is-pid' : ''}`}>{kindBadge}</span>}
+                      {orientBadge && <span className="report-sec-badge">{orientBadge}</span>}
+                    </span>
+                  )}
+                </li>
+              );
+            })}
           </ul>
-          <Button onClick={() => edit({ change: 'addSection' })}>Add a section</Button>
         </section>
 
         <section>
@@ -426,7 +466,7 @@ export function ReportScreen({ entries, title, send, onExportStudy, onOpenQualit
               </select>
             </label>
             <label>
-              Way up
+              Default orientation
               <select value={String(report.landscape)} onChange={(e) => set('landscape', e.target.value)}>
                 <option value="true">Landscape</option>
                 <option value="false">Portrait</option>
@@ -492,34 +532,166 @@ function Attached({ entries, report, slot, label, edit, children }: { entries: E
   );
 }
 
-function SectionChoices({ entries, report, section, edit }: { entries: Entries; report: ReportSetup; section: Section; edit: (c: ReportEdit) => void }) {
-  const set = (field: 'title' | 'text' | 'newPage', value: string) => edit({ change: 'setSection', id: section.id, field, value });
+function SectionChoices({
+  entries,
+  report,
+  section,
+  index,
+  count,
+  edit,
+}: {
+  entries: Entries;
+  report: ReportSetup;
+  section: Section;
+  index: number;
+  count: number;
+  edit: (c: ReportEdit) => void;
+}) {
+  const set = (field: SectionField, value: string) => edit({ change: 'setSection', id: section.id, field, value });
+  const orientation: Orientation = section.orientation ?? 'inherit';
+  const align: TextAlign = section.align ?? 'left';
+  const studio = section.kind === 'pid' ? pidStudioOf(entries) : null;
+  const selectedDoc = studio?.documents.find((d) => d.id === section.pidDocId);
+  const selectedPageCount = selectedDoc ? Math.max(1, selectedDoc.pageCount || 1) : 0;
+
   return (
     <details>
       <summary>{section.title || 'No title'}</summary>
       <div className="report-section">
-        <label>
-          {section.kind === 'cover' ? 'Line above the title' : 'Heading'}
-          <Field label="Section heading" value={section.title} onCommit={(v) => set('title', v)} />
-        </label>
-        {section.kind !== 'contents' && (
+        <div className="report-section-row">
           <label>
-            {section.kind === 'text' ? 'Words' : 'Words above'}
-            <Lines label="Section words" value={section.text} onCommit={(v) => set('text', v)} />
+            Page orientation
+            <select
+              aria-label={`Page orientation for ${section.title || 'section'}`}
+              value={orientation}
+              onChange={(e) => set('orientation', e.target.value)}
+            >
+              <option value="inherit">Default ({report.landscape ? 'Landscape' : 'Portrait'})</option>
+              <option value="portrait">Portrait</option>
+              <option value="landscape">Landscape</option>
+            </select>
+          </label>
+          {section.kind !== 'cover' && section.kind !== 'contents' && section.kind !== 'pagebreak' && (
+            <label>
+              Alignment
+              <select
+                aria-label={`Alignment for ${section.title || 'section'}`}
+                value={align}
+                onChange={(e) => set('align', e.target.value)}
+              >
+                <option value="left">Left</option>
+                <option value="center">Center</option>
+                <option value="right">Right</option>
+              </select>
+            </label>
+          )}
+          <div className="report-section-move">
+            <Button
+              kind="subtle"
+              disabled={index <= 0}
+              title="Move section up"
+              aria-label={`Move ${section.title || 'section'} up`}
+              onClick={() => edit({ change: 'moveSection', id: section.id, to: Math.max(0, index - 1) })}
+            >
+              ↑
+            </Button>
+            <Button
+              kind="subtle"
+              disabled={index >= count - 1}
+              title="Move section down"
+              aria-label={`Move ${section.title || 'section'} down`}
+              onClick={() => edit({ change: 'moveSection', id: section.id, to: Math.min(count - 1, index + 1) })}
+            >
+              ↓
+            </Button>
+          </div>
+        </div>
+
+        {section.kind !== 'pagebreak' && (
+          <label>
+            {section.kind === 'cover' ? 'Line above the title' : 'Heading'}
+            <Field label="Section heading" value={section.title} onCommit={(v) => set('title', v)} />
           </label>
         )}
-        {section.kind !== 'cover' && section.kind !== 'contents' && (
+
+        {section.kind === 'pid' && studio && (
+          <>
+            <label>
+              P&amp;ID drawing
+              <select
+                aria-label="P&ID drawing"
+                value={section.pidDocId ?? ''}
+                onChange={(e) => {
+                  set('pidDocId', e.target.value);
+                  set('pidPage', '0');
+                }}
+              >
+                <option value="">All uploaded P&amp;IDs ({studio.documents.length})</option>
+                {studio.documents.map((doc) => (
+                  <option key={doc.id} value={doc.id}>
+                    {doc.name} ({doc.pageCount || 1} {(doc.pageCount || 1) === 1 ? 'page' : 'pages'})
+                  </option>
+                ))}
+              </select>
+            </label>
+            {selectedDoc && selectedPageCount > 1 && (
+              <label>
+                P&amp;ID page
+                <select
+                  aria-label="P&ID page"
+                  value={String(section.pidPage ?? 0)}
+                  onChange={(e) => set('pidPage', e.target.value)}
+                >
+                  <option value="0">All pages (1–{selectedPageCount})</option>
+                  {Array.from({ length: selectedPageCount }, (_, idx) => (
+                    <option key={idx + 1} value={String(idx + 1)}>
+                      Page {idx + 1}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <p className="hint">
+              {studio.documents.length
+                ? `Embeds highlighted P&IDs with visible node highlights, clouds, tags, and pins from P&ID Studio (${studio.markups.length} markups).`
+                : 'No P&ID PDFs attached yet. Upload and highlight P&IDs in P&ID Studio to embed them here.'}
+            </p>
+          </>
+        )}
+
+        {section.kind !== 'contents' && section.kind !== 'pagebreak' && (
+          <label>
+            {section.kind === 'text'
+              ? 'Words'
+              : section.kind === 'table'
+                ? 'Table rows (separate columns with |)'
+                : section.kind === 'pid'
+                  ? 'Intro note / caption above drawing'
+                  : 'Words above'}
+            <Lines
+              label="Section words"
+              value={section.text}
+              placeholder={section.kind === 'table' ? 'Column 1 | Column 2\nItem A | Value A' : undefined}
+              onCommit={(v) => set('text', v)}
+            />
+          </label>
+        )}
+
+        {section.kind !== 'cover' && section.kind !== 'contents' && section.kind !== 'pagebreak' && (
           <label className="tick">
             <input type="checkbox" checked={section.newPage} onChange={(e) => set('newPage', String(e.target.checked))} />
             Start on a new page
           </label>
         )}
+
         {section.kind === 'hazop' && <Worksheet entries={entries} report={report} edit={edit} />}
-        {section.kind === 'text' && (
-          <>
-            <p className="hint">A section with no words is left out of the report.</p>
-            <Button kind="danger" onClick={() => edit({ change: 'removeSection', id: section.id })}>Remove section</Button>
-          </>
+
+        {section.kind === 'text' && <p className="hint">A section with no words is left out of the report.</p>}
+        {section.kind === 'table' && <p className="hint">Separate columns with | or Tab. The first line becomes the header row.</p>}
+        {section.kind === 'pagebreak' && <p className="hint">Forces a page break and optionally switches the orientation of following pages.</p>}
+
+        {isRepeatableSection(section.kind) && (
+          <Button kind="danger" onClick={() => edit({ change: 'removeSection', id: section.id })}>Remove section</Button>
         )}
       </div>
     </details>

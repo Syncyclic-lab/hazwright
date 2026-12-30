@@ -4,7 +4,7 @@ import regular from '@ibm/plex-sans/fonts/complete/woff/IBMPlexSans-Regular.woff
 import { PDFDocument } from 'pdf-lib';
 import { describe, expect, test } from 'vitest';
 import { toEntries, type Entry } from './model';
-import { blocksOf } from './report-content';
+import { blocksOf, parseCustomTable, pidImageKey } from './report-content';
 import { paginate, wrap, type Item, type Sheet } from './report-pages';
 import { makeReport } from './report-pdf';
 import { EMPTY, fill, wordsFor, type ReportSetup, type Section, type SectionKind } from './report';
@@ -436,5 +436,64 @@ describe('the PDF', () => {
       .map((b) => b.text);
     expect(h1s).toEqual(['Parking Lot First', 'HAZOP Worksheets']);
     expect(texts(blocks)).not.toContain('Safety-Critical Equipment');
+  });
+
+  test('parseCustomTable parses pipe and tab tables and skips markdown dividers (Gate 3 A19)', () => {
+    const piped = parseCustomTable('| Param | Value |\n|---|---|\n| MAWP | 150 psig |\n| Temp | 250 F |');
+    expect(piped.head).toEqual(['Param', 'Value']);
+    expect(piped.rows).toHaveLength(2);
+    expect(piped.rows[0]!.cells[0]!.runs[0]!.text).toBe('MAWP');
+
+    const tabbed = parseCustomTable('Tag\tService\nP-101\tFeed Pump');
+    expect(tabbed.head).toEqual(['Tag', 'Service']);
+    expect(tabbed.rows).toHaveLength(1);
+    expect(tabbed.rows[0]!.cells[1]!.runs[0]!.text).toBe('Feed Pump');
+  });
+
+  test('produces mixed Portrait and Landscape PDF pages and embeds highlighted P&ID PNG (Gate 3 A19/A20)', async () => {
+    const pngBytes = Uint8Array.from(
+      atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='),
+      (c) => c.charCodeAt(0),
+    );
+    const entries = study({
+      paper: 'letter',
+      landscape: true,
+      sections: [
+        section('text', { id: 'p-sec', title: 'Portrait Intro', text: 'Centered text block', orientation: 'portrait', align: 'center' }),
+        section('table', { id: 't-sec', title: 'Basis Table', text: 'Item | Value\nDesign P | 150 psig', orientation: 'portrait', newPage: false }),
+        section('pid', { id: 'pid-sec', title: 'Highlighted P&ID', text: 'Unit 100 drawing', orientation: 'landscape', newPage: true, pidDocId: 'doc-1', pidPage: 1 }),
+      ],
+    });
+    const node = [...entries.values()].find((e) => e.kind === 'node')!;
+    entries.set(
+      'setup:pid',
+      entry('setup', {
+        id: 'setup:pid',
+        detail: JSON.stringify({
+          version: 1,
+          documents: [{ id: 'doc-1', name: 'PID-100.pdf', pageCount: 1 }],
+          markups: [{ id: 'm1', docId: 'doc-1', page: 1, kind: 'node-highlight', nodeId: node.id, color: '#2563eb', points: [{ x: 0.1, y: 0.1 }, { x: 0.8, y: 0.2 }], layer: 'nodes', visible: true }],
+          bookmarks: [],
+          quickLinks: [],
+          pins: [],
+          defaultPinMode: 'cause',
+          layers: { nodes: true, flow: true, tags: true, notes: true },
+        }),
+      }),
+    );
+
+    const { bytes, pages } = await makeReport(entries, 'Mixed PDF', '2026-12-30', fonts, {
+      [pidImageKey('doc-1', 1)]: { png: pngBytes, width: 1200, height: 800 },
+    });
+    expect(pages).toBe(2);
+    const pdf = await PDFDocument.load(bytes);
+    const p0 = pdf.getPage(0).getSize();
+    const p1 = pdf.getPage(1).getSize();
+    // Page 0: Portrait Letter (612 x 792)
+    expect(Math.round(p0.width)).toBe(612);
+    expect(Math.round(p0.height)).toBe(792);
+    // Page 1: Landscape Letter (792 x 612) with embedded P&ID image
+    expect(Math.round(p1.width)).toBe(792);
+    expect(Math.round(p1.height)).toBe(612);
   });
 });

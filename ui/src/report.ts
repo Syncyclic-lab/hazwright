@@ -3,10 +3,15 @@
 import type { Entries, Entry } from './model';
 
 export type Paper = 'letter' | 'a4';
+export type Orientation = 'inherit' | 'portrait' | 'landscape';
+export type TextAlign = 'left' | 'center' | 'right';
 export type SectionKind =
   | 'cover'
   | 'contents'
   | 'text'
+  | 'table'
+  | 'pid'
+  | 'pagebreak'
   | 'matrix'
   | 'summary'
   | 'hazop'
@@ -23,6 +28,9 @@ export type SectionKind =
   | 'bowties'
   | 'methodologies';
 
+export const isRepeatableSection = (kind: SectionKind): boolean =>
+  kind === 'text' || kind === 'table' || kind === 'pid' || kind === 'pagebreak';
+
 export const APPENDIX_SECTIONS: readonly Section[] = [
   { id: 'attendance', kind: 'attendance', title: 'Team Attendance & Qualification Matrix', text: '', on: true, newPage: true },
   { id: 'parkinglot', kind: 'parkinglot', title: 'Parking Lot & PSI Gaps', text: '', on: true, newPage: true },
@@ -34,7 +42,18 @@ export const APPENDIX_SECTIONS: readonly Section[] = [
   { id: 'methodologies', kind: 'methodologies', title: 'Risk Assessments', text: '', on: true, newPage: true },
 ];
 
-export type Section = { id: string; kind: SectionKind; title: string; text: string; on: boolean; newPage: boolean };
+export type Section = {
+  id: string;
+  kind: SectionKind;
+  title: string;
+  text: string;
+  on: boolean;
+  newPage: boolean;
+  orientation?: Orientation;
+  align?: TextAlign;
+  pidDocId?: string;
+  pidPage?: number;
+};
 /** Millimetres. */
 export type Margins = { top: number; bottom: number; left: number; right: number };
 
@@ -67,12 +86,21 @@ export type ReportOption =
   | 'footer'
   | 'pageNumbers'
   | 'emptyDeviations';
-export type SectionField = 'title' | 'text' | 'on' | 'newPage';
+export type SectionField = 'title' | 'text' | 'on' | 'newPage' | 'orientation' | 'align' | 'pidDocId' | 'pidPage';
 
 export type ReportEdit =
   | { change: 'set'; option: ReportOption; value: string }
   | { change: 'setSection'; id: string; field: SectionField; value: string }
   | { change: 'addSection' }
+  | {
+      change: 'addBlock';
+      kind: SectionKind;
+      title?: string;
+      after?: string | null;
+      orientation?: Orientation;
+      pidDocId?: string;
+      pidPage?: number;
+    }
   | { change: 'removeSection'; id: string }
   | { change: 'moveSection'; id: string; to: number }
   | { change: 'column'; id: string; on: boolean }
