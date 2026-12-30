@@ -114,10 +114,20 @@ try {
   await shared();
   assert.equal(await pressed(), 'Only this row');
   await shot('shared');
-  // Escape throws the typing away.
+  // A02: Escape keeps the typed text, exits edit mode, and highlights the cell.
   await type(' changed', Key.ESCAPE);
+  await pause();
+  assert.deepEqual(await lshh(), [original, original, `${original} changed`]);
+  assert.equal(
+    await driver.executeScript(() => document.querySelector('.cell[data-selected="true"]') !== null),
+    true,
+    'Escape highlights the cell',
+  );
+  await chord(Key.CONTROL, 'z');
+  await pause();
   assert.deepEqual(await lshh(), [original, original, original]);
   // Left alone, only the row being typed in changes.
+  await shared();
   await type(' here', Key.ENTER);
   await pause();
   assert.deepEqual(await lshh(), [original, original, `${original} here`]);
@@ -470,7 +480,8 @@ try {
   await driver.executeScript(() => document.querySelector('.setup-page').scrollTo(0, 0));
   await click('//header//button[normalize-space()="HAZOP"]');
   await pause();
-  await driver.findElement(By.css('textarea[aria-label="Owner"]')).sendKeys('Sam', Key.ENTER);
+  await driver.executeScript(() => document.querySelector('textarea[aria-label="Owner"]').focus());
+  await type('Sam', Key.ENTER);
   await pause();
   await click('(//select[@aria-label="Status"])[1]/option[normalize-space()="Open"]');
   await pause();

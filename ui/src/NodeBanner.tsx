@@ -15,6 +15,7 @@ type Props = {
   tally: string;
   nodeMenu: ReactNode;
   deviationMenu: ReactNode;
+  deviationExtra?: ReactNode;
   /** One line that stands in for the folded details. */
   preview: string;
   /** Words recovered after a crash are in a folded box, so it must be shown. */
@@ -150,6 +151,7 @@ export function NodeBanner(props: Props) {
           {props.deviation}
         </label>
         <span className="banner-tally">{props.tally}</span>
+        {props.deviationExtra}
         {props.deviationMenu}
       </div>
       {folded && props.preview && (

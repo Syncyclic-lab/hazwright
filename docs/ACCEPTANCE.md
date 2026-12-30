@@ -13,16 +13,16 @@ Every item below is written as a concrete **pass / fail** behaviour in the runni
 
 ---
 
-## Gate 0 — QA Gate & Immediate Bleeding Fixes
+## Gate 0 — QA Gate & Immediate Bleeding Fixes (Verified & Merged on `main`)
 
-- [ ] **A09 — Top bar uniform across Compact & Comfortable**: Every button/menu in the top command bar (`File`, `Undo`, `Redo`, `HAZOP`, `LOPA`, `P&ID`, `Checklists`, `Report`, `Study setup`, `Tools`, `AI`, `Keys`, `Commands`, `Room view`) has identical height in both Compact and Comfortable density and stays cleanly aligned on one row at `1093px` width (1366×768 @ 125% Windows scaling) with zero malformation or orphan wrapping.
-- [ ] **A10 — Keys popover has no overflow and closes on click-away / Escape**: Opening `Keys` shows the full `Ctrl+E` description (`Shared words: all rows or one`) with zero text clipping/overflow, and clicking anywhere outside or pressing `Escape` immediately closes it.
-- [ ] **A16 — Clicking Room view toggles open and closed**: Clicking `Room view` opens the Room view window; clicking it again while open closes the Room view window and updates the button state.
-- [ ] **A17 — Room view supports true OS fullscreen**: Room view has a `Full screen` / `Exit full screen` button (and `F11` shortcut) that invokes native OS fullscreen (`set_fullscreen(true)`) so it covers the Windows taskbar completely.
-- [ ] **A21 — No report sections stuck at the end**: Attendance, Parking Lot, MOC/Change Log, Safety-Critical Equipment, Attachments, Checklists, Bowties, and Risk Assessments are all first-class sections in the Report Builder section list — they can be reordered anywhere, renamed, toggled off, and never forced onto the tail of the PDF/DOCX.
-- [ ] **A24 — Checklists easy to find**: `Checklists` is directly accessible in the top-level navigation bar (not buried inside the `Tools` dropdown).
-- [ ] **A28a — Quick Parking Lot preserves category & deviation**: Adding a Quick Parking Lot item with category `Question` (or `Action`, `Follow-up`, `Data needed`) and a selected deviation saves that exact category and deviation without overwriting to `Off-Topic` or dropping the deviation.
-- [ ] **A29 — Compact 1366×768 sheet legibility**: Rating boxes do not clip awkwardly mid-word, and Recommendations remains reachable and legible on a 1366×768 screen.
+- [x] **A09 — Top bar uniform across Compact & Comfortable**: Every button/menu in the top command bar (`File`, `Undo`, `Redo`, `HAZOP`, `LOPA`, `P&ID`, `Checklists`, `Report`, `Study setup`, `Tools`, `AI`, `Keys`, `Commands`, `Room view`) has identical height in both Compact and Comfortable density and stays cleanly aligned on one row at `1093px` width (1366×768 @ 125% Windows scaling) with zero malformation or orphan wrapping.
+- [x] **A10 — Keys popover has no overflow and closes on click-away / Escape**: Opening `Keys` shows the full `Ctrl+E` description (`Shared words: all rows or one`) with zero text clipping/overflow, and clicking anywhere outside or pressing `Escape` immediately closes it.
+- [x] **A16 — Clicking Room view toggles open and closed**: Clicking `Room view` opens the Room view window; clicking it again while open closes the Room view window and updates the button state.
+- [x] **A17 — Room view supports true OS fullscreen**: Room view has a `Full screen` / `Exit full screen` button (and `F11` shortcut) that invokes native OS fullscreen (`set_fullscreen(true)`) so it covers the Windows taskbar completely.
+- [x] **A21 — No report sections stuck at the end**: Attendance, Parking Lot, MOC/Change Log, Safety-Critical Equipment, Attachments, Checklists, Bowties, and Risk Assessments are all first-class sections in the Report Builder section list — they can be reordered anywhere, renamed, toggled off, and never forced onto the tail of the PDF/DOCX.
+- [x] **A24 — Checklists easy to find**: `Checklists` is directly accessible in the top-level navigation bar (not buried inside the `Tools` dropdown).
+- [x] **A28a — Quick Parking Lot preserves category & deviation**: Adding a Quick Parking Lot item with category `Question` (or `Action`, `Follow-up`, `Data needed`) and a selected deviation saves that exact category and deviation without overwriting to `Off-Topic` or dropping the deviation.
+- [x] **A29 — Compact 1366×768 sheet legibility**: Rating boxes do not clip awkwardly mid-word, and Recommendations remains reachable and legible on a 1366×768 screen.
 
 ---
 

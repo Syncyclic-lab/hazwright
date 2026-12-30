@@ -21,7 +21,7 @@ export const RowHead = memo(function RowHead({ number, rowSpan, menu }: RowHeadP
   return (
     <td className="row-head" rowSpan={rowSpan > 1 ? rowSpan : undefined}>
       <span className="row-no">{number}</span>
-      <Menu label="⋯" caret={false} name={`Actions for cause ${number}`} items={menu} />
+      <Menu label="⋯" caret={false} buttonTabIndex={-1} name={`Actions for cause ${number}`} items={menu} />
     </td>
   );
 });
@@ -40,6 +40,7 @@ export const SubRowStrip = memo(function SubRowStrip({ refLabel, pill, onLopa, o
     <div className="row-strip">
       <button
         type="button"
+        tabIndex={-1}
         className={`lopa-pill ${pill.state}`}
         aria-label={`${pill.text}, ${refLabel}`}
         title={pill.sheet ? 'Open the LOPA sheet for this consequence' : 'Start a LOPA sheet for this consequence'}
@@ -51,6 +52,7 @@ export const SubRowStrip = memo(function SubRowStrip({ refLabel, pill, onLopa, o
       {onBowtie && (
         <button
           type="button"
+          tabIndex={-1}
           className="row-bowtie"
           title="Open BowTie diagram for this consequence"
           aria-label={`Open BowTie diagram for ${refLabel}`}
