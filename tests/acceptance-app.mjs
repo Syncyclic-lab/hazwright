@@ -338,9 +338,18 @@ try {
   const hazopIdxBefore = initialHeadings.findIndex((h) => h === 'HAZOP worksheets');
   const plIdxBefore = initialHeadings.findIndex((h) => h.includes('Parking Lot'));
   assert.ok(plIdxBefore > hazopIdxBefore, 'initially Parking Lot is after HAZOP worksheets');
-  for (let i = 0; i <= plIdxBefore - hazopIdxBefore; i++) {
+  for (let expectedIdx = plIdxBefore - 1; expectedIdx >= hazopIdxBefore; expectedIdx--) {
     await driver.actions().sendKeys(Key.ARROW_UP).perform();
-    await pause(80);
+    await driver.wait(
+      () =>
+        js((target) => {
+          const idx = [...document.querySelectorAll('.report-sections summary')].findIndex((s) =>
+            (s.textContent ?? '').includes('Parking Lot'),
+          );
+          return idx <= target;
+        }, expectedIdx),
+      5000,
+    );
   }
   await pause(500);
   await driver.wait(
