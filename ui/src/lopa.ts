@@ -379,3 +379,14 @@ export function unlisted(entries: Entries, index: Index, sheet: Entry): Entry[] 
     return item?.kind === 'safeguard' && !listed ? [item] : [];
   });
 }
+
+/**
+ * Values to apply when picking a "usual value" initiating event in LOPA.
+ * Keeps an existing "What starts it" wording (e.g. carried over from a HAZOP cause),
+ * filling in the library name only when the field is blank, while always setting frequency.
+ */
+export function usualEventValues(currentEvent: string, usualName: string, storedFrequency: string): Record<string, string> {
+  return currentEvent.trim()
+    ? { [KEY.frequency]: storedFrequency }
+    : { [KEY.event]: usualName, [KEY.frequency]: storedFrequency };
+}

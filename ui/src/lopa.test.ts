@@ -251,3 +251,20 @@ describe('causeOf and unlisted with cause > scenario sub-rows', () => {
     expect(unlisted(entries, index, shLegacy).map((s) => s.text)).toEqual(['High level alarm']);
   });
 });
+
+describe('usualEventValues', () => {
+  it('keeps an existing HAZOP cause wording and updates only frequency, while filling name when blank', async () => {
+    const { KEY, usualEventValues } = await import('./lopa');
+    expect(usualEventValues('Road tanker runs empty', 'Pump or compressor stops', '0.1')).toEqual({
+      [KEY.frequency]: '0.1',
+    });
+    expect(usualEventValues('', 'Pump or compressor stops', '0.1')).toEqual({
+      [KEY.event]: 'Pump or compressor stops',
+      [KEY.frequency]: '0.1',
+    });
+    expect(usualEventValues('   ', 'Control system (BPCS) loop fails', '0.1')).toEqual({
+      [KEY.event]: 'Control system (BPCS) loop fails',
+      [KEY.frequency]: '0.1',
+    });
+  });
+});
