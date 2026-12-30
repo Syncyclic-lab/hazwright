@@ -1010,11 +1010,11 @@ export function App() {
     }
   }, []);
 
-  const setLanControl = useCallback(async (granted: boolean) => {
+  const setLanControl = useCallback(async (clientId: string | null) => {
     setLanBusy(true);
     setLanError(null);
     try {
-      const next = await lanRoom.setControl(granted);
+      const next = await lanRoom.setControl(clientId);
       setLanStatus(next);
     } catch (err) {
       setLanError(String(err));
@@ -1022,6 +1022,42 @@ export function App() {
       setLanBusy(false);
     }
   }, []);
+
+  const kickLanClient = useCallback(async (clientId: string) => {
+    setLanBusy(true);
+    setLanError(null);
+    try {
+      const next = await lanRoom.kickClient(clientId);
+      setLanStatus(next);
+    } catch (err) {
+      setLanError(String(err));
+    } finally {
+      setLanBusy(false);
+    }
+  }, []);
+
+  const handleScribeCellChange = useCallback(
+    (cell: string | null) => {
+      if (lanRunning) void lanRoom.setScribeCell(cell);
+    },
+    [lanRunning],
+  );
+
+  // Render active node's highlighted P&ID to PNG for LAN guests when node or markups change (not on keystrokes) (H3).
+  useEffect(() => {
+    if (!lanRunning || !study || !node) return;
+    let cancelled = false;
+    void import('./pid-render')
+      .then(({ renderNodePidDataUrl }) => renderNodePidDataUrl(study.entries, node.id))
+      .then((rendered) => {
+        if (cancelled) return;
+        void lanRoom.pushPidImage(rendered?.name ?? null, rendered?.dataUrl ?? null);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [lanRunning, study?.path, node?.id, pidEntry]);
 
   // ---- actions ----
   const flush = () => {
@@ -1433,6 +1469,8 @@ export function App() {
   const closeStudy = () => whenClean(() => run(async () => {
     const cur = studyRef.current;
     if (cur) remember(cur.path, tally(cur.entries, buildIndex(cur.entries)));
+    await lanRoom.stop().then(setLanStatus).catch(() => {});
+    setLanShareOpen(false);
     studyRef.current = null;
     entriesRef.current = EMPTY_MAP;
     setNote(''); setError(''); setDamagedStudy(null); resetTransient(); setStudy(null);
@@ -2484,6 +2522,9 @@ export function App() {
                   onOpenBowtieFromScenario={handleOpenBowtieFromScenario}
                   onSetDeviationStatus={handleSetDeviationStatus}
                   onOpenMergeDuplicates={openMergeDuplicates}
+                  lanLocks={lanStatus?.locks}
+                  onEditingCellChange={handleScribeCellChange}
+                  onBlockedEdit={(msg) => { setNote(msg); setNoteUndo(false); }}
                 />
               ) : (
                 <main className="welcome">
@@ -2552,6 +2593,9 @@ export function App() {
                       onOpenBowtieFromScenario={handleOpenBowtieFromScenario}
                       onSetDeviationStatus={handleSetDeviationStatus}
                       onOpenMergeDuplicates={openMergeDuplicates}
+                      lanLocks={lanStatus?.locks}
+                      onEditingCellChange={handleScribeCellChange}
+                      onBlockedEdit={(msg) => { setNote(msg); setNoteUndo(false); }}
                     />
                   </div>
                 );
@@ -2702,7 +2746,8 @@ export function App() {
           error={lanError}
           onStart={() => void startLanShare()}
           onStop={() => void stopLanShare()}
-          onSetControl={(granted) => void setLanControl(granted)}
+          onSetControl={(clientId) => void setLanControl(clientId)}
+          onKickClient={(clientId) => void kickLanClient(clientId)}
           onClose={() => setLanShareOpen(false)}
         />
       )}

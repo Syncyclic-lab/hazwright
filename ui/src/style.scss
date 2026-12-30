@@ -953,5 +953,49 @@ table.sheet tbody tr.is-selected td {
     color: var(--hw-ink-2);
     font-size: 12px;
   }
+
+  .lan-trust-banner {
+    padding: 7px 10px;
+    border-radius: var(--hw-radius);
+    border: 1px solid var(--hw-warn);
+    background: var(--hw-warn-tint);
+    color: var(--hw-ink);
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .lan-no-net {
+    color: var(--hw-warn);
+    font-weight: 600;
+    font-size: 13px;
+  }
+
+  .lan-client-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .lan-client-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+}
+
+td.is-lan-locked {
+  background: rgba(217, 119, 6, 0.08);
+}
+
+.cell-lan-lock {
+  display: inline-block;
+  margin-bottom: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--hw-warn-tint);
+  border: 1px solid var(--hw-warn);
+  color: var(--hw-warn);
 }
 

@@ -22,7 +22,7 @@ type Props = {
   selected?: boolean;
   editing?: boolean;
   onSelectCell?: () => void;
-  onStartEdit?: () => void;
+  onStartEdit?: () => boolean | void;
   onExitEdit?: () => void;
   onNavigateGrid?: (dir: 'up' | 'down' | 'left' | 'right') => void;
   onCommit: (text: string, everywhere: boolean) => void;
@@ -124,9 +124,12 @@ export const Cell = memo(
       setEverywhere(false);
     };
 
-    const enterEdit = (selectEnd = true) => {
+    const enterEdit = (selectEnd = true): boolean => {
       props.onSelectCell?.();
-      props.onStartEdit?.();
+      if (props.onStartEdit?.() === false) {
+        wrap.current?.focus();
+        return false;
+      }
       requestAnimationFrame(() => {
         const el = box.current;
         if (!el) return;
@@ -136,6 +139,7 @@ export const Cell = memo(
           el.setSelectionRange(end, end);
         }
       });
+      return true;
     };
 
     const onWrapperKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -161,6 +165,7 @@ export const Cell = memo(
       } else if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
         // Typing a character directly on a selected cell opens edit mode without losing that keystroke.
         e.preventDefault();
+        if (!enterEdit(true)) return;
         const nextText = `${text}${e.key}`;
         setText(nextText);
         setChoice(-1);
@@ -169,7 +174,6 @@ export const Cell = memo(
         setCursorPos(nextText.length);
         props.onDraft(props.cell, nextText);
         props.onFocusText(nextText);
-        enterEdit(true);
       }
     };
 
@@ -303,11 +307,11 @@ export const Cell = memo(
           spellCheck={focused && isEditing}
           onMouseDown={(e) => {
             if (props.managedSelection && !isEditing && e.button === 0) {
+              e.preventDefault();
               if (e.detail >= 2) {
                 enterEdit(true);
                 return;
               }
-              e.preventDefault();
               props.onSelectCell?.();
               wrap.current?.focus();
             }
@@ -328,11 +332,15 @@ export const Cell = memo(
           onClick={(e) => setCursorPos(e.currentTarget.selectionStart ?? text.length)}
           onKeyUp={(e) => setCursorPos(e.currentTarget.selectionStart ?? text.length)}
           onFocus={(e) => {
+            if (props.managedSelection && !isEditing && props.onStartEdit?.() === false) {
+              props.onSelectCell?.();
+              wrap.current?.focus();
+              return;
+            }
             setFocused(true);
             setTagDismissed(false);
             setCursorPos(e.currentTarget.selectionStart ?? text.length);
             props.onSelectCell?.();
-            if (props.managedSelection && !isEditing) props.onStartEdit?.();
             props.onFocusText(text);
           }}
           onBlur={(e) => {
