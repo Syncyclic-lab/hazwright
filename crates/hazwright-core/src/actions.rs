@@ -251,6 +251,8 @@ impl Action {
                 "sessions" => "edit sessions",
                 "attachments" => "edit attachments",
                 "quality" => "edit quality checks",
+                "appearance" => "edit worksheet appearance",
+                "prep" => "edit pre-PHA prep work",
                 _ => "edit section",
             },
             Action::UseSetup { .. } => "load setup file",

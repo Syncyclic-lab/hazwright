@@ -72,7 +72,9 @@ export type Action =
         | 'sessions'
         | 'revalidation'
         | 'attachments'
-        | 'quality';
+        | 'quality'
+        | 'appearance'
+        | 'prep';
       json: string;
     }
   | { do: 'batch'; label: string; actions: Action[] }

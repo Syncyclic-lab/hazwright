@@ -43,8 +43,10 @@ impl Study {
         for row in rows {
             let (name, json) = row?;
             // Cover details, workshop governance, and study-specific v2/v2.2 sections (excluding
-            // reusable quality check definitions) belong to this study, not to the next one.
-            if name == report::DETAILS || name == governance::NAME || (setup::is_v2_section(&name) && name != "quality")
+            // reusable quality check definitions and worksheet appearance) belong to this study, not to the next one.
+            if name == report::DETAILS
+                || name == governance::NAME
+                || (setup::is_v2_section(&name) && name != "quality" && name != "appearance")
             {
                 continue;
             }
@@ -121,6 +123,10 @@ pub(crate) fn apply(step: &mut Step, json: &str) -> Result<()> {
             "quality" => {
                 let serialized = serde_json::to_string(&value).map_err(|_| NOT_A_SETUP)?;
                 setup::write_section(step, "quality", &serialized)?;
+            }
+            "appearance" => {
+                let serialized = serde_json::to_string(&value).map_err(|_| NOT_A_SETUP)?;
+                setup::write_section(step, "appearance", &serialized)?;
             }
             _ => {}
         }

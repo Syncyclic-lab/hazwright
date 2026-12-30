@@ -26,8 +26,19 @@ use crate::report::{self, ReportSetup};
 use crate::study::Study;
 
 /// V2/v2.2 study sections stored as validated JSON objects in `setup:<section>`.
-pub(crate) const V2_SECTIONS: [&str; 9] =
-    ["project", "pid", "checklists", "bowties", "methodologies", "revalidation", "sessions", "attachments", "quality"];
+pub(crate) const V2_SECTIONS: [&str; 11] = [
+    "project",
+    "pid",
+    "checklists",
+    "bowties",
+    "methodologies",
+    "revalidation",
+    "sessions",
+    "attachments",
+    "quality",
+    "appearance",
+    "prep",
+];
 
 const MAX_SECTION_BYTES: usize = 4_000_000;
 const MAX_PID_SECTION_BYTES: usize = 16_000_000;
@@ -41,6 +52,8 @@ const DEFAULT_REVALIDATION: &str = r#"{"meta":{"baselineLabel":"","baselineDate"
 const DEFAULT_SESSIONS: &str = r#"{"activeSessionId":null,"sessions":[],"parkingLot":[]}"#;
 const DEFAULT_ATTACHMENTS: &str = r#"{"attachments":[]}"#;
 const DEFAULT_QUALITY: &str = r#"{"disabledBuiltins":[],"rules":[]}"#;
+const DEFAULT_APPEARANCE: &str = r##"{"fontFamily":"system","fontSizePx":13,"lineHeight":1.35,"cellPadY":4,"cellPadX":8,"rowMinHeight":28,"headerBg":"#f6f8fb","zebraEnabled":false,"zebraBg":"#f8fafc","borderColor":"#dde4ed","accentColor":"#0f6cbd","badgeStyle":"pill","gridLines":"full"}"##;
+const DEFAULT_PREP: &str = r#"{"scope":"","boundaries":"","operatingModes":"","objectives":"","psiChecklist":[],"priorItems":[],"teamRoster":[],"readyChecklist":[]}"#;
 
 pub(crate) fn is_v2_section(name: &str) -> bool {
     V2_SECTIONS.contains(&name)
@@ -67,7 +80,9 @@ pub(crate) fn seed(db: &Connection) -> Result<()> {
     add_raw_if_missing(db, "revalidation", DEFAULT_REVALIDATION)?;
     add_raw_if_missing(db, "sessions", DEFAULT_SESSIONS)?;
     add_raw_if_missing(db, "attachments", DEFAULT_ATTACHMENTS)?;
-    add_raw_if_missing(db, "quality", DEFAULT_QUALITY)
+    add_raw_if_missing(db, "quality", DEFAULT_QUALITY)?;
+    add_raw_if_missing(db, "appearance", DEFAULT_APPEARANCE)?;
+    add_raw_if_missing(db, "prep", DEFAULT_PREP)
 }
 
 fn add_if_missing<T: Serialize>(db: &Connection, name: &str, settings: &T) -> Result<()> {
