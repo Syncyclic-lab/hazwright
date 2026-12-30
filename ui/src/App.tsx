@@ -216,6 +216,7 @@ export function App() {
   const [recovering, setRecovering] = useState(false);
   const [note, setNote] = useState('');
   const [noteUndo, setNoteUndo] = useState(false);
+  const recoveryNoteRef = useRef('');
   const [unsaved, setUnsaved] = useState<Unsaved[]>([]);
   const [density, switchDensity] = useDensity();
   const [activeScenarioId, setActiveScenarioId] = useState<string | null>(null);
@@ -359,14 +360,22 @@ export function App() {
     [receive],
   );
 
+  const clearRecoveryNotice = useCallback(() => {
+    const rec = recoveryNoteRef.current;
+    if (!rec) return;
+    recoveryNoteRef.current = '';
+    setNote((cur) => (cur === rec ? '' : cur.replace(rec, '').trim()));
+  }, []);
+
   const send = useCallback(
     (action: Action, after?: (patch: Patch) => void) => {
       setRestored(null);
+      clearRecoveryNotice();
       draftCopy.cancel();
       typing.current = { scenario: typing.current.scenario, cell: null, text: '' };
       run(() => applyInQueue(action, after));
     },
-    [applyInQueue, draftCopy, run],
+    [applyInQueue, clearRecoveryNotice, draftCopy, run],
   );
 
   const updateSection = useCallback(
@@ -436,6 +445,7 @@ export function App() {
       setSheetId(where?.kind === 'lopa' ? where.id : '');
       resetTransient();
       const recovered = where && draft?.text ? `Recovered what you were typing: “${draft.text}”. Press Enter to keep it.` : '';
+      recoveryNoteRef.current = recovered;
       setNote([opened.notice, recovered].filter(Boolean).join(' '));
       setNoteUndo(false);
       const firstDev = idx.nodes[0] ? idx.childrenOf(idx.nodes[0].id)[0] : undefined;
