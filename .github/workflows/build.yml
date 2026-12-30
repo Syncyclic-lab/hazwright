@@ -83,11 +83,21 @@ jobs:
         run: xvfb-run -a -s "-screen 0 1400x900x24" node tests/acceptance-app.mjs
         env:
           SHOTS: linux-acceptance-shots
+      - name: Run Audit-3 wide study E2E checks (Linux)
+        run: xvfb-run -a -s "-screen 0 1400x900x24" node tests/audit3-app.mjs
+        env:
+          SHOTS: linux-audit3-shots
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: linux-acceptance-shots
           path: linux-acceptance-shots
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-audit3-shots
+          path: linux-audit3-shots
           if-no-files-found: ignore
 
   windows-app-test:
@@ -126,9 +136,19 @@ jobs:
         run: node tests/acceptance-app.mjs
         env:
           SHOTS: win-acceptance-shots
+      - name: Run Audit-3 wide study E2E checks (Windows WebView2)
+        run: node tests/audit3-app.mjs
+        env:
+          SHOTS: win-audit3-shots
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: win-acceptance-shots
           path: win-acceptance-shots
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: win-audit3-shots
+          path: win-audit3-shots
           if-no-files-found: ignore

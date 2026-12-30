@@ -82,9 +82,10 @@ function Lines({ label, value, onCommit, placeholder }: { label: string; value: 
   const [text, setText] = useState(value);
   const saved = useRef(value);
   useEffect(() => {
-    if (saved.current !== value) {
-      setText((cur) => (cur === saved.current ? value : cur));
+    const previous = saved.current;
+    if (previous !== value) {
       saved.current = value;
+      setText((cur) => (cur === previous ? value : cur));
     }
   }, [value]);
   return (

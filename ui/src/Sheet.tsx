@@ -603,6 +603,15 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
         onFocus={() =>
           onSelectCell({ cell: cellName, causeId: cause.id, scenarioId: firstScenario.id, deviationId, columnId: column.id, ref: firstRow.ref })
         }
+        onKeyDown={(e) => {
+          if (e.ctrlKey || e.metaKey || e.altKey) return;
+          if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+            e.preventDefault();
+            const dir =
+              e.key === 'ArrowUp' ? 'up' : e.key === 'ArrowDown' ? 'down' : e.key === 'ArrowLeft' ? 'left' : 'right';
+            onNavigateGrid(cellName, dir);
+          }
+        }}
         onChange={(e) => ctxRef.current.edits.setValue(cause.id, key, e.target.value)}
       >
         <option value="">—</option>
@@ -796,6 +805,7 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
                 onSelectCell={(riskCell) =>
                   onSelectCell({ cell: riskCell, causeId: cause.id, scenarioId: s.id, deviationId, columnId: column.id, ref: sub.ref })
                 }
+                onNavigate={onNavigateGrid}
                 onRate={(values) => ctxRef.current.edits.setValues(s.id, values)}
                 lopa={{ target: lopaTarget, open: () => ctxRef.current.edits.lopa(s.id) }}
               />
@@ -816,6 +826,15 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
               onFocus={() =>
                 onSelectCell({ cell: cellName, causeId: cause.id, scenarioId: s.id, deviationId, columnId: column.id, ref: sub.ref })
               }
+              onKeyDown={(e) => {
+                if (e.ctrlKey || e.metaKey || e.altKey) return;
+                if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                  e.preventDefault();
+                  const dir =
+                    e.key === 'ArrowUp' ? 'up' : e.key === 'ArrowDown' ? 'down' : e.key === 'ArrowLeft' ? 'left' : 'right';
+                  onNavigateGrid(cellName, dir);
+                }
+              }}
               onChange={(e) => ctxRef.current.edits.setValue(s.id, key, e.target.value)}
             >
               <option value="">—</option>
@@ -998,6 +1017,11 @@ export function Sheet(props: Props) {
     label: string;
     targetCauseId: string;
   } | null>(null);
+  const [confirmCausePaste, setConfirmCausePaste] = useState<{
+    label: string;
+    actions: Action[];
+    count: number;
+  } | null>(null);
 
   const tableRef = useRef<HTMLTableElement | null>(null);
   const consequenceCatalog = useMemo(() => buildConsequenceCatalog(entries), [entries]);
@@ -1069,9 +1093,20 @@ export function Sheet(props: Props) {
         ctxRef.current.entries,
         ctxRef.current.index,
       );
-      if (actions.length) {
-        ctxRef.current.edits.batch(`paste from ${copiedSlice.startColumnName} onward`, actions);
+      if (!actions.length) return;
+      const label = `paste from ${copiedSlice.startColumnName} onward`;
+      const targetCause = ctxRef.current.entries.get(targetCauseId);
+      const siblingCount = ctxRef.current.index
+        .childrenOf(targetCauseId)
+        .filter((e) => e.kind === 'scenario').length;
+      const changesCauseText = actions.some(
+        (a) => a.do === 'setText' && a.id === targetCauseId && a.field === 'text' && a.value !== (targetCause?.text ?? ''),
+      );
+      if (changesCauseText && siblingCount > 1) {
+        setConfirmCausePaste({ label, actions, count: siblingCount });
+        return;
       }
+      ctxRef.current.edits.batch(label, actions);
     },
     [copiedSlice],
   );
@@ -1284,10 +1319,18 @@ export function Sheet(props: Props) {
       const nextRow = rows[rowIdx + (dir === 'down' ? 1 : -1)];
       if (!nextRow) return;
       const colId = curTd?.dataset.col;
-      const matchInCol = colId
-        ? nextRow.querySelector<HTMLElement>(`td[data-col="${CSS.escape(colId)}"] [data-cell-box], td[data-col="${CSS.escape(colId)}"] [data-cell]`)
-        : null;
-      const fallback = nextRow.querySelector<HTMLElement>('[data-cell-box], [data-cell]');
+      const boxSelector = '[data-cell-box], select[data-cell], input[data-cell]';
+      let matchInCol: HTMLElement | null = null;
+      if (colId && curTd) {
+        const curBoxes = Array.from(curTd.querySelectorAll<HTMLElement>(boxSelector));
+        const boxIdx = Math.max(0, curBoxes.indexOf(currentEl));
+        const nextTd = nextRow.querySelector<HTMLElement>(`td[data-col="${CSS.escape(colId)}"]`);
+        if (nextTd) {
+          const nextBoxes = Array.from(nextTd.querySelectorAll<HTMLElement>(boxSelector));
+          matchInCol = nextBoxes[Math.min(boxIdx, nextBoxes.length - 1)] ?? null;
+        }
+      }
+      const fallback = nextRow.querySelector<HTMLElement>(boxSelector);
       const target = matchInCol ?? fallback;
       if (target) focusCellTarget(target);
     },
@@ -1982,6 +2025,22 @@ export function Sheet(props: Props) {
             </table>
             {pastePlan.rows.length > 5 && <p className="hint">…and {pastePlan.rows.length - 5} more rows.</p>}
           </div>
+        </Dialog>
+      )}
+      {confirmCausePaste && (
+        <Dialog
+          title="Change shared cause wording?"
+          primaryText="Paste anyway"
+          secondaryText="Cancel"
+          onPrimary={() => {
+            const pending = confirmCausePaste;
+            setConfirmCausePaste(null);
+            ctxRef.current.edits.batch(pending.label, pending.actions);
+          }}
+          onSecondary={() => setConfirmCausePaste(null)}
+          onClose={() => setConfirmCausePaste(null)}
+        >
+          <p>This changes the cause wording for all {confirmCausePaste.count} consequences.</p>
         </Dialog>
       )}
     </main>

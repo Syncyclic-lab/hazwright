@@ -109,17 +109,50 @@ export function buildProceedingPasteActions(
   index: Index,
 ): Action[] {
   const actions: Action[] = [];
-  if (slice.causeText !== undefined) {
+  if (slice.causeText !== undefined && slice.causeText.trim() !== '') {
     actions.push({ do: 'setText', id: targetCauseId, field: 'text', value: slice.causeText });
   }
-  if (Object.keys(slice.causeValues).length > 0) {
-    actions.push({ do: 'setValues', id: targetCauseId, values: { ...slice.causeValues } });
+
+  const nextCauseValues: Record<string, string> = {};
+  for (const [key, value] of Object.entries(slice.causeValues)) {
+    if (value.trim() !== '') nextCauseValues[key] = value;
   }
-  if (slice.consequenceText !== undefined) {
+  if (Object.keys(nextCauseValues).length > 0) {
+    actions.push({ do: 'setValues', id: targetCauseId, values: nextCauseValues });
+  }
+
+  if (slice.consequenceText !== undefined && slice.consequenceText.trim() !== '') {
     actions.push({ do: 'setText', id: targetScenarioId, field: 'detail', value: slice.consequenceText });
   }
-  if (Object.keys(slice.scenarioValues).length > 0) {
-    actions.push({ do: 'setValues', id: targetScenarioId, values: { ...slice.scenarioValues } });
+
+  // Group risk.<stage>.* keys so a rated stage copies whole (preserving blanks for its other categories),
+  // while a completely unrated stage is omitted so it never erases ratings on the target row.
+  const riskByStage = new Map<string, [string, string][]>();
+  const nonRiskValues: Record<string, string> = {};
+  for (const [key, value] of Object.entries(slice.scenarioValues)) {
+    const match = /^risk\.([^.]+)\./.exec(key);
+    if (match) {
+      const stageId = match[1]!;
+      const list = riskByStage.get(stageId);
+      if (list) list.push([key, value]);
+      else riskByStage.set(stageId, [[key, value]]);
+    } else if (value.trim() !== '') {
+      nonRiskValues[key] = value;
+    }
+  }
+
+  const nextScenarioValues: Record<string, string> = {};
+  for (const pairs of riskByStage.values()) {
+    const stageHasRating = pairs.some(([, value]) => value.trim() !== '');
+    if (!stageHasRating) continue;
+    for (const [key, value] of pairs) {
+      nextScenarioValues[key] = value;
+    }
+  }
+  Object.assign(nextScenarioValues, nonRiskValues);
+
+  if (Object.keys(nextScenarioValues).length > 0) {
+    actions.push({ do: 'setValues', id: targetScenarioId, values: nextScenarioValues });
   }
   if (slice.safeguards?.length) {
     const existing = new Set(

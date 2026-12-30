@@ -17,9 +17,10 @@ export function Field({ label, value, onCommit, placeholder, disabled, className
 
   // Follow changes made elsewhere, such as Undo, but never overwrite typing.
   useEffect(() => {
-    if (saved.current !== value) {
-      setText((current) => (current === saved.current ? value : current));
+    const previous = saved.current;
+    if (previous !== value) {
       saved.current = value;
+      setText((current) => (current === previous ? value : current));
     }
   }, [value]);
 
