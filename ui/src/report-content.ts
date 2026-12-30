@@ -4,6 +4,7 @@
 // scenario beneath it is one consequence, with its own ratings, safeguards, recommendations
 // and right-hand columns. Tables print the cause (with its No. and cause-side columns) once,
 // as a cell spanning its sub-rows: `Cell.span` on the first sub-row, `Cell.cont` on the rest.
+import { readTrackingField } from './action-sync';
 import { BARRIER_TYPE_LABELS, EFFECTIVENESS_COLORS, EFFECTIVENESS_LABELS, bowtiesOf, type BowtieBarrier } from './bowtie';
 import { CHECKLISTS_ID, QUESTION_PRIORITY_LABELS, QUESTION_STATUS_LABELS, checklistsOf, type ChecklistQuestion } from './checklists';
 import { shares, type Column } from './columns';
@@ -270,11 +271,23 @@ function register({ entries, matrix, refs, items }: Study, letter: 'S' | 'R'): B
     for (const id of causes) { const r = ratingOf(matrix, entries.get(id)!, stage).worst?.risk; if (r && (rankIdx.get(r.id) ?? -1) > bestIdx) { bestIdx = rankIdx.get(r.id)!; best = r; } }
     return best;
   };
-  return [tbl(letter === 'R' ? [0.06, 0.6, 0.2, 0.14] : [0.06, 0.7, 0.24], ['No.', word, 'For scenarios', ...(letter === 'R' ? ['Highest risk'] : [])], mine.map(({ ref, item, causes }) => {
-    const cells = [cell(ref, { bold: true }), cell(item.text), cell(causes.map((id) => refs.get(id)).join(', '))];
-    if (letter === 'R') { const rk = worst(causes); cells.push(rk ? filled(rk.color, rk.name) : cell('')); }
-    return { cells };
-  }))];
+  return [tbl(
+    letter === 'R' ? [0.06, 0.36, 0.13, 0.11, 0.13, 0.11, 0.1] : [0.06, 0.7, 0.24],
+    ['No.', word, 'For scenarios', ...(letter === 'R' ? ['Highest risk', 'Owner', 'Due', 'Status'] : [])],
+    mine.map(({ ref, item, causes }) => {
+      const cells = [cell(ref, { bold: true }), cell(item.text), cell(causes.map((id) => refs.get(id)).join(', '))];
+      if (letter === 'R') {
+        const rk = worst(causes);
+        cells.push(
+          rk ? filled(rk.color, rk.name) : cell(''),
+          cell(readTrackingField(item.values, 'owner').trim()),
+          cell(readTrackingField(item.values, 'dueDate').trim()),
+          cell(readTrackingField(item.values, 'status').trim() || 'Open'),
+        );
+      }
+      return { cells };
+    }),
+  )];
 }
 
 function signoff({ words }: Study): Block[] {

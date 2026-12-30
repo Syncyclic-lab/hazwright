@@ -536,4 +536,49 @@ describe('the PDF', () => {
     expect(made).toContain('double-counted');
     expect(made).toContain('PSV-101');
   });
+
+  test('recommendations register includes Owner, Due, and Status columns when filled and when blank, and fits portrait PDF', async () => {
+    const entries = study({
+      paper: 'letter',
+      landscape: false,
+      sections: [section('recommendations')],
+    });
+    const scenario = [...entries.values()].find((e) => e.kind === 'scenario')!;
+    const recFilled = entry('recommendation', {
+      text: 'Add low-flow trip on P-101 (FSL-101)',
+      values: { owner: 'Ops Lead', dueDate: '2026-06-30', status: 'In Progress' },
+    });
+    const recBlank = entry('recommendation', {
+      text: 'Verify dry-run protection on tanker pump',
+      values: {},
+    });
+    entries
+      .set(recFilled.id, recFilled)
+      .set(recBlank.id, recBlank)
+      .set('link-r1', entry('link', { id: 'link-r1', parent: scenario.id, item: recFilled.id }))
+      .set('link-r2', entry('link', { id: 'link-r2', parent: scenario.id, item: recBlank.id }));
+
+    const blocks = blocksOf(entries, 'Study', '2026-12-30');
+    const table = blocks.find((b) => b.type === 'table');
+    expect(table?.type).toBe('table');
+    if (table?.type !== 'table') throw new Error('expected recommendations table');
+
+    expect(table.head).toEqual(['No.', 'Recommendation', 'For scenarios', 'Highest risk', 'Owner', 'Due', 'Status']);
+    expect(table.widths.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 5);
+    expect(table.rows).toHaveLength(2);
+    const cellText = (rowIdx: number, colIdx: number) =>
+      table.rows[rowIdx]!.cells[colIdx]!.runs.map((r) => r.text).join(' ');
+    expect(cellText(0, 4)).toBe('Ops Lead');
+    expect(cellText(0, 5)).toBe('2026-06-30');
+    expect(cellText(0, 6)).toBe('In Progress');
+    expect(cellText(1, 4)).toBe('');
+    expect(cellText(1, 5)).toBe('');
+    expect(cellText(1, 6)).toBe('Open');
+
+    // Also confirm it renders cleanly onto a portrait Letter PDF without error.
+    const { bytes, pages } = await makeReport(entries, 'Study', '2026-12-30', fonts);
+    expect(pages).toBe(1);
+    const pdf = await PDFDocument.load(bytes);
+    expect(Math.round(pdf.getPage(0).getSize().width)).toBe(612);
+  });
 });
