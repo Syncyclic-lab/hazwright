@@ -274,15 +274,33 @@ function signoff({ words }: Study): Block[] {
   return [tbl([0.34, 0.24, 0.28, 0.14], ['Name', 'Role', 'Signature', 'Date'], [...named, ...Array<string>(Math.max(2, 6 - named.length)).fill('')].map((n) => ({ cells: [cell(n || ' '), cell(''), cell(''), cell('')] })))];
 }
 
-const BODY: Partial<Record<Section['kind'], (s: Study) => Block[]>> = { matrix: matrixBlocks, summary: summaryBlocks, hazop: hazopBlocks, lopa: lopaBlocks, recommendations: (s) => register(s, 'R'), safeguards: (s) => register(s, 'S'), signoff };
-const appHead = (title: string, summary?: string): Block[] => [{ type: 'page' }, hdg(1, title), ...(summary ? [txt(summary, { muted: true })] : [])];
+const BODY: Partial<Record<Section['kind'], (s: Study, hasBody: boolean, rawHasKind: boolean) => Block[]>> = {
+  matrix: (s) => matrixBlocks(s),
+  summary: (s) => summaryBlocks(s),
+  hazop: (s) => hazopBlocks(s),
+  lopa: (s) => lopaBlocks(s),
+  recommendations: (s) => register(s, 'R'),
+  safeguards: (s) => register(s, 'S'),
+  signoff: (s) => signoff(s),
+  attendance: (s) => attendanceBlocks(s.entries),
+  parkinglot: (s) => parkingBlocks(s),
+  moc: (s) => mocBlocks(s),
+  sce: (s, hasBody, rawHasKind) => sceBlocks(s, hasBody || rawHasKind),
+  attachments: (s) => attachmentBlocks(s.entries),
+  checklists: (s) => checklistBlocks(s.entries),
+  bowties: (s) => bowtieBlocks(s.entries),
+  methodologies: (s) => methodologyBlocks(s.entries),
+};
+const DATA_DRIVEN_KINDS = new Set<Section['kind']>([
+  'lopa', 'attendance', 'parkinglot', 'moc', 'sce', 'attachments', 'checklists', 'bowties', 'methodologies',
+]);
 const nodeLabels = (study: Study) => new Map(study.index.nodes.map((n, i) => [n.id, `Node ${i + 1}: ${n.text || `Node ${i + 1}`}`]));
 
 function attendanceBlocks(entries: Entries): Block[] {
   const log = sessionsOf(entries);
   if (!log.sessions.length) return [];
   const m = buildAttendanceMatrix(log, entries);
-  const out = appHead(`Team Attendance & Qualification Matrix (${m.standard})`, `Required Disciplines Present: ${m.compliantNodes} of ${m.totalNodes}  |  Missing Disciplines: ${m.nonCompliantNodes}  |  Unreviewed: ${m.unreviewedNodes}  |  Required Disciplines: ${m.requiredDisciplines.length ? m.requiredDisciplines.join(', ') : 'None configured'}`);
+  const out: Block[] = [txt(`${m.standard}  |  Required Disciplines Present: ${m.compliantNodes} of ${m.totalNodes}  |  Missing Disciplines: ${m.nonCompliantNodes}  |  Unreviewed: ${m.unreviewedNodes}  |  Required Disciplines: ${m.requiredDisciplines.length ? m.requiredDisciplines.join(', ') : 'None configured'}`, { muted: true })];
   if (m.rows.length) {
     out.push(tbl([0.2, 0.2, 0.16, 0.28, 0.16], ['Node', 'Sessions Reviewed', 'Disciplines Covered', 'Qualified Attendees', 'Discipline Status'], m.rows.map((r) => ({
       cells: [
@@ -303,7 +321,7 @@ function parkingBlocks(study: Study): Block[] {
   if (!parkingLot.length) return [];
   const nm = nodeLabels(study), open = parkingLot.filter((i) => !i.resolved);
   return [
-    ...appHead('Parking Lot & Process Safety Information (PSI) Gaps', `Total Items: ${parkingLot.length} (${open.length} open, ${parkingLot.length - open.length} resolved)  |  Open PSI Gaps: ${open.filter((i) => i.category === 'psi-gap').length}`),
+    txt(`Total Items: ${parkingLot.length} (${open.length} open, ${parkingLot.length - open.length} resolved)  |  Open PSI Gaps: ${open.filter((i) => i.category === 'psi-gap').length}`, { muted: true }),
     tbl([0.13, 0.22, 0.29, 0.14, 0.12, 0.1], ['Category', 'Item', 'Detail', 'Linked Node', 'Owner', 'Status'], parkingLot.map((it) => {
       const cat = PARKING_LOT_CATEGORY_LABELS[it.category];
       return { cells: [it.category === 'psi-gap' && !it.resolved ? pill('#fef3c7', '#92400e', cat) : cell(cat, { bold: true }), cell(it.title, { bold: true }), cell(it.detail || '—'), cell(it.nodeId ? (nm.get(it.nodeId) ?? it.nodeId) : 'Study-wide'), cell(it.owner || 'Unassigned'), it.resolved ? pill('#dcfce7', '#166534', 'Resolved') : pill('#fee2e2', '#991b1b', 'Open')] };
@@ -316,7 +334,7 @@ function mocBlocks(study: Study): Block[] {
   if (!reval.mocs.length) return [];
   const nm = nodeLabels(study), meta = [reval.meta.methodology && `Methodology: ${reval.meta.methodology}`, reval.meta.regulatoryBasis && `Basis: ${reval.meta.regulatoryBasis}`, reval.meta.baselineLabel && `Baseline: ${reval.meta.baselineLabel}`, reval.meta.revalidationDate && `Revalidation Date: ${reval.meta.revalidationDate}`].filter(Boolean).join('  |  ');
   return [
-    ...appHead('Management of Change (MOC) Register', meta || undefined),
+    ...(meta ? [txt(meta, { muted: true })] : []),
     tbl([0.12, 0.2, 0.1, 0.16, 0.1, 0.1, 0.22], ['MOC #', 'Title', 'Date', 'Affected Nodes', 'Status', 'Reviewer', 'Summary'], reval.mocs.map((m) => {
       const aff = [...new Set([...m.linkedNodeIds.map((id) => nm.get(id) ?? id), ...(m.affectedNodes ? [m.affectedNodes] : [])])], st = m.status.toLowerCase();
       return { cells: [cell(m.mocNumber || '—', { bold: true }), cell(m.title, { bold: true }), cell(m.date || '—'), cell(aff.join('; ') || '—'), st === 'closed' || st === 'implemented' || st === 'approved' ? pill('#dcfce7', '#166534', m.status) : st === 'open' || st === 'in review' ? pill('#fef3c7', '#92400e', m.status) : cell(m.status, { muted: true }), cell(m.reviewer || '—'), cell(m.summary || '—')] };
@@ -324,13 +342,13 @@ function mocBlocks(study: Study): Block[] {
   ];
 }
 
-function sceBlocks(study: Study, hasBody: boolean): Block[] {
-  if (!hasBody || !study.nodes.length) return [];
+function sceBlocks(study: Study, allowed: boolean): Block[] {
+  if (!allowed || !study.nodes.length) return [];
   const inc = new Set(study.nodes.map((n) => n.node.id));
   const rows = buildSceRegister(study.entries, study.index).map((e) => ({ ...e, nodes: e.nodes.filter((n) => inc.has(n.nodeId)) })).filter((e) => e.nodes.length > 0 || e.lopaLayers.length > 0);
   if (!rows.length) return [];
   return [
-    ...appHead('Safety-Critical Equipment (SCE) Register', `Total SCE Tags: ${rows.length}  |  Credited in LOPA: ${rows.filter((r) => r.lopaIplCount > 0).length}  |  Independence Warnings: ${rows.reduce((s, r) => s + r.warningCount, 0)}`),
+    txt(`Total SCE Tags: ${rows.length}  |  Credited in LOPA: ${rows.filter((r) => r.lopaIplCount > 0).length}  |  Independence Warnings: ${rows.reduce((s, r) => s + r.warningCount, 0)}`, { muted: true }),
     tbl([0.12, 0.14, 0.16, 0.08, 0.1, 0.1, 0.3], ['Tag', 'Category', 'Nodes', 'SG / IPL', 'Lowest PFD', 'Max RRF / SIL', 'Suggested Performance Standard'], rows.map((sce) => {
       const tr: Run[] = [{ text: sce.tag, bold: true }, ...(sce.inPid ? [{ text: 'P&ID tagged', muted: true }] : []), ...(sce.warningCount > 0 ? [{ text: `${sce.warningCount} independence warning${sce.warningCount === 1 ? '' : 's'}`, color: '#991b1b', bold: true }] : [])];
       const rs = [sce.maxRrf !== null ? times(sce.maxRrf) : '', sce.silBand ?? ''].filter(Boolean).join(' · ');
@@ -343,7 +361,7 @@ function checklistBlocks(entries: Entries): Block[] {
   if (!entries.has(CHECKLISTS_ID)) return [];
   const { checklists } = checklistsOf(entries);
   if (!checklists.length) return [];
-  const out: Block[] = [{ type: 'page' }, hdg(1, 'Compliance Checklists')];
+  const out: Block[] = [];
   const fmtAns = (q: ChecklistQuestion) => {
     const r = q.answer.trim(), l = r.toLowerCase();
     if (q.type === 'yes-no-na' && (l === 'yes' || l === 'no' || l === 'na' || l === 'n/a')) return l === 'yes' ? 'Yes' : l === 'no' ? 'No' : 'N/A';
@@ -375,7 +393,7 @@ function checklistBlocks(entries: Entries): Block[] {
 function bowtieBlocks(entries: Entries): Block[] {
   const { diagrams } = bowtiesOf(entries);
   if (!diagrams.length) return [];
-  const out: Block[] = [{ type: 'page' }, hdg(1, 'Bowtie Analyses')];
+  const out: Block[] = [];
   const bCells = (b: BowtieBarrier): [Cell, Cell, Cell, Cell] => {
     const runs: Run[] = [{ text: b.title || 'Barrier', bold: true }], meta = [b.owner.trim() && `Owner: ${b.owner.trim()}`, b.pfd?.trim() && `PFD: ${b.pfd.trim()}`].filter(Boolean);
     if (meta.length) runs.push({ text: meta.join(' · '), muted: true });
@@ -410,7 +428,7 @@ const RPN_PAL = { critical: { fill: '#fee2e2', color: '#991b1b' }, high: { fill:
 function methodologyBlocks(entries: Entries): Block[] {
   const { assessments } = methodologiesOf(entries);
   if (!assessments.length) return [];
-  const matrix = matrixOf(entries), out: Block[] = [{ type: 'page' }, hdg(1, 'Risk Assessments')];
+  const matrix = matrixOf(entries), out: Block[] = [];
   const riskCell = (col: MethodColumn, rv: Record<string, string>): Cell => {
     const r = ratingOf(matrix, { values: rv }, resolveRiskStage(matrix, col).id), { worst, likelihood } = r;
     if (!worst || !likelihood) return { runs: [] };
@@ -451,7 +469,9 @@ function methodologyBlocks(entries: Entries): Block[] {
 function attachmentBlocks(entries: Entries): Block[] {
   const { sections } = formatAttachmentsForReport(attachmentsOf(entries)), out: Block[] = [];
   for (const s of sections) {
-    out.push(...appHead(`${s.appendixLabel}: ${s.title}`, [s.categoryLabel, s.filename].filter(Boolean).join(' · ') || undefined));
+    out.push(hdg(2, `${s.appendixLabel}: ${s.title}`));
+    const meta = [s.categoryLabel, s.filename].filter(Boolean).join(' · ');
+    if (meta) out.push(txt(meta, { muted: true }));
     if (s.description) out.push(txt(s.description));
     if (s.table?.headers.length) out.push(tbl(s.table.headers.map(() => 1 / s.table!.headers.length), s.table.headers, s.table.rows.map((r) => ({ cells: r.map((v) => cell(v)) }))));
     else if (s.rawMarkdown) out.push(txt(s.rawMarkdown));
@@ -460,20 +480,35 @@ function attachmentBlocks(entries: Entries): Block[] {
   return out;
 }
 
+function rawSectionKinds(entries: Entries): Set<Section['kind']> {
+  const rec = entries.get('setup:report');
+  if (!rec) return new Set();
+  try {
+    const parsed = JSON.parse(rec.detail) as { sections?: { kind?: Section['kind'] }[] };
+    return new Set((parsed.sections ?? []).map((s) => s.kind).filter((k): k is Section['kind'] => Boolean(k)));
+  } catch {
+    return new Set();
+  }
+}
+
 export function blocksOf(entries: Entries, studyTitle: string, today: string): Block[] {
   const study = read(entries, studyTitle, today), blocks: Block[] = [];
+  const rawKinds = rawSectionKinds(entries);
+  const hasBody = study.report.sections.some(
+    (s) => s.on && (s.kind === 'hazop' || s.kind === 'summary' || s.kind === 'cover' || (s.kind === 'lopa' && study.sheets.length > 0)),
+  );
   for (const s of study.report.sections) {
     if (!s.on) continue;
     if (s.kind === 'cover') { blocks.push(cover(study, s), { type: 'page' }); continue; }
     if (s.kind === 'contents') { if (s.newPage) blocks.push({ type: 'page' }); blocks.push({ type: 'contents', title: fill(s.title, study.words) }); continue; }
     const text = fill(s.text, study.words);
-    if ((s.kind === 'text' && !text) || (s.kind === 'lopa' && !study.sheets.length)) continue;
-    if (s.newPage) blocks.push({ type: 'page' });
+    if (s.kind === 'text' && !text) continue;
+    const body = BODY[s.kind]?.(study, hasBody, rawKinds.has(s.kind)) ?? [];
+    if (DATA_DRIVEN_KINDS.has(s.kind) && !body.length && !text) continue;
+    if (s.newPage && blocks.length > 0) blocks.push({ type: 'page' });
     blocks.push(hdg(1, fill(s.title, study.words)));
     if (text) blocks.push(txt(text));
-    blocks.push(...(BODY[s.kind]?.(study) ?? []));
+    blocks.push(...body);
   }
-  const hasBody = blocks.length > 0 && study.report.sections.some((s) => s.on && (s.kind === 'hazop' || s.kind === 'lopa' || s.kind === 'summary' || s.kind === 'cover'));
-  blocks.push(...attendanceBlocks(entries), ...parkingBlocks(study), ...mocBlocks(study), ...sceBlocks(study, hasBody), ...attachmentBlocks(entries), ...checklistBlocks(entries), ...bowtieBlocks(entries), ...methodologyBlocks(entries));
   return blocks;
 }

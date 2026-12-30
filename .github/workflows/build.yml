@@ -79,3 +79,56 @@ jobs:
       - run: xvfb-run -a -s "-screen 0 1400x900x24" node tests/import-app.mjs
       - run: xvfb-run -a -s "-screen 0 1400x900x24" node tests/new-screens-app.mjs
       - run: xvfb-run -a -s "-screen 0 1400x900x24" node tests/subrows-app.mjs
+      - name: Run Gate acceptance E2E checks (Linux)
+        run: xvfb-run -a -s "-screen 0 1400x900x24" node tests/acceptance-app.mjs
+        env:
+          SHOTS: linux-acceptance-shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-acceptance-shots
+          path: linux-acceptance-shots
+          if-no-files-found: ignore
+
+  windows-app-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: rustup toolchain install stable --profile minimal
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: cargo-win-app-${{ hashFiles('Cargo.lock', 'crates/**/Cargo.toml', 'src-tauri/Cargo.toml') }}
+          restore-keys: |
+            cargo-win-app-
+            cargo-win-
+      - run: npm ci
+      - name: Build Windows test binary with WebView2 debug port
+        run: npm run tauri build -- --no-bundle --config tests/windows-debug-port.json
+      - name: Get matching Edge driver for installed WebView2 runtime
+        shell: pwsh
+        run: |
+          $key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          $version = (Get-ItemProperty $key).pv
+          Write-Host "WebView2 runtime $version"
+          Invoke-WebRequest "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip" -OutFile driver.zip
+          Expand-Archive driver.zip driver
+          "NATIVE_DRIVER=$pwd\driver\msedgedriver.exe" >> $env:GITHUB_ENV
+      - name: Run Gate acceptance E2E checks (Windows WebView2)
+        run: node tests/acceptance-app.mjs
+        env:
+          SHOTS: win-acceptance-shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: win-acceptance-shots
+          path: win-acceptance-shots
+          if-no-files-found: ignore

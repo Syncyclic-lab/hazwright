@@ -8,37 +8,55 @@ import { Button } from './ui';
 import './session-log.scss';
 
 export type PsiDrawerProps = {
-  open: boolean; data: SessionLogData; entries: Entries; activeNodeId?: string | null;
-  onChange: (next: SessionLogData) => void; onClose: () => void; onSelectNode?: (nodeId: string) => void;
+  open: boolean; data: SessionLogData; entries: Entries; activeNodeId?: string | null; activeDeviationId?: string | null;
+  onChange: (next: SessionLogData) => void; onClose: () => void; onSelectNode?: (nodeId: string, deviationId?: string) => void;
 };
 
 type CatFilter = 'all' | ParkingLotCategory;
 
-export function PsiDrawer({ open, data, entries, activeNodeId, onChange, onClose, onSelectNode }: PsiDrawerProps) {
-  const [cat, setCat] = useState<ParkingLotCategory>('psi-gap');
+export function PsiDrawer({ open, data, entries, activeNodeId, activeDeviationId, onChange, onClose, onSelectNode }: PsiDrawerProps) {
+  const [cat, setCat] = useState<ParkingLotCategory>('question');
   const [title, setTitle] = useState('');
   const [detail, setDetail] = useState('');
   const [nodeId, setNodeId] = useState(activeNodeId ?? '');
+  const [deviationId, setDeviationId] = useState(activeDeviationId ?? '');
   const [owner, setOwner] = useState('');
   const [catFilter, setCatFilter] = useState<CatFilter>('all');
   const [stFilter, setStFilter] = useState<'open' | 'resolved' | 'all'>('open');
   const titleRef = useRef<HTMLInputElement>(null);
 
-  const { nodes, labels } = useMemo(() => {
+  const { nodes, labels, devsByNode, devLabels } = useMemo(() => {
     const list: Entry[] = [];
-    for (const e of entries.values()) if (e.kind === 'node') list.push(e);
+    const dMap = new Map<string, Entry[]>();
+    const dLabels = new Map<string, string>();
+    for (const e of entries.values()) {
+      if (e.kind === 'node') list.push(e);
+      else if (e.kind === 'deviation' && e.parent) {
+        const arr = dMap.get(e.parent);
+        if (arr) arr.push(e);
+        else dMap.set(e.parent, [e]);
+        dLabels.set(e.id, e.text.trim() || '(unnamed deviation)');
+      }
+    }
     list.sort((a, b) => a.position - b.position);
+    for (const arr of dMap.values()) arr.sort((a, b) => a.position - b.position);
     const map = new Map<string, string>();
     list.forEach((n, i) => map.set(n.id, `Node ${i + 1}: ${n.text || `Node ${i + 1}`}`));
-    return { nodes: list, labels: map };
+    return { nodes: list, labels: map, devsByNode: dMap, devLabels: dLabels };
   }, [entries]);
 
   useEffect(() => {
-    if (open) { setNodeId(activeNodeId ?? ''); window.setTimeout(() => titleRef.current?.focus(), 0); }
-  }, [open, activeNodeId]);
+    if (open) {
+      setNodeId(activeNodeId ?? '');
+      setDeviationId(activeDeviationId ?? '');
+      window.setTimeout(() => titleRef.current?.focus(), 0);
+    }
+  }, [open, activeNodeId, activeDeviationId]);
 
   const { counts, items } = useMemo(() => {
-    const c: Record<CatFilter, number> = { all: 0, 'psi-gap': 0, 'off-topic': 0, assumption: 0, redline: 0 };
+    const c: Record<CatFilter, number> = {
+      all: 0, question: 0, 'psi-gap': 0, action: 0, 'follow-up': 0, assumption: 0, redline: 0, 'off-topic': 0,
+    };
     const out = data.parkingLot.filter((i) => {
       if ((stFilter === 'open' && i.resolved) || (stFilter === 'resolved' && !i.resolved)) return false;
       c.all++; c[i.category]++;
@@ -48,6 +66,8 @@ export function PsiDrawer({ open, data, entries, activeNodeId, onChange, onClose
   }, [data.parkingLot, catFilter, stFilter]);
 
   if (!open) return null;
+
+  const nodeDevs = nodeId ? (devsByNode.get(nodeId) ?? []) : [];
 
   return (
     <aside className="psi-drawer" role="complementary" aria-label="Global Parking Lot and PSI Gaps" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } }}>
@@ -59,7 +79,14 @@ export function PsiDrawer({ open, data, entries, activeNodeId, onChange, onClose
       <form className="psi-quick-add" onSubmit={(e) => {
         e.preventDefault();
         if (!title.trim()) return;
-        onChange(addParkingLotItem(data, { category: cat, title: title.trim(), detail: detail.trim(), ...(nodeId ? { nodeId } : {}), owner: owner.trim() }));
+        onChange(addParkingLotItem(data, {
+          category: cat,
+          title: title.trim(),
+          detail: detail.trim(),
+          ...(nodeId ? { nodeId } : {}),
+          ...(nodeId && deviationId ? { deviationId } : {}),
+          owner: owner.trim(),
+        }));
         setTitle(''); setDetail(''); titleRef.current?.focus();
       }}>
         <div className="psi-cat-pills" role="radiogroup" aria-label="Item category">
@@ -72,13 +99,19 @@ export function PsiDrawer({ open, data, entries, activeNodeId, onChange, onClose
         <input ref={titleRef} type="text" placeholder="Quick capture title (e.g. Missing PSV-401 relief calc)..." value={title} onChange={(e) => setTitle(e.target.value)} required />
         <textarea rows={2} placeholder="Details, drawing ref, or action needed (optional)" value={detail} onChange={(e) => setDetail(e.target.value)} />
         <div className="psi-add-row">
-          <select aria-label="Linked node" value={nodeId} onChange={(e) => setNodeId(e.target.value)}>
+          <select aria-label="Linked node" value={nodeId} onChange={(e) => { setNodeId(e.target.value); setDeviationId(''); }}>
             <option value="">Study-wide</option>
             {nodes.map((n, i) => <option key={n.id} value={n.id}>Node {i + 1}: {n.text || `Node ${i + 1}`}</option>)}
           </select>
           <input type="text" placeholder="Owner" value={owner} onChange={(e) => setOwner(e.target.value)} />
           <Button kind="primary" type="submit" disabled={!title.trim()}>Add</Button>
         </div>
+        {nodeDevs.length > 0 && (
+          <select aria-label="Linked deviation" value={deviationId} onChange={(e) => setDeviationId(e.target.value)}>
+            <option value="">Any deviation</option>
+            {nodeDevs.map((d) => <option key={d.id} value={d.id}>{d.text || '(unnamed deviation)'}</option>)}
+          </select>
+        )}
       </form>
 
       <div className="psi-filters">
@@ -105,12 +138,14 @@ export function PsiDrawer({ open, data, entries, activeNodeId, onChange, onClose
       <div className="psi-list">
         {!items.length ? <p className="psi-empty">No matching items.</p> : items.map((it) => {
           const lbl = it.nodeId ? labels.get(it.nodeId) : undefined;
+          const devLbl = it.deviationId ? devLabels.get(it.deviationId) : undefined;
+          const loc = lbl && devLbl ? `${lbl} · ${devLbl}` : (lbl ?? devLbl);
           return (
             <article key={it.id} className={`psi-item${it.resolved ? ' resolved' : ''}`}>
               <div className="psi-item-top">
                 <span className={`psi-badge cat-${it.category}`}>{PARKING_LOT_CATEGORY_LABELS[it.category]}</span>
                 {it.owner && <span className="psi-owner">Owner: {it.owner}</span>}
-                {lbl && (onSelectNode && it.nodeId ? <button type="button" className="psi-node-chip" onClick={() => onSelectNode(it.nodeId!)} title={`Jump to ${lbl}`}>{lbl}</button> : <span className="psi-node-chip">{lbl}</span>)}
+                {loc && (onSelectNode && it.nodeId ? <button type="button" className="psi-node-chip" onClick={() => onSelectNode(it.nodeId!, it.deviationId)} title={`Jump to ${loc}`}>{loc}</button> : <span className="psi-node-chip">{loc}</span>)}
               </div>
               <h3 className="psi-item-title">{it.title}</h3>
               {it.detail && <p className="psi-item-detail">{it.detail}</p>}

@@ -1,9 +1,9 @@
 // The projector window. It only displays what the worksheet sends it. The team
 // can hold the picture still (Freeze), switch between light and dark, and look
 // back at what was recorded earlier (Recorded.tsx).
-import { useEffect, useReducer, useState } from 'react';
+import { useCallback, useEffect, useReducer, useState } from 'react';
 import { Recorded } from './Recorded';
-import { room } from './api';
+import { api, room } from './api';
 import { BLANK, THEME_KEY, nextScreen, readTheme } from './projector';
 import type { RoomField } from './model';
 import { Button } from './ui';
@@ -15,8 +15,23 @@ export function Room() {
   const [screen, dispatch] = useReducer(nextScreen, BLANK);
   const [theme, setTheme] = useState(() => readTheme(localStorage.getItem(THEME_KEY)));
   const [drawer, setDrawer] = useState(true);
+  const [fullscreen, setFullscreen] = useState(false);
   const frozen = screen.held !== null;
   const { data, history } = screen.held ?? screen.live;
+
+  const toggleFullscreen = useCallback(async (next?: boolean) => {
+    const target = next ?? !fullscreen;
+    try {
+      const actual = await api.setRoomFullscreen(target);
+      setFullscreen(actual);
+    } catch {
+      // ignore if window does not support fullscreen
+    }
+  }, [fullscreen]);
+
+  useEffect(() => {
+    void api.getRoomFullscreen().then(setFullscreen).catch(() => {});
+  }, []);
 
   useEffect(() => {
     const listening = Promise.all([
@@ -31,18 +46,27 @@ export function Room() {
   // The worksheet's status bar says whether the picture is held.
   useEffect(() => void room.frozen(frozen), [frozen]);
 
-  // Ctrl+Shift+P freezes from this window too. On the phone, where the Room view
-  // is part of the worksheet's page, the worksheet already listens for it.
+  // Ctrl+Shift+P freezes from this window; F11 toggles true OS fullscreen; Escape exits fullscreen.
   useEffect(() => {
     if (location.hash !== '#room') return;
     const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'F11') {
+        event.preventDefault();
+        void toggleFullscreen();
+        return;
+      }
+      if (event.key === 'Escape' && fullscreen) {
+        event.preventDefault();
+        void toggleFullscreen(false);
+        return;
+      }
       if (!event.ctrlKey || !event.shiftKey || event.key.toLowerCase() !== 'p') return;
       event.preventDefault(); // otherwise Windows offers to print
       dispatch('freeze');
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [fullscreen, toggleFullscreen]);
 
   const switchTheme = () => {
     const next = theme === 'light' ? 'dark' : 'light';
@@ -81,6 +105,9 @@ export function Room() {
         </span>
         <Button title="Ctrl+Shift+P" onClick={() => dispatch('freeze')}>
           {frozen ? 'Unfreeze' : 'Freeze screen'}
+        </Button>
+        <Button title="F11" aria-pressed={fullscreen} onClick={() => void toggleFullscreen()}>
+          {fullscreen ? 'Exit full screen' : 'Full screen'}
         </Button>
         <Button onClick={switchTheme}>{theme === 'light' ? 'Dark' : 'Light'}</Button>
         <Button aria-expanded={drawer} onClick={() => setDrawer(!drawer)}>

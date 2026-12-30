@@ -56,6 +56,30 @@ pub enum SectionKind {
     Recommendations,
     Safeguards,
     Signoff,
+    Attendance,
+    ParkingLot,
+    Moc,
+    Sce,
+    Attachments,
+    Checklists,
+    Bowties,
+    Methodologies,
+}
+
+impl SectionKind {
+    pub fn is_appendix(self) -> bool {
+        matches!(
+            self,
+            Self::Attendance
+                | Self::ParkingLot
+                | Self::Moc
+                | Self::Sce
+                | Self::Attachments
+                | Self::Checklists
+                | Self::Bowties
+                | Self::Methodologies
+        )
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -150,6 +174,14 @@ impl Default for ReportSetup {
                 section(Recommendations, "recommendations", "Recommendations", "", true, true),
                 section(Safeguards, "safeguards", "Safeguards", "", false, false),
                 section(Signoff, "signoff", "Team sign-off", "", false, false),
+                section(Attendance, "attendance", "Team Attendance & Qualification Matrix", "", true, true),
+                section(ParkingLot, "parkinglot", "Parking Lot & PSI Gaps", "", true, true),
+                section(Moc, "moc", "Management of Change (MOC) Register", "", true, true),
+                section(Sce, "sce", "Safety-Critical Equipment (SCE) Register", "", true, true),
+                section(Attachments, "attachments", "Attachments & Appendices", "", true, true),
+                section(Checklists, "checklists", "Compliance Checklists", "", true, true),
+                section(Bowties, "bowties", "Bowtie Analyses", "", true, true),
+                section(Methodologies, "methodologies", "Risk Assessments", "", true, true),
             ],
             left_out_columns: Vec::new(),
             logo: String::new(),
@@ -426,6 +458,15 @@ impl ReportSetup {
         }
         self.check()
     }
+    /// Backfills the 8 appendix sections for older studies saved before they became first-class sections.
+    fn ensure_appendix_sections(&mut self) {
+        let existing: HashSet<u8> = self.sections.iter().map(|s| s.kind as u8).collect();
+        for standard in ReportSetup::default().sections {
+            if standard.kind.is_appendix() && !existing.contains(&(standard.kind as u8)) {
+                self.sections.push(standard);
+            }
+        }
+    }
 }
 
 fn new_id() -> String {
@@ -492,7 +533,10 @@ pub(crate) fn apply(step: &mut Step, edit: ReportEdit) -> Result<()> {
             }
             layout = new;
         }
-        other => layout.change(other)?,
+        other => {
+            layout.ensure_appendix_sections();
+            layout.change(other)?;
+        }
     }
     drop_unused(step, &layout)?;
     setup::write(step, NAME, &layout)
@@ -523,5 +567,18 @@ mod tests {
         let cover = Section { id: "again".into(), ..layout.sections[0].clone() };
         layout.sections.push(cover);
         assert!(layout.check().is_err());
+    }
+
+    #[test]
+    fn appendix_sections_can_be_reordered_and_toggled_after_legacy_backfill() {
+        let mut legacy = ReportSetup::default();
+        legacy.sections.retain(|s| !s.kind.is_appendix());
+        legacy.ensure_appendix_sections();
+        legacy.change(ReportEdit::MoveSection { id: "checklists".into(), to: 0 }).unwrap();
+        legacy
+            .change(ReportEdit::SetSection { id: "sce".into(), field: SectionField::On, value: "false".into() })
+            .unwrap();
+        assert_eq!(legacy.sections[0].kind, SectionKind::Checklists);
+        assert!(legacy.sections.iter().any(|s| s.kind == SectionKind::Sce && !s.on));
     }
 }

@@ -22,13 +22,13 @@ header.bar {
   display: flex;
   flex-shrink: 0;
   align-items: center;
-  flex-wrap: wrap; // a narrow window gets a second line, so no button is cut off
+  flex-wrap: wrap; // a very narrow window wraps rather than cutting off controls
   gap: $spacing-02;
   min-height: $spacing-09;
   padding: $spacing-02 $spacing-03;
   white-space: nowrap;
 
-  @media (min-width: 1180px) {
+  @media (min-width: 960px) {
     flex-wrap: nowrap;
   }
 
@@ -38,44 +38,84 @@ header.bar {
   }
   // The study's name gives way first when the window is narrow.
   > span[title] {
-    min-width: 0;
-    max-width: 180px;
-    flex: 0 1 auto;
+    min-width: 36px;
+    max-width: 150px;
+    flex: 0 1 130px;
     overflow: hidden;
     text-overflow: ellipsis;
     color: var(--hw-ink-2);
   }
   .group {
     display: flex;
+    align-items: center;
     flex: none;
     gap: $spacing-01;
   }
   .spacer {
     margin-left: auto;
   }
+  // Every control in the top bar shares the exact same density height and vertical alignment.
+  .btn,
+  .menu > button,
+  .keys-trigger {
+    height: var(--hw-control-h);
+    min-height: var(--hw-control-h);
+    padding: 0 9px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    line-height: 1;
+    box-sizing: border-box;
+  }
+  @media (max-width: 1180px) {
+    gap: 3px;
+    padding-inline: 6px;
+
+    .btn,
+    .menu > button,
+    .keys-trigger {
+      padding: 0 7px;
+      font-size: 12.5px;
+    }
+    > span[title] {
+      max-width: 96px;
+    }
+  }
   .menu > button {
     border-color: transparent;
     background: transparent;
     color: var(--hw-ink);
-    font-size: 14px;
   }
   .menu > button:hover {
     background: var(--hw-hover);
   }
-  .tools-menu.is-active > button {
+  .tools-menu.is-active .menu > button {
     border-color: var(--hw-stroke);
     background: var(--hw-surface);
     color: var(--hw-accent);
     font-weight: 600;
   }
+  .room-btn[aria-pressed='true'] {
+    box-shadow: inset 0 0 0 2px rgb(255 255 255 / 45%);
+  }
+  .room-btn[aria-pressed='true']::before {
+    content: '';
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    margin-right: 6px;
+    border-radius: 50%;
+    background: #86efac;
+  }
   // Which screen is showing: one segmented control.
   .views {
-    padding: $spacing-01;
+    padding: 2px;
     border-radius: 6px;
     background: var(--hw-hover);
 
     .btn {
-      padding-inline: $spacing-02;
+      padding-inline: 8px;
       border-color: transparent;
       background: transparent;
     }
@@ -88,37 +128,41 @@ header.bar {
   }
 }
 
-// The key list stays closed until wanted.
+// The key list stays closed until wanted, and closes on click-away or Escape.
 .keys {
   position: relative;
+  display: inline-flex;
+  align-items: center;
 
-  summary {
-    cursor: pointer;
-    padding: $spacing-02 $spacing-03;
-    border-radius: var(--hw-radius);
-  }
-  summary:hover {
-    background: var(--hw-hover);
-  }
-  dl {
+  .keys-popover {
     position: absolute;
-    z-index: 5;
+    z-index: 30;
     top: calc(100% + #{$spacing-02});
     right: 0;
+    min-width: 360px;
+    max-width: min(460px, calc(100vw - 16px));
     padding: $spacing-03 $spacing-05;
     border-radius: var(--hw-radius-lg);
     background: var(--hw-flyout);
     backdrop-filter: blur(20px);
     box-shadow: var(--hw-shadow-flyout);
+    white-space: normal;
   }
   dl > div {
     display: grid;
-    grid-template-columns: 128px 160px;
-    gap: $spacing-05;
+    grid-template-columns: minmax(128px, auto) minmax(210px, 1fr);
+    align-items: baseline;
+    gap: $spacing-04;
     padding: $spacing-02 0;
+  }
+  dt {
+    white-space: nowrap;
+    font-weight: 600;
   }
   dd {
     color: var(--hw-ink-2);
+    white-space: normal;
+    overflow-wrap: break-word;
   }
 }
 
@@ -128,6 +172,10 @@ header.bar {
   display: grid;
   grid-template-columns: $side-bar minmax(0, 1fr);
   min-height: 0;
+
+  @media (max-width: 1400px) {
+    grid-template-columns: 210px minmax(0, 1fr);
+  }
 
   > main {
     overflow: auto;

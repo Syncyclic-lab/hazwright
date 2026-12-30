@@ -399,4 +399,42 @@ describe('the PDF', () => {
     expect(page2Text).toContain('P-101'); // cause-side col repeated after page break!
     expect(page2Text).toContain('c. Toxic vapor cloud');
   });
+
+  test('appendix sections follow user section order and can be switched off (#21)', () => {
+    const entries = study({
+      sections: [
+        section('parkinglot', { title: 'Parking Lot First', on: true, newPage: false }),
+        section('hazop', { title: 'HAZOP Worksheets', on: true, newPage: true }),
+        section('sce', { title: 'SCE Register', on: false, newPage: true }),
+      ],
+    });
+    entries.set(
+      'setup:sessions',
+      entry('setup', {
+        id: 'setup:sessions',
+        detail: JSON.stringify({
+          activeSessionId: null,
+          sessions: [],
+          parkingLot: [
+            {
+              id: 'p1',
+              category: 'question',
+              title: 'Confirm PSV set pressure',
+              detail: '',
+              owner: 'Ops',
+              resolved: false,
+              createdAt: '2026-12-29T00:00:00Z',
+            },
+          ],
+        }),
+      }),
+    );
+
+    const blocks = blocksOf(entries, 'Study', 'today');
+    const h1s = blocks
+      .filter((b): b is Extract<typeof b, { type: 'heading' }> => b.type === 'heading' && b.level === 1)
+      .map((b) => b.text);
+    expect(h1s).toEqual(['Parking Lot First', 'HAZOP Worksheets']);
+    expect(texts(blocks)).not.toContain('Safety-Critical Equipment');
+  });
 });
