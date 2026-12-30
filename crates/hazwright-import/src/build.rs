@@ -1,6 +1,7 @@
 //! Puts records together into a tree, the same way the program's own actions do:
-//! one record for each distinct safeguard and recommendation, linked to each cause
-//! that relies on it.
+//! a cause is stored once, each of its consequences is a scenario under it, and
+//! there is one record for each distinct safeguard and recommendation, linked to
+//! each scenario that relies on it.
 
 use std::collections::{HashMap, HashSet, btree_map::Entry};
 
@@ -60,13 +61,58 @@ impl Builder {
         id
     }
 
-    pub fn cause(&mut self, deviation: &str, cause: &str, consequence: &str) -> String {
-        let mut record = Record::new(Kind::Scenario, Some(deviation), &clean(cause));
+    /// A new cause under a deviation, with its wording stored once. It has no
+    /// consequence yet: give it at least one with `consequence`.
+    pub fn new_cause(&mut self, deviation: &str, cause: &str) -> String {
+        self.add(Record::new(Kind::Cause, Some(deviation), &clean(cause)))
+    }
+
+    /// Another consequence of a cause: one scenario, which holds the ratings,
+    /// safeguards and recommendations. Its own `text` stays empty.
+    pub fn consequence(&mut self, cause: &str, consequence: &str) -> String {
+        let mut record = Record::new(Kind::Scenario, Some(cause), "");
         record.detail = clean(consequence);
         self.add(record)
     }
 
-    /// Links a safeguard or recommendation to a cause. The same wording is one item.
+    /// A new cause with its first consequence. Returns the scenario.
+    pub fn cause(&mut self, deviation: &str, cause: &str, consequence: &str) -> String {
+        let cause = self.new_cause(deviation, cause);
+        self.consequence(&cause, consequence)
+    }
+
+    /// The record a record sits under.
+    pub fn parent_of(&self, id: &str) -> Option<String> {
+        self.places.get(id).and_then(|&at| self.records[at].parent.clone())
+    }
+
+    /// Values of the columns left of Consequence belong to the cause, not to each of
+    /// its consequences, so they are moved up. Sub-rows that say the same thing are
+    /// said once; sub-rows that differ are kept side by side, as `value` does.
+    pub fn settle_cause_side(&mut self, hazop: &HazopSetup) {
+        let keys = hazop.cause_value_keys();
+        if keys.is_empty() {
+            return;
+        }
+        let causes: HashSet<String> =
+            self.records.iter().filter(|r| r.kind == Kind::Cause).map(|r| r.id.clone()).collect();
+        let mut moves: Vec<(String, String, String)> = Vec::new();
+        for record in self.records.iter_mut().filter(|r| r.kind == Kind::Scenario) {
+            let Some(cause) = record.parent.clone().filter(|p| causes.contains(p)) else { continue };
+            for key in &keys {
+                if let Some(value) = record.values.remove(key) {
+                    moves.push((cause.clone(), key.clone(), value));
+                }
+            }
+        }
+        for (cause, key, value) in moves {
+            for part in value.split("; ") {
+                self.value(&cause, &key, part);
+            }
+        }
+    }
+
+    /// Links a safeguard or recommendation to a scenario. The same wording is one item.
     pub fn item(&mut self, scenario: &str, kind: Kind, text: &str) -> Option<String> {
         let cleaned = clean(text);
         if cleaned.is_empty() {

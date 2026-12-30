@@ -66,7 +66,7 @@ export function CmmsScreen(props: CmmsScreenProps) {
   const nSync = useMemo(() => rows.filter((r) => r.st.synced).length, [rows]), nPend = rows.length - nSync;
   const vis = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return rows.filter(({ rec, st }) => !((flt === 'unsynced' && st.synced) || (flt === 'synced' && !st.synced)) && (!s || [rec.ref, rec.text, st.ticketId, st.provider, ...rec.nodeNames, ...rec.causes.map((c) => `${c.ref} ${c.text}`)].join(' ').toLowerCase().includes(s)));
+    return rows.filter(({ rec, st }) => !((flt === 'unsynced' && st.synced) || (flt === 'synced' && !st.synced)) && (!s || [rec.ref, rec.text, st.ticketId, st.provider, ...rec.nodeNames, ...rec.causes.map((c) => `${c.ref} ${c.text} ${c.consequence}`)].join(' ').toLowerCase().includes(s)));
   }, [rows, flt, q]);
 
   const selRecs = useMemo(() => rows.filter(({ rec }) => sel[rec.itemId]).map((r) => r.rec), [rows, sel]);
@@ -175,7 +175,7 @@ export function CmmsScreen(props: CmmsScreenProps) {
           <div>{rec.text || '(no text)'}</div>
           <div className="cmms-meta">
             {rec.nodeNames.length > 0 && <span>{rec.nodeNames.join(', ')}</span>}
-            {rec.causes.map((c) => props.onJump ? <button key={`${c.causeId}-${c.linkId ?? ''}`} type="button" className="cmms-chip" title={`${c.nodeName} · ${c.deviationName}: ${c.text}`} onClick={() => props.onJump?.({ view: 'hazop', nodeId: c.nodeId, deviationId: c.deviationId, scenarioId: c.causeId, cell: `${c.causeId}:text` })}>{c.ref}</button> : <span key={`${c.causeId}-${c.linkId ?? ''}`} className="cmms-chip">{c.ref}</span>)}
+            {rec.causes.map((c) => props.onJump ? <button key={`${c.causeId}-${c.linkId ?? ''}`} type="button" className="cmms-chip" title={`${c.nodeName} · ${c.deviationName}: ${c.text}${c.consequence ? ` → ${c.consequence}` : ''}`} onClick={() => props.onJump?.({ view: 'hazop', nodeId: c.nodeId, deviationId: c.deviationId, scenarioId: c.causeId, cell: `${c.causeId}:detail` })}>{c.ref}</button> : <span key={`${c.causeId}-${c.linkId ?? ''}`} className="cmms-chip">{c.ref}</span>)}
           </div>
         </td>
         <td>{rec.worstBefore ? <span className="cmms-tag" style={{ backgroundColor: rec.worstBefore.riskColor, color: textOn(rec.worstBefore.riskColor) }}>{rec.worstBefore.label}</span> : '—'}{rec.hasLopaGap && <div className="cmms-tag gap">LOPA Gap</div>}</td>

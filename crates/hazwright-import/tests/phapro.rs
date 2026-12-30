@@ -1440,3 +1440,181 @@ fn corrupt_and_truncated_phapro_files_never_panic() {
         assert!(res.is_err(), "{name} should return clean Err instead of panicking");
     }
 }
+
+#[test]
+fn phapro_xml_cause_with_multiple_consequences_emits_one_cause_and_multiple_scenarios() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<PHAPro>
+  <Node Name="Pump P-101">
+    <Deviation Name="No flow">
+      <Cause Description="Discharge valve fails closed">
+        <Consequence Description="Pump deadhead">
+          <Safeguard>Low flow alarm</Safeguard>
+          <Severity>4</Severity>
+          <Likelihood>C</Likelihood>
+        </Consequence>
+        <Consequence Description="Mechanical seal leak">
+          <Safeguard>Seal flush monitor</Safeguard>
+          <Severity>3</Severity>
+          <Likelihood>B</Likelihood>
+        </Consequence>
+      </Cause>
+    </Deviation>
+  </Node>
+</PHAPro>"#;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("multi.phax");
+    std::fs::write(&path, xml).unwrap();
+
+    let p = preview(&path, None, None).unwrap();
+    assert_eq!(p.report.counts.causes, 1);
+    assert_eq!(p.report.counts.consequences, 2);
+    assert_eq!(p.rows.len(), 2);
+    assert_eq!((p.rows[0].letter.as_str(), p.rows[0].span, p.rows[0].same_cause), ("a", 2, false));
+    assert_eq!((p.rows[1].letter.as_str(), p.rows[1].span, p.rows[1].same_cause), ("b", 0, true));
+
+    let done = create(&path, None, None, &dir.path().join("XmlMulti.hazw"), "XmlMulti").unwrap();
+    let causes: Vec<_> = done.opened.records.iter().filter(|r| r.kind == Kind::Cause).collect();
+    let scenarios: Vec<_> = done.opened.records.iter().filter(|r| r.kind == Kind::Scenario).collect();
+    assert_eq!(causes.len(), 1);
+    assert_eq!(scenarios.len(), 2);
+    assert_eq!(causes[0].text, "Discharge valve fails closed");
+    assert!(scenarios.iter().all(|s| s.text.is_empty() && s.parent.as_deref() == Some(causes[0].id.as_str())));
+    assert_eq!(scenarios[0].detail, "Pump deadhead");
+    assert_eq!(scenarios[1].detail, "Mechanical seal leak");
+}
+
+#[test]
+fn phapro_sqlite_relational_cause_with_multiple_consequences_groups_under_one_cause() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("multi.pha");
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE Nodes (NodeID INTEGER PRIMARY KEY, NodeName TEXT);
+         CREATE TABLE Deviations (DeviationID INTEGER PRIMARY KEY, NodeID INTEGER, Deviation TEXT);
+         CREATE TABLE Causes (CauseID INTEGER PRIMARY KEY, DeviationID INTEGER, Description TEXT);
+         CREATE TABLE Consequences (ConsequenceID INTEGER PRIMARY KEY, CauseID INTEGER, Description TEXT, Severity TEXT, Likelihood TEXT);
+         CREATE TABLE Safeguards (SafeguardID INTEGER PRIMARY KEY, ConsequenceID INTEGER, Description TEXT);
+         INSERT INTO Nodes VALUES (1, 'Separator V-101');
+         INSERT INTO Deviations VALUES (10, 1, 'High level');
+         INSERT INTO Causes VALUES (100, 10, 'LT-101 reads low');
+         INSERT INTO Consequences VALUES (1000, 100, 'Drum overfills', '4', 'D');
+         INSERT INTO Consequences VALUES (1001, 100, 'Flare relief lifts', '3', 'C');
+         INSERT INTO Safeguards VALUES (2000, 1000, 'LAHH-101');
+         INSERT INTO Safeguards VALUES (2001, 1001, 'PSV-101');",
+    )
+    .unwrap();
+    drop(conn);
+
+    let p = preview(&db_path, None, None).unwrap();
+    assert_eq!(p.report.counts.causes, 1);
+    assert_eq!(p.report.counts.consequences, 2);
+
+    let done = create(&db_path, None, None, &dir.path().join("RelMulti.hazw"), "RelMulti").unwrap();
+    let causes: Vec<_> = done.opened.records.iter().filter(|r| r.kind == Kind::Cause).collect();
+    let scenarios: Vec<_> = done.opened.records.iter().filter(|r| r.kind == Kind::Scenario).collect();
+    assert_eq!(causes.len(), 1);
+    assert_eq!(scenarios.len(), 2);
+    assert_eq!(causes[0].text, "LT-101 reads low");
+    assert!(scenarios.iter().all(|s| s.text.is_empty() && s.parent.as_deref() == Some(causes[0].id.as_str())));
+    assert_eq!(scenarios[0].detail, "Drum overfills");
+    assert_eq!(scenarios[1].detail, "Flare relief lifts");
+}
+
+#[test]
+fn real_customer_phapro_samples_regression_when_present() {
+    let samples_dir = std::path::Path::new("/home/antigravity/phapro-samples");
+    if !samples_dir.is_dir() {
+        return;
+    }
+
+    let check_tree = |records: &[Record], label: &str| {
+        let cause_ids: std::collections::HashSet<&str> =
+            records.iter().filter(|r| r.kind == Kind::Cause).map(|r| r.id.as_str()).collect();
+        let mut children_per_cause: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+        for s in records.iter().filter(|r| r.kind == Kind::Scenario) {
+            assert!(s.text.is_empty(), "{label}: scenario.text must be empty, got {:?}", s.text);
+            let parent = s.parent.as_deref().unwrap_or("");
+            assert!(cause_ids.contains(parent), "{label}: scenario parent {parent:?} is not a Kind::Cause");
+            *children_per_cause.entry(parent).or_default() += 1;
+        }
+        for cid in &cause_ids {
+            assert!(children_per_cause.get(cid).copied().unwrap_or(0) >= 1, "{label}: cause {cid} has 0 consequences");
+        }
+        children_per_cause.values().filter(|&&n| n > 1).count()
+    };
+
+    // 1. Combined .pha: 22 nodes / 552 devs / 779 causes / 839 consequence rows / 579 sg links / 16 rec links / 197 rated.
+    let combined = samples_dir.join("2022.ECOLAB.Combined.PHA.FINAL.pha");
+    if combined.is_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let done = create(&combined, None, None, &dir.path().join("Combined.hazw"), "Combined").unwrap();
+        let recs = &done.opened.records;
+        let nodes = recs.iter().filter(|r| r.kind == Kind::Node).count();
+        let devs = recs.iter().filter(|r| r.kind == Kind::Deviation).count();
+        let causes = recs.iter().filter(|r| r.kind == Kind::Cause).count();
+        let scenarios = recs.iter().filter(|r| r.kind == Kind::Scenario).count();
+        let by_id: std::collections::HashMap<&str, &Record> = recs.iter().map(|r| (r.id.as_str(), r)).collect();
+        let sg_links = recs
+            .iter()
+            .filter(|r| {
+                r.kind == Kind::Link
+                    && r.item.as_deref().and_then(|id| by_id.get(id)).is_some_and(|i| i.kind == Kind::Safeguard)
+            })
+            .count();
+        let rec_links = recs
+            .iter()
+            .filter(|r| {
+                r.kind == Kind::Link
+                    && r.item.as_deref().and_then(|id| by_id.get(id)).is_some_and(|i| i.kind == Kind::Recommendation)
+            })
+            .count();
+        let rated =
+            recs.iter().filter(|r| r.kind == Kind::Scenario && r.values.keys().any(|k| k.starts_with("risk."))).count();
+        let multi = check_tree(recs, "Combined.pha");
+        assert_eq!(nodes, 22, "Combined.pha nodes");
+        assert_eq!(devs, 552, "Combined.pha deviations");
+        assert_eq!(causes, 779, "Combined.pha causes");
+        assert_eq!(scenarios, 839, "Combined.pha consequences");
+        assert_eq!(sg_links, 579, "Combined.pha safeguard links");
+        assert_eq!(rec_links, 16, "Combined.pha recommendation links");
+        assert_eq!(rated, 197, "Combined.pha rated scenarios");
+        assert_eq!(multi, 53, "Combined.pha multi-consequence causes (60 extra rows)");
+    }
+
+    // 2. Addendum .pha: 4 nodes / 85 devs / 135 causes / 154 consequence rows.
+    let addendum = samples_dir.join("2022.ECOLAB.Addendum PHA.pha");
+    if addendum.is_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let done = create(&addendum, None, None, &dir.path().join("Addendum.hazw"), "Addendum").unwrap();
+        let recs = &done.opened.records;
+        let nodes = recs.iter().filter(|r| r.kind == Kind::Node).count();
+        let devs = recs.iter().filter(|r| r.kind == Kind::Deviation).count();
+        let causes = recs.iter().filter(|r| r.kind == Kind::Cause).count();
+        let scenarios = recs.iter().filter(|r| r.kind == Kind::Scenario).count();
+        let multi = check_tree(recs, "Addendum.pha");
+        assert_eq!(nodes, 4, "Addendum.pha nodes");
+        assert_eq!(devs, 85, "Addendum.pha deviations");
+        assert_eq!(causes, 135, "Addendum.pha causes");
+        assert_eq!(scenarios, 154, "Addendum.pha consequences");
+        assert_eq!(multi, 18, "Addendum.pha multi-consequence causes");
+    }
+
+    // 3. Word customer samples: HAZOP Study Worksheet.docx & NALCO.Blending.HAZOP Study Worksheet.docx.
+    for filename in ["HAZOP Study Worksheet.docx", "NALCO.Blending.HAZOP Study Worksheet.docx"] {
+        let path = samples_dir.join(filename);
+        if path.is_file() {
+            let dir = tempfile::tempdir().unwrap();
+            let done = create(&path, None, None, &dir.path().join("Word.hazw"), "Word").unwrap();
+            let recs = &done.opened.records;
+            let causes = recs.iter().filter(|r| r.kind == Kind::Cause).count();
+            let scenarios = recs.iter().filter(|r| r.kind == Kind::Scenario).count();
+            let multi = check_tree(recs, filename);
+            assert!(causes > 0 && scenarios >= causes, "{filename}: causes={causes}, scenarios={scenarios}");
+            assert!(
+                multi > 0,
+                "{filename}: expected multi-consequence causes (causes={causes}, scenarios={scenarios})"
+            );
+        }
+    }
+}

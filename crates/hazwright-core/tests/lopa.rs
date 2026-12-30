@@ -34,6 +34,8 @@ fn cause(study: &mut Study) -> String {
             consequence: None,
             values: Default::default(),
             items: Vec::new(),
+            cause_values: Default::default(),
+            more: Vec::new(),
         })
         .unwrap();
     let id = all(study, Kind::Scenario)[0].id.clone();

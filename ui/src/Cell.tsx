@@ -14,6 +14,7 @@ type Props = {
   placeholder?: string;
   suggestions?: (typed: string) => Entry[];
   usage?: Pick<Map<string, number>, 'get'>;
+  usageLabel?: (count: number) => string;
   tagCatalog?: TagCatalogEntry[];
   preferredNodeId?: string;
   shared?: { count: number; causes: () => string[] };
@@ -51,6 +52,7 @@ export const Cell = memo(
     const [sharedTitle, setSharedTitle] = useState<string>();
     const box = useRef<HTMLTextAreaElement>(null);
     const saved = useRef(props.value);
+    const skipBlur = useRef(false);
     const dirty = text !== props.value;
     const list = focused && dirty && props.suggestions ? props.suggestions(text) : [];
 
@@ -137,9 +139,16 @@ export const Cell = memo(
         insertTag(tagList[tagChoice]!.tag);
       } else if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey) {
         e.preventDefault();
-        const chosen = list[choice]?.text ?? text;
+        const picked = choice >= 0 ? list[choice]?.text : undefined;
+        const chosen = picked ?? text;
         if (props.isAdd && chosen.trim()) commit(chosen);
-        else step(e.currentTarget, 1);
+        else {
+          if (picked !== undefined) {
+            commit(picked);
+            skipBlur.current = true;
+          }
+          step(e.currentTarget, 1);
+        }
       } else if (e.key === 'Escape') {
         e.preventDefault();
         if (tagList.length && tagChoice >= 0) {
@@ -208,23 +217,30 @@ export const Cell = memo(
           onBlur={(e) => {
             setFocused(false);
             setTagChoice(-1);
+            if (skipBlur.current) {
+              skipBlur.current = false;
+              return;
+            }
             if (document.activeElement !== e.currentTarget) commit(text);
           }}
           onKeyDown={onKeyDown}
         />
         {list.length > 0 && (
           <ul className="suggestions" role="listbox" aria-label="Earlier wording">
-            {list.map((item, i) => (
-              <li
-                key={item.id}
-                role="option"
-                aria-selected={i === choice}
-                onMouseDown={(e) => { e.preventDefault(); commit(item.text); }}
-              >
-                {item.text}
-                <small>Used by {props.usage?.get(item.id) ?? 0} cause(s)</small>
-              </li>
-            ))}
+            {list.map((item, i) => {
+              const count = props.usage?.get(item.id) ?? 0;
+              return (
+                <li
+                  key={item.id}
+                  role="option"
+                  aria-selected={i === choice}
+                  onMouseDown={(e) => { e.preventDefault(); commit(item.text); }}
+                >
+                  {item.text}
+                  <small>{props.usageLabel ? props.usageLabel(count) : `Used by ${count} cause(s)`}</small>
+                </li>
+              );
+            })}
           </ul>
         )}
         {list.length === 0 && tagList.length > 0 && (

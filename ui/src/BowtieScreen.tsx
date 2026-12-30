@@ -7,6 +7,7 @@ import {
 } from './bowtie';
 import { sheetsOf } from './lopa';
 import type { Entries, Index } from './model';
+import { walkScenarios } from './study-walk';
 import { BufferedInput, BufferedTextarea } from './BufferedInput';
 import { Button } from './ui';
 import './bowtie.scss';
@@ -30,7 +31,13 @@ export function BowtieScreen({ entries, index, data: dataProp, onSave, onExportS
 
   const d = useMemo(() => data.diagrams.find((x) => x.id === selId) ?? data.diagrams[0] ?? null, [data.diagrams, selId]);
   const lo = useMemo(() => (d ? layoutBowtie(d) : null), [d]);
-  const causes = useMemo(() => index.nodes.flatMap((n) => index.childrenOf(n.id).flatMap((dv) => index.childrenOf(dv.id).map((c) => ({ id: c.id, label: `${n.text || 'Node'} › ${dv.text || 'Deviation'}: ${c.text || '(no cause)'}` })))), [index]);
+  const causes = useMemo(
+    () => walkScenarios(entries, index).map((slot) => ({
+      id: slot.scenario.id,
+      label: `${slot.node.text || 'Node'} › ${slot.deviation.text || 'Deviation'}: ${slot.causeText || '(no cause)'}${slot.consequence ? ` → ${slot.consequence}` : ''}`,
+    })),
+    [entries, index],
+  );
   const lopas = useMemo(() => sheetsOf(entries).map((s, i) => ({ id: s.id, label: `LOPA-${String(i + 1).padStart(2, '0')}: ${s.text || '(untitled)'}` })), [entries]);
   const send = useCallback((e: BowtieEdit) => onSave(applyBowtieEdit(data, e)), [data, onSave]);
 

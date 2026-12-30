@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { newColumn, type Column } from './columns';
-import { boxAfterCause, deviationName, layout, ownText, valueKey, type HazopSetup } from './hazop';
+import {
+  boxAfterCause,
+  causeSideColumns,
+  cellName,
+  deviationName,
+  isCauseSide,
+  isMergedColumn,
+  layout,
+  ownText,
+  valueKey,
+  type HazopSetup,
+} from './hazop';
 
 const builtin = (id: string): Column => ({ ...newColumn(id, 'text'), id, builtin: true });
 const setup: HazopSetup = {
@@ -40,6 +51,28 @@ describe('the worksheet layout', () => {
     expect(boxAfterCause(columns, 's1')).toBe('s1:detail');
     columns[1] = { ...columns[1], hidden: true };
     expect(boxAfterCause(columns, 's1')).toBe('add:safeguard:s1');
+  });
+
+  it('identifies cause-side columns placed left of Consequence (including hidden ones)', () => {
+    const refCol: Column = { ...newColumn('Cause Ref', 'text'), id: 'cref' };
+    const hiddenSide: Column = { ...newColumn('Hidden Side', 'text'), id: 'hside', hidden: true };
+    const notesCol: Column = { ...newColumn('Notes', 'text'), id: 'notes' };
+    const withCustom: HazopSetup = {
+      ...setup,
+      columns: [builtin('cause'), refCol, hiddenSide, builtin('consequence'), notesCol, builtin('safeguards'), builtin('recommendations')],
+    };
+    const cols = layout(withCustom, stages);
+    expect(causeSideColumns(cols).map((c) => c.id)).toEqual(['cref', 'hside']);
+    expect(isCauseSide(cols, 'cref')).toBe(true);
+    expect(isCauseSide(cols, 'hside')).toBe(true);
+    expect(isCauseSide(cols, 'cause')).toBe(false);
+    expect(isCauseSide(cols, 'notes')).toBe(false);
+    expect(isCauseSide(cols, 'risk:before')).toBe(false);
+    expect(isMergedColumn(cols, 'cause')).toBe(true);
+    expect(isMergedColumn(cols, 'cref')).toBe(true);
+    expect(isMergedColumn(cols, 'consequence')).toBe(false);
+    expect(boxAfterCause(cols, 's1', 'c1')).toBe('c1:col:cref');
+    expect(cellName(builtin('cause'), 's1', 'c1')).toBe('c1:text');
   });
 });
 

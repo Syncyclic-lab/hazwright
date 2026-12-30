@@ -77,20 +77,54 @@ export function layout(setup: HazopSetup, stages: { id: string; name: string }[]
   return columns;
 }
 
-/** The name of the box for one column of one cause, used to move the cursor there. */
-export function cellName(column: Column, scenario: string): string {
-  if (column.id === 'cause') return `${scenario}:text`;
+const NEVER_CAUSE_SIDE = new Set(['cause', 'consequence', 'safeguards', 'recommendations']);
+
+/**
+ * The team's own columns that belong to the cause rather than to each consequence:
+ * those placed before the Consequence column (hidden ones included), other than the
+ * cause itself, ratings, safeguards and recommendations. Their values live on the
+ * cause record; every other column's value lives on the scenario (one consequence).
+ * Pass `layout(setup, stages)`, or the setup's columns.
+ */
+export function causeSideColumns(columns: Column[]): Column[] {
+  const at = columns.findIndex((c) => c.id === 'consequence');
+  if (at <= 0) return [];
+  return columns.slice(0, at).filter((c) => !NEVER_CAUSE_SIDE.has(c.id) && c.type !== 'risk');
+}
+
+/** Is this column one of the cause-side columns (see `causeSideColumns`)? */
+export function isCauseSide(columns: Column[], id: string): boolean {
+  return causeSideColumns(columns).some((c) => c.id === id);
+}
+
+/** Columns shown once per cause, merged beside its sub-rows: the cause and the cause-side columns. */
+export function isMergedColumn(columns: Column[], id: string): boolean {
+  return id === 'cause' || isCauseSide(columns, id);
+}
+
+/**
+ * The name of the box for one column of one consequence, used to move the cursor there.
+ * The cause and cause-side columns are boxes of the cause record: pass `cause` to name
+ * the cause box. A cause-side column named after the scenario is found by the screen.
+ */
+export function cellName(column: Column, scenario: string, cause?: string): string {
+  if (column.id === 'cause') return `${cause ?? scenario}:text`;
   if (column.id === 'consequence') return `${scenario}:detail`;
   if (column.id === 'safeguards') return `add:safeguard:${scenario}`;
   if (column.id === 'recommendations') return `add:recommendation:${scenario}`;
   return `${scenario}:col:${column.id}`;
 }
-
-/** Where the cursor goes once a cause has been typed: the next box to fill. */
-export function boxAfterCause(columns: Column[], scenario: string): string {
+/**
+ * Where the cursor goes once a cause has been typed: the next box to fill.
+ * `scenario` is the cause's first consequence; `cause` the cause record.
+ */
+export function boxAfterCause(columns: Column[], scenario: string, cause?: string): string {
   const shown = columns.filter((c) => !c.hidden);
+  const side = new Set(causeSideColumns(columns).map((c) => c.id));
   const next = shown.slice(shown.findIndex((c) => c.id === 'cause') + 1).find((c) => c.type !== 'risk');
-  return cellName(next ?? shown.find((c) => c.id === 'cause')!, scenario);
+  const target = next ?? shown.find((c) => c.id === 'cause')!;
+  if (cause && side.has(target.id)) return `${cause}:col:${target.id}`;
+  return cellName(target, scenario, cause);
 }
 
 /** What a person's own column says for one entry, in words. */

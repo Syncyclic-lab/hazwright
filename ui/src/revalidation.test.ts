@@ -2,6 +2,7 @@ import { strToU8, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import type { Entries, Entry } from './model';
 import type { Matrix } from './risk';
+import { entry, subrowRecords } from './walk-fixture';
 import {
   ATTACHMENTS_ID,
   REVALIDATION_ID,
@@ -373,6 +374,64 @@ describe('diffStudies & formatRevalidationChangeLog', () => {
     expect(diff.summary.nodesRemoved).toBe(0);
     expect(diff.summary.causesModified).toBe(1);
     expect(diff.causes[0]?.changes[0]?.field).toBe('Cause');
+  });
+
+  it('diffs node > deviation > cause > scenario sub-rows with refs, per-consequence deltas, risk per scenario, and legacy fallback', () => {
+    const matrixEntry = rec({ id: 'setup:matrix', kind: 'setup', detail: JSON.stringify(sampleMatrix()) });
+    const base = [
+      matrixEntry,
+      ...subrowRecords().map((r) =>
+        r.id === 's1b'
+          ? { ...r, values: { 'risk.before.l': 'l3', 'risk.before.s.safety': 's3' } }
+          : r,
+      ),
+    ];
+    // Current: reword c1, remove s1c, add s1d under c1, lower risk on s1b, leave c2/c3(blank)/l1(legacy) intact.
+    const curr = [
+      matrixEntry,
+      ...subrowRecords()
+        .filter((r) => r.id !== 's1c' && r.id !== 'k4')
+        .map((r) => {
+          if (r.id === 'c1') return { ...r, text: 'LT-101 level transmitter reads low' };
+          if (r.id === 's1b') return { ...r, values: { 'risk.before.l': 'l1', 'risk.before.s.safety': 's3' } };
+          return r;
+        }),
+      entry('s1d', 'scenario', { parent: 'c1', detail: 'Compressor trip on high level', position: 3 }),
+    ];
+
+    const diff = diffStudies(base, curr, { today: '2026-06-15' });
+    // c1 reworded once (reported on first matched consequence s1a), s1c removed, s1d added; blank c3 ignored.
+    expect(diff.summary.causesAdded).toBe(1);
+    expect(diff.summary.causesRemoved).toBe(1);
+    expect(diff.summary.causesModified).toBe(1);
+    // Every cause delta has non-empty cause wording read from the cause record (never empty scenario.text).
+    for (const c of diff.causes) {
+      expect((c.currentCause ?? c.baselineCause ?? '').length).toBeGreaterThan(0);
+    }
+    const added = diff.causes.find((c) => c.status === 'added');
+    const removed = diff.causes.find((c) => c.status === 'removed');
+    const modified = diff.causes.find((c) => c.status === 'modified');
+    expect(added?.currentRef).toBe('1.1.1c');
+    expect(added?.currentCause).toBe('LT-101 level transmitter reads low');
+    expect(added?.currentConsequence).toBe('Compressor trip on high level');
+    expect(removed?.baselineRef).toBe('1.1.1c');
+    expect(removed?.baselineCause).toBe('Level transmitter reads low');
+    expect(removed?.baselineConsequence).toBe('Liquid carry-over to compressor');
+    expect(modified?.currentRef).toBe('1.1.1a');
+    expect(modified?.changes).toEqual([
+      { field: 'Cause', before: 'Level transmitter reads low', after: 'LT-101 level transmitter reads low' },
+    ]);
+    // Risk change reported per scenario (s1b = 1.1.1b) with cause wording + consequence.
+    expect(diff.riskChanges).toHaveLength(1);
+    expect(diff.riskChanges[0]?.causeId).toBe('s1b');
+    expect(diff.riskChanges[0]?.ref).toBe('1.1.1b');
+    expect(diff.riskChanges[0]?.causeText).toBe('LT-101 level transmitter reads low');
+    expect(diff.riskChanges[0]?.consequence).toBe('Relief valve lifts to flare');
+    expect(diff.riskChanges[0]?.direction).toBe('decreased');
+    // Recommendation r1 was linked to s1c -> now has no current link, still matched as unchanged rec; nodeNames from locate() works for sub-rows.
+    expect(diff.recommendations.find((r) => r.currentId === 'r1')?.nodeNames).toEqual([]);
+    // Legacy l1 under d2 matched cleanly with no spurious delta.
+    expect(diff.causes.some((c) => c.baselineId === 'l1' || c.currentId === 'l1')).toBe(false);
   });
 });
 

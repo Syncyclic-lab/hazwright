@@ -221,3 +221,33 @@ describe('writing by reduction factor', () => {
     expect(frequencyWords(1, 'factor')).toBe('1 in 1 year');
   });
 });
+
+describe('causeOf and unlisted with cause > scenario sub-rows', () => {
+  it('resolves cause wording from parent cause record and safeguards from scenario, plus legacy fallback', async () => {
+    const { causeOf, KEY, unlisted } = await import('./lopa');
+    const { buildIndex } = await import('./model');
+    const { entry, subrowStudy } = await import('./walk-fixture');
+
+    const shSub = entry('lopa-sub', 'lopa', { text: 'Flare lift', values: { [KEY.from]: 's1b' } });
+    const shLegacy = entry('lopa-leg', 'lopa', { text: 'Legacy', values: { [KEY.from]: 'l1' } });
+    const entries = subrowStudy([shSub, shLegacy]);
+    const index = buildIndex(entries);
+
+    const fromSub = causeOf(entries, shSub);
+    expect(fromSub?.node.id).toBe('n1');
+    expect(fromSub?.deviation.id).toBe('d1');
+    expect(fromSub?.cause.id).toBe('s1b');
+    expect(fromSub?.causeEntry.id).toBe('c1');
+    expect(fromSub?.text).toBe('Level transmitter reads low');
+    expect(fromSub?.consequence).toBe('Relief valve lifts to flare');
+    expect(unlisted(entries, index, shSub).map((s) => s.text)).toEqual(['High-high level trip']);
+
+    const fromLeg = causeOf(entries, shLegacy);
+    expect(fromLeg?.node.id).toBe('n1');
+    expect(fromLeg?.deviation.id).toBe('d2');
+    expect(fromLeg?.cause.id).toBe('l1');
+    expect(fromLeg?.text).toBe('Legacy cause wording');
+    expect(fromLeg?.consequence).toBe('Legacy consequence');
+    expect(unlisted(entries, index, shLegacy).map((s) => s.text)).toEqual(['High level alarm']);
+  });
+});

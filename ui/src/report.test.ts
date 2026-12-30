@@ -318,35 +318,85 @@ describe('the PDF', () => {
     expect(read.getTitle()).toBe('Study');
   });
 
-  test('ignores untouched blank causes and avoids repeating consecutive cause.group text (#5, #8)', () => {
-    const entries = study({}, {}, 0);
-    const dev = [...entries.values()].find((e) => e.kind === 'deviation' && e.text === 'High level')!;
-    const blank = entry('scenario', { parent: dev.id, text: '  ', detail: '', position: 1 });
-    const g1 = entry('scenario', {
-      parent: dev.id,
-      text: 'Pump seal fails',
-      detail: 'Flammable release',
-      position: 2,
-      values: { 'cause.group': 'cg-1' },
-    });
-    const g2 = entry('scenario', {
-      parent: dev.id,
-      text: 'Pump seal fails',
-      detail: 'Pool fire on deck',
-      position: 3,
-      values: { 'cause.group': 'cg-1' },
-    });
-    entries.set(blank.id, blank).set(g1.id, g1).set(g2.id, g2);
+  test('multi-consequence causes merge No./Cause/cause-side cells, number a/b only when >1, skip blanks, and repeat cause after PDF page break', () => {
+    const setting = (id: string, detail: unknown) => entry('setup', { id, detail: JSON.stringify(detail) });
+    const cols = [
+      { id: 'cause', name: 'Cause', type: 'text', choices: [], width: 'normal', hidden: false, builtin: true },
+      { id: 'tag', name: 'Tag', type: 'text', choices: [], width: 'narrow', hidden: false, builtin: false },
+      { id: 'consequence', name: 'Consequence', type: 'text', choices: [], width: 'normal', hidden: false, builtin: true },
+      { id: 'safeguards', name: 'Safeguards', type: 'text', choices: [], width: 'normal', hidden: false, builtin: true },
+      { id: 'recommendations', name: 'Recommendations', type: 'text', choices: [], width: 'normal', hidden: false, builtin: true },
+    ];
+    const node = entry('node', { text: 'Pump P-101', position: 0 });
+    const dev = entry('deviation', { parent: node.id, text: 'High pressure', position: 0 });
+    const blankC = entry('cause', { parent: dev.id, text: '   ', position: 0 });
+    const blankS = entry('scenario', { parent: blankC.id, detail: '', position: 0 });
+    const c1 = entry('cause', { parent: dev.id, text: 'Pump seal fails', position: 1, values: { 'col.tag': 'P-101' } });
+    const s1a = entry('scenario', { parent: c1.id, detail: 'Flammable release', position: 0 });
+    const s1b = entry('scenario', { parent: c1.id, detail: 'Pool fire on deck', position: 1 });
+    const s1c = entry('scenario', { parent: c1.id, detail: 'Toxic vapor cloud', position: 2 });
+    const c2 = entry('cause', { parent: dev.id, text: 'Discharge blocked', position: 2, values: { 'col.tag': 'XV-101' } });
+    const s2 = entry('scenario', { parent: c2.id, detail: 'Pipe overpressure', position: 0 });
+    const sg = entry('safeguard', { text: 'PSV-101' });
+    const entries = toEntries([
+      setting('setup:report', { ...EMPTY, sections: [section('summary'), section('hazop'), section('safeguards')] }),
+      setting('setup:matrix', matrix),
+      setting('setup:hazop', { columns: cols, nodeFields: [], nodeTypes: [], guidewords: [], parameters: [] }),
+      node, dev, blankC, blankS, c1, s1a, s1b, s1c, c2, s2, sg,
+      entry('link', { parent: s1b.id, item: sg.id }),
+    ]);
 
     const blocks = blocksOf(entries, 'Study', 'today');
-    const hazopTable = blocks.find((b) => b.type === 'table')!;
-    if (hazopTable.type !== 'table') throw new Error('Expected table');
+    const allText = texts(blocks);
+    expect(allText).toContain('2 causes, 4 consequences');
+    expect(allText).toContain('1.1.1b'); // safeguard register lists lettered ref
+
+    const hazopTable = blocks.find((b) => b.type === 'table' && b.head?.[0] === 'No.')!;
+    if (hazopTable.type !== 'table') throw new Error('Expected HAZOP table');
     const dataRows = hazopTable.rows.filter((r) => !r.band);
-    expect(dataRows).toHaveLength(2); // blank row ignored
+    expect(dataRows).toHaveLength(4); // blank cause skipped
+
+    // Cause 1: 3 sub-rows, No. + Cause + Tag merged (span=3 on row 0, cont=true on rows 1..2)
+    expect(dataRows[0]!.group).toBe(3);
+    expect(dataRows[0]!.cells[0]!.span).toBe(3);
     expect(dataRows[0]!.cells[0]!.runs[0]?.text).toBe('1.1.1');
+    expect(dataRows[0]!.cells[1]!.span).toBe(3);
     expect(dataRows[0]!.cells[1]!.runs[0]?.text).toBe('Pump seal fails');
-    expect(dataRows[1]!.cells[0]!.runs[0]?.text).toBe('1.1.2');
-    expect(dataRows[1]!.cells[1]!.runs).toEqual([]); // cause not repeated on continuation row
-    expect(dataRows[1]!.cells[2]!.runs[0]?.text).toBe('Pool fire on deck');
+    expect(dataRows[0]!.cells[2]!.span).toBe(3);
+    expect(dataRows[0]!.cells[2]!.runs[0]?.text).toBe('P-101');
+    expect(dataRows[0]!.cells[3]!.runs[0]?.text).toBe('a. Flammable release');
+
+    expect(dataRows[1]!.sub).toBe(true);
+    expect(dataRows[1]!.cells[0]!.cont).toBe(true);
+    expect(dataRows[1]!.cells[1]!.cont).toBe(true);
+    expect(dataRows[1]!.cells[2]!.cont).toBe(true);
+    expect(dataRows[1]!.cells[3]!.runs[0]?.text).toBe('b. Pool fire on deck');
+    expect(dataRows[2]!.cells[3]!.runs[0]?.text).toBe('c. Toxic vapor cloud');
+
+    // Cause 2: 1 consequence -> no span, no letter prefix
+    expect(dataRows[3]!.group).toBeUndefined();
+    expect(dataRows[3]!.cells[0]!.span).toBeUndefined();
+    expect(dataRows[3]!.cells[0]!.runs[0]?.text).toBe('1.1.2');
+    expect(dataRows[3]!.cells[3]!.runs[0]?.text).toBe('Pipe overpressure');
+
+    // Single-page PDF pagination: cause wording is drawn ONCE (not repeated on sub-rows).
+    const onePage = paginate([hazopTable], sheet, measure);
+    expect(onePage).toHaveLength(1);
+    const p1Words = words(onePage[0]!.items);
+    expect(p1Words.filter((w) => w === 'Pump seal fails')).toHaveLength(1);
+    expect(p1Words.filter((w) => w === 'P-101')).toHaveLength(1);
+
+    // Forced page break mid-cause: short page fits header + band + 2 sub-rows, so 3rd sub-row spills to page 2.
+    // Cause wording MUST repeat on page 2!
+    const shortSheet: Sheet = { ...sheet, height: 175 };
+    const multiPages = paginate([hazopTable], shortSheet, measure);
+    expect(multiPages.length).toBeGreaterThanOrEqual(2);
+    const page1Text = words(multiPages[0]!.items).join(' ');
+    const page2Text = words(multiPages[1]!.items).join(' ');
+    expect(page1Text).toContain('Pump seal fails');
+    expect(page1Text).toContain('a. Flammable release');
+    expect(page2Text).toContain('Pump seal fails'); // repeated after page break!
+    expect(page2Text).toContain('P-101'); // cause-side col repeated after page break!
+    expect(page2Text).toContain('c. Toxic vapor cloud');
   });
 });

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Entries } from './model';
+import { causeCountLabel, type Entries } from './model';
 import { buildDailyWrapUp, formatLocalDate, getActiveSession, type SessionLogData } from './session-log';
 import { Button } from './ui';
 import './session-log.scss';
@@ -110,12 +110,12 @@ export function DailyWrapUp({ open, data, entries, studyTitle, initialDate, onCl
                 <p className="wrapup-empty">No nodes were stamped in sessions on {s.date}. Start a session to track reviewed nodes.</p>
               ) : (
                 <table className="wrapup-table">
-                  <thead><tr><th>Node</th><th>Design Intent</th><th>Deviations</th><th>Scenarios</th></tr></thead>
+                  <thead><tr><th>Node</th><th>Design Intent</th><th>Deviations</th><th>Causes &amp; Consequences</th></tr></thead>
                   <tbody>
                     {s.touchedNodes.map((n) => (
                       <tr key={n.id}>
                         <td>{onSelectNode ? <button type="button" className="wrapup-link-btn" onClick={() => { onSelectNode(n.id); onClose(); }}>Node {n.number}: {n.name}</button> : <strong>Node {n.number}: {n.name}</strong>}</td>
-                        <td>{n.intent || '—'}</td><td>{n.deviationCount}</td><td>{n.scenarioCount}</td>
+                        <td>{n.intent || '—'}</td><td>{n.deviationCount}</td><td>{causeCountLabel(n.causeCount, n.scenarioCount)}</td>
                       </tr>
                     ))}
                   </tbody>

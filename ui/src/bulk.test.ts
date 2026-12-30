@@ -219,4 +219,20 @@ describe('planBulkDelete and planBulkCopy', () => {
       { do: 'copyScenario', id: 'a' },
     ]);
   });
+
+  it('emits copyCause for cause records and expands bulk review to consequences', () => {
+    const entries = toEntries([
+      { id: 'c1', kind: 'cause', parent: 'd1', item: null, position: 0, text: 'Valve stuck', detail: '', values: {} },
+      { id: 's1a', kind: 'scenario', parent: 'c1', item: null, position: 0, text: '', detail: 'A', values: {} },
+      { id: 's1b', kind: 'scenario', parent: 'c1', item: null, position: 1, text: '', detail: 'B', values: {} },
+    ]);
+    expect(planBulkCopy(['c1'], ['c1'], entries)).toEqual([{ do: 'copyCause', id: 'c1' }]);
+    expect(planBulkReview(entries, ['c1'], 'review', 'Accepted', { orderedIds: ['c1'] })).toEqual([
+      { do: 'setValues', id: 's1a', values: { [valueKey('review')]: 'Accepted' } },
+      { do: 'setValues', id: 's1b', values: { [valueKey('review')]: 'Accepted' } },
+    ]);
+    expect(planBulkReview(entries, ['c1'], 'cref', 'C-1', { orderedIds: ['c1'], causeSide: true })).toEqual([
+      { do: 'setValues', id: 'c1', values: { [valueKey('cref')]: 'C-1' } },
+    ]);
+  });
 });

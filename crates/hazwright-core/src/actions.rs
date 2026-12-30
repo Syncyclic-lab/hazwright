@@ -34,6 +34,15 @@ pub struct ScenarioItem {
     pub values: Values,
 }
 
+/// One more consequence (scenario) created together with a new cause by `AddScenario`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConsequenceSpec {
+    pub consequence: Option<String>,
+    pub values: Values,
+    pub items: Vec<ScenarioItem>,
+}
+
 /// Everything a person can do to a study. The screen sends one of these as JSON,
 /// for example `{"do":"addScenario","deviation":"...","cause":"Pump stops"}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -49,9 +58,12 @@ pub enum Action {
         node: String,
         name: String,
     },
-    /// Adds a scenario below `after`, or last when `after` is empty.
-    /// Optional `consequence`, `values`, and `items` create the full cause row
-    /// and its linked safeguards/recommendations atomically in the same step.
+    /// Adds a new cause, with its first consequence (scenario), below the cause
+    /// `after` (or below the cause of the scenario `after`), or last when `after` is empty.
+    /// `consequence`, `values` and `items` go on the first scenario, `causeValues` on
+    /// the cause, and each entry of `more` becomes one more scenario of the same cause,
+    /// in order. All of it is one step. The new scenario is always `changes[0]` of the
+    /// patch; the new cause record (kind `cause`) is in the same patch.
     AddScenario {
         deviation: String,
         #[serde(default)]
@@ -63,12 +75,41 @@ pub enum Action {
         values: Values,
         #[serde(default)]
         items: Vec<ScenarioItem>,
+        #[serde(default, rename = "causeValues")]
+        cause_values: Values,
+        #[serde(default)]
+        more: Vec<ConsequenceSpec>,
     },
-    /// Copies a scenario below itself. Safeguards stay shared, not duplicated.
+    /// Adds a consequence (scenario) to an existing cause, below the scenario `after`,
+    /// or last. It starts unrated: ratings are never copied.
+    AddConsequence {
+        cause: String,
+        #[serde(default)]
+        after: Option<String>,
+        #[serde(default)]
+        consequence: Option<String>,
+        #[serde(default)]
+        values: Values,
+        #[serde(default)]
+        items: Vec<ScenarioItem>,
+    },
+    /// Copies a scenario (one consequence) below itself, within its cause.
+    /// Safeguards stay shared, not duplicated.
     CopyScenario {
         id: String,
     },
-    /// Changes a node, deviation or scenario.
+    /// Copies a cause below itself, with all its scenarios and their links.
+    CopyCause {
+        id: String,
+    },
+    /// Moves every scenario of the causes `from` under the cause `into` (appended in
+    /// order) and deletes the emptied causes. All causes must share one deviation.
+    MergeCauses {
+        into: String,
+        from: Vec<String>,
+    },
+    /// Changes a node, deviation, cause or scenario. The cause wording of a scenario
+    /// (`field: text`) is kept on its cause, so it is changed there.
     SetText {
         id: String,
         field: Field,
@@ -167,7 +208,10 @@ impl Action {
             Action::AddNode { .. } => "add node",
             Action::AddDeviation { .. } => "add deviation",
             Action::AddScenario { .. } => "add cause",
+            Action::AddConsequence { .. } => "add consequence",
             Action::CopyScenario { .. } => "copy scenario",
+            Action::CopyCause { .. } => "copy cause",
+            Action::MergeCauses { .. } => "merge causes",
             Action::SetText { .. } => "edit text",
             Action::SetValues { values, .. } if values.keys().all(|key| key.starts_with("risk.")) => "rate risk",
             Action::SetValues { .. } => "edit value",
@@ -249,48 +293,23 @@ fn apply_in_step(step: &mut Step, action: Action) -> Result<()> {
             let deviation = Record::new(Kind::Deviation, Some(&node), &clean(&name));
             insert_new(step, deviation, None)
         }
-        Action::AddScenario { deviation, after, cause, consequence, values, items } => {
+        Action::AddScenario { deviation, after, cause, consequence, values, items, cause_values, more } => {
             expect_kind(step, &deviation, Kind::Deviation)?;
-            let mut scenario = Record::new(Kind::Scenario, Some(&deviation), &clean(&cause));
-            if let Some(detail) = consequence {
-                scenario.detail = clean(&detail);
+            let mut cause_record = Record::new(Kind::Cause, Some(&deviation), &clean(&cause));
+            cause_record.values = cleaned_values(cause_values);
+            let cause_id = cause_record.id.clone();
+            // The first consequence goes in first, so `changes[0]` is still the new scenario.
+            add_consequence(step, &cause_id, None, consequence, values, items)?;
+            let after = cause_after(step, after.as_deref())?;
+            insert_new(step, cause_record, after.as_deref())?;
+            for spec in more {
+                add_consequence(step, &cause_id, None, spec.consequence, spec.values, spec.items)?;
             }
-            for (key, value) in values {
-                let cleaned = clean(&value);
-                if !cleaned.is_empty() {
-                    scenario.values.insert(key, cleaned);
-                }
-            }
-            let scenario_id = scenario.id.clone();
-            insert_new(step, scenario, after.as_deref())?;
-            for item_spec in items {
-                if !item_spec.kind.is_item() {
-                    return Err(Error::WrongKind);
-                }
-                let cleaned = clean(&item_spec.text);
-                if cleaned.is_empty() {
-                    continue;
-                }
-                let item_id = find_or_add_item(step, item_spec.kind, &cleaned)?;
-                if !item_spec.values.is_empty() {
-                    let before = step.get(&item_id)?;
-                    let mut updated = before.clone();
-                    for (key, value) in item_spec.values {
-                        let v = clean(&value);
-                        if v.is_empty() {
-                            updated.values.remove(&key);
-                        } else {
-                            updated.values.insert(key, v);
-                        }
-                    }
-                    step.replace(before, updated)?;
-                }
-                if !step.is_linked(&scenario_id, &item_id)? {
-                    let mut link = Record::new(Kind::Link, Some(&scenario_id), "");
-                    link.item = Some(item_id);
-                    insert_new(step, link, None)?;
-                }
-            }
+            Ok(())
+        }
+        Action::AddConsequence { cause, after, consequence, values, items } => {
+            expect_kind(step, &cause, Kind::Cause)?;
+            add_consequence(step, &cause, after.as_deref(), consequence, values, items)?;
             Ok(())
         }
         Action::CopyScenario { id } => {
@@ -298,16 +317,34 @@ fn apply_in_step(step: &mut Step, action: Action) -> Result<()> {
             let copy = Record { id: Record::new(Kind::Scenario, None, "").id, ..source };
             let copy_id = copy.id.clone();
             insert_new(step, copy, Some(&id))?;
-            for link in step.list("parent", &id)? {
-                let new_id = Record::new(Kind::Link, None, "").id;
-                step.insert_new(Record { id: new_id, parent: Some(copy_id.clone()), ..link })?;
+            copy_links(step, &id, &copy_id)
+        }
+        Action::CopyCause { id } => {
+            let source = expect(step, &id, Kind::Cause)?;
+            let copy = Record { id: Record::new(Kind::Cause, None, "").id, ..source };
+            let copy_id = copy.id.clone();
+            insert_new(step, copy, Some(&id))?;
+            for scenario in step.list("parent", &id)? {
+                let scenario_id = scenario.id.clone();
+                let new_id = Record::new(Kind::Scenario, None, "").id;
+                step.insert_new(Record { id: new_id.clone(), parent: Some(copy_id.clone()), ..scenario })?;
+                copy_links(step, &scenario_id, &new_id)?;
             }
             Ok(())
         }
+        Action::MergeCauses { into, from } => merge_causes(step, &into, from),
         Action::SetText { id, field, value } => {
-            let before = step.get(&id)?;
+            let mut before = step.get(&id)?;
             if before.kind.is_item() || matches!(before.kind, Kind::Link | Kind::Setup) {
                 return Err(Error::WrongKind); // use EditItem, which handles sharing
+            }
+            // A scenario's cause wording lives once, on its cause.
+            if before.kind == Kind::Scenario
+                && field == Field::Text
+                && let Some(parent) = before.parent.as_deref()
+                && step.kind_of(parent)? == Kind::Cause
+            {
+                before = step.get(parent)?;
             }
             let mut record = before.clone();
             match field {
@@ -363,6 +400,14 @@ fn apply_in_step(step: &mut Step, action: Action) -> Result<()> {
             if kind == Kind::Setup || kind.is_item() {
                 return Err(Error::WrongKind); // items go when their last link goes
             }
+            // A cause always keeps at least one consequence: removing its last one removes it.
+            if kind == Kind::Scenario
+                && let Some(parent) = step.get(&id)?.parent
+                && step.kind_of(&parent)? == Kind::Cause
+                && step.list("parent", &parent)?.len() <= 1
+            {
+                return delete(step, &parent);
+            }
             delete(step, &id)
         }
         Action::Move { id, by } => {
@@ -376,6 +421,133 @@ fn apply_in_step(step: &mut Step, action: Action) -> Result<()> {
         }
         Action::Batch { .. } => Err(Error::Rule("A batch cannot contain another batch.")),
     }
+}
+
+fn cleaned_values(values: Values) -> Values {
+    values
+        .into_iter()
+        .filter_map(|(key, value)| {
+            let cleaned = clean(&value);
+            (!cleaned.is_empty()).then_some((key, cleaned))
+        })
+        .collect()
+}
+
+/// Where a new cause goes: after the cause `after`, or after the cause of the scenario `after`.
+/// An id that no longer exists puts it last, as before.
+fn cause_after(step: &Step, after: Option<&str>) -> Result<Option<String>> {
+    let Some(after) = after else { return Ok(None) };
+    let record = match step.get(after) {
+        Ok(record) => record,
+        Err(Error::MissingRecord) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if record.kind == Kind::Scenario
+        && let Some(parent) = record.parent
+        && step.kind_of(&parent)? == Kind::Cause
+    {
+        return Ok(Some(parent));
+    }
+    Ok(Some(record.id))
+}
+
+/// Adds one consequence (scenario) under `cause` with its safeguards and recommendations.
+fn add_consequence(
+    step: &mut Step,
+    cause: &str,
+    after: Option<&str>,
+    consequence: Option<String>,
+    values: Values,
+    items: Vec<ScenarioItem>,
+) -> Result<String> {
+    let mut scenario = Record::new(Kind::Scenario, Some(cause), "");
+    if let Some(detail) = consequence {
+        scenario.detail = clean(&detail);
+    }
+    scenario.values = cleaned_values(values);
+    let scenario_id = scenario.id.clone();
+    insert_new(step, scenario, after)?;
+    link_items(step, &scenario_id, items)?;
+    Ok(scenario_id)
+}
+
+fn link_items(step: &mut Step, scenario_id: &str, items: Vec<ScenarioItem>) -> Result<()> {
+    for item_spec in items {
+        if !item_spec.kind.is_item() {
+            return Err(Error::WrongKind);
+        }
+        let cleaned = clean(&item_spec.text);
+        if cleaned.is_empty() {
+            continue;
+        }
+        let item_id = find_or_add_item(step, item_spec.kind, &cleaned)?;
+        if !item_spec.values.is_empty() {
+            let before = step.get(&item_id)?;
+            let mut updated = before.clone();
+            for (key, value) in item_spec.values {
+                let v = clean(&value);
+                if v.is_empty() {
+                    updated.values.remove(&key);
+                } else {
+                    updated.values.insert(key, v);
+                }
+            }
+            step.replace(before, updated)?;
+        }
+        if !step.is_linked(scenario_id, &item_id)? {
+            let mut link = Record::new(Kind::Link, Some(scenario_id), "");
+            link.item = Some(item_id);
+            insert_new(step, link, None)?;
+        }
+    }
+    Ok(())
+}
+
+/// Gives the scenario `to` a link to every item the scenario `from` links to.
+fn copy_links(step: &mut Step, from: &str, to: &str) -> Result<()> {
+    for link in step.list("parent", from)? {
+        let new_id = Record::new(Kind::Link, None, "").id;
+        step.insert_new(Record { id: new_id, parent: Some(to.to_owned()), ..link })?;
+    }
+    Ok(())
+}
+
+/// Moves the scenarios of `from` under `into`, in order, and deletes the emptied causes.
+/// Cause-side values `into` lacks are taken from the merged causes, so nothing typed is lost.
+fn merge_causes(step: &mut Step, into: &str, from: Vec<String>) -> Result<()> {
+    let target = expect(step, into, Kind::Cause)?;
+    let mut merged = target.clone();
+    let mut seen = std::collections::HashSet::from([into.to_owned()]);
+    let mut next = step.next_position("parent", into)?;
+    let mut changed = false;
+    for id in from {
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        let source = expect(step, &id, Kind::Cause)?;
+        if source.parent != target.parent {
+            return Err(Error::Rule("Only causes of the same deviation can be merged."));
+        }
+        for (key, value) in &source.values {
+            merged.values.entry(key.clone()).or_insert_with(|| value.clone());
+        }
+        for scenario in step.list("parent", &id)? {
+            let before = scenario.clone();
+            step.replace(before, Record { parent: Some(into.to_owned()), position: next, ..scenario })?;
+            next += 1;
+        }
+        step.remove(&id)?;
+        changed = true;
+    }
+    if !changed {
+        return Ok(());
+    }
+    step.replace(target.clone(), merged)?;
+    if let Some(deviation) = target.parent.as_deref() {
+        let group = step.list("parent", deviation)?;
+        renumber_existing(step, group)?;
+    }
+    Ok(())
 }
 
 fn expect_kind(step: &Step, id: &str, kind: Kind) -> Result<()> {

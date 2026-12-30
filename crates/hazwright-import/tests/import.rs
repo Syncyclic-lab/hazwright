@@ -677,5 +677,411 @@ fn hazwright_excel_export_reimports_cleanly_with_exact_nodes_names_and_ratings()
         assert_eq!(scenarios[1].values.get("risk.before.l").map(String::as_str), Some("l4"));
         assert_eq!(scenarios[1].values.get("risk.after.s.people").map(String::as_str), Some("s5"));
         assert_eq!(scenarios[1].values.get("risk.after.l").map(String::as_str), Some("l1"));
+
+        // Neither "Cause Ref" nor "LOPA Notes" is added as a custom column.
+        let setup_json = &done.opened.records.iter().find(|r| r.id == "setup:hazop").unwrap().detail;
+        assert!(!setup_json.contains("Cause Ref"), "{label}: Cause Ref must not be a custom column: {setup_json}");
+        assert!(!setup_json.contains("LOPA Notes"), "{label}: LOPA Notes must not be a custom column: {setup_json}");
     }
+}
+
+type MergedSheet<'a> = (&'a str, Vec<Vec<&'a str>>, Vec<&'a str>);
+
+fn build_test_xlsx_with_merges(sheets: &[MergedSheet<'_>], include_hazwright_props: bool) -> Vec<u8> {
+    use std::io::{Cursor, Write};
+    use zip::write::SimpleFileOptions;
+
+    let xml_esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut w = zip::ZipWriter::new(&mut cursor);
+        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        let mut write_file = |name: &str, body: &str| {
+            w.start_file(name, opts).unwrap();
+            w.write_all(body.as_bytes()).unwrap();
+        };
+
+        let sheet_overrides: String = (1..=sheets.len())
+            .map(|i| {
+                format!(
+                    r#"<Override PartName="/xl/worksheets/sheet{i}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>"#
+                )
+            })
+            .collect();
+        write_file(
+            "[Content_Types].xml",
+            &format!(
+                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="xml" ContentType="application/xml"/>
+<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+{sheet_overrides}
+</Types>"#
+            ),
+        );
+        write_file(
+            "_rels/.rels",
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>"#,
+        );
+        if include_hazwright_props {
+            write_file(
+                "docProps/app.xml",
+                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Hazwright</Application></Properties>"#,
+            );
+            write_file(
+                "docProps/core.xml",
+                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>Hazwright</dc:creator></cp:coreProperties>"#,
+            );
+        }
+        let sheet_elems: String = sheets
+            .iter()
+            .enumerate()
+            .map(|(i, (name, _, _))| {
+                format!(r#"<sheet name="{}" sheetId="{}" r:id="rId{}"/>"#, xml_esc(name), i + 1, i + 1)
+            })
+            .collect();
+        write_file(
+            "xl/workbook.xml",
+            &format!(
+                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+<sheets>{sheet_elems}</sheets></workbook>"#
+            ),
+        );
+        let rel_elems: String = (1..=sheets.len())
+            .map(|i| {
+                format!(
+                    r#"<Relationship Id="rId{i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet{i}.xml"/>"#
+                )
+            })
+            .collect();
+        write_file(
+            "xl/_rels/workbook.xml.rels",
+            &format!(
+                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{rel_elems}</Relationships>"#
+            ),
+        );
+        for (idx, (_, rows, merges)) in sheets.iter().enumerate() {
+            let mut body = String::from(
+                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#,
+            );
+            for (r_idx, row) in rows.iter().enumerate() {
+                let rn = r_idx + 1;
+                body.push_str(&format!(r#"<row r="{rn}">"#));
+                for (c_idx, val) in row.iter().enumerate() {
+                    if val.is_empty() {
+                        continue;
+                    }
+                    let col = char::from(b'A' + c_idx as u8);
+                    body.push_str(&format!(r#"<c r="{col}{rn}" t="inlineStr"><is><t>{}</t></is></c>"#, xml_esc(val)));
+                }
+                body.push_str("</row>");
+            }
+            body.push_str("</sheetData>");
+            if !merges.is_empty() {
+                body.push_str(&format!(r#"<mergeCells count="{}">"#, merges.len()));
+                for m in merges {
+                    body.push_str(&format!(r#"<mergeCell ref="{m}"/>"#));
+                }
+                body.push_str("</mergeCells>");
+            }
+            body.push_str("</worksheet>");
+            write_file(&format!("xl/worksheets/sheet{}.xml", idx + 1), &body);
+        }
+        w.finish().unwrap();
+    }
+    cursor.into_inner()
+}
+
+#[test]
+fn csv_blank_cause_cell_creates_subrows_under_single_cause() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("multi.csv");
+    std::fs::write(
+        &path,
+        "Node,Deviation,Cause,Equipment Tag,Consequence,S,L,Safeguards,Notes\n\
+         Feed Pump,No flow,Level transmitter reads low,LT-101,Drum overfills,4,D,High level alarm,First note\n\
+         ,,,,Relief valve lifts to flare,3,C,Trip,Second note\n\
+         ,,Outlet valve fails closed,XV-102,Pump deadhead,4,C,Low flow alarm,Third note\n",
+    )
+    .unwrap();
+
+    let p = preview(&path, None, None).unwrap();
+    assert_eq!(p.report.counts.causes, 2);
+    assert_eq!(p.report.counts.consequences, 3);
+    assert_eq!(p.rows.len(), 3);
+    assert_eq!(
+        (p.rows[0].cause.as_str(), p.rows[0].letter.as_str(), p.rows[0].span, p.rows[0].same_cause),
+        ("Level transmitter reads low", "a", 2, false)
+    );
+    assert_eq!(
+        (p.rows[1].cause.as_str(), p.rows[1].letter.as_str(), p.rows[1].span, p.rows[1].same_cause),
+        ("Level transmitter reads low", "b", 0, true)
+    );
+    assert_eq!(
+        (p.rows[2].cause.as_str(), p.rows[2].letter.as_str(), p.rows[2].span, p.rows[2].same_cause),
+        ("Outlet valve fails closed", "", 1, false)
+    );
+
+    let done = create(&path, None, None, &dir.path().join("Multi.hazw"), "Multi").unwrap();
+    let report = std::fs::read_to_string(&done.report).unwrap();
+    assert!(report.contains("2 causes, 3 consequences"), "report should say N causes, M consequences:\n{report}");
+    assert!(
+        done.opened.notice.as_deref().unwrap_or("").contains("2 causes, 3 consequences"),
+        "notice: {:?}",
+        done.opened.notice
+    );
+
+    let causes: Vec<_> = done.opened.records.iter().filter(|r| r.kind == Kind::Cause).collect();
+    let scenarios: Vec<_> = done.opened.records.iter().filter(|r| r.kind == Kind::Scenario).collect();
+    assert_eq!(causes.len(), 2);
+    assert_eq!(scenarios.len(), 3);
+    assert_eq!(causes[0].text, "Level transmitter reads low");
+    assert_eq!(causes[1].text, "Outlet valve fails closed");
+    // Every scenario has empty text and points at its parent cause.
+    assert!(scenarios.iter().all(|s| s.text.is_empty()));
+    let c0_scens: Vec<_> = scenarios.iter().filter(|s| s.parent.as_deref() == Some(causes[0].id.as_str())).collect();
+    let c1_scens: Vec<_> = scenarios.iter().filter(|s| s.parent.as_deref() == Some(causes[1].id.as_str())).collect();
+    assert_eq!(c0_scens.len(), 2);
+    assert_eq!(c1_scens.len(), 1);
+    assert_eq!(c0_scens[0].detail, "Drum overfills");
+    assert_eq!(c0_scens[1].detail, "Relief valve lifts to flare");
+    assert_eq!(c1_scens[0].detail, "Pump deadhead");
+
+    // Cause-side column ("Equipment Tag", left of Consequence) sits on Kind::Cause;
+    // consequence-side column ("Notes", right of Consequence) and ratings sit on Kind::Scenario.
+    let setup: hazwright_core::HazopSetup =
+        serde_json::from_str(&done.opened.records.iter().find(|r| r.id == "setup:hazop").unwrap().detail).unwrap();
+    let eq_col = setup.columns.iter().find(|c| c.name == "Equipment Tag").unwrap();
+    let notes_col = setup.columns.iter().find(|c| c.name == "Notes").unwrap();
+    let eq_key = hazwright_core::value_key(&eq_col.id);
+    let notes_key = hazwright_core::value_key(&notes_col.id);
+    assert_eq!(causes[0].values.get(&eq_key).map(String::as_str), Some("LT-101"));
+    assert!(!c0_scens[0].values.contains_key(&eq_key));
+    assert!(!c0_scens[1].values.contains_key(&eq_key));
+    assert_eq!(c0_scens[0].values.get(&notes_key).map(String::as_str), Some("First note"));
+    assert_eq!(c0_scens[1].values.get(&notes_key).map(String::as_str), Some("Second note"));
+    assert_eq!(c0_scens[0].values.get("risk.before.s.people").map(String::as_str), Some("s4"));
+    assert_eq!(c0_scens[1].values.get("risk.before.s.people").map(String::as_str), Some("s3"));
+}
+
+#[test]
+fn hazwright_excel_export_round_trips_merged_multi_consequence_causes_without_extra_columns() {
+    let dir = tempfile::tempdir().unwrap();
+    // Exact layout agreed with export-xlsx.ts: No. + Cause + cause-side col vertically merged;
+    // multi-consequence rows prefixed "a. " / "b. "; single-consequence row unprefixed;
+    // two causes with identical wording separated by different No. ("1.1.2" vs "1.1.3").
+    let sheets = vec![
+        ("Summary", vec![vec!["Study details", "Value"], vec!["Exported by", "Hazwright"]], vec![]),
+        (
+            "HAZOP",
+            vec![
+                vec![
+                    "Node",
+                    "Deviation",
+                    "No.",
+                    "Cause",
+                    "Equipment Tag",
+                    "Consequence",
+                    "Before safeguards",
+                    "Safeguards",
+                    "After safeguards",
+                    "Recommendations",
+                    "Notes",
+                ],
+                vec![
+                    "1. Separator V-101",
+                    "1.1 High level",
+                    "1.1.1",
+                    "Level transmitter reads low",
+                    "LT-101",
+                    "a. Drum overfills",
+                    "4D High",
+                    "S1  High level alarm\nS2  High level trip",
+                    "2C Low",
+                    "R1  Verify trip test interval",
+                    "Check alarm setpoint",
+                ],
+                vec![
+                    "1. Separator V-101",
+                    "1.1 High level",
+                    "",
+                    "",
+                    "",
+                    "b. Relief valve lifts to flare",
+                    "3C Medium",
+                    "S2  High level trip",
+                    "2B Low",
+                    "",
+                    "Flare header sized",
+                ],
+                vec![
+                    "1. Separator V-101",
+                    "1.1 High level",
+                    "1.1.2",
+                    "Outlet valve fails closed",
+                    "XV-102",
+                    "a. Literal prefix on single consequence",
+                    "4C High",
+                    "S1  High level alarm",
+                    "3C Medium",
+                    "",
+                    "",
+                ],
+                vec![
+                    "1. Separator V-101",
+                    "1.1 High level",
+                    "1.1.3",
+                    "Outlet valve fails closed",
+                    "XV-103",
+                    "Second distinct cause with same wording",
+                    "3B Low",
+                    "",
+                    "",
+                    "",
+                    "",
+                ],
+            ],
+            // Vertical merges for cause 1.1.1 across rows 2 and 3 (C=No., D=Cause, E=Equipment Tag)
+            vec!["C2:C3", "D2:D3", "E2:E3"],
+        ),
+    ];
+
+    let xlsx_path = dir.path().join("hazwright-subrows.xlsx");
+    std::fs::write(&xlsx_path, build_test_xlsx_with_merges(&sheets, true)).unwrap();
+
+    let mut plan = preview(&xlsx_path, None, None).unwrap().plan;
+    plan.review_column = false;
+    let done = create(&xlsx_path, Some(plan), None, &dir.path().join("Roundtrip.hazw"), "Roundtrip").unwrap();
+
+    let causes: Vec<_> = done.opened.records.iter().filter(|r| r.kind == Kind::Cause).collect();
+    let scenarios: Vec<_> = done.opened.records.iter().filter(|r| r.kind == Kind::Scenario).collect();
+    assert_eq!(causes.len(), 3, "expected 3 causes (1.1.1, 1.1.2, 1.1.3)");
+    assert_eq!(scenarios.len(), 4, "expected 4 consequences total");
+    assert_eq!(causes[0].text, "Level transmitter reads low");
+    assert_eq!(causes[1].text, "Outlet valve fails closed");
+    assert_eq!(causes[2].text, "Outlet valve fails closed");
+
+    // Multi-consequence cause 1.1.1 has 2 scenarios with "a. "/"b. " stripped cleanly.
+    let c0_scens: Vec<_> = scenarios.iter().filter(|s| s.parent.as_deref() == Some(causes[0].id.as_str())).collect();
+    assert_eq!(c0_scens.len(), 2);
+    assert_eq!(c0_scens[0].detail, "Drum overfills");
+    assert_eq!(c0_scens[1].detail, "Relief valve lifts to flare");
+    assert_eq!(c0_scens[0].values.get("risk.before.s.people").map(String::as_str), Some("s4"));
+    assert_eq!(c0_scens[0].values.get("risk.before.l").map(String::as_str), Some("l4"));
+    assert_eq!(c0_scens[1].values.get("risk.before.s.people").map(String::as_str), Some("s3"));
+    assert_eq!(c0_scens[1].values.get("risk.before.l").map(String::as_str), Some("l3"));
+
+    // Single-consequence cause 1.1.2 preserves literal "a. ..." text!
+    let c1_scens: Vec<_> = scenarios.iter().filter(|s| s.parent.as_deref() == Some(causes[1].id.as_str())).collect();
+    assert_eq!(c1_scens.len(), 1);
+    assert_eq!(c1_scens[0].detail, "a. Literal prefix on single consequence");
+
+    // No "No.", "Cause Ref", or "LOPA Notes" custom columns added; Equipment Tag is on Cause, Notes on Scenario.
+    let setup: hazwright_core::HazopSetup =
+        serde_json::from_str(&done.opened.records.iter().find(|r| r.id == "setup:hazop").unwrap().detail).unwrap();
+    let names: Vec<&str> = setup.columns.iter().map(|c| c.name.as_str()).collect();
+    assert!(!names.iter().any(|n| matches!(*n, "No." | "Cause Ref" | "LOPA Notes")), "unexpected columns: {names:?}");
+    let eq_col = setup.columns.iter().find(|c| c.name == "Equipment Tag").unwrap();
+    assert_eq!(causes[0].values.get(&hazwright_core::value_key(&eq_col.id)).map(String::as_str), Some("LT-101"));
+    assert_eq!(causes[1].values.get(&hazwright_core::value_key(&eq_col.id)).map(String::as_str), Some("XV-102"));
+    assert_eq!(causes[2].values.get(&hazwright_core::value_key(&eq_col.id)).map(String::as_str), Some("XV-103"));
+}
+
+#[test]
+fn word_vmerge_and_blank_cause_cells_emit_multi_consequence_causes() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:r><w:t>Node: 1. Feed Drum</w:t></w:r></w:p>
+    <w:tbl>
+      <w:tr>
+        <w:tc><w:p><w:r><w:t>Deviation</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>Cause</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>Consequence</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>Safeguards</w:t></w:r></w:p></w:tc>
+      </w:tr>
+      <w:tr>
+        <w:tc><w:p><w:r><w:t>High level</w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:vMerge w:val="restart"/></w:tcPr><w:p><w:r><w:t>Level transmitter sticks low</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>Drum overfills</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>LAHH-101</w:t></w:r></w:p></w:tc>
+      </w:tr>
+      <w:tr>
+        <w:tc><w:p><w:r><w:t></w:t></w:r></w:p></w:tc>
+        <w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p><w:r><w:t></w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>Liquid carryover to flare</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>KO drum</w:t></w:r></w:p></w:tc>
+      </w:tr>
+      <w:tr>
+        <w:tc><w:p><w:r><w:t></w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t></w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>Relief valve lifts</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>PSV-101</w:t></w:r></w:p></w:tc>
+      </w:tr>
+    </w:tbl>
+  </w:body>
+</w:document>"#;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("merged.docx");
+    std::fs::write(&path, store_zip(&[("word/document.xml", xml.as_bytes())])).unwrap();
+
+    let p = preview(&path, None, None).unwrap();
+    assert_eq!(p.report.counts.causes, 1);
+    assert_eq!(p.report.counts.consequences, 3);
+    assert_eq!(p.rows.len(), 3);
+    assert_eq!(p.rows[0].letter, "a");
+    assert_eq!(p.rows[1].letter, "b");
+    assert_eq!(p.rows[2].letter, "c");
+    assert_eq!(p.rows[0].span, 3);
+    assert!(!p.rows[0].same_cause && p.rows[1].same_cause && p.rows[2].same_cause);
+}
+
+#[test]
+fn openpha_cause_with_multiple_consequences_emits_one_cause_and_multiple_scenarios() {
+    let opha = r#"{
+      "Nodes": [{
+        "ID": "n1",
+        "Node_Description": "Reactor R-1",
+        "Deviations": [{
+          "ID": "d1",
+          "Deviation": "High pressure",
+          "Causes": [{
+            "ID": "c1",
+            "Cause": "Cooling water fails",
+            "Consequences": [
+              { "ID": "q1", "Consequence": "Relief valve lifts", "Safeguard_IDs": ["s1"] },
+              { "ID": "q2", "Consequence": "Vessel rupture", "Safeguard_IDs": ["s2"] }
+            ]
+          }]
+        }]
+      }],
+      "Safeguards": [
+        { "ID": "s1", "Safeguard": "PSV-101" },
+        { "ID": "s2", "Safeguard": "SIS-101" }
+      ]
+    }"#;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("multi.opha");
+    std::fs::write(&path, opha).unwrap();
+
+    let p = preview(&path, None, None).unwrap();
+    assert_eq!(p.report.counts.causes, 1);
+    assert_eq!(p.report.counts.consequences, 2);
+    let done = create(&path, None, None, &dir.path().join("Opha.hazw"), "Opha").unwrap();
+    let causes: Vec<_> = done.opened.records.iter().filter(|r| r.kind == Kind::Cause).collect();
+    let scenarios: Vec<_> = done.opened.records.iter().filter(|r| r.kind == Kind::Scenario).collect();
+    assert_eq!(causes.len(), 1);
+    assert_eq!(scenarios.len(), 2);
+    assert_eq!(causes[0].text, "Cooling water fails");
+    assert!(scenarios.iter().all(|s| s.text.is_empty() && s.parent.as_deref() == Some(causes[0].id.as_str())));
+    assert_eq!(scenarios[0].detail, "Relief valve lifts");
+    assert_eq!(scenarios[1].detail, "Vessel rupture");
 }

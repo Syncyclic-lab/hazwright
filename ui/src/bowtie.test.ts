@@ -18,6 +18,7 @@ import {
 import { KEY, LOPA_ID, type LopaSetup } from './lopa';
 import { buildIndex, toEntries, type Entry } from './model';
 import { likelihoodKey, MATRIX_ID, severityKey, type Matrix } from './risk';
+import { subrowStudy } from './walk-fixture';
 
 let seq = 0;
 const entry = (kind: Entry['kind'], more: Partial<Entry> = {}): Entry => ({
@@ -367,6 +368,44 @@ describe('HAZOP & LOPA auto-generators', () => {
 
     expect(bowtieFromScenario(entries, index, 'missing')).toBeNull();
     expect(bowtieFromScenario(entries, index, 'n1')).toBeNull();
+  });
+
+  test('bowtieFromScenario and bowtieFromLopa read cause wording from parent cause record and legacy fallback', () => {
+    const lopaSheet = entry('lopa', {
+      id: 'lopa-sub',
+      text: '',
+      detail: '',
+      values: { [KEY.from]: 's1b' },
+    });
+    const entries = subrowStudy([lopaSheet]);
+    const index = buildIndex(entries);
+
+    // Sub-row s1b under cause c1 (s1b.text is ''): threat title must come from c1.text, consequence from s1b.detail.
+    const btSub = bowtieFromScenario(entries, index, 's1b');
+    expect(btSub).not.toBeNull();
+    expect(btSub!.hazard.title).toBe('Feed drum');
+    expect(btSub!.topEvent.title).toBe('High level');
+    expect(btSub!.linkedNodeId).toBe('n1');
+    expect(btSub!.linkedScenarioId).toBe('s1b');
+    expect(btSub!.threats[0].title).toBe('Level transmitter reads low');
+    expect(btSub!.consequences[0].title).toBe('Relief valve lifts to flare');
+    expect(btSub!.threats[0].barriers.map((b) => b.title)).toEqual(['High-high level trip']);
+
+    // LOPA sheet pointing to sub-row s1b without its own event/detail falls back to cause wording and consequence.
+    const btLopa = bowtieFromLopa(entries, index, 'lopa-sub');
+    expect(btLopa).not.toBeNull();
+    expect(btLopa!.hazard.title).toBe('Feed drum');
+    expect(btLopa!.topEvent.title).toBe('High level');
+    expect(btLopa!.linkedScenarioId).toBe('s1b');
+    expect(btLopa!.threats[0].title).toBe('Level transmitter reads low');
+    expect(btLopa!.consequences[0].title).toBe('Relief valve lifts to flare');
+
+    // Legacy scenario directly under d2 still works.
+    const btLegacy = bowtieFromScenario(entries, index, 'l1');
+    expect(btLegacy).not.toBeNull();
+    expect(btLegacy!.topEvent.title).toBe('Low level');
+    expect(btLegacy!.threats[0].title).toBe('Legacy cause wording');
+    expect(btLegacy!.consequences[0].title).toBe('Legacy consequence');
   });
 
   test('bowtieFromLopa maps initiating event, frequency, IPLs with PFD/effectiveness, and severity', () => {

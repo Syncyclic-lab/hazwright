@@ -188,6 +188,40 @@ function drawRow(pages: Pages, row: Laid, from: number, count: number) {
   pages.y += height;
 }
 
+/** Draws one page-chunk of a multi-consequence cause: merged columns once, sub-rows stacked beside them. */
+function drawGroupChunk(
+  pages: Pages,
+  widths: number[],
+  first: Laid,
+  chunk: Laid[],
+  rowHeights: number[],
+  mergedCols: Set<number>,
+) {
+  const y0 = pages.y;
+  const totalH = rowHeights.reduce((sum, h) => sum + h, 0);
+  let x = pages.left;
+  widths.forEach((width, col) => {
+    if (mergedCols.has(col)) {
+      pages.add({ kind: 'rect', x, y: y0, w: width, h: totalH, fill: first.fills[col], stroke: LINE });
+      first.cells[col]?.forEach((line, n) => {
+        pages.words(x + PAD, y0 + PAD + CELL + n * CELL_LINE - 0.5, line.text, CELL, line.style, line.color);
+      });
+    } else {
+      let ry = y0;
+      chunk.forEach((laid, j) => {
+        const rh = rowHeights[j]!;
+        pages.add({ kind: 'rect', x, y: ry, w: width, h: rh, fill: laid.fills[col], stroke: LINE });
+        laid.cells[col]?.forEach((line, n) => {
+          pages.words(x + PAD, ry + PAD + CELL + n * CELL_LINE - 0.5, line.text, CELL, line.style, line.color);
+        });
+        ry += rh;
+      });
+    }
+    x += width;
+  });
+  pages.y = y0 + totalH;
+}
+
 function table(pages: Pages, block: Extract<Block, { type: 'table' }>) {
   const widths = block.widths.map((share) => share * pages.width);
   const total = widths.reduce((sum, w) => sum + w, 0);
@@ -201,7 +235,7 @@ function table(pages: Pages, block: Extract<Block, { type: 'table' }>) {
     fills: block.head.map(() => pages.sheet.accent),
   };
   const headHeight = head ? heightOf(head.lines) : 0;
-  const rows = block.rows.map((row) => ({ band: row.band, laid: lay(row, widths, total, pages.measure) }));
+  const rows = block.rows.map((row) => ({ row, band: row.band, laid: lay(row, widths, total, pages.measure) }));
   let headed = -1; // the page the column titles were last drawn on
   const start = () => {
     pages.page();
@@ -217,12 +251,8 @@ function table(pages: Pages, block: Extract<Block, { type: 'table' }>) {
   /** The most a row can have on an empty page under the column titles. */
   const whole = pages.bottom - pages.sheet.margins.top - headHeight;
 
-  rows.forEach(({ band, laid }, i) => {
+  const drawSingle = (laid: Laid, after: number) => {
     const height = heightOf(laid.lines);
-    // A band stays with the first lines of what it names.
-    const after = band && rows[i + 1] ? heightOf(Math.min(3, rows[i + 1]!.laid.lines)) : 0;
-    if (i === 0) pages.need(headHeight + Math.min(height + after, heightOf(4)));
-    start();
     if (height + after <= pages.room) return drawRow(pages, laid, 0, laid.lines);
     if (height + after <= whole) {
       nextPage();
@@ -240,7 +270,73 @@ function table(pages: Pages, block: Extract<Block, { type: 'table' }>) {
       drawRow(pages, laid, done, count);
       done += count;
     }
-  });
+  };
+
+  for (let i = 0; i < rows.length; ) {
+    const { row, band, laid } = rows[i]!;
+    if (row.group && row.group > 1 && i + row.group <= rows.length) {
+      const groupLen = row.group;
+      const mergedCols = new Set<number>();
+      row.cells.forEach((c, ci) => {
+        if (c.span && c.span > 1) mergedCols.add(ci);
+      });
+      if (mergedCols.size > 0) {
+        const groupLaids = rows.slice(i, i + groupLen).map((r) => r.laid);
+        const firstLaid = groupLaids[0]!;
+        let mergedMaxLines = 1;
+        for (const col of mergedCols) {
+          const n = firstLaid.cells[col]?.length ?? 0;
+          if (n > mergedMaxLines) mergedMaxLines = n;
+        }
+        const mergedHeight = heightOf(mergedMaxLines);
+        const subHeights = groupLaids.map((g) => {
+          let maxL = 1;
+          g.cells.forEach((lines, ci) => {
+            if (!mergedCols.has(ci) && lines.length > maxL) maxL = lines.length;
+          });
+          return heightOf(maxL);
+        });
+        if (i === 0) pages.need(headHeight + Math.min(Math.max(subHeights[0]!, mergedHeight), heightOf(4)));
+        let idx = 0;
+        while (idx < groupLen) {
+          start();
+          const firstSubH = subHeights[idx]!;
+          if (firstSubH > whole) {
+            drawSingle(groupLaids[idx]!, 0);
+            idx++;
+            continue;
+          }
+          const needFirst = Math.max(firstSubH, Math.min(mergedHeight, whole));
+          if (needFirst > pages.room) nextPage();
+          let count = 0;
+          let sumH = 0;
+          while (idx + count < groupLen && sumH + subHeights[idx + count]! <= pages.room) {
+            sumH += subHeights[idx + count]!;
+            count++;
+          }
+          if (count === 0) count = 1;
+          const chunk = groupLaids.slice(idx, idx + count);
+          const chunkH = subHeights.slice(idx, idx + count);
+          const totalChunkH = chunkH.reduce((a, b) => a + b, 0);
+          if (totalChunkH < mergedHeight) {
+            chunkH[chunkH.length - 1] = chunkH[chunkH.length - 1]! + (mergedHeight - totalChunkH);
+          }
+          drawGroupChunk(pages, widths, firstLaid, chunk, chunkH, mergedCols);
+          idx += count;
+        }
+        i += groupLen;
+        continue;
+      }
+    }
+
+    const height = heightOf(laid.lines);
+    // A band stays with the first lines of what it names.
+    const after = band && rows[i + 1] ? heightOf(Math.min(3, rows[i + 1]!.laid.lines)) : 0;
+    if (i === 0) pages.need(headHeight + Math.min(height + after, heightOf(4)));
+    start();
+    drawSingle(laid, after);
+    i++;
+  }
   pages.y += 8;
 }
 

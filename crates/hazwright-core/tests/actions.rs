@@ -27,6 +27,8 @@ impl Bench {
                 consequence: None,
                 values: Default::default(),
                 items: Vec::new(),
+                cause_values: Default::default(),
+                more: Vec::new(),
             });
         }
         bench
@@ -47,20 +49,24 @@ impl Bench {
     fn id(&self, text: &str) -> String {
         self.all().into_iter().find(|r| r.text == text).unwrap().id
     }
+    fn scenario(&self, cause: &str) -> String {
+        let cause_id = self.id(cause);
+        self.of(Kind::Scenario).into_iter().find(|r| r.parent.as_deref() == Some(&cause_id)).unwrap().id
+    }
     fn guard(&mut self, cause: &str, text: &str) {
-        let scenario = self.id(cause);
+        let scenario = self.scenario(cause);
         self.run(Action::AddItem { scenario, kind: Kind::Safeguard, text: text.into() });
     }
-    /// The safeguards shown against one cause.
+    /// The safeguards shown against one cause's first consequence.
     fn guards(&self, cause: &str) -> Vec<String> {
-        let (all, scenario) = (self.all(), self.id(cause));
+        let (all, scenario) = (self.all(), self.scenario(cause));
         all.iter()
             .filter(|r| r.parent.as_ref() == Some(&scenario))
             .map(|link| all.iter().find(|r| Some(&r.id) == link.item.as_ref()).unwrap().text.clone())
             .collect()
     }
     fn first_link(&self, cause: &str) -> String {
-        let scenario = self.id(cause);
+        let scenario = self.scenario(cause);
         self.of(Kind::Link).into_iter().find(|r| r.parent.as_ref() == Some(&scenario)).unwrap().id
     }
     /// Same content, whatever order the file returns it in.
@@ -82,8 +88,10 @@ fn a_new_cause_goes_below_the_current_one() {
         consequence: None,
         values: Default::default(),
         items: Vec::new(),
+        cause_values: Default::default(),
+        more: Vec::new(),
     });
-    assert_eq!(b.texts(Kind::Scenario), ["A", "B", "C"]);
+    assert_eq!(b.texts(Kind::Cause), ["A", "B", "C"]);
 }
 
 #[test]
@@ -91,7 +99,7 @@ fn moving_past_the_end_stops_at_the_end() {
     let mut b = Bench::new(&["A", "B", "C"]);
     let id = b.id("A");
     b.run(Action::Move { id, by: 99 });
-    assert_eq!(b.texts(Kind::Scenario), ["B", "C", "A"]);
+    assert_eq!(b.texts(Kind::Cause), ["B", "C", "A"]);
 }
 
 #[test]
@@ -108,7 +116,7 @@ fn the_same_safeguard_is_stored_once() {
 fn a_safeguard_and_a_recommendation_may_share_wording() {
     let mut b = Bench::new(&["A"]);
     b.guard("A", "Add alarm");
-    let scenario = b.id("A");
+    let scenario = b.scenario("A");
     b.run(Action::AddItem { scenario, kind: Kind::Recommendation, text: "Add alarm".into() });
     assert_eq!((b.of(Kind::Safeguard).len(), b.of(Kind::Recommendation).len()), (1, 1));
 }
@@ -148,8 +156,9 @@ fn deleting_a_node_with_forty_thousand_rows_is_quick() {
             "DELETE FROM record_crc;
              INSERT INTO record (id, kind, parent, item, position, text, detail) VALUES ('n', 'node', NULL, NULL, 0, 'Node', '');
              INSERT INTO record (id, kind, parent, item, position, text, detail) VALUES ('d', 'deviation', 'n', NULL, 0, 'High', '');
+             INSERT INTO record (id, kind, parent, item, position, text, detail) VALUES ('c0', 'cause', 'd', NULL, 0, 'Cause 0', '');
              WITH RECURSIVE i(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM i WHERE i < 39999)
-             INSERT INTO record (id, kind, parent, item, position, text, detail) SELECT 's' || i, 'scenario', 'd', NULL, i, 'Cause ' || i, '' FROM i;",
+             INSERT INTO record (id, kind, parent, item, position, text, detail) SELECT 's' || i, 'scenario', 'c0', NULL, i, '', 'Consequence ' || i FROM i;",
         )
         .unwrap();
     let mut study = Study::open(&path).unwrap();
@@ -194,9 +203,10 @@ fn deleting_keeps_safeguards_that_others_still_use() {
 fn a_copied_scenario_shares_safeguards_but_not_ids() {
     let mut b = Bench::new(&["A", "B"]);
     b.guard("A", "Trip");
-    let id = b.id("A");
+    let id = b.scenario("A");
     b.run(Action::CopyScenario { id });
-    assert_eq!(b.texts(Kind::Scenario), ["A", "A", "B"]);
+    assert_eq!(b.texts(Kind::Cause), ["A", "B"]);
+    assert_eq!(b.of(Kind::Scenario).len(), 3);
     assert_eq!((b.of(Kind::Link).len(), b.of(Kind::Safeguard).len()), (2, 1));
 }
 
@@ -230,9 +240,11 @@ fn a_new_action_after_undo_clears_redo() {
         consequence: None,
         values: Default::default(),
         items: Vec::new(),
+        cause_values: Default::default(),
+        more: Vec::new(),
     });
     assert_eq!(b.study.redo().unwrap().changes, []);
-    assert_eq!(b.texts(Kind::Scenario), ["B"]);
+    assert_eq!(b.texts(Kind::Cause), ["B"]);
 }
 
 /// The charter's test: 100 mixed actions undo and redo to an identical study,

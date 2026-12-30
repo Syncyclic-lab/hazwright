@@ -5,14 +5,15 @@ import { layout, ownText, setupOf, stageOf } from './hazop';
 import { NOTHING, linesFor, type History } from './lookback';
 import type { Entries, Entry, Index, RoomData, RoomField } from './model';
 import { matrixOf, ratingOf, textOn } from './risk';
+import { causeGroups, filledCauseGroups } from './study-walk';
 
 /** An unrated chip is grey. */
 const NO_RANK = '#e0e0e0';
 
 /**
- * The cause being discussed, column by column, laid out the way the team set up
+ * The cause and consequence being discussed, column by column, laid out the way the team set up
  * its worksheet: their names, their order, their own columns, nothing hidden.
- * `scenario` is the cause the scribe is in; without one, the last cause is shown.
+ * `scenario` is the scenario (or cause) the scribe is in; without one, the last scenario is shown.
  */
 export function discussing(
   entries: Entries,
@@ -24,15 +25,28 @@ export function discussing(
 ): RoomData {
   const setup = setupOf(entries);
   const matrix = matrixOf(entries);
-  const causes = index.childrenOf(deviation.id);
-  const current = causes.find((c) => c.id === scenario) ?? causes[causes.length - 1];
-  const deviations = index.childrenOf(node.id);
+  const groups = causeGroups(index, deviation.id);
+  const flat: { groupIndex: number; subIndex: number; subCount: number; cause: Entry; scenario: Entry }[] = [];
+  groups.forEach((g, gi) => {
+    const n = g.scenarios.length;
+    g.scenarios.forEach((sc, si) => flat.push({ groupIndex: gi, subIndex: si, subCount: n, cause: g.cause, scenario: sc }));
+  });
+  const picked =
+    flat.find((x) => x.scenario.id === scenario) ??
+    flat.find((x) => x.cause.id === scenario) ??
+    flat[flat.length - 1];
+  const current = picked?.scenario;
+  const deviations = index.childrenOf(node.id).filter((d) => d.kind === 'deviation');
 
   const fields = layout(setup, matrix.stages)
     .filter((column) => !column.hidden)
     .map((column): RoomField => {
       const lines = current ? linesFor(entries, index, matrix, column, current).filter(Boolean) : [];
-      const field = { id: column.id, name: column.name, type: column.type, lines };
+      const name =
+        column.id === 'consequence' && picked && picked.subCount > 1
+          ? `${column.name} (${picked.subIndex + 1} of ${picked.subCount})`
+          : column.name;
+      const field = { id: column.id, name, type: column.type, lines };
       if (column.type !== 'risk') return field;
       const rank = current && ratingOf(matrix, current, stageOf(column)).worst?.risk;
       const color = rank?.color ?? NO_RANK;
@@ -46,11 +60,11 @@ export function discussing(
     nodeFields: setup.nodeFields.filter((f) => !f.hidden).map((f) => ({ name: f.name, value: ownText(f, node) })),
     deviation: deviation.text,
     fields,
-    causeNumber: current ? causes.indexOf(current) + 1 : 0,
-    causeCount: causes.length,
+    causeNumber: picked ? picked.groupIndex + 1 : 0,
+    causeCount: groups.length,
     deviationId: deviation.id,
     causeId: current?.id ?? '',
-    deviationsDone: deviations.filter((d) => index.childrenOf(d.id).length > 0).length,
+    deviationsDone: deviations.filter((d) => filledCauseGroups(index, d.id, entries).length > 0).length,
     deviationCount: deviations.length,
     typing: '',
   };

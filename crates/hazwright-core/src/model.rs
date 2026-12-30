@@ -9,8 +9,13 @@ pub type Values = BTreeMap<String, String>;
 /// What a record is. A study is a tree:
 ///
 /// ```text
-/// node > deviation > scenario > link --> safeguard or recommendation
+/// node > deviation > cause > scenario > link --> safeguard or recommendation
 /// ```
+///
+/// A cause is typed once. Each of its consequences is a scenario under it
+/// (one cause and one consequence, which is also what one LOPA sheet covers),
+/// so every cause has at least one scenario. Ratings, safeguards and
+/// recommendations belong to the scenario.
 ///
 /// A safeguard is stored once. Each scenario that relies on it holds a link,
 /// which is why correcting its wording corrects it everywhere.
@@ -22,6 +27,9 @@ pub type Values = BTreeMap<String, String>;
 pub enum Kind {
     Node,
     Deviation,
+    /// The wording of a cause, stored once, with the columns left of Consequence.
+    Cause,
+    /// One consequence of a cause, with its ratings and everything right of Cause.
     Scenario,
     Link,
     Safeguard,
@@ -38,6 +46,7 @@ impl Kind {
         match self {
             Kind::Node => "node",
             Kind::Deviation => "deviation",
+            Kind::Cause => "cause",
             Kind::Scenario => "scenario",
             Kind::Link => "link",
             Kind::Safeguard => "safeguard",
@@ -53,6 +62,7 @@ impl Kind {
         Some(match text {
             "node" => Kind::Node,
             "deviation" => Kind::Deviation,
+            "cause" => Kind::Cause,
             "scenario" => Kind::Scenario,
             "link" => Kind::Link,
             "safeguard" => Kind::Safeguard,
@@ -77,7 +87,8 @@ impl Kind {
 /// |---------------------------|----------------|---------------|
 /// | node                      | name           | design intent |
 /// | deviation                 | name           | not used      |
-/// | scenario                  | cause          | consequence   |
+/// | cause                     | cause wording  | not used      |
+/// | scenario                  | not used, empty | consequence  |
 /// | safeguard, recommendation | the wording    | not used      |
 /// | link                      | not used       | not used      |
 /// | setup                     | section name   | settings, JSON|

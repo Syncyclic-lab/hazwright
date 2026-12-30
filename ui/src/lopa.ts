@@ -340,12 +340,31 @@ export function summarize(entries: Entries, index: Index) {
   });
 }
 
-/** The HAZOP cause a sheet was started from, if it is still there. */
+/**
+ * The HAZOP scenario a sheet was started from, if it is still there. A LOPA sheet covers
+ * one cause with one consequence, so `lopa.from` holds a scenario id: `cause` is that
+ * scenario (ratings, safeguards), `text` is the cause wording read from its cause record,
+ * `consequence` is the scenario's consequence. A legacy scenario sitting straight under a
+ * deviation carries its own wording.
+ */
 export function causeOf(entries: Entries, sheet: Entry) {
   const cause = entries.get(sheet.values[KEY.from] ?? '');
-  const deviation = cause && entries.get(cause.parent ?? '');
-  const node = deviation && entries.get(deviation.parent ?? '');
-  return node ? { cause, deviation, node } : null;
+  if (!cause || (cause.kind !== 'scenario' && cause.kind !== 'cause')) return null;
+  const parent = entries.get(cause.parent ?? '');
+  const record = cause.kind === 'cause' ? cause : parent?.kind === 'cause' ? parent : undefined;
+  const deviation = record && record !== cause ? entries.get(record.parent ?? '') : parent;
+  if (deviation?.kind !== 'deviation') return null;
+  const node = entries.get(deviation.parent ?? '');
+  if (!node) return null;
+  return {
+    cause,
+    deviation,
+    node,
+    /** The cause record, or the legacy scenario standing in for it. */
+    causeEntry: record ?? cause,
+    text: record ? record.text : cause.text,
+    consequence: cause.kind === 'scenario' ? cause.detail : '',
+  };
 }
 
 /** Safeguards on that cause which the sheet does not list as layers. */

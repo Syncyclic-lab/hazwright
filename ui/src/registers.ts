@@ -1,8 +1,8 @@
 import {asChance,causeOf,KEY,notCounted,rowsOf,setupOf as lopaOf,shortAnswer,silFor,summarize} from './lopa';
-import {buildIndex,type Entries,type Entry,type ItemKind} from './model';
-import {isBlankCause} from './quality';
+import {buildIndex,causeCountLabel,type Entries,type Entry,type ItemKind} from './model';
 import {detailsOf,nodeKey} from './report';
 import {matrixOf,ratingOf,ratingText,type Matrix,type Named,type RiskLevel} from './risk';
+import {compareRefs,walkDeviation} from './study-walk';
 export type RegisterTab='recommendations'|'safeguards'|'scenarios'|'sce';
 export type SortDirection='asc'|'desc';
 export type RiskSummary={
@@ -11,7 +11,7 @@ severityCode:string;severityName:string;severityIndex:number;
 likelihoodCode:string;likelihoodName:string;likelihoodIndex:number;label:string;
 };
 type NodeLoc={nodeId:string;nodeNumber:number;nodeName:string;deviationId:string;deviationName:string;inReport:boolean};
-export type CauseRefInfo=NodeLoc&{causeId:string;ref:string;text:string;consequence:string;linkId?:string};
+export type CauseRefInfo=NodeLoc&{causeId:string;causeRecordId?:string;ref:string;text:string;consequence:string;linkId?:string};
 export type LopaGapSummary={
 sheetId:string;sheetNumber:number;title:string;state:'met'|'short'|'incomplete';
 shortAnswer:string;gapFactor:number|null;sil:string|null;reason:string|null;
@@ -32,7 +32,7 @@ unlistedOnLopa:{sheetId:string;sheetNumber:number;title:string}[];
 reuseScope:'none'|'causes'|'lopa'|'both';commonCauseReasons:string[];commonCauseWarning:string|null;worstRisk:RiskSummary|null;
 };
 export type ScenarioRow=NodeLoc&{
-causeId:string;ref:string;cause:string;consequence:string;ratings:Record<string,RiskSummary|null>;
+causeId:string;causeRecordId:string;ref:string;cause:string;consequence:string;ratings:Record<string,RiskSummary|null>;
 before:RiskSummary|null;after:RiskSummary|null;safeguardRefs:string[];safeguardCount:number;
 recommendationRefs:string[];recommendationCount:number;lopaSheets:LopaGapSummary[];
 hasRecommendation:boolean;hasLopa:boolean;hasLopaGap:boolean;
@@ -40,25 +40,14 @@ hasRecommendation:boolean;hasLopa:boolean;hasLopaGap:boolean;
 export type StudyRegisters={
 recommendations:RecommendationRow[];recommendationCustomColumns:CustomColumnDef[];
 safeguards:SafeguardRow[];scenarios:ScenarioRow[];
+causeCount:number;consequenceCount:number;
 matrix:Matrix;stages:Named[];risks:RiskLevel[];
 nodes:{id:string;number:number;name:string;inReport:boolean}[];
 };
 const norm=(t:string)=>t.trim().replace(/\s+/g,' ').toLowerCase();
 const cmpRisk=(a:RiskSummary|null,b:RiskSummary|null):number=>
 !a||!b?(!a&&!b?0:!a?-1:1):a.riskIndex-b.riskIndex||a.severityIndex-b.severityIndex||a.likelihoodIndex-b.likelihoodIndex;
-function cmpRef(a:string,b:string):number{
-let ia=0,ib=0;
-while(ia<a.length&&(a.charCodeAt(ia)|32)>=97&&(a.charCodeAt(ia)|32)<=122)ia++;
-while(ib<b.length&&(b.charCodeAt(ib)|32)>=97&&(b.charCodeAt(ib)|32)<=122)ib++;
-while(ia<a.length||ib<b.length){
-let na=0,nb=0;
-while(ia<a.length&&a.charCodeAt(ia)!==46)na=na*10+(a.charCodeAt(ia++)-48);
-while(ib<b.length&&b.charCodeAt(ib)!==46)nb=nb*10+(b.charCodeAt(ib++)-48);
-if(na!==nb)return na-nb;
-ia++;ib++;
-}
-return a===b?0:a.localeCompare(b);
-}
+const cmpRef=compareRefs;
 const rCache=new WeakMap<Entries,{size:number;res:StudyRegisters}>();
 export function buildRegisters(entries:Entries):StudyRegisters{
 const hit=rCache.get(entries);
@@ -90,21 +79,25 @@ if(layer.values[KEY.from])addPre(`i:${layer.values[KEY.from]}`,pre);
 addPre(`w:${norm(layer.text)}`,pre);
 }
 });
-const causeRefs=new Map<string,string>();
+const causeRefs=new Map<string,string>(),seenCauses=new Set<string>();
 type Acc={ref:string;kind:ItemKind;item:Entry;causes:CauseRefInfo[];inReport:boolean;nodeIds:string[];nodeNames:string[];worst:(RiskSummary|null)[]};
 const items=new Map<string,Acc>(),cnt={safeguard:0,recommendation:0},scenarios:ScenarioRow[]=[];
 for(const nm of [...nodes.filter((n)=>n.inReport),...nodes.filter((n)=>!n.inReport)]){
+const nodeEntry=entries.get(nm.id);
+if(!nodeEntry)continue;
 index.childrenOf(nm.id).forEach((dev,d)=>{
+if(dev.kind!=='deviation')return;
 const loc:NodeLoc={nodeId:nm.id,nodeNumber:nm.number,nodeName:nm.name,deviationId:dev.id,deviationName:dev.text,inReport:nm.inReport};
-index.childrenOf(dev.id).filter((sc)=>!isBlankCause(index,sc,entries)).forEach((sc,c)=>{
-const ref=`${nm.number}.${d+1}.${c+1}`;
+walkDeviation(entries,index,nodeEntry,nm.number,dev,d+1).forEach((slot)=>{
+const {scenario:sc,ref,causeText:ct,consequence:cq,cause:causeRec}=slot;
+seenCauses.add(causeRec.id);
 causeRefs.set(sc.id,ref);
 const ratings:Record<string,RiskSummary|null>={},stArr=m.stages.map((st)=>(ratings[st.id]=rate(sc,st)));
 const sRefs:string[]=[],rRefs:string[]=[],lks=index.childrenOf(sc.id);
 for(const kind of ['safeguard','recommendation'] as const)for(const lk of lks){
 const it=lk.item?entries.get(lk.item):undefined;
 if(it?.kind!==kind)continue;
-const ci:CauseRefInfo={...loc,causeId:sc.id,ref,text:sc.text,consequence:sc.detail,linkId:lk.id};
+const ci:CauseRefInfo={...loc,causeId:sc.id,causeRecordId:causeRec.id,ref,text:ct,consequence:cq,linkId:lk.id};
 let acc=items.get(it.id);
 if(acc){
 acc.causes.push(ci);
@@ -118,7 +111,7 @@ items.set(it.id,acc);
 (kind==='safeguard'?sRefs:rRefs).push(acc.ref);
 }
 const shs=lopaByCause.get(sc.id)??[];
-scenarios.push({...loc,causeId:sc.id,ref,cause:sc.text,consequence:sc.detail,ratings,before:firstSt?stArr[0]!:null,after:lastSt?stArr[sLen-1]!:null,safeguardRefs:sRefs,safeguardCount:sRefs.length,recommendationRefs:rRefs,recommendationCount:rRefs.length,lopaSheets:shs,hasRecommendation:rRefs.length>0,hasLopa:shs.length>0,hasLopaGap:shs.some((g)=>g.state==='short')});
+scenarios.push({...loc,causeId:sc.id,causeRecordId:causeRec.id,ref,cause:ct,consequence:cq,ratings,before:firstSt?stArr[0]!:null,after:lastSt?stArr[sLen-1]!:null,safeguardRefs:sRefs,safeguardCount:sRefs.length,recommendationRefs:rRefs,recommendationCount:rRefs.length,lopaSheets:shs,hasRecommendation:rRefs.length>0,hasLopa:shs.length>0,hasLopaGap:shs.some((g)=>g.state==='short')});
 });
 });
 }
@@ -135,6 +128,7 @@ for(const [k,v] of Object.entries(acc.item.values))if(v){customKeys.add(k);custo
 recommendations.push({...base,worstByStage,worstBefore:firstSt?acc.worst[0]!:null,worstAfter:lastSt?acc.worst[sLen-1]!:null,lopaGaps,hasLopaGap:lopaGaps.some((g)=>g.state==='short'),customFields,shared:acc.causes.length>1});
 }else{
 const cIds=new Set(acc.causes.map((c)=>c.causeId));
+const distinctCauses=new Set(acc.causes.map((c)=>c.causeRecordId??c.causeId)).size;
 const fH=layerMap.get(`i:${acc.item.id}`),wH=layerMap.get(`w:${norm(acc.item.text)}`);
 const matched=fH&&wH?[...fH,...wH.filter((h)=>!fH.some((f)=>f.ord===h.ord))].sort((a,b)=>a.ord-b.ord):(fH??wH??[]);
 const seenSh=new Set<string>(),cntSh=new Set<string>();
@@ -147,7 +141,7 @@ for(const c of acc.causes)for(const g of lopaByCause.get(c.causeId)??[])if(!seen
 if(unl.length>1)unl.sort((a,b)=>a.sheetNumber-b.sheetNumber);
 const csc=cntSh.size,mc=acc.causes.length>1,ml=csc>1,reasons:string[]=[];
 if(ml)reasons.push(`Credited on ${csc} LOPA sheets (check independence / common-cause failure)`);
-if(mc)reasons.push(`Shared across ${acc.causes.length} HAZOP causes`);
+if(mc)reasons.push(distinctCauses===acc.causes.length?`Shared across ${acc.causes.length} HAZOP causes`:`Shared across ${causeCountLabel(distinctCauses,acc.causes.length)}`);
 safeguards.push({...base,lopaSheets,countedSheetCount:csc,totalLopaLinkCount:lopaSheets.length,unlistedOnLopa:unl,reuseScope:ml&&mc?'both':ml?'lopa':mc?'causes':'none',commonCauseReasons:reasons,commonCauseWarning:reasons.length?reasons.join(' · '):null,worstRisk:firstSt?acc.worst[0]!:null});
 }
 }
@@ -155,6 +149,7 @@ const res:StudyRegisters={
 recommendations,
 recommendationCustomColumns:[...customKeys].sort().map((key)=>{const w=key.replace(/^(col\.|rec\.|meta\.)/,'').replace(/[_.-]+/g,' ').trim();return {key,label:w?w[0]!.toUpperCase()+w.slice(1):key};}),
 safeguards,scenarios:sortScenarios(scenarios,'rank','desc'),
+causeCount:seenCauses.size,consequenceCount:scenarios.length,
 matrix:m,stages:m.stages,risks:m.risks,nodes,
 };
 rCache.set(entries,{size:entries.size,res});

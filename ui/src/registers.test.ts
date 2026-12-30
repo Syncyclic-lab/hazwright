@@ -286,4 +286,58 @@ describe('High-Risk Scenarios Register', () => {
     expect(reg.scenarios.find((s) => s.causeId === 'c1')?.ref).toBe('1.1.1');
     expect(reportStudy.refs.get('c1')).toBe('1.1.1');
   });
+
+  it('walks deviation > cause > scenario with 1.1.1a/b/c refs, cause wording from parent cause, and legacy fallback', async () => {
+    const { subrowStudy } = await import('./walk-fixture');
+    const study = subrowStudy([
+      entry('lopa-b', 'lopa', {
+        text: 'Flare lift LOPA',
+        values: { [KEY.from]: 's1b', [KEY.event]: 'Level transmitter reads low', [KEY.frequency]: '0.1', [KEY.severity]: 's3' },
+      }),
+    ]);
+    const reg = buildRegisters(study);
+
+    expect(reg.causeCount).toBe(3);
+    expect(reg.consequenceCount).toBe(5);
+    const byRef = sortScenarios(reg.scenarios, 'ref', 'asc');
+    expect(byRef.map((s) => [s.ref, s.cause, s.consequence])).toEqual([
+      ['1.1.1a', 'Level transmitter reads low', 'Drum overfills'],
+      ['1.1.1b', 'Level transmitter reads low', 'Relief valve lifts to flare'],
+      ['1.1.1c', 'Level transmitter reads low', 'Liquid carry-over to compressor'],
+      ['1.1.2', 'Outlet valve fails closed', 'Drum overfills'],
+      ['1.2.1', 'Legacy cause wording', 'Legacy consequence'],
+    ]);
+    // LOPA linked to s1b resolves ref 1.1.1b
+    expect(byRef.find((s) => s.causeId === 's1b')?.hasLopa).toBe(true);
+    // Safeguard g2 is shared across s1a & s1b of the same cause c1
+    const s2 = reg.safeguards.find((s) => s.itemId === 'g2')!;
+    expect(s2.causes.map((c) => c.ref)).toEqual(['1.1.1a', '1.1.1b']);
+    expect(s2.commonCauseWarning).toContain('1 cause, 2 consequences');
+    // Recommendation r1 is linked to s1c with ref 1.1.1c and cause wording from c1
+    const r1 = reg.recommendations.find((r) => r.itemId === 'r1')!;
+    expect(r1.causes[0]?.ref).toBe('1.1.1c');
+    expect(r1.causes[0]?.text).toBe('Level transmitter reads low');
+  });
+
+  it('renders recommendation column with rec-col, content-sized reg-fit columns, and Reword in reg-wording (Item D)', async () => {
+    const { createElement } = await import('react');
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const { RegistersScreen } = await import('./RegistersScreen');
+    const study = buildFixture();
+    const html = renderToStaticMarkup(
+      createElement(RegistersScreen, {
+        entries: study,
+        initialTab: 'recommendations',
+        onJump: () => {},
+        onEditItem: () => {},
+        onUpdateTracking: () => {},
+      }),
+    );
+    expect(html).toContain('<th class="rec-col"');
+    expect(html).toContain('<td class="reg-wide rec-col"');
+    expect(html).toContain('class="reg-fit"');
+    expect(html).toContain('class="reg-fit reg-track-cell"');
+    expect(html).toContain('class="reg-wording"');
+    expect(html).toContain('reg-reword-btn');
+  });
 });

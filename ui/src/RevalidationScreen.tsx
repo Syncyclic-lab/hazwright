@@ -2,8 +2,8 @@ import { useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'rea
 import { buildIndex, type Entries } from './model';
 import {
   ATTACHMENT_CATEGORIES, ATTACHMENT_CATEGORY_LABELS, MOC_STATUS_OPTIONS,
-  addAttachment, addMoc, attachmentsOf, diffStudies, formatAttachmentsForReport, formatRevalidationChangeLog,
-  mergeImportedMocs, newMocItem, newReportAttachment, parseAttachmentFile, parseMocList,
+  addAttachment, addMoc, attachmentsOf, consequenceLabel, diffStudies, formatAttachmentsForReport, formatRevalidationChangeLog,
+  mergeImportedMocs, newMocItem, newReportAttachment, nodeCauseParts, parseAttachmentFile, parseMocList,
   removeAttachment, removeMoc, reorderAttachment, revalidationOf, toggleAttachmentInReport,
   updateAttachment, updateMoc, updateRevalidationMeta,
   type AttachmentCategory, type AttachmentFormat, type AttachmentsData, type MocItem,
@@ -143,9 +143,9 @@ export function RevalidationScreen({
     const q = dQuery.trim().toLowerCase(), hit = (s: string) => !q || s.toLowerCase().includes(q), want = (k: DeltaFilter) => dFilter === 'all' || dFilter === k;
     return {
       nodes: !diff || overdueOnly || !want('nodes') ? [] : diff.nodes.filter((n) => n.status !== 'unchanged' && hit(`${n.displayName} ${n.fieldChanges.map((f) => `${f.before} ${f.after}`).join(' ')}`)),
-      causes: !diff || overdueOnly || !want('causes') ? [] : diff.causes.filter((c) => hit(`${c.nodeName} ${c.deviationName} ${c.baselineCause ?? ''} ${c.currentCause ?? ''} ${c.baselineConsequence ?? ''} ${c.currentConsequence ?? ''}`)),
-      sgs: !diff || overdueOnly || !want('safeguards') ? [] : diff.safeguards.filter((sg) => hit(`${sg.nodeName} ${sg.deviationName} ${sg.causeText} ${sg.text}`)),
-      risks: !diff || overdueOnly || !want('risk') ? [] : diff.riskChanges.filter((r) => hit(`${r.nodeName} ${r.deviationName} ${r.causeText} ${r.stageName} ${r.beforeRating} ${r.afterRating}`)),
+      causes: !diff || overdueOnly || !want('causes') ? [] : diff.causes.filter((c) => hit(`${c.nodeName} ${c.deviationName} ${c.baselineRef ?? ''} ${c.currentRef ?? ''} ${c.baselineCause ?? ''} ${c.currentCause ?? ''} ${c.baselineConsequence ?? ''} ${c.currentConsequence ?? ''}`)),
+      sgs: !diff || overdueOnly || !want('safeguards') ? [] : diff.safeguards.filter((sg) => hit(`${sg.nodeName} ${sg.deviationName} ${sg.ref ?? ''} ${sg.causeText} ${sg.consequence ?? ''} ${sg.text}`)),
+      risks: !diff || overdueOnly || !want('risk') ? [] : diff.riskChanges.filter((r) => hit(`${r.nodeName} ${r.deviationName} ${r.ref ?? ''} ${r.causeText} ${r.consequence ?? ''} ${r.stageName} ${r.beforeRating} ${r.afterRating}`)),
       recs: !diff || !want('recommendations') ? [] : diff.recommendations.filter((r) => (!overdueOnly || r.isOverdue) && hit(`${r.text} ${r.owner} ${r.currentStatus} ${r.nodeNames.join(' ')}`)),
     };
   }, [diff, dFilter, overdueOnly, dQuery]);
@@ -214,7 +214,7 @@ export function RevalidationScreen({
                 <div className="rev-kpi-grid">
                   {[
                     ['Nodes', `+${diff.summary.nodesAdded} / ~${diff.summary.nodesModified} / -${diff.summary.nodesRemoved}`, `${diff.summary.nodesUnchanged} unchanged`, ''],
-                    ['Causes & Scenarios', `+${diff.summary.causesAdded} / ~${diff.summary.causesModified} / -${diff.summary.causesRemoved}`, 'Added / Modified / Removed', ''],
+                    ['Causes & Consequences', `+${diff.summary.causesAdded} / ~${diff.summary.causesModified} / -${diff.summary.causesRemoved}`, 'Added / Modified / Removed', ''],
                     ['Safeguards', `+${diff.summary.safeguardsAdded} / -${diff.summary.safeguardsRemoved}`, 'Added / Removed', ''],
                     ['Risk Rating Changes', String(diff.summary.riskRatingsChanged), `${diff.summary.riskIncreased} increased · ${diff.summary.riskDecreased} decreased`, diff.summary.riskIncreased > 0 ? ' is-warn' : ''],
                     ['Recommendations', `${diff.summary.recommendationsOverdue} overdue`, `+${diff.summary.recommendationsAdded} added · ${diff.summary.recommendationsClosed} closed · ${diff.summary.recommendationsStillOpen} open`, diff.summary.recommendationsOverdue > 0 ? ' is-danger' : diff.summary.recommendationsClosed > 0 ? ' is-success' : ''],
@@ -248,7 +248,7 @@ export function RevalidationScreen({
                   ) : (
                     <div className="rev-delta-list">
                       {vis.nodes.map((n, i) => {
-                        const sum = [n.addedDeviations.length && `+${n.addedDeviations.length} deviation(s)`, n.removedDeviations.length && `-${n.removedDeviations.length} deviation(s)`, n.addedCauses && `+${n.addedCauses} cause(s)`, n.modifiedCauses && `${n.modifiedCauses} modified cause(s)`, n.removedCauses && `-${n.removedCauses} cause(s)`].filter(Boolean).join(' · ');
+                        const sum = [n.addedDeviations.length && `+${n.addedDeviations.length} deviation(s)`, n.removedDeviations.length && `-${n.removedDeviations.length} deviation(s)`, ...nodeCauseParts(n)].filter(Boolean).join(' · ');
                         return (
                           <DeltaItem key={`node-${n.currentId ?? n.baselineId ?? i}`} badgeCls={n.status} badge={`NODE ${n.status.toUpperCase()}`} title={n.displayName} action={n.currentId && onJumpToNode ? <Button kind="subtle" onClick={() => onJumpToNode(n.currentId!)}>Open node</Button> : null}>
                             {n.fieldChanges.map((fc, fi) => <DiffPair key={fi} label={fc.field} before={fc.before || '(empty)'} after={fc.after || '(empty)'} />)}
@@ -257,17 +257,17 @@ export function RevalidationScreen({
                         );
                       })}
                       {vis.causes.map((c, i) => (
-                        <DeltaItem key={`cause-${c.currentId ?? c.baselineId ?? i}`} badgeCls={c.status} badge={`CAUSE ${c.status.toUpperCase()}`} context={<Ctx c={`${c.nodeName} › ${c.deviationName}`} />}>
-                          {c.status === 'modified' ? c.changes.map((ch, ci) => <DiffPair key={ci} label={ch.field} before={ch.before || '(empty)'} after={ch.after || '(empty)'} />) : <div className="rev-delta-detail">{c.currentCause || c.baselineCause}</div>}
+                        <DeltaItem key={`cause-${c.currentId ?? c.baselineId ?? i}`} badgeCls={c.status} badge={`CAUSE ${c.status.toUpperCase()}`} context={<Ctx c={`${c.nodeName} › ${c.deviationName}${(c.currentRef ?? c.baselineRef) ? ` › ${c.currentRef ?? c.baselineRef}` : ''}`} />}>
+                          {c.status === 'modified' ? c.changes.map((ch, ci) => <DiffPair key={ci} label={ch.field} before={ch.before || '(empty)'} after={ch.after || '(empty)'} />) : <div className="rev-delta-detail">{c.status === 'added' ? consequenceLabel(c.currentRef, c.currentCause, c.currentConsequence) : consequenceLabel(c.baselineRef, c.baselineCause, c.baselineConsequence)}</div>}
                         </DeltaItem>
                       ))}
                       {vis.sgs.map((sg, i) => (
-                        <DeltaItem key={`sg-${sg.itemId}-${i}`} badgeCls={sg.status} badge={`SAFEGUARD ${sg.status.toUpperCase()}`} context={<Ctx c={`${sg.nodeName} › ${sg.deviationName} › ${sg.causeText}`} />}>
+                        <DeltaItem key={`sg-${sg.itemId}-${i}`} badgeCls={sg.status} badge={`SAFEGUARD ${sg.status.toUpperCase()}`} context={<Ctx c={`${sg.nodeName} › ${sg.deviationName} › ${consequenceLabel(sg.ref, sg.causeText, sg.consequence)}`} />}>
                           <div className="rev-delta-detail">{sg.text}</div>
                         </DeltaItem>
                       ))}
                       {vis.risks.map((r, i) => (
-                        <DeltaItem key={`risk-${r.causeId}-${r.stageId}-${i}`} badgeCls={r.direction} badge={`RISK ${r.direction.toUpperCase()}`} title={r.stageName} context={<Ctx c={`${r.nodeName} › ${r.deviationName} › ${r.causeText}`} />}>
+                        <DeltaItem key={`risk-${r.causeId}-${r.stageId}-${i}`} badgeCls={r.direction} badge={`RISK ${r.direction.toUpperCase()}`} title={r.stageName} context={<Ctx c={`${r.nodeName} › ${r.deviationName} › ${consequenceLabel(r.ref, r.causeText, r.consequence)}`} />}>
                           <DiffPair before={r.beforeRating} after={r.afterRating} />
                         </DeltaItem>
                       ))}

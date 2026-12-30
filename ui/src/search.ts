@@ -1,9 +1,10 @@
 import type {Action} from './api';
 import type {Column} from './columns';
-import {ownText,setupOf as hazopOf,valueKey} from './hazop';
+import {causeSideColumns,ownText,setupOf as hazopOf,valueKey} from './hazop';
 import {causeOf,KEY,setupOf as lopaOf,sheetsOf} from './lopa';
-import {buildIndex,type Entries,type Entry,type Index,type ItemKind} from './model';
+import {buildIndex,consequenceLetter,type Entries,type Entry,type Index,type ItemKind} from './model';
 import {buildRegisters} from './registers';
+import {filledCauseGroups,walkScenarios} from './study-walk';
 export type SearchArea='hazop'|'lopa';
 export type SearchKind='node'|'deviation'|'cause'|'consequence'|'safeguard'|'recommendation'|'column'|'lopa'|'layer'|'modifier';
 export const SEARCH_KIND_LABELS:Record<SearchKind,string>={node:'Node',deviation:'Deviation',cause:'Cause',consequence:'Consequence',safeguard:'Safeguard',recommendation:'Recommendation',column:'Custom column',lopa:'LOPA sheet',layer:'Protection layer',modifier:'Modifier'};
@@ -53,7 +54,7 @@ if(r<src.length){const s=src.lastIndexOf(' ',r);if(s>end&&s<r)r=s;}
 const pre=l>0?'…':'',suf=r<src.length?'…':'';
 return {text:`${pre}${src.slice(l,r)}${suf}`,start:pre.length+(start-l),end:pre.length+(end-l)};
 }
-type Cached={size:number;idx:Index;sheets:Entry[];nodeNum:Map<string,number>;nBlobs:string[];sBlobs:string[];iBlobs:Record<ItemKind,string>;byW?:Map<string,Entry[]>};
+type Cached={size:number;idx:Index;sheets:Entry[];scenRef:Map<string,string>;nBlobs:string[];sBlobs:string[];iBlobs:Record<ItemKind,string>;byW?:Map<string,Entry[]>};
 const sCache=new WeakMap<Entries,Cached>();
 const blobOf=(es:Entry[])=>es.map((e)=>`${e.text}\n${e.detail}\n${Object.values(e.values).join('\n')}`).join('\n').toLowerCase();
 function cachedOf(entries:Entries):Cached{
@@ -61,9 +62,11 @@ let c=sCache.get(entries);
 if(!c||c.size!==entries.size){
 const idx=buildIndex(entries),sheets=sheetsOf(entries),hz=hazopOf(entries),lp=lopaOf(entries);
 const lw=[...hz.nodeFields,...hz.columns,...lp.columns].flatMap((col)=>(col.type==='list'?col.choices.map((ch)=>ch.name):[])).join('\n').toLowerCase();
-const nBlobs=idx.nodes.map((n)=>`${lw}\n${blobOf([n,...idx.childrenOf(n.id).flatMap((d)=>[d,...idx.childrenOf(d.id)])])}`);
+const nBlobs=idx.nodes.map((n)=>`${lw}\n${blobOf([n,...idx.childrenOf(n.id).flatMap((d)=>[d,...idx.childrenOf(d.id).flatMap((ch)=>(ch.kind==='cause'?[ch,...idx.childrenOf(ch.id)]:[ch]))])])}`);
 const sBlobs=sheets.map((s)=>`${lw}\n${blobOf([s,...idx.childrenOf(s.id)])}`);
-c={size:entries.size,idx,sheets,nodeNum:new Map(idx.nodes.map((n,i)=>[n.id,i+1])),nBlobs,sBlobs,iBlobs:{safeguard:blobOf(idx.items.safeguard),recommendation:blobOf(idx.items.recommendation)}};
+const scenRef=new Map<string,string>();
+for(const slot of walkScenarios(entries,idx))scenRef.set(slot.scenario.id,slot.ref);
+c={size:entries.size,idx,sheets,scenRef,nBlobs,sBlobs,iBlobs:{safeguard:blobOf(idx.items.safeguard),recommendation:blobOf(idx.items.recommendation)}};
 sCache.set(entries,c);
 }
 return c;
@@ -75,8 +78,10 @@ const ndlLow=query.toLowerCase(),ndl=matchCase?query:ndlLow,skip=!ndlLow.include
 const scan=(t:string)=>spansOf(t,ndl,matchCase,wholeWord);
 const wantH=!areas?.length||areas.includes('hazop'),wantL=!areas?.length||areas.includes('lopa');
 const kSet=kinds?.length?new Set(kinds):null,want=(k:SearchKind)=>!kSet||kSet.has(k);
-const {idx,sheets,nodeNum,nBlobs,sBlobs,iBlobs}=cachedOf(entries);
+const {idx,sheets,scenRef,nBlobs,sBlobs,iBlobs}=cachedOf(entries);
 const hz=hazopOf(entries),nCols=hz.nodeFields,cCols=hz.columns.filter((c)=>!c.builtin&&c.type!=='risk'),lCols=lopaOf(entries).columns.filter((c)=>c.type!=='risk');
+const causeSideIds=new Set(causeSideColumns(hz.columns).map((c)=>c.id));
+const causeCols=cCols.filter((c)=>causeSideIds.has(c.id)),scenCols=cCols.filter((c)=>!causeSideIds.has(c.id));
 const out:SearchMatch[]=[];
 const push=(sp:Span[],area:SearchArea,kind:SearchKind,entryId:string,slot:SearchMatch['slot'],context:string,fieldLabel:string,fullText:string,target:JumpTarget,ref?:string,nId?:string,affectedCauses=0,causeRefs:string[]=[],replaceable=true,readOnlyReason?:string,shared=false)=>{
 const sk=slotKey(slot);
@@ -102,15 +107,27 @@ const sp=scan(tx);if(sp.length)push(sp,'hazop','node',node.id,sl,nCtx,lb,tx,hzT(
 if(wCol&&nCols.length)scanCols(nCols,'hazop',node,(c)=>[nCtx,hzT(node.id,undefined,undefined,`node:${node.id}:col:${c.id}`),nRef,node.id]);
 if(!wD&&!wC&&!wX&&!(wCol&&cCols.length))return;
 idx.childrenOf(node.id).forEach((dev,d)=>{
+if(dev.kind!=='deviation')return;
 const dRef=`${num}.${d+1}`;
 if(wD){const sp=scan(dev.text);if(sp.length)push(sp,'hazop','deviation',dev.id,F_T,`${dRef} · ${node.text||`Node ${num}`}`,'Deviation',dev.text,hzT(node.id,dev.id),dRef,node.id);}
 if(!wC&&!wX&&!(wCol&&cCols.length))return;
-idx.childrenOf(dev.id).forEach((sc,c)=>{
-for(const [on,kd,sl,lb,tx,sfx] of [[wC,'cause',F_T,'Cause',sc.text,'text'],[wX,'consequence',F_D,'Consequence',sc.detail,'detail']] as const)if(on){
-const sp=scan(tx);
-if(sp.length){const r=`${dRef}.${c+1}`;push(sp,'hazop',kd,sc.id,sl,`${r} · ${dev.text||'Deviation'}`,lb,tx,hzT(node.id,dev.id,sc.id,`${sc.id}:${sfx}`),r,node.id,1,[r]);}
+filledCauseGroups(idx,dev.id,entries).forEach((g,c)=>{
+const causeRef=`${dRef}.${c+1}`,firstSc=g.scenarios[0]??g.cause;
+const allRefs=g.scenarios.map((_,k)=>`${causeRef}${consequenceLetter(k,g.scenarios.length)}`);
+const cRefs=allRefs.length?allRefs:[causeRef],cAff=cRefs.length;
+if(wC){
+const sp=scan(g.text);
+if(sp.length)push(sp,'hazop','cause',g.cause.id,F_T,`${causeRef} · ${dev.text||'Deviation'}`,'Cause',g.text,hzT(node.id,dev.id,firstSc.id,`${g.cause.id}:text`),causeRef,node.id,cAff,cRefs);
 }
-if(wCol&&cCols.length)scanCols(cCols,'hazop',sc,(col)=>{const r=`${dRef}.${c+1}`;return [`${r} · ${dev.text||'Deviation'}`,hzT(node.id,dev.id,sc.id,`${sc.id}:col:${col.id}`),r,node.id,1,[r]];});
+if(wCol&&causeCols.length)scanCols(causeCols,'hazop',g.cause,(col)=>[`${causeRef} · ${dev.text||'Deviation'}`,hzT(node.id,dev.id,firstSc.id,`${g.cause.id}:col:${col.id}`),causeRef,node.id,cAff,cRefs]);
+g.scenarios.forEach((sc,k)=>{
+const r=`${causeRef}${consequenceLetter(k,g.scenarios.length)}`;
+if(wX){
+const sp=scan(sc.detail);
+if(sp.length)push(sp,'hazop','consequence',sc.id,F_D,`${r} · ${dev.text||'Deviation'}`,'Consequence',sc.detail,hzT(node.id,dev.id,sc.id,`${sc.id}:detail`),r,node.id,1,[r]);
+}
+if(wCol&&scenCols.length)scanCols(scenCols,'hazop',sc,(col)=>[`${r} · ${dev.text||'Deviation'}`,hzT(node.id,dev.id,sc.id,`${sc.id}:col:${col.id}`),r,node.id,1,[r]]);
+});
 });
 });
 });
@@ -139,8 +156,7 @@ let ctx='',cr:string[]=[],aff=0,sRef='';
 const meta=()=>{
 if(sRef)return;
 sRef=`LOPA ${s+1}`;
-const nn=from?nodeNum.get(from.node.id):undefined,di=nn&&from?idx.childrenOf(from.node.id).indexOf(from.deviation):-1,ci=di>=0&&from?idx.childrenOf(from.deviation.id).indexOf(from.cause):-1;
-const cRef=nn&&di>=0&&ci>=0?`${nn}.${di+1}.${ci+1}`:undefined,base=sh.text?`${sRef} · ${sh.text}`:sRef;
+const cRef=from?scenRef.get(from.cause.id):undefined,base=sh.text?`${sRef} · ${sh.text}`:sRef;
 ctx=cRef?`${base} (Cause ${cRef})`:base;
 if(cRef){cr=[cRef];aff=1;}
 };

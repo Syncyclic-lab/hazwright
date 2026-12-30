@@ -30,9 +30,18 @@ describe('matching columns', () => {
 });
 
 describe('words on the screen', () => {
-  it('counts only what there is', () => {
-    const counts = { nodes: 1, deviations: 2, causes: 2, safeguards: 0, recommendations: 0, lopa: 0 };
-    expect(countsText(counts)).toBe('1 node, 2 deviations, 2 causes');
+  it('counts causes and consequences, leaving out zeroes', () => {
+    const counts = { nodes: 1, deviations: 2, causes: 2, consequences: 3, safeguards: 0, recommendations: 0, lopa: 0 };
+    expect(countsText(counts)).toBe('1 node, 2 deviations, 2 causes, 3 consequences');
+  });
+
+  it('handles singular counts and legacy payloads without consequences', () => {
+    expect(countsText({ nodes: 1, deviations: 1, causes: 1, consequences: 1, safeguards: 1, recommendations: 1, lopa: 1 }))
+      .toBe('1 node, 1 deviation, 1 cause, 1 consequence, 1 safeguard, 1 recommendation, 1 LOPA sheet');
+    expect(countsText({ nodes: 1, deviations: 2, causes: 2, safeguards: 0, recommendations: 0, lopa: 0 }))
+      .toBe('1 node, 2 deviations, 2 causes, 2 consequences');
+    expect(countsText({ nodes: 0, deviations: 0, causes: 0, consequences: 0, safeguards: 0, recommendations: 0, lopa: 0 }))
+      .toBe('Nothing yet');
   });
 
   it('names the new study after the old file', () => {

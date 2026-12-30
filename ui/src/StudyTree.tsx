@@ -5,13 +5,14 @@ import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from
 import { AddDeviation } from './AddDeviation';
 import type { HazopSetup } from './hazop';
 import { ContextMenu, Menu, type MenuItem } from './Menu';
-import type { Entry, Index } from './model';
+import { causeCountLabel, type Entry, type Index } from './model';
 import {
   deviationStatusOf,
   isDeviationResolved,
   DEVIATION_STATUS_LABELS,
   type DeviationStatus,
 } from './quality';
+import { deviationCounts } from './study-walk';
 import { studyTree } from './tree';
 import './hazop-nav.scss';
 
@@ -37,17 +38,6 @@ const stillOpen = new Set<string>();
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 const LEADING_NUM_RE = /^\d+[.)]\s/;
 
-/** An untouched blank cause row does not count as work or mark a deviation done. */
-function isRealCause(entry: Entry, index: Index): boolean {
-  if (entry.kind !== 'scenario') return false;
-  if (entry.text.trim() || entry.detail.trim()) return true;
-  if (index.childrenOf(entry.id).length > 0) return true;
-  for (const [k, v] of Object.entries(entry.values)) {
-    if (k !== 'cause.group' && v.trim()) return true;
-  }
-  return false;
-}
-
 export function StudyTree(props: Props) {
   const { index, setup, studyKey = '', node, deviationId, onNode, onDeviation, onSetDeviationStatus } = props;
   if (openStudyKey !== studyKey) {
@@ -61,8 +51,7 @@ export function StudyTree(props: Props) {
   const list = useRef<HTMLUListElement>(null);
   const filtering = filter.trim() !== '';
   const branches = studyTree(index, filter);
-  const realCauseCount = (d: Entry) => index.childrenOf(d.id).filter((c) => isRealCause(c, index)).length;
-  const isDone = (d: Entry) => realCauseCount(d) > 0 || isDeviationResolved(d);
+  const isDone = (d: Entry) => deviationCounts(index, d.id).causes > 0 || isDeviationResolved(d);
   const allDeviations = index.nodes.flatMap((n) => index.childrenOf(n.id));
   const progress = { started: allDeviations.filter(isDone).length, total: allDeviations.length };
 
@@ -206,7 +195,7 @@ export function StudyTree(props: Props) {
               {shown && (
                 <ul>
                   {branch.deviations.map((d) => {
-                    const causes = realCauseCount(d);
+                    const { causes, consequences } = deviationCounts(index, d.id);
                     const resolved = !causes && isDeviationResolved(d);
                     const statusLabel = DEVIATION_STATUS_LABELS[deviationStatusOf(d)];
                     const items = deviationStatusItems(d);
@@ -222,7 +211,7 @@ export function StudyTree(props: Props) {
                                 : 'tree-deviation'
                           }
                           aria-current={d.id === deviationId || undefined}
-                          title={resolved ? statusLabel : plural(causes, 'cause')}
+                          title={resolved ? statusLabel : causeCountLabel(causes, consequences)}
                           onClick={() => onDeviation(d.id, id)}
                           onContextMenu={(e) => onDeviationContext(e, d)}
                         >

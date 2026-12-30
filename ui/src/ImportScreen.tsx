@@ -15,7 +15,7 @@ import {
   type Role,
 } from './import';
 import type { Numbers } from './lopa';
-import type { Opened } from './model';
+import { causeCountLabel, type Opened } from './model';
 import { NewStudy } from './NewStudy';
 import { HAZOP_METHODS, LOPA_METHODS, NUMBER_STYLES, withNumbers, type StartFrom } from './standard';
 import { Button, Message } from './ui';
@@ -376,11 +376,15 @@ export function Import({ onDone, onCancel }: Props) {
 
             <section className="card" aria-labelledby="preview-title">
               <h2 id="preview-title">Preview</h2>
-              {preview.rows.length < report.counts.causes && (
-                <p>
-                  The first {preview.rows.length} of {report.counts.causes} causes.
-                </p>
-              )}
+              {(() => {
+                const totalConsequences = report.counts.consequences ?? report.counts.causes;
+                return preview.rows.length < totalConsequences ? (
+                  <p>
+                    The first {preview.rows.length} of {totalConsequences} consequences (
+                    {causeCountLabel(report.counts.causes, totalConsequences)}).
+                  </p>
+                ) : null;
+              })()}
               <div className="scroll tall">
                 <table className="preview">
                   <thead>
@@ -395,21 +399,25 @@ export function Import({ onDone, onCancel }: Props) {
                     </tr>
                   </thead>
                   <tbody>
-                    {preview.rows.map((row, i) => (
-                      <tr key={i}>
-                        <td>{row.node}</td>
-                        <td>{row.deviation}</td>
-                        <td>{row.cause}</td>
-                        <td>{row.consequence}</td>
-                        {[row.safeguards, row.recommendations, row.other].map((list, j) => (
-                          <td key={j}>
-                            {list.map((words, k) => (
-                              <div key={`${k}:${words}`}>{words}</div>
-                            ))}
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
+                    {preview.rows.map((row, i) => {
+                      const span = row.span && row.span > 1 ? row.span : undefined;
+                      const cons = row.letter ? `${row.letter}. ${row.consequence}`.trim() : row.consequence;
+                      return (
+                        <tr key={i} className={row.sameCause ? 'sub-row' : undefined}>
+                          <td>{row.node}</td>
+                          <td>{row.deviation}</td>
+                          {!row.sameCause && <td rowSpan={span}>{row.cause}</td>}
+                          <td>{cons}</td>
+                          {[row.safeguards, row.recommendations, row.other].map((list, j) => (
+                            <td key={j}>
+                              {list.map((words, k) => (
+                                <div key={`${k}:${words}`}>{words}</div>
+                              ))}
+                            </td>
+                          ))}
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

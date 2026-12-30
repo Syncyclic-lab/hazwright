@@ -4,6 +4,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type
 import { api, room, type Action, type ScenarioItemInput } from './api';
 import type { AiSuggestion, AiTaskId } from './ai';
 import type { BowtieDiagram } from './bowtie';
+import { planBulkDelete } from './bulk';
 import type { ChecklistQuestion } from './checklists';
 import { newId } from './columns';
 import { Commands, type Command } from './Commands';
@@ -12,12 +13,12 @@ import { DropHint, useFileDrop } from './drop';
 import { governanceOf, type ParkingCategory } from './governance';
 import { setupOf } from './hazop';
 import { NOTHING, recorded } from './lookback';
-import { formatNumber, KEY as LOPA_KEY, sheetsOf, summarize } from './lopa';
+import { formatNumber, KEY as LOPA_KEY, summarize } from './lopa';
 import { Lopa } from './LopaScreen';
 import { Menu } from './Menu';
 import type { StudyMode } from './methodologies';
 import {
-  applyPatch, buildIndex, DEFAULT_DEVIATIONS, toEntries,
+  applyPatch, buildIndex, causeCountLabel, causeText, DEFAULT_DEVIATIONS, scenariosOf, toEntries,
   type Draft, type Entries, type Entry, type Index, type Opened, type Patch, type RoomData,
 } from './model';
 import { NewStudy, type NewStudyChoice } from './NewStudy';
@@ -51,8 +52,12 @@ import {
 import { SessionStampBar } from './SessionStampBar';
 import { Setup, TABS } from './Setup';
 import { Sheet, type Edits } from './Sheet';
+import {
+  buildMergeAction, computeDeleteImpact, planDuplicateCauseMerges, resolveActiveRowTarget,
+} from './sheet-model';
 import { withNumbers } from './standard';
 import { StatusBar } from './StatusBar';
+import { causeGroups, deviationCounts } from './study-walk';
 import { StudyTree } from './StudyTree';
 import { buildTagCatalog, type TagCatalogEntry } from './tags';
 import { Button, Dialog, Message } from './ui';
@@ -64,11 +69,13 @@ type SectionName = Extract<Action, { do: 'setSection' }>['section'];
 type Study = { path: string; title: string; entries: Entries; undo: string | null; redo: string | null; encrypted: boolean };
 type Unsaved = { action: Action; words: string; reason: string };
 type DeleteConfirm = {
-  id: string;
+  action: Action;
+  primaryText: string;
   title: string;
   summary: string;
   deletedMessage: string;
   lopaSheets: string[];
+  onDone?: () => void;
 };
 type PromoteTarget = {
   recText: string;
@@ -289,9 +296,11 @@ export function resolveNodeIdBeforeAction(entries: Entries, action: Action): str
   switch (action.do) {
     case 'addDeviation': return action.node;
     case 'addScenario': return enclosingNodeId(entries, action.deviation);
+    case 'addConsequence': return enclosingNodeId(entries, action.cause);
+    case 'mergeCauses': return enclosingNodeId(entries, action.into);
     case 'addItem': return enclosingNodeId(entries, action.scenario);
     case 'editItem': return enclosingNodeId(entries, action.link);
-    case 'setText': case 'setValues': case 'copyScenario': case 'move': case 'delete':
+    case 'setText': case 'setValues': case 'copyScenario': case 'copyCause': case 'move': case 'delete':
       return enclosingNodeId(entries, action.id);
     case 'batch':
       for (const sub of action.actions) {
@@ -308,7 +317,10 @@ export function undoLabelForAction(action: Action): string {
     case 'addNode': return 'add node';
     case 'addDeviation': return 'add deviation';
     case 'addScenario': return 'add cause';
-    case 'copyScenario': return 'copy scenario';
+    case 'addConsequence': return 'add consequence';
+    case 'copyScenario': return 'copy consequence';
+    case 'copyCause': return 'copy cause';
+    case 'mergeCauses': return 'merge causes';
     case 'setText': return 'edit text';
     case 'setValues':
       return Object.keys(action.values).every((k) => k.startsWith('risk.')) ? 'rate risk' : 'edit value';
@@ -503,6 +515,7 @@ export function App() {
   const [encCopy, setEncCopy] = useState<{ pass: string; confirm: string } | null>(null);
   const [promote, setPromote] = useState<PromoteTarget | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<DeleteConfirm | null>(null);
+  const [mergeDialog, setMergeDialog] = useState<'deviation' | 'study' | null>(null);
   const [registersTab, setRegistersTab] = useState<RegisterTab>('recommendations');
   const [sessionStartReq, setSessionStartReq] = useState(0);
   const [setupTab, setSetupTab] = useState<string>();
@@ -683,6 +696,7 @@ export function App() {
     setPidInitialViewport(null);
     setPromote(null);
     setDeleteConfirm(null);
+    setMergeDialog(null);
     setNoteUndo(false);
   }, []);
 
@@ -718,7 +732,7 @@ export function App() {
       setNote([opened.notice, recovered].filter(Boolean).join(' '));
       setNoteUndo(false);
       const firstDev = idx.nodes[0] ? idx.childrenOf(idx.nodes[0].id)[0] : undefined;
-      const firstDevHasCauses = firstDev ? idx.childrenOf(firstDev.id).some((c) => c.kind === 'scenario') : false;
+      const firstDevHasCauses = firstDev ? causeGroups(idx, firstDev.id).length > 0 : false;
       focusNext.current = where && draft ? draft.cell : firstDev && !firstDevHasCauses ? `add:cause:${firstDev.id}` : null;
       selectNext.current = false;
 
@@ -751,7 +765,21 @@ export function App() {
 
   useEffect(() => {
     if (!focusNext.current) return;
-    const cell = document.querySelector<HTMLElement>(`[data-cell="${CSS.escape(focusNext.current)}"]`);
+    let target = focusNext.current;
+    let cell = document.querySelector<HTMLElement>(`[data-cell="${CSS.escape(target)}"]`);
+    if (!cell && target.includes(':')) {
+      const idxColon = target.indexOf(':');
+      const maybeId = target.slice(0, idxColon);
+      const rest = target.slice(idxColon);
+      const entry = entriesRef.current.get(maybeId);
+      if (entry?.kind === 'scenario' && entry.parent) {
+        const parent = entriesRef.current.get(entry.parent);
+        if (parent?.kind === 'cause') {
+          target = `${parent.id}${rest}`;
+          cell = document.querySelector<HTMLElement>(`[data-cell="${CSS.escape(target)}"]`);
+        }
+      }
+    }
     if (cell) {
       cell.focus();
       if (selectNext.current && (cell instanceof HTMLInputElement || cell instanceof HTMLTextAreaElement)) {
@@ -806,8 +834,9 @@ export function App() {
     const active = document.activeElement as HTMLElement | null;
     const cell = active?.dataset.cell ?? null;
     const scenario = active?.closest<HTMLElement>('[data-scenario]')?.dataset.scenario ?? null;
+    const cause = active?.closest<HTMLElement>('[data-cause]')?.dataset.cause ?? null;
     active?.blur();
-    return { cell, scenario };
+    return { cell, scenario, cause };
   };
 
   const whenClean = (fn: () => void) => {
@@ -824,7 +853,7 @@ export function App() {
     setDeviationId(id);
     setRestored(null);
     typing.current = { scenario: null, text: '' };
-    const hasCauses = id ? index.childrenOf(id).some((c) => c.kind === 'scenario') : false;
+    const hasCauses = id ? causeGroups(index, id).length > 0 : false;
     if (!hasCauses && id) {
       focusNext.current = `add:cause:${id}`;
       selectNext.current = false;
@@ -902,14 +931,14 @@ export function App() {
       (preferredDevId ? targetDevs.find((d) => d.id === preferredDevId) : undefined) ??
       (targetNode.id === node?.id && deviation ? deviation : undefined) ??
       targetDevs[0]!;
-    const devCauses = index.childrenOf(dev.id);
+    const devScenarios = scenariosOf(index, dev.id);
     setPromote({
       recText: trimmed,
       fallbackCause,
       label,
       nodeId: targetNode.id,
       deviationId: dev.id,
-      causeId: devCauses[0]?.id ?? '__new__',
+      causeId: devScenarios[0]?.id ?? '__new__',
       markPromoted,
     });
   };
@@ -965,38 +994,15 @@ export function App() {
   );
 
   const handleAddConsequence = useCallback(
-    (scenarioId: string) => {
+    (causeId: string, after: string | null = null) => {
       flush();
-      const curEntries = studyRef.current?.entries ?? entriesRef.current;
-      const src = curEntries.get(scenarioId);
-      if (!src || !src.parent) return;
-      const groupId = src.values['cause.group']?.trim() || src.id;
-      const addAction: Action = {
-        do: 'addScenario',
-        deviation: src.parent,
-        after: src.id,
-        cause: src.text,
-        values: { 'cause.group': groupId },
-      };
-      const onAdded = (patch: Patch) => {
+      send({ do: 'addConsequence', cause: causeId, after }, (patch) => {
         const added = created(patch, 'scenario');
         if (added) {
           focusNext.current = `${added.id}:detail`;
           selectNext.current = false;
         }
-      };
-      if (!src.values['cause.group']?.trim()) {
-        send(
-          {
-            do: 'batch',
-            label: 'add consequence',
-            actions: [{ do: 'setValues', id: src.id, values: { 'cause.group': groupId } }, addAction],
-          },
-          onAdded,
-        );
-      } else {
-        send(addAction, onAdded);
-      }
+      });
     },
     [send],
   );
@@ -1007,47 +1013,19 @@ export function App() {
       const curEntries = studyRef.current?.entries ?? entriesRef.current;
       const target = curEntries.get(id);
       if (!target) return;
-      if (target.kind !== 'node' && target.kind !== 'deviation' && target.kind !== 'scenario') {
+      if (target.kind !== 'node' && target.kind !== 'deviation' && target.kind !== 'cause' && target.kind !== 'scenario') {
         send({ do: 'delete', id });
         return;
       }
       const curIndex = buildIndex(curEntries);
-      const affectedScenarios = new Set<string>();
-      let causeCount = 0;
-      if (target.kind === 'node') {
-        for (const dev of curIndex.childrenOf(target.id)) {
-          for (const sc of curIndex.childrenOf(dev.id)) {
-            if (sc.kind === 'scenario') {
-              affectedScenarios.add(sc.id);
-              causeCount++;
-            }
-          }
-        }
-      } else if (target.kind === 'deviation') {
-        for (const sc of curIndex.childrenOf(target.id)) {
-          if (sc.kind === 'scenario') {
-            affectedScenarios.add(sc.id);
-            causeCount++;
-          }
-        }
-      } else {
-        affectedScenarios.add(target.id);
-        causeCount = 1;
-      }
+      const impact = computeDeleteImpact(curEntries, curIndex, [id]);
+      const lopaNote = impact.lopaSheets.length
+        ? ` (${impact.lopaSheets.length} LOPA ${impact.lopaSheets.length === 1 ? 'sheet' : 'sheets'} unlinked)`
+        : '';
 
-      const lopaSheets = sheetsOf(curEntries)
-        .map((s, i) => ({ sheet: s, label: s.text.trim() || `LOPA sheet ${i + 1}` }))
-        .filter(({ sheet }) => affectedScenarios.has(sheet.values[LOPA_KEY.from] ?? ''))
-        .map(({ label }) => label);
-
-      const pluralCauses = `${causeCount} ${causeCount === 1 ? 'cause' : 'causes'}`;
       if (target.kind === 'scenario') {
-        const label = target.text.trim()
-          ? `Cause “${target.text.trim().slice(0, 60)}${target.text.trim().length > 60 ? '…' : ''}”`
-          : 'Cause';
-        const lopaNote = lopaSheets.length
-          ? ` (${lopaSheets.length} LOPA ${lopaSheets.length === 1 ? 'sheet' : 'sheets'} unlinked)`
-          : '';
+        const detail = target.detail.trim();
+        const label = detail ? `Consequence “${detail.slice(0, 60)}${detail.length > 60 ? '…' : ''}”` : 'Consequence';
         send({ do: 'delete', id }, () => {
           setNote(`${label} deleted${lopaNote}.`);
           setNoteUndo(true);
@@ -1055,9 +1033,35 @@ export function App() {
         return;
       }
 
+      if (target.kind === 'cause') {
+        const text = target.text.trim();
+        const label = text ? `Cause “${text.slice(0, 60)}${text.length > 60 ? '…' : ''}”` : 'Cause';
+        const consWord = `${impact.consequenceCount} ${impact.consequenceCount === 1 ? 'consequence' : 'consequences'}`;
+        const deletedMessage = impact.consequenceCount > 1
+          ? `${label} deleted (${consWord})${lopaNote}.`
+          : `${label} deleted${lopaNote}.`;
+        if (impact.consequenceCount <= 1 && impact.lopaSheets.length === 0) {
+          send({ do: 'delete', id }, () => {
+            setNote(deletedMessage);
+            setNoteUndo(true);
+          });
+          return;
+        }
+        setDeleteConfirm({
+          action: { do: 'delete', id },
+          primaryText: 'Delete cause',
+          title: impact.consequenceCount > 1 ? `Delete cause (${consWord})?` : 'Delete cause?',
+          summary: `This removes ${label} and its ${consWord}. You can restore it with Undo.`,
+          deletedMessage,
+          lopaSheets: impact.lopaSheets,
+        });
+        return;
+      }
+
       const label = target.text.trim() || (target.kind === 'node' ? 'Unnamed node' : 'Unnamed deviation');
-      const deletedMessage = causeCount > 0 ? `${label} deleted (${pluralCauses}).` : `${label} deleted.`;
-      const hasContent = causeCount > 0 || lopaSheets.length > 0;
+      const countText = causeCountLabel(impact.causeCount, impact.consequenceCount);
+      const deletedMessage = impact.causeCount > 0 ? `${label} deleted (${countText})${lopaNote}.` : `${label} deleted.`;
+      const hasContent = impact.causeCount > 0 || impact.lopaSheets.length > 0;
       if (!hasContent) {
         send({ do: 'delete', id }, () => {
           setNote(deletedMessage);
@@ -1067,34 +1071,64 @@ export function App() {
       }
 
       setDeleteConfirm({
-        id,
-        title: causeCount > 0 ? `Delete ${label} (${pluralCauses})?` : `Delete ${label}?`,
-        summary:
-          target.kind === 'node'
-            ? `This removes ${label} and its ${pluralCauses}. You can restore it with Undo.`
-            : `This removes ${label} and its ${pluralCauses}. You can restore it with Undo.`,
+        action: { do: 'delete', id },
+        primaryText: 'Delete',
+        title: impact.causeCount > 0 ? `Delete ${label} (${countText})?` : `Delete ${label}?`,
+        summary: `This removes ${label} and its ${countText}. You can restore it with Undo.`,
         deletedMessage,
-        lopaSheets,
+        lopaSheets: impact.lopaSheets,
       });
     },
     [send],
+  );
+
+  const requestBulkDelete = useCallback(
+    (ids: string[], orderedCauseIds: string[], onDone: () => void) => {
+      flush();
+      if (!ids.length) return;
+      const curEntries = studyRef.current?.entries ?? entriesRef.current;
+      const curIndex = buildIndex(curEntries);
+      const impact = computeDeleteImpact(curEntries, curIndex, ids);
+      const actions = planBulkDelete(orderedCauseIds, ids);
+      if (!actions.length) return;
+      const countText = causeCountLabel(impact.causeCount, impact.consequenceCount);
+      const lopaNote = impact.lopaSheets.length
+        ? ` (${impact.lopaSheets.length} LOPA ${impact.lopaSheets.length === 1 ? 'sheet' : 'sheets'} unlinked)`
+        : '';
+      const action: Action = actions.length === 1 ? actions[0]! : { do: 'batch', label: 'delete selected causes', actions };
+      setDeleteConfirm({
+        action,
+        primaryText: 'Delete',
+        title: `Delete ${countText}?`,
+        summary: `This removes ${countText}. You can restore them with Undo.`,
+        deletedMessage: `Deleted ${countText}${lopaNote}.`,
+        lopaSheets: impact.lopaSheets,
+        onDone,
+      });
+    },
+    [],
   );
 
   const confirmDelete = () => {
     if (!deleteConfirm) return;
     const pending = deleteConfirm;
     setDeleteConfirm(null);
-    send({ do: 'delete', id: pending.id }, () => {
+    send(pending.action, () => {
+      pending.onDone?.();
       setNote(pending.deletedMessage);
       setNoteUndo(true);
     });
   };
 
   const newCause = useCallback(
-    (in_: string, after: string | null, cause: string, then?: (scenario: string) => string) =>
+    (in_: string, after: string | null, cause: string, then?: (scenario: string, cause?: string) => string) =>
       send({ do: 'addScenario', deviation: in_, after, cause }, (patch) => {
-        const added = created(patch, 'scenario');
-        if (added) focusNext.current = then ? then(added.id) : `${added.id}:${cause ? 'detail' : 'text'}`;
+        const addedScenario = created(patch, 'scenario');
+        const addedCause = created(patch, 'cause');
+        if (addedScenario) {
+          const cid = addedCause?.id ?? addedScenario.id;
+          focusNext.current = then ? then(addedScenario.id, cid) : cause ? `${addedScenario.id}:detail` : `${cid}:text`;
+        }
       }),
     [send],
   );
@@ -1117,9 +1151,16 @@ export function App() {
     });
   };
 
-  const onCause = (action: (scenario: string) => Action) => {
-    const { cell, scenario } = flush();
-    if (scenario) send(action(scenario), () => (focusNext.current = cell));
+  const onActiveCause = (action: (causeId: string) => Action) => {
+    const { cell, scenario, cause } = flush();
+    const { causeId } = resolveActiveRowTarget(entriesRef.current, buildIndex(entriesRef.current), scenario, cause);
+    if (causeId) send(action(causeId), () => (focusNext.current = cell));
+  };
+
+  const onActiveScenario = (action: (scenarioId: string) => Action) => {
+    const { cell, scenario, cause } = flush();
+    const { scenarioId } = resolveActiveRowTarget(entriesRef.current, buildIndex(entriesRef.current), scenario, cause);
+    if (scenarioId) send(action(scenarioId), () => (focusNext.current = cell));
   };
 
   const openPath = async (path: string) => {
@@ -1503,43 +1544,61 @@ export function App() {
     },
   }), [study?.title, receive, run]);
 
+  const openMergeDuplicates = useCallback(() => {
+    flush();
+    const curEntries = studyRef.current?.entries ?? entriesRef.current;
+    const curIndex = buildIndex(curEntries);
+    const devId = deviationRef.current?.id;
+    const devMerges = devId ? planDuplicateCauseMerges(curIndex, curEntries, { kind: 'deviation', deviationId: devId }) : [];
+    setMergeDialog(devMerges.length > 0 ? 'deviation' : 'study');
+  }, []);
+
   const edits = useMemo<Edits>(() => ({
     setValues: (id, values) => { typing.current = { scenario: id, text: '' }; send({ do: 'setValues', id, values }); },
     setText: (id, field, value) => send({ do: 'setText', id, field, value }),
     setValue: (id, key, value) => send({ do: 'setValues', id, values: { [key]: value } }),
     addCause: newCause,
+    addConsequence: handleAddConsequence,
     lopa: lopaFrom,
-    copy: (id) => {
+    copyCause: (id) => {
       flush();
-      send({ do: 'copyScenario', id }, (p) => { const added = created(p, 'scenario'); if (added) focusNext.current = `${added.id}:text`; });
+      send({ do: 'copyCause', id }, (p) => {
+        const addedCause = created(p, 'cause');
+        const addedScenario = created(p, 'scenario');
+        const target = addedCause?.id ?? addedScenario?.id;
+        if (target) focusNext.current = `${target}:text`;
+      });
+    },
+    copyScenario: (id) => {
+      flush();
+      send({ do: 'copyScenario', id }, (p) => {
+        const added = created(p, 'scenario');
+        if (added) focusNext.current = `${added.id}:detail`;
+      });
     },
     move: (id, by) => {
       const { cell } = flush();
       send({ do: 'move', id, by }, () => (focusNext.current = cell ?? `${id}:text`));
     },
     remove: (id) => requestDelete(id),
+    bulkDelete: requestBulkDelete,
     batch: (label, actions) => { if (actions.length) { flush(); send({ do: 'batch', label, actions }); } },
     pasteCauses: (plan: CausePastePlan) => {
       flush();
-      if (!plan.rows.length) return;
-      const actions: Action[] = plan.rows.map((row) => {
-        const items: ScenarioItemInput[] = [
-          ...row.safeguards.map((text) => ({ kind: 'safeguard' as const, text })),
-          ...row.recommendations.map((text) => ({ kind: 'recommendation' as const, text })),
-        ];
-        return {
-          ...row.createAction,
-          ...(row.consequence ? { consequence: row.consequence } : {}),
-          ...(Object.keys(row.values).length ? { values: { ...row.values } } : {}),
-          ...(items.length ? { items } : {}),
-        };
-      });
-      send({ do: 'batch', label: 'paste causes', actions }, (patch) => {
-        const added = patch.changes.filter((c) => !c.before && c.after?.kind === 'scenario').map((c) => c.after!);
-        if (added.length) {
-          setNote(`Pasted ${added.length} ${added.length === 1 ? 'cause' : 'causes'}.`);
-          setNoteUndo(false);
-          focusNext.current = `${added[0]!.id}:text`;
+      const actions = plan.buildBatch();
+      if (!actions.length) return;
+      const sendAction: Action = actions.length === 1 ? actions[0]! : { do: 'batch', label: 'paste causes', actions };
+      send(sendAction, (patch) => {
+        const addedCauses = patch.changes.filter((c) => !c.before && c.after?.kind === 'cause').map((c) => c.after!);
+        const addedScenarios = patch.changes.filter((c) => !c.before && c.after?.kind === 'scenario').map((c) => c.after!);
+        if (addedScenarios.length) {
+          setNote(
+            addedCauses.length > 0
+              ? `Pasted ${causeCountLabel(addedCauses.length, addedScenarios.length)}.`
+              : `Pasted ${addedScenarios.length} ${addedScenarios.length === 1 ? 'consequence' : 'consequences'}.`,
+          );
+          setNoteUndo(true);
+          focusNext.current = addedCauses[0] ? `${addedCauses[0].id}:text` : `${addedScenarios[0]!.id}:detail`;
         }
       });
     },
@@ -1550,7 +1609,7 @@ export function App() {
       if (deviationRef.current) draftCopy.push({ deviation: deviationRef.current.id, cell, text });
     },
     typing: (scenario, text) => { typing.current = { scenario: scenario ?? typing.current.scenario, text }; publishRoom(); },
-  }), [draftCopy, lopaFrom, newCause, publishRoom, requestDelete, run, send]);
+  }), [draftCopy, handleAddConsequence, lopaFrom, newCause, publishRoom, requestBulkDelete, requestDelete, run, send]);
 
   const openPanel = (fn: () => void) => () => { flush(); fn(); };
   const cmd = (group: Command['group'], name: string, run: () => void, keys?: string, keywords?: string, note?: Command['note']): Command => ({
@@ -1560,17 +1619,32 @@ export function App() {
   const worksheetCommands: Command[] = view === 'hazop'
     ? [
         { name: 'New cause', keys: 'Ctrl+Enter', run: () => deviation && newCause(deviation.id, null, '') },
-        { name: 'Copy cause', keys: 'Ctrl+D', run: () => onCause((id) => ({ do: 'copyScenario', id })) },
+        {
+          name: 'Add consequence',
+          keys: 'Ctrl+Shift+Enter',
+          run: () => {
+            const { scenario, cause } = flush();
+            const cur = entriesRef.current;
+            const { causeId, scenarioId } = resolveActiveRowTarget(cur, buildIndex(cur), scenario, cause);
+            if (causeId) handleAddConsequence(causeId, scenarioId);
+          },
+        },
+        { name: 'Copy cause', keys: 'Ctrl+D', run: () => onActiveCause((id) => ({ do: 'copyCause', id })) },
         {
           name: 'Delete cause',
           keys: 'Ctrl+Shift+Delete',
           run: () => {
-            const { scenario } = flush();
-            if (scenario) requestDelete(scenario);
+            const { scenario, cause } = flush();
+            const cur = entriesRef.current;
+            const { causeId } = resolveActiveRowTarget(cur, buildIndex(cur), scenario, cause);
+            if (causeId) requestDelete(causeId);
           },
         },
-        { name: 'Move cause up', keys: 'Alt+Up', run: () => onCause((id) => ({ do: 'move', id, by: -1 })) },
-        { name: 'Move cause down', keys: 'Alt+Down', run: () => onCause((id) => ({ do: 'move', id, by: 1 })) },
+        { name: 'Move cause up', keys: 'Alt+Up', run: () => onActiveCause((id) => ({ do: 'move', id, by: -1 })) },
+        { name: 'Move cause down', keys: 'Alt+Down', run: () => onActiveCause((id) => ({ do: 'move', id, by: 1 })) },
+        { name: 'Move consequence up', keys: 'Alt+Shift+Up', run: () => onActiveScenario((id) => ({ do: 'move', id, by: -1 })) },
+        { name: 'Move consequence down', keys: 'Alt+Shift+Down', run: () => onActiveScenario((id) => ({ do: 'move', id, by: 1 })) },
+        { name: 'Merge rows with the same cause', keywords: 'dedupe duplicate combine subrows sub-rows', run: openMergeDuplicates },
         {
           name: 'New deviation',
           run: openPanel(() => node && send({ do: 'addDeviation', node: node.id, name: 'New deviation' }, (p) => {
@@ -1612,6 +1686,7 @@ export function App() {
           group: 'Go to', name: `Go to deviation: ${n.text}, ${d.text}`, searchOnly: true, run: () => goDeviation(d.id, n.id),
         }))),
         ...worksheetCommands.map((c): Command => ({ ...c, group: 'Edit' })),
+        ...(view !== 'hazop' ? [cmd('Edit', 'Merge rows with the same cause', openMergeDuplicates, undefined, 'dedupe duplicate combine subrows sub-rows')] : []),
         cmd('Edit', 'Find in study', openPanel(() => setFindOpen('find')), 'Ctrl+F', 'search locate'),
         cmd('Edit', 'Find and replace', openPanel(() => setFindOpen('replace')), 'Ctrl+H', 'search substitute reword'),
         cmd('Edit', 'Undo', () => history('undo'), 'Ctrl+Z'),
@@ -1644,7 +1719,12 @@ export function App() {
       'ctrl+shift+s': 'Export study file', 'ctrl+l': 'Go to LOPA',
     };
     const HAZOP_KEYS: Record<string, string> = {
-      'ctrl+d': 'Copy cause', 'ctrl+shift+delete': 'Delete cause', 'alt+arrowup': 'Move cause up', 'alt+arrowdown': 'Move cause down',
+      'ctrl+d': 'Copy cause',
+      'ctrl+shift+delete': 'Delete cause',
+      'alt+arrowup': 'Move cause up',
+      'alt+arrowdown': 'Move cause down',
+      'alt+shift+arrowup': 'Move consequence up',
+      'alt+shift+arrowdown': 'Move consequence down',
     };
     const onKey = (event: KeyboardEvent) => {
       if (!study || document.querySelector('.picker, dialog[open]')) return;
@@ -1664,11 +1744,19 @@ export function App() {
         return run_(key === 'y' || event.shiftKey ? 'Redo' : 'Undo');
       }
       if (view !== 'hazop') return;
-      if (event.ctrlKey && key === 'enter') {
+      if (event.ctrlKey && event.shiftKey && key === 'enter') {
+        event.preventDefault();
+        const { scenario, cause } = flush();
+        const cur = entriesRef.current;
+        const { causeId, scenarioId } = resolveActiveRowTarget(cur, buildIndex(cur), scenario, cause);
+        if (causeId) handleAddConsequence(causeId, scenarioId);
+      } else if (event.ctrlKey && key === 'enter') {
         event.preventDefault();
         const typedNewCause = active?.dataset.dirty && active.dataset.cell?.startsWith('add:cause:');
-        const { scenario } = flush();
-        if (deviation && !typedNewCause) newCause(deviation.id, scenario, '');
+        const { scenario, cause } = flush();
+        const cur = entriesRef.current;
+        const { causeId, scenarioId } = resolveActiveRowTarget(cur, buildIndex(cur), scenario, cause);
+        if (deviation && !typedNewCause) newCause(deviation.id, causeId ?? scenarioId, '');
       } else if (HAZOP_KEYS[chord]) run_(HAZOP_KEYS[chord]!);
       else if (event.altKey && (key === 'pagedown' || key === 'pageup')) {
         event.preventDefault();
@@ -1729,7 +1817,7 @@ export function App() {
   );
 
   const promoteDevs = promote ? index.childrenOf(promote.nodeId) : [];
-  const promoteCauses = promote && promote.deviationId ? index.childrenOf(promote.deviationId) : [];
+  const promoteScenarios = promote && promote.deviationId ? scenariosOf(index, promote.deviationId) : [];
   const promoteDialog = promote && (
     <Dialog
       title="Promote to recommendation"
@@ -1760,8 +1848,8 @@ export function App() {
               const nextNodeId = e.target.value;
               const nextDevs = index.childrenOf(nextNodeId);
               const nextDevId = nextDevs[0]?.id ?? '';
-              const nextCauses = nextDevId ? index.childrenOf(nextDevId) : [];
-              setPromote((p) => (p ? { ...p, nodeId: nextNodeId, deviationId: nextDevId, causeId: nextCauses[0]?.id ?? '__new__' } : null));
+              const nextScenarios = nextDevId ? scenariosOf(index, nextDevId) : [];
+              setPromote((p) => (p ? { ...p, nodeId: nextNodeId, deviationId: nextDevId, causeId: nextScenarios[0]?.id ?? '__new__' } : null));
             }}
           >
             {index.nodes.map((n, i) => (
@@ -1776,8 +1864,8 @@ export function App() {
             value={promote.deviationId}
             onChange={(e) => {
               const nextDevId = e.target.value;
-              const nextCauses = nextDevId ? index.childrenOf(nextDevId) : [];
-              setPromote((p) => (p ? { ...p, deviationId: nextDevId, causeId: nextCauses[0]?.id ?? '__new__' } : null));
+              const nextScenarios = nextDevId ? scenariosOf(index, nextDevId) : [];
+              setPromote((p) => (p ? { ...p, deviationId: nextDevId, causeId: nextScenarios[0]?.id ?? '__new__' } : null));
             }}
           >
             {promoteDevs.map((d) => (
@@ -1793,9 +1881,11 @@ export function App() {
             value={promote.causeId}
             onChange={(e) => setPromote((p) => (p ? { ...p, causeId: e.target.value } : null))}
           >
-            {promoteCauses.map((c, i) => (
-              <option key={c.id} value={c.id}>{`${i + 1}. ${c.text || '(Blank cause)'}`}</option>
-            ))}
+            {promoteScenarios.map((s, i) => {
+              const cText = study ? causeText(study.entries, s) : s.text;
+              const label = s.detail.trim() ? `${cText || '(Blank cause)'} → ${s.detail.trim()}` : cText || '(Blank cause)';
+              return <option key={s.id} value={s.id}>{`${i + 1}. ${label}`}</option>;
+            })}
             <option value="__new__">{`+ Create new cause (“${promote.fallbackCause}”)`}</option>
           </select>
         </label>
@@ -1806,7 +1896,7 @@ export function App() {
   const deleteConfirmDialog = deleteConfirm && (
     <Dialog
       title={deleteConfirm.title}
-      primaryText="Delete"
+      primaryText={deleteConfirm.primaryText}
       secondaryText="Cancel"
       onPrimary={confirmDelete}
       onSecondary={() => setDeleteConfirm(null)}
@@ -1827,6 +1917,84 @@ export function App() {
               ))}
             </ul>
           </div>
+        )}
+      </div>
+    </Dialog>
+  );
+
+  const mergeGroups = useMemo(() => {
+    if (!mergeDialog || !study) return [];
+    return planDuplicateCauseMerges(
+      index,
+      study.entries,
+      mergeDialog === 'deviation' && deviation
+        ? { kind: 'deviation', deviationId: deviation.id }
+        : { kind: 'study' },
+    );
+  }, [mergeDialog, study, index, deviation]);
+
+  const mergeTotalRows = mergeGroups.reduce((sum, g) => sum + g.mergedCount, 0);
+
+  const confirmMergeDuplicates = () => {
+    const action = buildMergeAction(mergeGroups);
+    const groupCount = mergeGroups.length;
+    const folded = mergeTotalRows;
+    setMergeDialog(null);
+    if (!action) return;
+    send(action, () => {
+      setNote(`Merged ${folded} duplicate ${folded === 1 ? 'row' : 'rows'} into ${groupCount} ${groupCount === 1 ? 'cause' : 'causes'}.`);
+      setNoteUndo(true);
+    });
+  };
+
+  const mergeDuplicatesDialog = mergeDialog && study && (
+    <Dialog
+      title="Merge rows with the same cause"
+      primaryText="Merge"
+      secondaryText="Cancel"
+      primaryDisabled={mergeGroups.length === 0}
+      onPrimary={confirmMergeDuplicates}
+      onSecondary={() => setMergeDialog(null)}
+      onClose={() => setMergeDialog(null)}
+    >
+      <div className="merge-preview">
+        {deviation && (
+          <div className="merge-scope" role="group" aria-label="Merge scope">
+            <Button kind={mergeDialog === 'deviation' ? 'primary' : 'subtle'} onClick={() => setMergeDialog('deviation')}>
+              This deviation
+            </Button>
+            <Button kind={mergeDialog === 'study' ? 'primary' : 'subtle'} onClick={() => setMergeDialog('study')}>
+              Whole study
+            </Button>
+          </div>
+        )}
+        {mergeGroups.length === 0 ? (
+          <p>
+            No duplicate causes found in {mergeDialog === 'deviation' ? 'this deviation' : 'this study'}.
+          </p>
+        ) : (
+          <>
+            <p>
+              {mergeTotalRows} duplicate {mergeTotalRows === 1 ? 'row' : 'rows'} will be combined into{' '}
+              {mergeGroups.length} {mergeGroups.length === 1 ? 'cause' : 'causes'} as sub-rows. One Undo restores all of them.
+            </p>
+            {mergeGroups.map((g) => (
+              <div className="merge-group" key={g.into.id}>
+                <header>
+                  <strong>{g.causeText}</strong>
+                  <span className="merge-loc">
+                    {mergeDialog === 'study' ? `${g.nodeName} › ${g.deviationName} · ` : ''}
+                    {g.from.length + 1} rows → 1 cause ({g.consequences.length} consequences)
+                  </span>
+                </header>
+                <ol type="a">
+                  {g.consequences.map((c, i) => (
+                    <li key={i}>{c}</li>
+                  ))}
+                </ol>
+              </div>
+            ))}
+          </>
         )}
       </div>
     </Dialog>
@@ -1873,9 +2041,14 @@ export function App() {
     );
   }
 
-  const started = deviations.filter((d) => index.childrenOf(d.id).length > 0 || isDeviationResolved(d)).length;
-  const causeTotal = deviations.reduce((sum, d) => sum + index.childrenOf(d.id).length, 0);
-  const progress = view === 'hazop' && node ? `${node.text || 'Unnamed node'}: ${started} of ${deviations.length} deviations done, ${causeTotal} ${causeTotal === 1 ? 'cause' : 'causes'}` : '';
+  const nodeCounts = deviations.map((d) => ({ dev: d, ...deviationCounts(index, d.id, study.entries) }));
+  const started = nodeCounts.filter((x) => x.causes > 0 || isDeviationResolved(x.dev)).length;
+  const causeTotal = nodeCounts.reduce((sum, x) => sum + x.causes, 0);
+  const consequenceTotal = nodeCounts.reduce((sum, x) => sum + x.consequences, 0);
+  const progress =
+    view === 'hazop' && node
+      ? `${node.text || 'Unnamed node'}: ${started} of ${deviations.length} deviations done, ${causeCountLabel(causeTotal, consequenceTotal)}`
+      : '';
   const met = sheets.filter((s) => s.verdict.state === 'met').length;
   const lopaTally = sheets.length ? `LOPA: ${met} of ${sheets.length} meet target` : '';
   const qualityBadge = audit
@@ -2012,7 +2185,7 @@ export function App() {
                   matrix={matrix} restored={restored} edits={edits} tagCatalog={tagCatalog}
                   onOpenBowtieFromScenario={handleOpenBowtieFromScenario}
                   onSetDeviationStatus={handleSetDeviationStatus}
-                  onAddConsequence={handleAddConsequence}
+                  onOpenMergeDuplicates={openMergeDuplicates}
                 />
               ) : (
                 <main className="welcome">
@@ -2073,7 +2246,7 @@ export function App() {
                       matrix={matrix} restored={restored} edits={edits} tagCatalog={tagCatalog}
                       onOpenBowtieFromScenario={handleOpenBowtieFromScenario}
                       onSetDeviationStatus={handleSetDeviationStatus}
-                      onAddConsequence={handleAddConsequence}
+                      onOpenMergeDuplicates={openMergeDuplicates}
                     />
                   </div>
                 );
@@ -2181,6 +2354,7 @@ export function App() {
       {encryptCopyDialog}
       {promoteDialog}
       {deleteConfirmDialog}
+      {mergeDuplicatesDialog}
       {dragging && <DropHint />}
     </div>
   );

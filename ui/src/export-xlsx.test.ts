@@ -358,7 +358,8 @@ describe('makeWorkbook (.xlsx)', () => {
     expect(summaryFlat).toContain('Acme "Energy" Corp');
     expect(summaryFlat).toContain('Nodes');
     expect(summaryFlat).toContain('LOPA sheets meeting target');
-    expect(summaryFlat).toContain('Causes by risk rank');
+    expect(summaryFlat).toContain('3 causes, 3 consequences');
+    expect(summaryFlat).toContain('Consequences by risk rank');
     expect(summaryFlat).toContain('High');
 
     // Action Register sheet: frozen header, autoFilter, R1/R2, node fields, extra columns, LOPA gap status.
@@ -403,7 +404,7 @@ describe('makeWorkbook (.xlsx)', () => {
       'Node',
       'P&ID',
       'Deviation',
-      'Cause Ref',
+      'No.',
       'Cause',
       'Consequence',
       'Before safeguards',
@@ -411,7 +412,6 @@ describe('makeWorkbook (.xlsx)', () => {
       'After safeguards',
       'Recommendations',
       'Discipline',
-      'LOPA Notes',
     ]);
     const hazopText = hazopRows.flat().join('\n');
     expect(hazopText).toContain('Separator V-101 <HP> & "Feed"');
@@ -424,7 +424,6 @@ describe('makeWorkbook (.xlsx)', () => {
     expect(hazopText).toContain('Environment: 1C Medium');
     expect(hazopText).toContain('Instrumentation');
     expect(hazopText).toContain('(no causes recorded)');
-    expect(hazopText).toContain('LOPA 1: Short by 50×');
     // Control chars must not appear anywhere in sharedStrings XML.
     expect(strFromU8(files['xl/sharedStrings.xml']!)).not.toMatch(/[\x00-\x08\x0B\x0C\x0E-\x1F]/);
 
@@ -611,31 +610,63 @@ describe('makeWorkbook (.xlsx)', () => {
     expect(dhaText).toContain('Verify NFPA 652 housekeeping log');
   });
 
-  test('marks workbook as Hazwright export, omits untouched blank causes, and groups cause.group rows (#4, #5, #8)', () => {
-    const entries = realisticStudy('probability');
-    const dev1 = [...entries.values()].find((e) => e.kind === 'deviation' && e.text === 'High level')!;
-    const devEmpty = [...entries.values()].find((e) => e.kind === 'deviation' && e.text === 'Low level')!;
-    // Add an untouched blank cause under devEmpty — must NOT print or prevent "(no causes recorded)".
-    const blank = entry('scenario', { parent: devEmpty.id, text: '   ', detail: '', position: 99 });
-    entries.set(blank.id, blank);
-    // Add two consecutive multi-consequence scenarios sharing values['cause.group'].
-    const cGrp1 = entry('scenario', {
-      parent: dev1.id,
-      text: 'Control valve fails open',
-      detail: 'Consequence A: overfill',
-      position: 100,
-      values: { 'cause.group': 'grp-1' },
-    });
-    const cGrp2 = entry('scenario', {
-      parent: dev1.id,
-      text: 'Control valve fails open',
-      detail: 'Consequence B: flare knockout carryover',
-      position: 101,
-      values: { 'cause.group': 'grp-1' },
-    });
-    entries.set(cGrp1.id, cGrp1).set(cGrp2.id, cGrp2);
+  test('merges No., Cause, and cause-side columns across sub-rows, numbers 1.1.1 + a/b/c only when >1, omits blank causes, and keeps Hazwright marker', () => {
+    const setting = (id: string, detail: unknown) => entry('setup', { id, detail: JSON.stringify(detail) });
+    const matrix = {
+      severities: [
+        { id: 's1', code: '1', name: 'Minor', description: '', byCategory: {}, perYear: null },
+        { id: 's4', code: '4', name: 'Major', description: '', byCategory: {}, perYear: null },
+      ],
+      likelihoods: [
+        { id: 'l1', code: 'A', name: 'Rare', description: '', byCategory: {}, perYear: 0.001 },
+        { id: 'l3', code: 'C', name: 'Likely', description: '', byCategory: {}, perYear: 0.1 },
+      ],
+      risks: [
+        { id: 'low', name: 'Low', color: '#dcfce7', action: 'Accept' },
+        { id: 'high', name: 'High', color: '#dc2626', action: 'Act' },
+      ],
+      categories: [{ id: 'people', name: 'People' }],
+      stages: [{ id: 'before', name: 'Before safeguards' }],
+      cells: [['low', 'low'], ['low', 'high']],
+      severityOnRows: false,
+      locked: false,
+    };
+    const columns = [
+      { id: 'cause', name: 'Cause', type: 'text', choices: [], width: 'normal', hidden: false, builtin: true },
+      { id: 'tag', name: 'Equipment Tag', type: 'text', choices: [], width: 'narrow', hidden: false, builtin: false },
+      { id: 'consequence', name: 'Consequence', type: 'text', choices: [], width: 'normal', hidden: false, builtin: true },
+      { id: 'risk:before', name: 'Before safeguards', type: 'risk', choices: [], width: 'narrow', hidden: false, builtin: false },
+      { id: 'safeguards', name: 'Safeguards', type: 'text', choices: [], width: 'normal', hidden: false, builtin: true },
+      { id: 'recommendations', name: 'Recommendations', type: 'text', choices: [], width: 'normal', hidden: false, builtin: true },
+      { id: 'notes', name: 'Notes', type: 'text', choices: [], width: 'normal', hidden: false, builtin: false },
+    ];
+    const node = entry('node', { text: 'Feed Drum V-101', position: 0 });
+    const dev1 = entry('deviation', { parent: node.id, text: 'High level', position: 0 });
+    const devEmpty = entry('deviation', { parent: node.id, text: 'Low level', position: 1 });
+    // Cause 1: 3 consequences + cause-side Equipment Tag
+    const c1 = entry('cause', { parent: dev1.id, text: 'Level transmitter reads low', position: 0, values: { 'col.tag': 'LT-101' } });
+    const s1a = entry('scenario', { parent: c1.id, detail: 'Drum overfills', position: 0, values: { 'risk.before.s.people': 's4', 'risk.before.l': 'l3', 'col.notes': 'High risk' } });
+    const s1b = entry('scenario', { parent: c1.id, detail: 'Relief valve lifts to flare', position: 1, values: { 'risk.before.s.people': 's1', 'risk.before.l': 'l1', 'col.notes': 'Flare load' } });
+    const s1c = entry('scenario', { parent: c1.id, detail: 'Liquid carryover to compressor', position: 2 });
+    // Cause 2: 1 consequence (must NOT get letter prefix)
+    const c2 = entry('cause', { parent: dev1.id, text: 'Outlet valve fails closed', position: 1, values: { 'col.tag': 'LV-102' } });
+    const s2 = entry('scenario', { parent: c2.id, detail: 'Drum overpressures', position: 0 });
+    // Blank cause under devEmpty (must be ignored)
+    const cBlank = entry('cause', { parent: devEmpty.id, text: '  ', position: 0 });
+    const sBlank = entry('scenario', { parent: cBlank.id, detail: '', position: 0 });
+    const sg1 = entry('safeguard', { text: 'High level alarm' });
+    const rec1 = entry('recommendation', { text: 'Add independent level trip' });
+    const entries = toEntries([
+      setting('setup:matrix', matrix),
+      setting('setup:hazop', { columns, nodeFields: [], nodeTypes: [], guidewords: [], parameters: [] }),
+      setting('setup:report', { ...EMPTY, emptyDeviations: true }),
+      node, dev1, devEmpty, c1, s1a, s1b, s1c, c2, s2, cBlank, sBlank, sg1, rec1,
+      entry('link', { parent: s1a.id, item: sg1.id }),
+      entry('link', { parent: s1b.id, item: sg1.id }),
+      entry('link', { parent: s1a.id, item: rec1.id }),
+    ]);
 
-    const bytes = makeWorkbook(entries, 'Marker Study', '2026-12-29');
+    const bytes = makeWorkbook(entries, 'Subrows Study', '2026-12-29');
     const files = unzipSync(bytes);
     expect(strFromU8(files['docProps/core.xml']!)).toContain('<dc:creator>Hazwright</dc:creator>');
     expect(strFromU8(files['docProps/app.xml']!)).toContain('<Application>Hazwright</Application>');
@@ -643,15 +674,58 @@ describe('makeWorkbook (.xlsx)', () => {
     const shared = readSharedStrings(parseXmlStrict('xl/sharedStrings.xml', files['xl/sharedStrings.xml']!));
     const summaryRows = readSheetRows(parseXmlStrict('xl/worksheets/sheet1.xml', files['xl/worksheets/sheet1.xml']!), shared);
     expect(summaryRows.some((r) => r[0] === 'Exported by' && r[1] === 'Hazwright')).toBe(true);
+    expect(summaryRows.flat().join(' | ')).toContain('2 causes, 4 consequences');
+    expect(summaryRows.some((r) => r[0] === 'Causes' && r[1] === '2')).toBe(true);
+    expect(summaryRows.some((r) => r[0] === 'Consequences' && r[1] === '4')).toBe(true);
 
-    const hazopRows = readSheetRows(parseXmlStrict('xl/worksheets/sheet3.xml', files['xl/worksheets/sheet3.xml']!), shared);
-    const causeColIdx = hazopRows[0]!.indexOf('Cause');
-    const consColIdx = hazopRows[0]!.indexOf('Consequence');
-    const grpRow1 = hazopRows.find((r) => r[consColIdx] === 'Consequence A: overfill')!;
-    const grpRow2 = hazopRows.find((r) => r[consColIdx] === 'Consequence B: flare knockout carryover')!;
-    expect(grpRow1[causeColIdx]).toBe('Control valve fails open');
-    expect(grpRow2[causeColIdx]).toBe('');
-    // Low level deviation still shows (no causes recorded) because the blank cause was ignored.
-    expect(hazopRows.some((r) => r[2]?.includes('Low level') && r[causeColIdx] === '(no causes recorded)')).toBe(true);
+    // HAZOP sheet: header has No., no Cause Ref, no LOPA Notes.
+    const hazopDoc = parseXmlStrict('xl/worksheets/sheet3.xml', files['xl/worksheets/sheet3.xml']!);
+    const hazopRows = readSheetRows(hazopDoc, shared);
+    expect(hazopRows[0]).toEqual([
+      'Node', 'Deviation', 'No.', 'Cause', 'Equipment Tag', 'Consequence',
+      'Before safeguards', 'Safeguards', 'Recommendations', 'Notes',
+    ]);
+    expect(hazopRows[0]).not.toContain('Cause Ref');
+    expect(hazopRows[0]).not.toContain('LOPA Notes');
+
+    // Merge ranges in HAZOP XML: Cause 1 spans rows 2..4 on cols C (No.), D (Cause), E (Equipment Tag).
+    const merges = Array.from(hazopDoc.getElementsByTagName('mergeCell')).map((m) => m.getAttribute('ref'));
+    expect(merges).toEqual(['C2:C4', 'D2:D4', 'E2:E4']);
+
+    // Row 2..4 = Cause 1 sub-rows a, b, c; cause/No./cause-side only populated on row 2.
+    expect(hazopRows[1]![2]).toBe('1.1.1');
+    expect(hazopRows[1]![3]).toBe('Level transmitter reads low');
+    expect(hazopRows[1]![4]).toBe('LT-101');
+    expect(hazopRows[1]![5]).toBe('a. Drum overfills');
+    expect(hazopRows[1]![6]).toBe('4C High');
+    expect(hazopRows[1]![9]).toBe('High risk');
+
+    expect(hazopRows[2]![2]).toBe('');
+    expect(hazopRows[2]![3]).toBe('');
+    expect(hazopRows[2]![4]).toBe('');
+    expect(hazopRows[2]![5]).toBe('b. Relief valve lifts to flare');
+    expect(hazopRows[2]![6]).toBe('1A Low');
+    expect(hazopRows[2]![9]).toBe('Flare load');
+
+    expect(hazopRows[3]![5]).toBe('c. Liquid carryover to compressor');
+
+    // Row 5 = Cause 2 (single consequence -> no letter prefix, no merge).
+    expect(hazopRows[4]![2]).toBe('1.1.2');
+    expect(hazopRows[4]![3]).toBe('Outlet valve fails closed');
+    expect(hazopRows[4]![4]).toBe('LV-102');
+    expect(hazopRows[4]![5]).toBe('Drum overpressures');
+
+    // Row 6 = Low level empty deviation (blank cause ignored).
+    expect(hazopRows[5]![1]).toContain('Low level');
+    expect(hazopRows[5]![3]).toBe('(no causes recorded)');
+
+    // Action Register and Safeguards use 1.1.1a / 1.1.1b refs and map scenario -> node cleanly.
+    const actionRows = readSheetRows(parseXmlStrict('xl/worksheets/sheet2.xml', files['xl/worksheets/sheet2.xml']!), shared);
+    expect(actionRows[1]![2]).toBe('1.1.1a');
+    expect(actionRows[1]![4]).toBe('Feed Drum V-101');
+
+    const guardRows = readSheetRows(parseXmlStrict('xl/worksheets/sheet5.xml', files['xl/worksheets/sheet5.xml']!), shared);
+    expect(guardRows[1]![3]).toBe('1.1.1a, 1.1.1b');
+    expect(guardRows[1]![4]).toBe('Feed Drum V-101');
   });
 });

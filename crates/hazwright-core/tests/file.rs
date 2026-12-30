@@ -366,7 +366,7 @@ fn corrupted_record_text_is_rejected_as_damaged_on_open() {
 }
 
 #[test]
-fn v2_study_upgrades_to_v3_with_crcs_and_v4_is_rejected() {
+fn v2_study_upgrades_to_v4_with_crcs_and_v5_is_rejected() {
     let (_folder, path) = place("legacy-v2.hazw");
     let mut study = Study::create(&path, "V2 Upgrade Study").unwrap();
     add_node(&mut study, "Legacy Vessel V-100");
@@ -377,7 +377,7 @@ fn v2_study_upgrades_to_v3_with_crcs_and_v4_is_rejected() {
     db.execute_batch("DELETE FROM record_crc; PRAGMA user_version = 2;").unwrap();
     drop(db);
 
-    // Opening upgrades cleanly to v3 and backfills per-record CRCs.
+    // Opening upgrades cleanly to v4 and backfills per-record CRCs.
     let upgraded = Study::open(&path).unwrap();
     assert_eq!(
         upgraded.load().unwrap().records.iter().find(|r| r.kind == Kind::Node).unwrap().text,
@@ -389,11 +389,11 @@ fn v2_study_upgrades_to_v3_with_crcs_and_v4_is_rejected() {
     let version: i32 = db.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
     let crc_count: i64 = db.query_row("SELECT count(*) FROM record_crc", [], |row| row.get(0)).unwrap();
     let rec_count: i64 = db.query_row("SELECT count(*) FROM record", [], |row| row.get(0)).unwrap();
-    assert_eq!(version, 3);
+    assert_eq!(version, 4);
     assert_eq!(crc_count, rec_count);
 
-    // A future v4 file is rejected cleanly as TooNew.
-    db.pragma_update(None, "user_version", 4).unwrap();
+    // A future v5 file is rejected cleanly as TooNew.
+    db.pragma_update(None, "user_version", 5).unwrap();
     drop(db);
     assert!(matches!(Study::open(&path), Err(Error::TooNew)));
     assert!(matches!(Study::open_readonly(&path, None), Err(Error::TooNew)));

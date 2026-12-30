@@ -10,11 +10,18 @@ pub fn number(n: usize, one: &str) -> String {
     format!("{n} {one}{}", if n == 1 { "" } else { "s" })
 }
 
+/// "2 causes, 3 consequences", the way every count of causes is said.
+pub fn causes_and_consequences(causes: usize, consequences: usize) -> String {
+    format!("{}, {}", number(causes, "cause"), number(consequences, "consequence"))
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Counts {
     pub nodes: usize,
     pub deviations: usize,
     pub causes: usize,
+    /// Scenarios: one for each consequence of a cause.
+    pub consequences: usize,
     pub safeguards: usize,
     pub recommendations: usize,
     pub lopa: usize,
@@ -59,8 +66,13 @@ impl Report {
         let _ = writeln!(text, "Hazwright import report\n\nFrom: {source}\nRead as: {format}\n");
         let _ = writeln!(
             text,
-            "Imported: {} nodes, {} deviations, {} causes, {} safeguards, {} recommendations, {} LOPA sheets.",
-            c.nodes, c.deviations, c.causes, c.safeguards, c.recommendations, c.lopa
+            "Imported: {} nodes, {} deviations, {}, {} safeguards, {} recommendations, {} LOPA sheets.",
+            c.nodes,
+            c.deviations,
+            causes_and_consequences(c.causes, c.consequences),
+            c.safeguards,
+            c.recommendations,
+            c.lopa
         );
         let _ = writeln!(text, "Check the study against the original before relying on it.");
         for (title, lines) in [("Warnings", &self.warnings), ("How the file was read", &self.notes)] {

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { KEY, LOPA_ID, type LopaSetup } from './lopa';
 import { buildIndex, toEntries, type Entry } from './model';
 import { emptyPidStudio, PID_ID, type PidStudioData } from './pid-studio';
+import { entry as fixtureEntry, subrowRecords } from './walk-fixture';
 import {
   auditLopaSheetTagIndependence,
   auditTagIndependence,
@@ -443,5 +444,48 @@ describe('buildSceRegister, exportSceCsv & exportSceXlsx', () => {
     expect(sharedStrings).toContain('PSV-204');
     expect(sharedStrings).toContain('LAHH-101');
     expect(sharedStrings).toContain('L-101');
+  });
+
+  it('indexes cause + scenario tags, audits LOPA independence from parent cause wording, and emits 1.1.1a/b refs in SCE register', () => {
+    const records = subrowRecords().map((r) => {
+      if (r.id === 'c1') return { ...r, text: 'Level transmitter LT-101 reads low' };
+      if (r.id === 's1b') return { ...r, detail: 'Relief valve PSV-201 lifts to flare' };
+      if (r.id === 'g1') return { ...r, text: 'High level alarm LAH-102' };
+      if (r.id === 'g2') return { ...r, text: 'High-high level trip LSHH-101' };
+      return r;
+    });
+    const lopaSetup: LopaSetup = {
+      events: [], layers: [], modifiers: [],
+      checks: [{ id: 'indep', name: 'Independent' }],
+      requireChecks: true, showModifiers: false, numbers: 'probability',
+      names: { modifiers: 'Modifiers', layers: 'Protection layers' }, targets: {}, columns: [],
+    };
+    const entries = toEntries([
+      ...records,
+      fixtureEntry(LOPA_ID, 'setup', { detail: JSON.stringify(lopaSetup) }),
+      fixtureEntry('lopa-1', 'lopa', { text: 'Feed drum overflow', values: { [KEY.from]: 's1a' } }),
+      fixtureEntry('lay-1', 'layer', { parent: 'lopa-1', text: 'LSHH-101 trip', values: { [KEY.pfd]: '0.01', [KEY.check('indep')]: 'true' } }),
+    ]);
+    const index = buildIndex(entries);
+
+    // Tag catalog picks up tags from cause record (LT-101) AND scenario detail (PSV-201) AND linked safeguards (LAH-102, LSHH-101).
+    const catalog = buildTagCatalog(entries);
+    expect(catalog.find((t) => t.tag === 'LT-101')).toMatchObject({ nodeIds: ['n1'], sources: ['cause'] });
+    expect(catalog.find((t) => t.tag === 'PSV-201')).toMatchObject({ nodeIds: ['n1'], sources: ['cause'] });
+    expect(catalog.find((t) => t.tag === 'LAH-102')?.nodeIds).toEqual(['n1']);
+
+    // Independence audit catches common-cause ISA loop L-101 between parent cause c1 (LT-101) and counted IPL (LSHH-101) even though s1a.text is ''.
+    const warnings = auditTagIndependence(entries, index);
+    expect(warnings.some((w) => w.kind === 'cause-ipl-common-cause' && w.tagOrFamily === 'L-101')).toBe(true);
+
+    // SCE register lists per-consequence refs (1.1.1a, 1.1.1b, 1.1.2, 1.2.1) with non-empty cause wording from parent cause / legacy fallback.
+    const sce = buildSceRegister(entries, index);
+    const lshh = sce.find((s) => s.tag === 'LSHH-101');
+    expect(lshh?.causes.map((c) => c.ref)).toEqual(['1.1.1a', '1.1.1b']);
+    expect(lshh?.causes.every((c) => c.text === 'Level transmitter LT-101 reads low')).toBe(true);
+
+    const lah = sce.find((s) => s.tag === 'LAH-102');
+    expect(lah?.causes.map((c) => c.ref)).toEqual(['1.1.1a', '1.1.2', '1.2.1']);
+    expect(lah?.causes.find((c) => c.ref === '1.2.1')?.text).toBe('Legacy cause wording');
   });
 });

@@ -12,8 +12,9 @@ import {
   summarize,
 } from './lopa';
 import type { Column } from './columns';
-import { linkedItems, type Entries, type Entry, type Index, type ItemKind } from './model';
+import { causeOf, causeText, consequenceLetter, linkedItems, type Entries, type Entry, type Index, type ItemKind } from './model';
 import { matrixOf, ratingOf, ratingText, type Matrix } from './risk';
+import { filledCauseGroups } from './study-walk';
 
 export type RecordedDeviation = {
   id: string;
@@ -37,15 +38,18 @@ export type History = { columns: string[]; deviations: RecordedDeviation[]; lopa
 
 export const NOTHING: History = { columns: [], deviations: [], lopa: [] };
 
-/** What one column of the worksheet says for one cause, as lines of words. */
-export function linesFor(entries: Entries, index: Index, matrix: Matrix, column: Column, cause: Entry): string[] {
-  const words = (kind: ItemKind) => linkedItems(entries, index, cause.id, kind).map((l) => l.item.text);
-  if (column.id === 'cause') return [cause.text];
-  if (column.id === 'consequence') return [cause.detail];
+/** What one column of the worksheet says for one scenario (consequence), as lines of words. */
+export function linesFor(entries: Entries, index: Index, matrix: Matrix, column: Column, scenario: Entry): string[] {
+  const words = (kind: ItemKind) => linkedItems(entries, index, scenario.id, kind).map((l) => l.item.text);
+  if (column.id === 'cause') return [causeText(entries, scenario)];
+  if (column.id === 'consequence') return [scenario.detail];
   if (column.id === 'safeguards') return words('safeguard');
   if (column.id === 'recommendations') return words('recommendation');
-  if (column.type === 'risk') return [ratingText(ratingOf(matrix, cause, stageOf(column)))];
-  return [ownText(column, cause)];
+  if (column.type === 'risk') return [ratingText(ratingOf(matrix, scenario, stageOf(column)))];
+  const own = ownText(column, scenario);
+  if (own) return [own];
+  const parent = causeOf(entries, scenario);
+  return [parent ? ownText(column, parent) : ''];
 }
 
 export function recorded(entries: Entries, index: Index): History {
@@ -54,10 +58,21 @@ export function recorded(entries: Entries, index: Index): History {
 
   const deviations = index.nodes.flatMap((node) =>
     index.childrenOf(node.id).flatMap((deviation) => {
-      const causes = index.childrenOf(deviation.id).map((s) => ({
-        id: s.id,
-        cells: columns.map((column) => linesFor(entries, index, matrix, column, s)),
-      }));
+      if (deviation.kind !== 'deviation') return [];
+      const causes = filledCauseGroups(index, deviation.id, entries).flatMap((g) => {
+        const n = g.scenarios.length;
+        return g.scenarios.map((s, k) => {
+          const letter = consequenceLetter(k, n);
+          return {
+            id: s.id,
+            cells: columns.map((column) => {
+              const lines = linesFor(entries, index, matrix, column, s);
+              if (column.id === 'consequence' && letter && lines[0]) return [`${letter}. ${lines[0]}`];
+              return lines;
+            }),
+          };
+        });
+      });
       return causes.length ? [{ id: deviation.id, node: node.text, deviation: deviation.text, causes }] : [];
     }),
   );

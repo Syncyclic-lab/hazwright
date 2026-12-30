@@ -138,6 +138,196 @@ export function chipText(rating: Rating): string {
   return 'Matrix';
 }
 
+// ---- Typing a level in a rating box ----
+// A box applies what was typed only on Enter or Tab, and only when the whole entry
+// names a level. A sentence typed into the wrong place ("Check the trip") changes
+// nothing, even though it starts with a frequency code.
+
+/** What the box says when the entry names no level. */
+export const NO_SUCH_LEVEL = 'No such level';
+
+const tidy = (text: string) => text.trim().replace(/\s+/g, ' ').toLowerCase();
+
+/** The level that a whole entry names: its code, its name, or both as the lists show them. Case does not matter. */
+export function matchLevel(levels: Level[], typed: string): Level | undefined {
+  const entry = tidy(typed);
+  if (!entry) return undefined;
+  return (
+    levels.find((l) => tidy(l.code) === entry) ??
+    levels.find((l) => tidy(l.name) === entry) ??
+    levels.find((l) => tidy(levelLabel(l)) === entry)
+  );
+}
+
+export type EntryResult = { kind: 'keep' } | { kind: 'clear' } | { kind: 'set'; level: Level } | { kind: 'unknown' };
+
+/** What Enter or Tab does with an edited entry: clear (empty), keep (spaces only), set a level, or nothing (no such level). */
+export function readEntry(levels: Level[], typed: string): EntryResult {
+  if (typed === '') return { kind: 'clear' };
+  if (!typed.trim()) return { kind: 'keep' };
+  const level = matchLevel(levels, typed);
+  return level ? { kind: 'set', level } : { kind: 'unknown' };
+}
+
+// ---- Typing codes in the matrix window ----
+
+/** The keys typed so far that could still grow into a longer code, and which scale took the last code. */
+export type CodeState = { buffer: string; last: Axis };
+export type CodePick = { axis: Axis; level: Level };
+export type CodeStep = {
+  state: CodeState;
+  /** The codes completed by this key, in order (at most two: one finished by this key, and this key itself). */
+  picks: CodePick[];
+  /** `state.buffer` is the start of a longer code and waits for the next key. */
+  waiting: boolean;
+  /**
+   * Whether the wait may end by itself. Only when what is typed is already a whole code
+   * (such as `1` before `10`): then it applies after a pause. A part code (`L` of `Lo`)
+   * never times out, so a slow second key is never dropped.
+   */
+  expires: boolean;
+};
+
+export const FRESH_CODES: CodeState = { buffer: '', last: 'likelihood' };
+
+const codeOf = (level: Level) => level.code.trim().toLowerCase();
+
+/** When both scales use the same codes, severity comes first and then frequency. */
+function route(matrix: Matrix, last: Axis, typed: string): CodePick | undefined {
+  const severity = matrix.severities.find((l) => codeOf(l) === typed);
+  const likelihood = matrix.likelihoods.find((l) => codeOf(l) === typed);
+  if (severity && (!likelihood || last === 'likelihood')) return { axis: 'severity', level: severity };
+  if (likelihood) return { axis: 'likelihood', level: likelihood };
+  return undefined;
+}
+
+/** Reads one key typed in the matrix window. */
+export function typeCode(matrix: Matrix, state: CodeState, key: string): CodeStep {
+  const all = [...matrix.severities, ...matrix.likelihoods];
+  const exact = (t: string) => all.some((l) => codeOf(l) === t);
+  const longer = (t: string) => all.some((l) => codeOf(l).startsWith(t) && codeOf(l).length > t.length);
+  const ch = key.toLowerCase();
+  const picks: CodePick[] = [];
+  let last = state.last;
+  let typed = `${state.buffer}${ch}`;
+  if (state.buffer && !exact(typed) && !longer(typed)) {
+    // The key does not continue what was typed: finish that first, then read the key alone.
+    const finished = route(matrix, last, state.buffer);
+    if (finished) {
+      picks.push(finished);
+      last = finished.axis;
+    }
+    typed = ch;
+  }
+  if (longer(typed)) {
+    return { state: { buffer: typed, last }, picks, waiting: true, expires: exact(typed) };
+  }
+  const pick = route(matrix, last, typed);
+  if (pick) {
+    picks.push(pick);
+    last = pick.axis;
+  }
+  return { state: { buffer: '', last }, picks, waiting: false, expires: false };
+}
+
+/** Ends a wait: what is typed applies if it is a whole code, and is dropped otherwise. */
+export function flushCode(matrix: Matrix, state: CodeState): CodeStep {
+  const pick = state.buffer ? route(matrix, state.last, state.buffer) : undefined;
+  return {
+    state: { buffer: '', last: pick?.axis ?? state.last },
+    picks: pick ? [pick] : [],
+    waiting: false,
+    expires: false,
+  };
+}
+
+/** The codes that what is typed so far could become, for the hint in the matrix window. */
+export function codesStartingWith(matrix: Matrix, buffer: string): string[] {
+  const start = buffer.toLowerCase();
+  if (!start) return [];
+  const codes = [...matrix.severities, ...matrix.likelihoods]
+    .filter((l) => codeOf(l).startsWith(start) && codeOf(l).length > start.length)
+    .map((l) => l.code.trim());
+  return [...new Set(codes)];
+}
+
+// ---- Moving through the categories in the matrix window ----
+
+/** What was chosen since arriving at the current category, and whether it was fully rated on arrival. */
+export type Visit = { severity: boolean; likelihood: boolean; hadBoth: boolean };
+
+export type FlowState = {
+  categories: string[];
+  current: string;
+  /** The current category has a severity now (chosen before or during this visit). */
+  hasSeverity: boolean;
+  /** The frequency is set now. */
+  hasLikelihood: boolean;
+  visit: Visit;
+  /** A frequency was chosen at any point since the window opened. */
+  likelihoodChosen: boolean;
+};
+
+export type FlowStep = 'stay' | 'close' | { go: string };
+
+/**
+ * After a choice in the matrix window: stay, move to the next category, or close after the last.
+ * A category that was fully rated on arrival waits for both values, unless a frequency was already
+ * chosen in this window (then its severity is all that is left to give).
+ */
+export function afterPick(flow: FlowState): FlowStep {
+  const { visit } = flow;
+  const done =
+    visit.hadBoth && !flow.likelihoodChosen
+      ? visit.severity && visit.likelihood
+      : flow.hasSeverity && flow.hasLikelihood && (visit.severity || visit.likelihood);
+  if (!done) return 'stay';
+  const next = flow.categories[flow.categories.indexOf(flow.current) + 1];
+  return next ? { go: next } : 'close';
+}
+
+/** Arriving at a category: nothing chosen yet, and a number typed next is read as a severity. */
+export function arrive(hasSeverity: boolean, hasLikelihood: boolean): { visit: Visit; codes: CodeState } {
+  return {
+    visit: { severity: false, likelihood: false, hadBoth: hasSeverity && hasLikelihood },
+    codes: { ...FRESH_CODES },
+  };
+}
+
+/** The values that clear one category's severity, the frequency, or the whole rating at one stage. */
+export function clearValues(matrix: Matrix, stage: string, what: { category: string } | 'likelihood' | 'all') {
+  const keys =
+    what === 'all'
+      ? [likelihoodKey(stage), ...matrix.categories.map((c) => severityKey(stage, c.id))]
+      : what === 'likelihood'
+        ? [likelihoodKey(stage)]
+        : [severityKey(stage, what.category)];
+  return Object.fromEntries(keys.map((key) => [key, '']));
+}
+
+// ---- Keeping a window on screen ----
+
+export type Box = { left: number; right: number; top: number; bottom: number };
+
+/**
+ * Where a window of this size goes beside its button so that all of it stays on screen.
+ * It sits left of the button, or right when there is no room; it moves up as far as needed;
+ * and when it is taller than the screen it gets a height that scrolls.
+ */
+export function placeBeside(
+  anchor: Box,
+  size: { width: number; height: number },
+  room: { width: number; height: number },
+  gap = 8,
+): { left: number; top: number; maxHeight: number } {
+  const clamp = (value: number, length: number, space: number) => Math.max(gap, Math.min(value, space - length - gap));
+  const height = Math.min(size.height, Math.max(0, room.height - 2 * gap));
+  const wanted = anchor.left - size.width - gap >= gap ? anchor.left - size.width - gap : anchor.right + gap;
+  const left = clamp(wanted, size.width, room.width);
+  const top = clamp(anchor.top - 48, height, room.height);
+  return { left, top, maxHeight: Math.max(0, room.height - top - gap) };
+}
+
 /** Black or white, whichever can be read on the colour. */
 export function textOn(color: string): string {
   const channel = (at: number) => {

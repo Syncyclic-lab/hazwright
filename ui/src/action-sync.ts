@@ -4,6 +4,7 @@ import type { Entries, Entry } from './model';
 import { buildXlsx, maybeExcelDate, normHex, readXlsxRows, XML_DECL, type XlsxCell } from './ooxml';
 import { read } from './report-content';
 import { ratingOf, textOn, type RiskLevel } from './risk';
+import { walkScenarios } from './study-walk';
 
 export type TrackingField = 'owner' | 'status' | 'dueDate' | 'closureDate' | 'closureNotes';
 export const TRACKING_KEYS: Record<TrackingField, string> = { owner: 'owner', status: 'status', dueDate: 'dueDate', closureDate: 'closureDate', closureNotes: 'closureNotes' };
@@ -47,12 +48,15 @@ export const ACTION_TRACKER_HEADERS = ['Hazwright ID', 'Ref', 'Node', 'Deviation
 type RecRecord = { item: Entry; ref: string; nodes: string[]; deviations: string[]; causes: string[]; priority: string };
 
 function collectRecs(entries: Entries, study: ReturnType<typeof read>): RecRecord[] {
-  const { index, matrix, nodes, items } = study, stageId = matrix.stages[0]?.id ?? '';
+  const { index, matrix, items } = study, stageId = matrix.stages[0]?.id ?? '';
   const rankIdx = new Map(matrix.risks.map((r, i) => [r.id, i]));
   const meta = new Map<string, { node: string; dev: string; cause: string }>();
-  for (const { node, number } of nodes) {
-    const nl = `${number}. ${node.text}`.trim();
-    for (const dev of index.childrenOf(node.id)) for (const c of index.childrenOf(dev.id)) meta.set(c.id, { node: nl, dev: dev.text, cause: c.text });
+  for (const slot of walkScenarios(entries, index)) {
+    const nl = `${slot.nodeNumber}. ${slot.node.text}`.trim();
+    const causeText = slot.causeText.trim();
+    const conseq = slot.consequence.trim();
+    const cause = causeText && conseq ? `${causeText} → ${conseq}` : causeText || conseq;
+    meta.set(slot.scenario.id, { node: nl, dev: slot.deviation.text, cause });
   }
   const seen = new Set<string>(), out: RecRecord[] = [];
   for (const { ref, item, causes } of items.values()) {

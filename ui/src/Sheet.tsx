@@ -1,5 +1,7 @@
-// The Scribe sheet: the node's header on top, one row per cause under it.
-// Which columns there are, and in what order, comes from the team's HAZOP setup.
+// The Scribe sheet: the node's header on top, one cause group per cause with one <tr>
+// per consequence sub-row under it. No., Cause, and cause-side columns span all sub-rows
+// of the cause via rowSpan; Consequence, ratings, safeguards, recommendations, LOPA, and
+// right-hand columns belong to each sub-row.
 import {
   memo,
   useCallback,
@@ -12,13 +14,13 @@ import {
   type MutableRefObject,
 } from 'react';
 import type { Action } from './api';
-import { planBulkCopy, planBulkDelete, planBulkMove, planBulkReview, selectRange, toggleSelect } from './bulk';
+import { planBulkCopy, planBulkMove, planBulkReview, selectRange, toggleSelect } from './bulk';
 import { Cell } from './Cell';
 import { shares, type Column, type Width } from './columns';
-import { boxAfterCause, layout, ownText, stageOf, valueKey, type HazopSetup } from './hazop';
+import { boxAfterCause, isCauseSide, isMergedColumn, layout, ownText, stageOf, valueKey, type HazopSetup } from './hazop';
 import { frequencyWords, setupOf, summarize, targetFor } from './lopa';
 import { ContextMenu, Menu, type MenuItem } from './Menu';
-import { causesUsing, suggest, type Draft, type Entries, type Entry, type Index, type ItemKind } from './model';
+import { causeCountLabel, causesUsing, suggest, type Draft, type Entries, type Entry, type Index, type ItemKind } from './model';
 import { NodeBanner } from './NodeBanner';
 import { isMultiCellPaste, planCausePaste, type CausePastePlan } from './paste';
 import {
@@ -30,7 +32,15 @@ import {
 import type { Matrix } from './risk';
 import { RiskCell } from './RiskCell';
 import { lopaPills, NO_LOPA, type Pill } from './row';
-import { RowHead } from './RowHead';
+import { RowHead, SubRowStrip } from './RowHead';
+import {
+  buildConsequenceCatalog,
+  buildSheetRows,
+  sameSafeguardsActions,
+  suggestConsequences,
+  type ConsequenceCatalog,
+  type SheetCauseGroup,
+} from './sheet-model';
 import type { TagCatalogEntry } from './tags';
 import { Button, Dialog } from './ui';
 import './hazop-rows.scss';
@@ -41,13 +51,16 @@ export type Edits = {
   setText: (id: string, field: 'text' | 'detail', value: string) => void;
   setValue: (id: string, key: string, value: string) => void;
   setValues: (id: string, values: Record<string, string>) => void;
-  addCause: (deviation: string, after: string | null, cause: string, then?: (scenario: string) => string) => void;
+  addCause: (deviation: string, after: string | null, cause: string, then?: (scenario: string, cause?: string) => string) => void;
+  addConsequence: (cause: string, after: string | null) => void;
   addItem: (scenario: string, kind: ItemKind, text: string) => void;
   editItem: (link: Entry, item: Entry, text: string, everywhere: boolean) => void;
-  copy: (id: string) => void;
-  lopa: (cause: string) => void;
+  copyCause: (causeId: string) => void;
+  copyScenario: (scenarioId: string) => void;
+  lopa: (scenarioId: string) => void;
   move: (id: string, by: number) => void;
   remove: (id: string) => void;
+  bulkDelete: (causeIds: string[], orderedCauseIds: string[], onDone: () => void) => void;
   batch: (label: string, actions: Action[]) => void;
   pasteCauses: (plan: CausePastePlan) => void;
   draft: (cell: string, text: string | null) => void;
@@ -64,36 +77,29 @@ type Props = {
   restored: Draft | null;
   edits: Edits;
   tagCatalog?: TagCatalogEntry[];
-  onOpenBowtieFromScenario?: (causeId: string) => void;
+  onOpenBowtieFromScenario?: (scenarioId: string) => void;
   onSetDeviationStatus?: (deviationId: string, status: DeviationStatus) => void;
-  onAddConsequence?: (causeId: string) => void;
+  onOpenMergeDuplicates?: () => void;
 };
 
 const NARROWEST: Record<Width, number> = { narrow: 104, normal: 136, wide: 184 };
 const RATING_WIDTHS: Record<Width, number> = { narrow: 108, normal: 124, wide: 152 };
-const HEAD_WIDTH = 44;
+const HEAD_WIDTH = 52;
 const STRIP_WIDTH = 344;
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
-const underStrip = (i: number) => (i < 2 ? 'under-strip' : '');
-
-function isRealCause(entry: Entry, index: Index): boolean {
-  if (entry.kind !== 'scenario') return false;
-  if (entry.text.trim() || entry.detail.trim()) return true;
-  if (index.childrenOf(entry.id).length > 0) return true;
-  for (const [k, v] of Object.entries(entry.values)) {
-    if (k !== 'cause.group' && v.trim()) return true;
-  }
-  return false;
-}
+const hold = (event: MouseEvent) => event.preventDefault();
+const leave = () => (document.activeElement as HTMLElement | null)?.blur();
 
 type LinkedRowItem = { link: Entry; item: Entry; uses: number };
+type SubRowLinked = { safeguards: LinkedRowItem[]; recommendations: LinkedRowItem[] };
+
 type LiveCtx = {
   entries: Entries;
   index: Index;
   edits: Edits;
   deviationId: string;
-  onOpenBowtie?: (causeId: string) => void;
-  onAddConsequence?: (causeId: string) => void;
+  consequenceCatalog: ConsequenceCatalog;
+  onOpenBowtie?: (scenarioId: string) => void;
 };
 
 const placeItems = (id: string, at: number, count: number, what: string, edits: Edits) =>
@@ -104,49 +110,74 @@ const placeItems = (id: string, at: number, count: number, what: string, edits: 
   ] as const;
 
 function causeMenu(
-  id: string,
+  causeId: string,
+  lastScenarioId: string,
   at: number,
   count: number,
   ctxRef: MutableRefObject<LiveCtx>,
-  hasBowtie: boolean,
-  hasAddConsequence: boolean,
 ): MenuItem[] {
-  const [up, down, remove] = placeItems(id, at, count, 'cause', ctxRef.current.edits);
+  const { edits, deviationId } = ctxRef.current;
+  const [up, down, remove] = placeItems(causeId, at, count, 'cause', edits);
   return [
-    { name: 'Add cause below', run: () => ctxRef.current.edits.addCause(ctxRef.current.deviationId, id, '', (s) => `${s}:text`) },
-    ...(hasAddConsequence ? [{ name: '+ Consequence', run: () => ctxRef.current.onAddConsequence?.(id) }] : []),
-    ...(hasBowtie ? [{ name: 'Open BowTie view', run: () => ctxRef.current.onOpenBowtie?.(id) }] : []),
-    { name: 'Copy cause', keys: 'Ctrl+D', run: () => ctxRef.current.edits.copy(id) },
+    { name: '+ Consequence', keys: 'Ctrl+Shift+Enter', run: () => edits.addConsequence(causeId, lastScenarioId) },
+    { name: 'Add cause below', run: () => edits.addCause(deviationId, causeId, '', (_s, c) => `${c ?? _s}:text`) },
+    { name: 'Copy cause', keys: 'Ctrl+D', run: () => edits.copyCause(causeId) },
     { ...up, keys: 'Alt+Up' },
     { ...down, keys: 'Alt+Down' },
     { ...remove, keys: 'Ctrl+Shift+Del' },
   ];
 }
 
-type RowProps = {
-  scenario: Entry;
-  row: number;
-  totalRows: number;
-  isFirst: boolean;
-  isLast: boolean;
+function subRowContextMenu(
+  causeId: string,
+  causeAt: number,
+  causeCount: number,
+  scenarioId: string,
+  subAt: number,
+  subCount: number,
+  ctxRef: MutableRefObject<LiveCtx>,
+  hasBowtie: boolean,
+): MenuItem[] {
+  const { edits, deviationId } = ctxRef.current;
+  const [cUp, cDown, cDel] = placeItems(causeId, causeAt, causeCount, 'cause', edits);
+  const [sUp, sDown, sDel] = placeItems(scenarioId, subAt, subCount, 'consequence', edits);
+  return [
+    { name: '+ Consequence', keys: 'Ctrl+Shift+Enter', run: () => edits.addConsequence(causeId, scenarioId) },
+    { name: 'Copy consequence', run: () => edits.copyScenario(scenarioId) },
+    { ...sUp, keys: 'Alt+Shift+Up' },
+    { ...sDown, keys: 'Alt+Shift+Down' },
+    { ...sDel },
+    ...(hasBowtie ? [{ name: 'Open BowTie view', run: () => ctxRef.current.onOpenBowtie?.(scenarioId) }] : []),
+    { name: 'Add cause below', run: () => edits.addCause(deviationId, causeId, '', (_s, c) => `${c ?? _s}:text`) },
+    { name: 'Copy cause', keys: 'Ctrl+D', run: () => edits.copyCause(causeId) },
+    { ...cUp, keys: 'Alt+Up' },
+    { ...cDown, keys: 'Alt+Down' },
+    { ...cDel, keys: 'Ctrl+Shift+Del' },
+  ];
+}
+
+type CauseGroupProps = {
+  group: SheetCauseGroup;
+  causeIndex: number;
+  totalCauses: number;
   isSelected: boolean;
-  sameCauseAsAbove: boolean;
-  pill: Pill;
-  safeguards: LinkedRowItem[];
-  recommendations: LinkedRowItem[];
+  pillsByScenario: Map<string, Pill>;
+  linkedByScenario: Map<string, SubRowLinked>;
   restored: Draft | null;
   columns: Column[];
+  mergedColIds: Set<string>;
+  stripColIndex: number;
   stageByCol: Map<string, Stage>;
   matrix: Matrix;
   lopaTarget: (severity: string) => string | null;
   nodeId: string;
   tagCatalog?: TagCatalogEntry[];
   hasBowtie: boolean;
-  hasAddConsequence: boolean;
   liveUsage: Pick<Map<string, number>, 'get'>;
+  consequenceUsage: Pick<Map<string, number>, 'get'>;
   ctxRef: MutableRefObject<LiveCtx>;
-  onToggleRow: (id: string, shiftKey: boolean) => void;
-  onContextMenu: (event: MouseEvent, causeId: string) => void;
+  onToggleRow: (causeId: string, shiftKey: boolean) => void;
+  onContextMenu: (event: MouseEvent, causeId: string, scenarioId: string) => void;
 };
 
 function sameLinked(a: LinkedRowItem[], b: LinkedRowItem[]) {
@@ -159,224 +190,504 @@ function sameLinked(a: LinkedRowItem[], b: LinkedRowItem[]) {
   return true;
 }
 
-const ScenarioRow = memo(
-  function ScenarioRow(p: RowProps) {
-    const {
-      scenario: s,
-      row,
-      totalRows,
-      isSelected,
-      sameCauseAsAbove,
-      pill,
-      safeguards,
-      recommendations,
-      restored,
-      columns,
-      stageByCol,
-      matrix,
-      lopaTarget,
-      nodeId,
-      tagCatalog,
-      hasBowtie,
-      hasAddConsequence,
-      liveUsage,
-      ctxRef,
-      onToggleRow,
-      onContextMenu,
-    } = p;
-    const saved = (cell: string) => (restored?.cell === cell ? restored.text : undefined);
-    const onDraft = useCallback((c: string, t: string | null) => ctxRef.current.edits.draft(c, t), [ctxRef]);
-    const onFocusScenario = useCallback((t: string) => ctxRef.current.edits.typing(s.id, t), [ctxRef, s.id]);
+function sameCauseGroupProps(a: CauseGroupProps, b: CauseGroupProps): boolean {
+  if (
+    a.group.cause !== b.group.cause ||
+    a.group.causeRef !== b.group.causeRef ||
+    a.group.span !== b.group.span ||
+    a.causeIndex !== b.causeIndex ||
+    a.totalCauses !== b.totalCauses ||
+    a.isSelected !== b.isSelected ||
+    a.restored !== b.restored ||
+    a.columns !== b.columns ||
+    a.mergedColIds !== b.mergedColIds ||
+    a.stripColIndex !== b.stripColIndex ||
+    a.matrix !== b.matrix ||
+    a.lopaTarget !== b.lopaTarget ||
+    a.nodeId !== b.nodeId ||
+    a.tagCatalog !== b.tagCatalog ||
+    a.hasBowtie !== b.hasBowtie
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.group.rows.length; i++) {
+    const ra = a.group.rows[i]!;
+    const rb = b.group.rows[i]!;
+    if (ra.scenario !== rb.scenario || ra.ref !== rb.ref || ra.letter !== rb.letter) return false;
+    const pa = a.pillsByScenario.get(ra.scenario.id) ?? NO_LOPA;
+    const pb = b.pillsByScenario.get(rb.scenario.id) ?? NO_LOPA;
+    if (pa.state !== pb.state || pa.text !== pb.text || pa.sheet !== pb.sheet) return false;
+    const la = a.linkedByScenario.get(ra.scenario.id);
+    const lb = b.linkedByScenario.get(rb.scenario.id);
+    if (!la || !lb) return false;
+    if (!sameLinked(la.safeguards, lb.safeguards) || !sameLinked(la.recommendations, lb.recommendations)) return false;
+  }
+  return true;
+}
 
-    const renderCell = (
-      cellName: string,
-      label: string,
-      value: string,
-      onCommit: (t: string, everywhere: boolean) => void,
-      shared?: { count: number; causes: () => string[] },
-    ) => (
-      <Cell
-        key={cellName}
-        cell={cellName}
-        label={label}
-        value={value}
-        restored={saved(cellName)}
-        tagCatalog={tagCatalog}
-        preferredNodeId={nodeId}
-        shared={shared}
-        onCommit={onCommit}
-        onDraft={onDraft}
-        onFocusText={onFocusScenario}
-      />
-    );
+const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
+  const {
+    group,
+    causeIndex,
+    totalCauses,
+    isSelected,
+    pillsByScenario,
+    linkedByScenario,
+    restored,
+    columns,
+    mergedColIds,
+    stripColIndex,
+    stageByCol,
+    matrix,
+    lopaTarget,
+    nodeId,
+    tagCatalog,
+    hasBowtie,
+    liveUsage,
+    consequenceUsage,
+    ctxRef,
+    onToggleRow,
+    onContextMenu,
+  } = p;
 
-    const renderItems = (kind: ItemKind, linked: LinkedRowItem[]) => {
-      const addCell = `add:${kind}:${s.id}`;
+  const { cause, causeRef, span, rows } = group;
+  const lastScenarioId = rows[rows.length - 1]!.scenario.id;
+  const saved = (cell: string) => (restored?.cell === cell ? restored.text : undefined);
+  const onDraft = useCallback((c: string, t: string | null) => ctxRef.current.edits.draft(c, t), [ctxRef]);
+
+  const [cUp, cDown, cDel] = placeItems(cause.id, causeIndex, totalCauses, 'cause', ctxRef.current.edits);
+
+  const renderMergedBox = (column: Column) => {
+    const firstScenario = rows[0]!.scenario;
+    const onFocusCause = (t: string) => ctxRef.current.edits.typing(firstScenario.id, t);
+    if (column.id === 'cause') {
+      const cellName = `${cause.id}:text`;
       return (
         <>
-          {linked.map(({ link, item, uses }) => (
-            <div className="item" key={link.id}>
-              {renderCell(
-                `${link.id}:${item.id}`,
-                `${kind} wording`,
-                item.text,
-                (text, everywhere) => ctxRef.current.edits.editItem(link, item, text, everywhere),
-                uses > 1 ? { count: uses, causes: () => causesUsing(ctxRef.current.entries, item.id) } : undefined,
-              )}
-              {uses > 1 && <span className="shared" title="Shared with other causes">×{uses}</span>}
-            </div>
-          ))}
           <Cell
-            key={addCell}
-            isAdd
-            cell={addCell}
-            label={`Add ${kind}`}
-            placeholder={`Add ${kind}`}
-            value=""
-            restored={saved(addCell)}
-            usage={liveUsage}
+            key={cellName}
+            cell={cellName}
+            label={column.name}
+            value={cause.text}
+            restored={saved(cellName)}
             tagCatalog={tagCatalog}
             preferredNodeId={nodeId}
-            suggestions={(typed) => {
-              const { index } = ctxRef.current;
-              return suggest(index.items[kind], typed, index.usage, new Set(linked.map((l) => l.item.id)));
-            }}
-            onCommit={(text) => ctxRef.current.edits.addItem(s.id, kind, text)}
+            onCommit={(t) => ctxRef.current.edits.setText(cause.id, 'text', t)}
+            onDraft={onDraft}
+            onFocusText={onFocusCause}
+          />
+          <div className="cause-bar">
+            <button
+              type="button"
+              className="plain add-consequence-btn"
+              tabIndex={-1}
+              aria-label="Add consequence"
+              title="Add another consequence for this cause (Ctrl+Shift+Enter)"
+              onMouseDown={hold}
+              onClick={() => {
+                leave();
+                ctxRef.current.edits.addConsequence(cause.id, lastScenarioId);
+              }}
+            >
+              + Consequence
+            </button>
+            <div className="cause-bar-extra" role="toolbar" aria-label={`Quick actions for cause ${causeRef}`}>
+              <button
+                type="button"
+                className="plain"
+                tabIndex={-1}
+                aria-label="Add cause below"
+                title="Add cause below"
+                onMouseDown={hold}
+                onClick={() => {
+                  leave();
+                  ctxRef.current.edits.addCause(ctxRef.current.deviationId, cause.id, '', (_s, c) => `${c ?? _s}:text`);
+                }}
+              >
+                + Below
+              </button>
+              <button
+                type="button"
+                className="plain"
+                tabIndex={-1}
+                aria-label="Copy cause"
+                title="Copy cause (Ctrl+D)"
+                onMouseDown={hold}
+                onClick={() => {
+                  leave();
+                  ctxRef.current.edits.copyCause(cause.id);
+                }}
+              >
+                Copy
+              </button>
+              <button
+                type="button"
+                className="plain"
+                tabIndex={-1}
+                aria-label={cUp.name}
+                title={`${cUp.name} (Alt+Up)`}
+                disabled={cUp.disabled}
+                onMouseDown={hold}
+                onClick={() => {
+                  leave();
+                  cUp.run();
+                }}
+              >
+                ↑
+              </button>
+              <button
+                type="button"
+                className="plain"
+                tabIndex={-1}
+                aria-label={cDown.name}
+                title={`${cDown.name} (Alt+Down)`}
+                disabled={cDown.disabled}
+                onMouseDown={hold}
+                onClick={() => {
+                  leave();
+                  cDown.run();
+                }}
+              >
+                ↓
+              </button>
+              <button
+                type="button"
+                className="plain danger"
+                tabIndex={-1}
+                aria-label={cDel.name}
+                title={`${cDel.name} (Ctrl+Shift+Del)`}
+                onMouseDown={hold}
+                onClick={() => {
+                  leave();
+                  cDel.run();
+                }}
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        </>
+      );
+    }
+
+    const cellName = `${cause.id}:col:${column.id}`;
+    const key = valueKey(column.id);
+    const val = cause.values[key] ?? (group.isLegacy ? firstScenario.values[key] ?? '' : '');
+    if (column.type !== 'list') {
+      return (
+        <Cell
+          key={cellName}
+          cell={cellName}
+          label={column.name}
+          value={val}
+          restored={saved(cellName)}
+          tagCatalog={tagCatalog}
+          preferredNodeId={nodeId}
+          onCommit={(t) => ctxRef.current.edits.setValue(cause.id, key, t)}
+          onDraft={onDraft}
+          onFocusText={onFocusCause}
+        />
+      );
+    }
+    return (
+      <select
+        className="choice-box"
+        data-cell={cellName}
+        aria-label={column.name}
+        value={ownText(column, cause) ? val : ''}
+        onChange={(e) => ctxRef.current.edits.setValue(cause.id, key, e.target.value)}
+      >
+        <option value="">—</option>
+        {column.choices.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.name}
+          </option>
+        ))}
+      </select>
+    );
+  };
+
+  return (
+    <tbody className="cause-group" data-cause={cause.id}>
+      {rows.map((sub, k) => {
+        const s = sub.scenario;
+        const linked = linkedByScenario.get(s.id) ?? { safeguards: [], recommendations: [] };
+        const prevLinked = k > 0 ? linkedByScenario.get(rows[k - 1]!.scenario.id) : undefined;
+        const prevSafeguards = prevLinked?.safeguards ?? [];
+        const pill = pillsByScenario.get(s.id) ?? NO_LOPA;
+        const onFocusScenario = (t: string) => ctxRef.current.edits.typing(s.id, t);
+
+        const renderSubCell = (
+          cellName: string,
+          label: string,
+          value: string,
+          onCommit: (t: string, everywhere: boolean) => void,
+          shared?: { count: number; causes: () => string[] },
+        ) => (
+          <Cell
+            key={cellName}
+            cell={cellName}
+            label={label}
+            value={value}
+            restored={saved(cellName)}
+            tagCatalog={tagCatalog}
+            preferredNodeId={nodeId}
+            shared={shared}
+            onCommit={onCommit}
             onDraft={onDraft}
             onFocusText={onFocusScenario}
           />
-        </>
-      );
-    };
+        );
 
-    const renderBox = (column: Column) => {
-      if (column.id === 'cause') {
-        if (sameCauseAsAbove) {
+        const renderItems = (kind: ItemKind, items: LinkedRowItem[]) => {
+          const addCell = `add:${kind}:${s.id}`;
+          const showSameAbove = kind === 'safeguard' && k > 0 && items.length === 0 && prevSafeguards.length > 0;
           return (
-            <div className="same-cause-indicator" title={s.text ? `Same cause: ${s.text}` : 'Same cause as row above'}>
-              ↳ Same cause
-            </div>
+            <>
+              {showSameAbove && (
+                <button
+                  type="button"
+                  className="plain same-sg-btn"
+                  onMouseDown={hold}
+                  onClick={() => {
+                    const actions = sameSafeguardsActions(
+                      s.id,
+                      prevSafeguards.map((sg) => sg.item.text),
+                    );
+                    if (actions.length) ctxRef.current.edits.batch('same safeguards as above', actions);
+                  }}
+                >
+                  Same safeguards as above
+                </button>
+              )}
+              {items.map(({ link, item, uses }) => (
+                <div className="item" key={link.id}>
+                  {renderSubCell(
+                    `${link.id}:${item.id}`,
+                    `${kind} wording`,
+                    item.text,
+                    (text, everywhere) => ctxRef.current.edits.editItem(link, item, text, everywhere),
+                    uses > 1 ? { count: uses, causes: () => causesUsing(ctxRef.current.entries, item.id) } : undefined,
+                  )}
+                  {uses > 1 && <span className="shared" title="Shared with other consequences">×{uses}</span>}
+                </div>
+              ))}
+              <Cell
+                key={addCell}
+                isAdd
+                cell={addCell}
+                label={`Add ${kind}`}
+                placeholder={`Add ${kind}`}
+                value=""
+                restored={saved(addCell)}
+                usage={liveUsage}
+                tagCatalog={tagCatalog}
+                preferredNodeId={nodeId}
+                suggestions={(typed) => {
+                  const { index } = ctxRef.current;
+                  return suggest(index.items[kind], typed, index.usage, new Set(items.map((l) => l.item.id)));
+                }}
+                onCommit={(text) => ctxRef.current.edits.addItem(s.id, kind, text)}
+                onDraft={onDraft}
+                onFocusText={onFocusScenario}
+              />
+            </>
           );
-        }
-        return renderCell(`${s.id}:text`, column.name, s.text, (t) => ctxRef.current.edits.setText(s.id, 'text', t));
-      }
-      if (column.id === 'consequence') return renderCell(`${s.id}:detail`, column.name, s.detail, (t) => ctxRef.current.edits.setText(s.id, 'detail', t));
-      if (column.id === 'safeguards') return renderItems('safeguard', safeguards);
-      if (column.id === 'recommendations') return renderItems('recommendation', recommendations);
-      if (column.type === 'risk') {
-        const stage = stageByCol.get(column.id);
-        return stage ? (
-          <RiskCell
-            matrix={matrix}
-            entry={s}
-            stage={stage}
-            cell={`${s.id}:risk:${stage.id}`}
-            onRate={(values) => ctxRef.current.edits.setValues(s.id, values)}
-            lopa={{ target: lopaTarget, open: () => ctxRef.current.edits.lopa(s.id) }}
-          />
-        ) : null;
-      }
-      const cellName = `${s.id}:col:${column.id}`;
-      const key = valueKey(column.id);
-      const val = s.values[key] ?? '';
-      if (column.type !== 'list') return renderCell(cellName, column.name, val, (t) => ctxRef.current.edits.setValue(s.id, key, t));
-      return (
-        <select
-          className="choice-box"
-          data-cell={cellName}
-          aria-label={column.name}
-          value={ownText(column, s) ? val : ''}
-          onChange={(e) => ctxRef.current.edits.setValue(s.id, key, e.target.value)}
-        >
-          <option value="">—</option>
-          {column.choices.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </select>
-      );
-    };
+        };
 
-    const [up, down, remove] = placeItems(s.id, row, totalRows, 'cause', ctxRef.current.edits);
-    const rowClass = [isSelected ? 'is-selected' : '', sameCauseAsAbove ? 'same-cause-row' : ''].filter(Boolean).join(' ') || undefined;
-    return (
-      <tr data-scenario={s.id} className={rowClass} onContextMenu={(e) => onContextMenu(e, s.id)}>
-        <td className="row-select">
-          <input
-            type="checkbox"
-            aria-label={`Select cause ${row + 1}`}
-            checked={isSelected}
-            onChange={(e) => onToggleRow(s.id, (e.nativeEvent as globalThis.MouseEvent).shiftKey)}
-          />
-        </td>
-        <RowHead
-          number={row + 1}
-          pill={pill}
-          onLopa={() => ctxRef.current.edits.lopa(s.id)}
-          onBowtie={hasBowtie ? () => ctxRef.current.onOpenBowtie?.(s.id) : undefined}
-          menu={causeMenu(s.id, row, totalRows, ctxRef, hasBowtie, hasAddConsequence)}
-          onAddBelow={() => ctxRef.current.edits.addCause(ctxRef.current.deviationId, s.id, '', (id) => `${id}:text`)}
-          quick={[
-            { label: 'Copy', name: 'Copy cause', keys: 'Ctrl+D', run: () => ctxRef.current.edits.copy(s.id) },
-            { ...up, label: '↑' },
-            { ...down, label: '↓' },
-            { ...remove, label: 'Delete' },
-          ]}
-        />
-        {columns.map((col, i) => (
-          <td key={col.id} data-label={col.name} className={`${col.type === 'risk' ? 'rate' : ''} ${underStrip(i)}`}>
-            {renderBox(col)}
-          </td>
-        ))}
-      </tr>
-    );
-  },
-  (a, b) =>
-    a.scenario === b.scenario &&
-    a.row === b.row &&
-    a.isFirst === b.isFirst &&
-    a.isLast === b.isLast &&
-    a.isSelected === b.isSelected &&
-    a.sameCauseAsAbove === b.sameCauseAsAbove &&
-    a.pill.state === b.pill.state &&
-    a.pill.text === b.pill.text &&
-    a.pill.sheet === b.pill.sheet &&
-    a.restored === b.restored &&
-    a.columns === b.columns &&
-    a.matrix === b.matrix &&
-    a.lopaTarget === b.lopaTarget &&
-    a.nodeId === b.nodeId &&
-    a.tagCatalog === b.tagCatalog &&
-    a.hasBowtie === b.hasBowtie &&
-    a.hasAddConsequence === b.hasAddConsequence &&
-    sameLinked(a.safeguards, b.safeguards) &&
-    sameLinked(a.recommendations, b.recommendations),
-);
+        const renderSubBox = (column: Column) => {
+          if (column.id === 'consequence') {
+            const cellName = `${s.id}:detail`;
+            return (
+              <div className="consequence-wrap">
+                {sub.letter && (
+                  <span className="sub-no" title={sub.ref}>
+                    {sub.letter}.
+                  </span>
+                )}
+                <Cell
+                  key={cellName}
+                  cell={cellName}
+                  label={column.name}
+                  value={s.detail}
+                  restored={saved(cellName)}
+                  usage={consequenceUsage}
+                  usageLabel={(n) => `Used ${n}×`}
+                  suggestions={(typed) => suggestConsequences(ctxRef.current.consequenceCatalog, typed, s.detail)}
+                  tagCatalog={tagCatalog}
+                  preferredNodeId={nodeId}
+                  onCommit={(t) => ctxRef.current.edits.setText(s.id, 'detail', t)}
+                  onDraft={onDraft}
+                  onFocusText={onFocusScenario}
+                />
+              </div>
+            );
+          }
+          if (column.id === 'safeguards') return renderItems('safeguard', linked.safeguards);
+          if (column.id === 'recommendations') return renderItems('recommendation', linked.recommendations);
+          if (column.type === 'risk') {
+            const stage = stageByCol.get(column.id);
+            return stage ? (
+              <RiskCell
+                matrix={matrix}
+                entry={s}
+                stage={stage}
+                cell={`${s.id}:risk:${stage.id}`}
+                onRate={(values) => ctxRef.current.edits.setValues(s.id, values)}
+                lopa={{ target: lopaTarget, open: () => ctxRef.current.edits.lopa(s.id) }}
+              />
+            ) : null;
+          }
+          const cellName = `${s.id}:col:${column.id}`;
+          const key = valueKey(column.id);
+          const val = s.values[key] ?? '';
+          if (column.type !== 'list') {
+            return renderSubCell(cellName, column.name, val, (t) => ctxRef.current.edits.setValue(s.id, key, t));
+          }
+          return (
+            <select
+              className="choice-box"
+              data-cell={cellName}
+              aria-label={column.name}
+              value={ownText(column, s) ? val : ''}
+              onChange={(e) => ctxRef.current.edits.setValue(s.id, key, e.target.value)}
+            >
+              <option value="">—</option>
+              {column.choices.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          );
+        };
+
+        const [sUp, sDown, sDel] = placeItems(s.id, k, span, 'consequence', ctxRef.current.edits);
+        const rowClass = [isSelected ? 'is-selected' : '', k > 0 ? 'is-subrow' : '', span > 1 ? 'has-subrows' : '']
+          .filter(Boolean)
+          .join(' ') || undefined;
+
+        return (
+          <tr
+            key={s.id}
+            data-scenario={s.id}
+            data-cause={cause.id}
+            data-ref={sub.ref}
+            className={rowClass}
+            onContextMenu={(e) => onContextMenu(e, cause.id, s.id)}
+          >
+            {k === 0 && (
+              <>
+                <td className="row-select" rowSpan={span > 1 ? span : undefined}>
+                  <input
+                    type="checkbox"
+                    aria-label={`Select cause ${causeRef}`}
+                    checked={isSelected}
+                    onChange={(e) => onToggleRow(cause.id, (e.nativeEvent as globalThis.MouseEvent).shiftKey)}
+                  />
+                </td>
+                <RowHead
+                  number={causeRef}
+                  rowSpan={span}
+                  menu={causeMenu(cause.id, lastScenarioId, causeIndex, totalCauses, ctxRef)}
+                />
+              </>
+            )}
+            {columns.map((col, colIdx) => {
+              if (mergedColIds.has(col.id)) {
+                if (k > 0) return null;
+                return (
+                  <td
+                    key={col.id}
+                    rowSpan={span > 1 ? span : undefined}
+                    data-label={col.name}
+                    className={col.id === 'cause' ? 'cause-cell' : 'cause-side-cell'}
+                  >
+                    {renderMergedBox(col)}
+                  </td>
+                );
+              }
+              const isStripCol = colIdx === stripColIndex;
+              const isUnderStrip = colIdx === stripColIndex || colIdx === stripColIndex + 1;
+              const tdClass = [
+                col.type === 'risk' ? 'rate' : '',
+                isStripCol ? 'sub-strip-cell' : '',
+                isUnderStrip ? 'under-strip' : '',
+              ]
+                .filter(Boolean)
+                .join(' ') || undefined;
+              return (
+                <td key={col.id} data-label={col.name} className={tdClass}>
+                  {renderSubBox(col)}
+                  {isStripCol && (
+                    <SubRowStrip
+                      refLabel={sub.ref}
+                      pill={pill}
+                      onLopa={() => ctxRef.current.edits.lopa(s.id)}
+                      onBowtie={hasBowtie ? () => ctxRef.current.onOpenBowtie?.(s.id) : undefined}
+                      quick={[
+                        {
+                          label: 'Copy',
+                          name: 'Copy consequence',
+                          run: () => ctxRef.current.edits.copyScenario(s.id),
+                        },
+                        { ...sUp, label: '↑', keys: 'Alt+Shift+Up' },
+                        { ...sDown, label: '↓', keys: 'Alt+Shift+Down' },
+                        { ...sDel, label: 'Delete' },
+                      ]}
+                    />
+                  )}
+                </td>
+              );
+            })}
+          </tr>
+        );
+      })}
+    </tbody>
+  );
+}, sameCauseGroupProps);
 
 export function Sheet(props: Props) {
   const { entries, index, node, deviation, setup, matrix, restored, edits } = props;
   const deviations = index.childrenOf(node.id);
-  const causes = index.childrenOf(deviation.id);
+  const nodeAt = index.nodes.findIndex((n) => n.id === node.id);
+  const devAt = deviations.findIndex((d) => d.id === deviation.id);
   const saved = (cell: string) => (restored?.cell === cell ? restored.text : undefined);
+
+  const consequenceCatalog = useMemo(() => buildConsequenceCatalog(entries), [entries]);
 
   const ctxRef = useRef<LiveCtx>({
     entries,
     index,
     edits,
     deviationId: deviation.id,
+    consequenceCatalog,
     onOpenBowtie: props.onOpenBowtieFromScenario,
-    onAddConsequence: props.onAddConsequence,
   });
   ctxRef.current = {
     entries,
     index,
     edits,
     deviationId: deviation.id,
+    consequenceCatalog,
     onOpenBowtie: props.onOpenBowtieFromScenario,
-    onAddConsequence: props.onAddConsequence,
   };
   const liveUsage = useMemo(() => ({ get: (id: string) => ctxRef.current.index.usage.get(id) }), []);
+  const consequenceUsage = useMemo(() => ({ get: (id: string) => ctxRef.current.consequenceCatalog.usage.get(id) }), []);
 
   const all = useMemo(() => layout(setup, matrix.stages), [setup, matrix.stages]);
   const columns = useMemo(() => all.filter((c) => !c.hidden), [all]);
+  const mergedColIds = useMemo(() => new Set(columns.filter((c) => isMergedColumn(all, c.id)).map((c) => c.id)), [all, columns]);
+  const stripColIndex = useMemo(() => {
+    const idx = columns.findIndex((c) => !mergedColIds.has(c.id));
+    return idx >= 0 ? idx : 0;
+  }, [columns, mergedColIds]);
   const reviewCol = useMemo(() => all.find((c) => c.id === 'review' && c.type === 'list'), [all]);
+
+  const groups = useMemo(
+    () => buildSheetRows(index, entries, nodeAt + 1, devAt + 1, deviation.id),
+    [index, entries, nodeAt, devAt, deviation.id],
+  );
 
   const { colWidths, tableWidth, stageByCol } = useMemo(() => {
     const words = columns.filter((c) => c.type !== 'risk');
@@ -385,9 +696,9 @@ export function Sheet(props: Props) {
     words.forEach((c, i) => shareByCol.set(c.id, wordShares[i]!));
     const widths = columns.map((c) => (c.type === 'risk' ? RATING_WIDTHS[c.width] : `${shareByCol.get(c.id) ?? 0}%`));
     const fixed = HEAD_WIDTH + columns.reduce((s, c) => s + (c.type === 'risk' ? RATING_WIDTHS[c.width] : 0), 0);
-    let foot = HEAD_WIDTH;
+    let foot = 0;
     let share = 0;
-    for (const c of columns.slice(0, 2)) {
+    for (const c of columns.slice(stripColIndex, stripColIndex + 2)) {
       if (c.type === 'risk') foot += RATING_WIDTHS[c.width];
       else share += shareByCol.get(c.id) ?? 0;
     }
@@ -401,7 +712,7 @@ export function Sheet(props: Props) {
       }
     }
     return { colWidths: widths, tableWidth: Math.ceil(Math.max(forStrip, minCols)), stageByCol: stages };
-  }, [columns, matrix.stages]);
+  }, [columns, matrix.stages, stripColIndex]);
 
   const lopaEntry = entries.get('setup:lopa');
   const lopaSetup = useMemo(() => setupOf(entries), [lopaEntry]);
@@ -417,15 +728,15 @@ export function Sheet(props: Props) {
   const lopaTarget = useCallback((sev: string) => lopaTargets.get(sev) ?? null, [lopaTargets]);
 
   const pills = useMemo(() => lopaPills(summarize(entries, index)), [entries, index]);
-  const [rightClick, setRightClick] = useState<{ x: number; y: number; cause: string } | null>(null);
+  const [rightClick, setRightClick] = useState<{ x: number; y: number; causeId: string; scenarioId: string } | null>(null);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [anchorRow, setAnchorRow] = useState<string | null>(null);
   const [pastePlan, setPastePlan] = useState<CausePastePlan | null>(null);
 
-  const causeIds = useMemo(() => causes.map((c) => c.id), [causes]);
-  const causeIndexById = useMemo(() => new Map(causes.map((c, i) => [c.id, i])), [causes]);
+  const causeIds = useMemo(() => groups.map((g) => g.cause.id), [groups]);
+  const causeIndexById = useMemo(() => new Map(groups.map((g, i) => [g.cause.id, i])), [groups]);
   const selectedIds = useMemo(() => (selected.size ? causeIds.filter((id) => selected.has(id)) : []), [causeIds, selected]);
-  const allSelected = causes.length > 0 && selectedIds.length === causes.length;
+  const allSelected = groups.length > 0 && selectedIds.length === groups.length;
 
   useEffect(() => {
     setSelected(new Set());
@@ -448,17 +759,20 @@ export function Sheet(props: Props) {
     }
   }, []);
 
-  const openRowMenu = useCallback((event: MouseEvent, cause: string) => {
+  const openRowMenu = useCallback((event: MouseEvent, causeId: string, scenarioId: string) => {
     if ((event.target as HTMLElement).closest('textarea, input, select')) return;
     event.preventDefault();
-    setRightClick({ x: event.clientX, y: event.clientY, cause });
+    setRightClick({ x: event.clientX, y: event.clientY, causeId, scenarioId });
   }, []);
 
   const handlePaste = (event: ClipboardEvent<HTMLDivElement>) => {
     const text = event.clipboardData?.getData('text/plain') ?? '';
     if (!isMultiCellPaste(text)) return;
     event.preventDefault();
-    const cellAttr = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-cell]')?.dataset.cell ?? '';
+    const targetEl = event.target as HTMLElement | null;
+    const cellAttr = targetEl?.closest<HTMLElement>('[data-cell]')?.dataset.cell ?? '';
+    const anchorCauseId = targetEl?.closest<HTMLElement>('[data-cause]')?.dataset.cause ?? null;
+    const anchorScenarioId = targetEl?.closest<HTMLElement>('[data-scenario]')?.dataset.scenario ?? null;
     const startColumnId = cellAttr.endsWith(':detail')
       ? 'consequence'
       : cellAttr.startsWith('add:safeguard:')
@@ -468,7 +782,14 @@ export function Sheet(props: Props) {
           : cellAttr.includes(':col:')
             ? cellAttr.slice(cellAttr.indexOf(':col:') + 5)
             : 'cause';
-    const plan = planCausePaste(text, { deviationId: deviation.id, columns, startColumnId, matrix });
+    const plan = planCausePaste(text, {
+      deviationId: deviation.id,
+      columns,
+      startColumnId,
+      matrix,
+      anchorCauseId,
+      anchorScenarioId,
+    });
     if (plan.rows.length > 0) setPastePlan(plan);
   };
 
@@ -477,32 +798,42 @@ export function Sheet(props: Props) {
     setAnchorRow(null);
   };
 
-  const { rowLinked, tallyText } = useMemo(() => {
+  const { linkedByScenario, tallyText, realCauses } = useMemo(() => {
     const sgIds = new Set<string>();
     const recIds = new Set<string>();
-    const perRow = causes.map((c) => {
-      const safeguards: LinkedRowItem[] = [];
-      const recommendations: LinkedRowItem[] = [];
-      for (const link of index.childrenOf(c.id)) {
-        const item = link.item ? entries.get(link.item) : undefined;
-        if (!item) continue;
-        const uses = index.usage.get(item.id) ?? 0;
-        if (item.kind === 'safeguard') {
-          sgIds.add(item.id);
-          safeguards.push({ link, item, uses });
-        } else if (item.kind === 'recommendation') {
-          recIds.add(item.id);
-          recommendations.push({ link, item, uses });
-        }
+    const linkedMap = new Map<string, SubRowLinked>();
+    let filledCauses = 0;
+    let filledConsequences = 0;
+
+    for (const g of groups) {
+      if (!g.isBlank) {
+        filledCauses++;
+        filledConsequences += g.rows.length;
       }
-      return { safeguards, recommendations };
-    });
-    const realCount = causes.filter((c) => isRealCause(c, index)).length;
+      for (const { scenario: s } of g.rows) {
+        const safeguards: LinkedRowItem[] = [];
+        const recommendations: LinkedRowItem[] = [];
+        for (const link of index.childrenOf(s.id)) {
+          const item = link.item ? entries.get(link.item) : undefined;
+          if (!item) continue;
+          const uses = index.usage.get(item.id) ?? 0;
+          if (item.kind === 'safeguard') {
+            sgIds.add(item.id);
+            safeguards.push({ link, item, uses });
+          } else if (item.kind === 'recommendation') {
+            recIds.add(item.id);
+            recommendations.push({ link, item, uses });
+          }
+        }
+        linkedMap.set(s.id, { safeguards, recommendations });
+      }
+    }
     return {
-      rowLinked: perRow,
-      tallyText: `${plural(realCount, 'cause')}, ${plural(sgIds.size, 'safeguard')}, ${plural(recIds.size, 'recommendation')}`,
+      linkedByScenario: linkedMap,
+      realCauses: filledCauses,
+      tallyText: `${causeCountLabel(filledCauses, filledConsequences)}, ${plural(sgIds.size, 'safeguard')}, ${plural(recIds.size, 'recommendation')}`,
     };
-  }, [causes, entries, index]);
+  }, [groups, entries, index]);
 
   const headerCell = (cellName: string, label: string, value: string, onCommit: (t: string) => void) => (
     <Cell
@@ -542,7 +873,7 @@ export function Sheet(props: Props) {
     const typed = document.querySelector<HTMLTextAreaElement>(`[data-cell="${CSS.escape(addBox)}"]`);
     if (typed?.dataset.dirty && typed.value.trim()) {
       if (document.activeElement === typed) typed.blur();
-      else edits.addCause(deviation.id, null, typed.value.trim(), (id) => boxAfterCause(all, id));
+      else edits.addCause(deviation.id, null, typed.value.trim(), (s, c) => boxAfterCause(all, s, c));
     } else if (typed) {
       typed.focus();
       typed.scrollIntoView({ block: 'nearest' });
@@ -555,19 +886,21 @@ export function Sheet(props: Props) {
   };
 
   const devStatus = deviationStatusOf(deviation);
-  const realCauses = causes.filter((c) => isRealCause(c, index)).length;
   const nodeFields = setup.nodeFields.filter((f) => !f.hidden);
   const preview = [node.detail && `Design intent: ${node.detail}`, ...nodeFields.map((f) => ownText(f, node) && `${f.name}: ${ownText(f, node)}`)]
     .filter(Boolean)
     .join(' · ');
   const folds = [`${node.id}:detail`, ...nodeFields.map((f) => `${node.id}:col:${f.id}`)];
-  const nodeAt = index.nodes.findIndex((n) => n.id === node.id);
-  const devAt = deviations.findIndex((d) => d.id === deviation.id);
   const hasBowtie = Boolean(props.onOpenBowtieFromScenario);
-  const hasAddConsequence = Boolean(props.onAddConsequence);
-  const rightClickAt = rightClick ? causeIndexById.get(rightClick.cause) : undefined;
+
+  const rightClickGroupIdx = rightClick ? causeIndexById.get(rightClick.causeId) : undefined;
+  const rightClickGroup = rightClickGroupIdx !== undefined ? groups[rightClickGroupIdx] : undefined;
+  const rightClickSubIdx = rightClick && rightClickGroup
+    ? rightClickGroup.rows.findIndex((r) => r.scenario.id === rightClick.scenarioId)
+    : -1;
 
   const deviationMenuItems: MenuItem[] = [
+    ...(props.onOpenMergeDuplicates ? [{ name: 'Merge rows with the same cause', run: props.onOpenMergeDuplicates }] : []),
     { name: 'No causes', disabled: devStatus === 'reviewed-none', run: () => setDeviationStatus('reviewed-none') },
     { name: 'Not applicable', disabled: devStatus === 'not-applicable', run: () => setDeviationStatus('not-applicable') },
     ...(devStatus !== '' ? [{ name: 'Reopen deviation', run: () => setDeviationStatus('') }] : []),
@@ -602,16 +935,25 @@ export function Sheet(props: Props) {
             <select
               aria-label="Set review status for selected causes"
               value=""
-              onChange={(e) => e.target.value && runBulk('bulk review status', planBulkReview(entries, selectedIds, reviewCol.id, e.target.value, { orderedIds: causeIds }))}
+              onChange={(e) =>
+                e.target.value &&
+                runBulk(
+                  'bulk review status',
+                  planBulkReview(entries, selectedIds, reviewCol.id, e.target.value, {
+                    orderedIds: causeIds,
+                    causeSide: isCauseSide(all, reviewCol.id),
+                  }),
+                )
+              }
             >
               <option value="">Set {reviewCol.name}…</option>
               {reviewCol.choices.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
           )}
-          <Button kind="subtle" onClick={() => runBulk('copy selected causes', planBulkCopy(causeIds, selectedIds), true)}>Copy</Button>
+          <Button kind="subtle" onClick={() => runBulk('copy selected causes', planBulkCopy(causeIds, selectedIds, entries), true)}>Copy</Button>
           <Button kind="subtle" onClick={() => runBulk('move selected causes up', planBulkMove(causeIds, selectedIds, -1))}>Move up</Button>
           <Button kind="subtle" onClick={() => runBulk('move selected causes down', planBulkMove(causeIds, selectedIds, 1))}>Move down</Button>
-          <Button kind="subtle" className="bulk-danger" onClick={() => runBulk('delete selected causes', planBulkDelete(causeIds, selectedIds), true)}>Delete</Button>
+          <Button kind="subtle" className="bulk-danger" onClick={() => edits.bulkDelete(selectedIds, causeIds, clearSelection)}>Delete</Button>
         </div>
       )}
       <div className="sheet-scroll" onPaste={handlePaste}>
@@ -628,7 +970,7 @@ export function Sheet(props: Props) {
                   type="checkbox"
                   aria-label="Select all causes"
                   checked={allSelected}
-                  disabled={!causes.length}
+                  disabled={!groups.length}
                   onChange={() => setSelected(allSelected ? new Set() : new Set(causeIds))}
                 />
               </th>
@@ -636,58 +978,58 @@ export function Sheet(props: Props) {
               {columns.map((c) => <th key={c.id}>{c.name}</th>)}
             </tr>
           </thead>
-          <tbody>
-            {causes.map((s, row) => {
-              const { safeguards, recommendations } = rowLinked[row]!;
-              const prev = row > 0 ? causes[row - 1] : undefined;
-              const group = s.values['cause.group']?.trim() ?? '';
-              const sameCauseAsAbove = Boolean(group && prev && prev.values['cause.group']?.trim() === group);
-              const rowRestored =
-                restored &&
-                (restored.cell.startsWith(`${s.id}:`) ||
-                  restored.cell.endsWith(`:${s.id}`) ||
-                  safeguards.some(({ link, item }) => restored.cell === `${link.id}:${item.id}`) ||
-                  recommendations.some(({ link, item }) => restored.cell === `${link.id}:${item.id}`))
-                  ? restored
-                  : null;
-              return (
-                <ScenarioRow
-                  key={s.id}
-                  scenario={s}
-                  row={row}
-                  totalRows={causes.length}
-                  isFirst={row === 0}
-                  isLast={row === causes.length - 1}
-                  isSelected={selected.has(s.id)}
-                  sameCauseAsAbove={sameCauseAsAbove}
-                  pill={pills.get(s.id) ?? NO_LOPA}
-                  safeguards={safeguards}
-                  recommendations={recommendations}
-                  restored={rowRestored}
-                  columns={columns}
-                  stageByCol={stageByCol}
-                  matrix={matrix}
-                  lopaTarget={lopaTarget}
-                  nodeId={node.id}
-                  tagCatalog={props.tagCatalog}
-                  hasBowtie={hasBowtie}
-                  hasAddConsequence={hasAddConsequence}
-                  liveUsage={liveUsage}
-                  ctxRef={ctxRef}
-                  onToggleRow={toggleRow}
-                  onContextMenu={openRowMenu}
-                />
-              );
-            })}
+          {groups.map((group, causeIndex) => {
+            const groupRestored =
+              restored &&
+              (restored.cell.startsWith(`${group.cause.id}:`) ||
+                group.rows.some(({ scenario: s }) => {
+                  const linked = linkedByScenario.get(s.id);
+                  return (
+                    restored.cell.startsWith(`${s.id}:`) ||
+                    restored.cell.endsWith(`:${s.id}`) ||
+                    linked?.safeguards.some(({ link, item }) => restored.cell === `${link.id}:${item.id}`) ||
+                    linked?.recommendations.some(({ link, item }) => restored.cell === `${link.id}:${item.id}`)
+                  );
+                }))
+                ? restored
+                : null;
+            return (
+              <CauseGroupRows
+                key={group.cause.id}
+                group={group}
+                causeIndex={causeIndex}
+                totalCauses={groups.length}
+                isSelected={selected.has(group.cause.id)}
+                pillsByScenario={pills}
+                linkedByScenario={linkedByScenario}
+                restored={groupRestored}
+                columns={columns}
+                mergedColIds={mergedColIds}
+                stripColIndex={stripColIndex}
+                stageByCol={stageByCol}
+                matrix={matrix}
+                lopaTarget={lopaTarget}
+                nodeId={node.id}
+                tagCatalog={props.tagCatalog}
+                hasBowtie={hasBowtie}
+                liveUsage={liveUsage}
+                consequenceUsage={consequenceUsage}
+                ctxRef={ctxRef}
+                onToggleRow={toggleRow}
+                onContextMenu={openRowMenu}
+              />
+            );
+          })}
+          <tbody className="add-cause-body">
             <tr>
               <td className="row-select" />
               <td className="row-head">
                 <div className="row-strip">
-                  <button type="button" className="plain" onMouseDown={(e) => e.preventDefault()} onClick={addCause}>+ Add cause</button>
+                  <button type="button" className="plain" onMouseDown={hold} onClick={addCause}>+ Add cause</button>
                 </div>
               </td>
               {columns.map((col, i) => (
-                <td key={col.id} data-label={col.name} className={underStrip(i)}>
+                <td key={col.id} data-label={col.name} className={i < 2 ? 'under-strip' : undefined}>
                   {col.id === 'cause' && (
                     <Cell
                       key={addBox}
@@ -699,7 +1041,9 @@ export function Sheet(props: Props) {
                       restored={saved(addBox)}
                       tagCatalog={props.tagCatalog}
                       preferredNodeId={node.id}
-                      onCommit={(t) => t.trim() && ctxRef.current.edits.addCause(deviation.id, null, t, (id) => boxAfterCause(all, id))}
+                      onCommit={(t) =>
+                        t.trim() && ctxRef.current.edits.addCause(deviation.id, null, t, (s, c) => boxAfterCause(all, s, c))
+                      }
                       onDraft={(c, t) => ctxRef.current.edits.draft(c, t)}
                       onFocusText={(t) => ctxRef.current.edits.typing(null, t)}
                     />
@@ -734,18 +1078,27 @@ export function Sheet(props: Props) {
           </div>
         )}
       </div>
-      {rightClick && rightClickAt !== undefined && (
+      {rightClick && rightClickGroup && rightClickGroupIdx !== undefined && rightClickSubIdx >= 0 && (
         <ContextMenu
           x={rightClick.x}
           y={rightClick.y}
-          items={causeMenu(rightClick.cause, rightClickAt, causes.length, ctxRef, hasBowtie, hasAddConsequence)}
+          items={subRowContextMenu(
+            rightClick.causeId,
+            rightClickGroupIdx,
+            groups.length,
+            rightClick.scenarioId,
+            rightClickSubIdx,
+            rightClickGroup.rows.length,
+            ctxRef,
+            hasBowtie,
+          )}
           onClose={() => setRightClick(null)}
         />
       )}
       {pastePlan && (
         <Dialog
-          title={`Paste ${pastePlan.rows.length} ${pastePlan.rows.length === 1 ? 'cause' : 'causes'}?`}
-          primaryText={`Paste ${pastePlan.rows.length}`}
+          title={`Paste ${causeCountLabel(pastePlan.causes.filter((c) => !c.existingCauseId).length, pastePlan.consequenceCount)}?`}
+          primaryText={`Paste ${pastePlan.consequenceCount}`}
           secondaryText="Cancel"
           onPrimary={() => {
             const plan = pastePlan;
@@ -773,7 +1126,7 @@ export function Sheet(props: Props) {
               <tbody>
                 {pastePlan.rows.slice(0, 5).map((r, i) => (
                   <tr key={i}>
-                    <td>{r.cause || '—'}</td>
+                    <td>{r.sameCause ? '↳ (same cause)' : r.cause || '—'}</td>
                     <td>{r.consequence || '—'}</td>
                     <td>{r.safeguards.length || '—'}</td>
                     <td>{r.recommendations.length || '—'}</td>

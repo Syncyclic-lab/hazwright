@@ -515,4 +515,54 @@ describe('buildDailyWrapUp', () => {
     expect(wrapUp.printableHtml).not.toContain('<script>alert(1)</script>');
     expect(wrapUp.printableHtml).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
   });
+
+  it('reports causes and consequences counts and sub-row high-risk findings for multi-consequence causes', async () => {
+    const { entry: mkEntry, subrowStudy } = await import('./walk-fixture');
+    const { likelihoodKey, severityKey } = await import('./risk');
+    const matrix = {
+      severities: [{ id: 's1', code: '4', name: 'Major', description: '', byCategory: {}, perYear: null }],
+      likelihoods: [{ id: 'l1', code: 'D', name: 'Likely', description: '', byCategory: {}, perYear: null }],
+      risks: [{ id: 'high', name: 'High', color: '#dc2626', action: '' }],
+      categories: [{ id: 'people', name: 'People' }],
+      stages: [{ id: 'before', name: 'Before' }],
+      cells: [['high']],
+      severityOnRows: false,
+      locked: false,
+    };
+    const study = subrowStudy([mkEntry('setup:matrix', 'setup', { detail: JSON.stringify(matrix) })]);
+    study.get('s1b')!.values = {
+      [likelihoodKey('before')]: 'l1',
+      [severityKey('before', 'people')]: 's1',
+    };
+    const data: SessionLogData = {
+      activeSessionId: null,
+      sessions: [
+        {
+          id: 'sess-1',
+          label: 'Day 1',
+          date: '2026-05-14',
+          startTime: '08:00',
+          attendees: [
+            { id: 'a1', name: 'Ops', role: 'Lead', discipline: 'Operations', qualifications: '' },
+            { id: 'a2', name: 'Eng', role: 'PE', discipline: 'Engineering', qualifications: '' },
+          ],
+          touchedNodeIds: ['n1'],
+        },
+      ],
+      parkingLot: [],
+      requiredDisciplines: ['Operations', 'Engineering'],
+    };
+
+    const wrapUp = buildDailyWrapUp(data, study, '2026-05-14', 'Sub-row Study');
+    expect(wrapUp.touchedNodes[0]).toMatchObject({ causeCount: 3, scenarioCount: 5 });
+    expect(wrapUp.markdown).toContain('3 causes, 5 consequences');
+    expect(wrapUp.emailText).toContain('3 causes, 5 consequences');
+    expect(wrapUp.printableHtml).toContain('3 causes, 5 consequences');
+    expect(wrapUp.highRiskFindings).toHaveLength(1);
+    expect(wrapUp.highRiskFindings[0]).toMatchObject({
+      ref: '1.1.1b',
+      cause: 'Level transmitter reads low',
+      consequence: 'Relief valve lifts to flare',
+    });
+  });
 });

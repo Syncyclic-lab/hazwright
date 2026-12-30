@@ -1,6 +1,5 @@
-// The start of a worksheet row: its number, the ⋯ menu, the LOPA pill and, on the
-// row being worked on, a bar of actions. The pill and the bar lie along the bottom
-// of the row, so they take no column of their own.
+// The start of a cause group (merged No. cell + ⋯ menu) and the per-sub-row strip
+// (LOPA pill, BowTie button, and hover action bar along the foot of each consequence).
 import { memo, type MouseEvent } from 'react';
 import { Menu, type MenuItem } from './Menu';
 import type { Pill } from './row';
@@ -10,38 +9,51 @@ const leave = () => (document.activeElement as HTMLElement | null)?.blur();
 
 export type Quick = { label: string; name: string; keys?: string; run: () => void; disabled?: boolean };
 
-type Props = {
-  number: number;
+type RowHeadProps = {
+  /** Cause number such as "1.1.1", or "–" for an untouched blank cause. */
+  number: string;
+  /** Number of consequence sub-rows spanned by this cause. */
+  rowSpan: number;
+  menu: MenuItem[];
+};
+
+export const RowHead = memo(function RowHead({ number, rowSpan, menu }: RowHeadProps) {
+  return (
+    <td className="row-head" rowSpan={rowSpan > 1 ? rowSpan : undefined}>
+      <span className="row-no">{number}</span>
+      <Menu label="⋯" caret={false} name={`Actions for cause ${number}`} items={menu} />
+    </td>
+  );
+});
+
+type SubRowStripProps = {
+  /** Sub-row reference such as "1.1.1" or "1.1.1a". */
+  refLabel: string;
   pill: Pill;
   onLopa: () => void;
   onBowtie?: () => void;
-  menu: MenuItem[];
   quick: Quick[];
-  onAddBelow: () => void;
 };
 
-export const RowHead = memo(function RowHead({ number, pill, onLopa, onBowtie, menu, quick, onAddBelow }: Props) {
-  const buttons: Quick[] = [
-    {
-      label: '+ Below',
-      name: 'Add cause below',
-      run: () => {
-        leave();
-        onAddBelow();
-      },
-    },
-    ...quick,
-  ];
+export const SubRowStrip = memo(function SubRowStrip({ refLabel, pill, onLopa, onBowtie, quick }: SubRowStripProps) {
   return (
-    <td className="row-head">
-      <span>{number}</span>
-      <Menu label="⋯" caret={false} name={`Actions for cause ${number}`} items={menu} />
+    <div className="row-strip">
+      <button
+        type="button"
+        className={`lopa-pill ${pill.state}`}
+        aria-label={`${pill.text}, ${refLabel}`}
+        title={pill.sheet ? 'Open the LOPA sheet for this consequence' : 'Start a LOPA sheet for this consequence'}
+        onMouseDown={hold}
+        onClick={onLopa}
+      >
+        {pill.text}
+      </button>
       {onBowtie && (
         <button
           type="button"
           className="row-bowtie"
-          title="Open BowTie diagram for this cause"
-          aria-label={`Open BowTie diagram for cause ${number}`}
+          title="Open BowTie diagram for this consequence"
+          aria-label={`Open BowTie diagram for ${refLabel}`}
           onMouseDown={hold}
           onClick={() => {
             leave();
@@ -51,35 +63,26 @@ export const RowHead = memo(function RowHead({ number, pill, onLopa, onBowtie, m
           ⋈
         </button>
       )}
-      <div className="row-strip">
-        <button
-          type="button"
-          className={`lopa-pill ${pill.state}`}
-          aria-label={`${pill.text}, cause ${number}`}
-          title={pill.sheet ? 'Open the LOPA sheet for this cause' : 'Start a LOPA sheet for this cause'}
-          onMouseDown={hold}
-          onClick={onLopa}
-        >
-          {pill.text}
-        </button>
-        <div className="row-bar" role="toolbar" aria-label={`Quick actions for cause ${number}`}>
-          {buttons.map((action) => (
-            <button
-              type="button"
-              key={action.name}
-              tabIndex={-1}
-              className={action.label === 'Delete' ? 'danger' : undefined}
-              aria-label={action.name}
-              title={action.keys ? `${action.name} (${action.keys})` : action.name}
-              disabled={action.disabled}
-              onMouseDown={hold}
-              onClick={action.run}
-            >
-              {action.label}
-            </button>
-          ))}
-        </div>
+      <div className="row-bar" role="toolbar" aria-label={`Quick actions for ${refLabel}`}>
+        {quick.map((action) => (
+          <button
+            type="button"
+            key={action.name}
+            tabIndex={-1}
+            className={action.label === 'Delete' ? 'danger' : undefined}
+            aria-label={action.name}
+            title={action.keys ? `${action.name} (${action.keys})` : action.name}
+            disabled={action.disabled}
+            onMouseDown={hold}
+            onClick={() => {
+              leave();
+              action.run();
+            }}
+          >
+            {action.label}
+          </button>
+        ))}
       </div>
-    </td>
+    </div>
   );
 });

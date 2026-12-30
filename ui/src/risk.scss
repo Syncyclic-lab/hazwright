@@ -9,28 +9,111 @@
   display: grid;
   gap: 2px;
 
-  label {
+  .level-box {
     display: grid;
     grid-template-columns: var(--caption) minmax(0, 1fr);
-    align-items: center;
+    align-items: start;
     gap: 2px;
   }
-  label > span {
+  .level-box > .caption {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    padding-top: 4px;
     font-size: 11px;
     color: var(--hw-ink-2, #525252);
   }
-  .choice-box {
+  .combo {
+    position: relative;
     min-width: 0;
-    padding: 3px 2px;
-    font-size: 13px;
+    display: flex;
+    flex-direction: column;
+  }
+  .choice-box.level-entry {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 2px 18px 2px 4px;
+    border: 1px solid var(--hw-stroke, #c6c6c6);
+    border-radius: var(--hw-radius, 4px);
+    background: var(--hw-surface, #fff);
+    color: var(--hw-ink, #161616);
+    font: inherit;
+    font-size: 12px;
+    line-height: 1.35;
+  }
+  .choice-box.level-entry:focus {
+    outline: 2px solid var(--hw-focus, #0f62fe);
+    outline-offset: -1px;
+  }
+  .combo.has-message .choice-box.level-entry {
+    border-color: var(--hw-danger, #da1e28);
+  }
+  .combo-toggle {
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    width: 16px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .combo-toggle::before {
+    content: '';
+    border: 4px solid transparent;
+    border-top-color: var(--hw-ink-2, #525252);
+    margin-top: 4px;
+  }
+  .level-message {
+    font-size: 11px;
+    line-height: 1.25;
+    color: var(--hw-danger, #da1e28);
+    margin-top: 1px;
   }
 }
 // Category names are longer than "Sev", so they get more room.
 .rating-set.several {
   --caption: 44px;
+}
+.level-list {
+  position: fixed;
+  z-index: 30;
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+  max-height: 240px;
+  overflow: auto;
+  border: 1px solid var(--hw-stroke-strong, #c6c6c6);
+  border-radius: var(--hw-radius, 4px);
+  background: var(--hw-surface, #fff);
+  color: var(--hw-ink, #161616);
+  box-shadow: var(--hw-shadow-flyout, 0 4px 16px rgb(0 0 0 / 18%));
+  font-size: 13px;
+
+  li {
+    padding: 4px 10px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  li.clear {
+    color: var(--hw-ink-2, #525252);
+    border-bottom: 1px solid var(--hw-stroke, #e0e0e0);
+    margin-bottom: 2px;
+  }
+  li.current {
+    font-weight: 600;
+  }
+  li.match {
+    background: var(--hw-hover, #f4f4f4);
+  }
+  li[aria-selected='true'] {
+    background: var(--hw-selected, #e0e0e0);
+  }
 }
 // The rows' borders make the sheet a pixel wider than its pane, which would
 // leave a scroll bar with nothing to scroll to.
@@ -39,11 +122,12 @@ table.sheet {
 }
 .rating {
   width: 100%;
-  min-height: 28px;
+  min-height: 26px;
   border: 1px solid var(--hw-stroke-strong, #8d8d8d);
   border-radius: var(--hw-radius, 4px);
-  padding: 2px 8px;
+  padding: 2px 6px;
   font: inherit;
+  font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
@@ -68,6 +152,7 @@ table.sheet {
 }
 .picker {
   position: fixed;
+  box-sizing: border-box;
   max-width: calc(100vw - 16px);
   max-height: calc(100vh - 16px);
   overflow: auto;
@@ -199,6 +284,21 @@ table.sheet {
     }
     .lopa-link {
       margin-bottom: 8px;
+    }
+    .clear-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-top: 8px;
+
+      button {
+        padding: 3px 8px;
+        font-size: 12px;
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
     }
   }
 }

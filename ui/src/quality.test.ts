@@ -149,13 +149,14 @@ describe('deviation status helpers', () => {
       entry('c1', 'scenario', { parent: 'd1', text: 'Suction valve shut', detail: 'Pump cavitates' }),
     ]);
     expect(deviationOverviews(buildIndex(entries))).toEqual([
-      { nodeId: 'n1', nodeName: 'Feed pump', deviationId: 'd1', deviationName: 'No flow', causeCount: 1, status: '' },
+      { nodeId: 'n1', nodeName: 'Feed pump', deviationId: 'd1', deviationName: 'No flow', causeCount: 1, consequenceCount: 1, status: '' },
       {
         nodeId: 'n1',
         nodeName: 'Feed pump',
         deviationId: 'd2',
         deviationName: 'Reverse flow',
         causeCount: 0,
+        consequenceCount: 0,
         status: 'not-applicable',
       },
     ]);
@@ -868,7 +869,7 @@ describe('sorting, summary text, and filtering', () => {
     expect(filterFindings(result.findings, { severity: 'error', query: 'nonexistent' })).toEqual([]);
 
     expect(ruleSummaryCounts(result.findings)).toEqual([
-      { rule: 'high-risk-unmitigated', severity: 'error', count: 1, label: '1 high-risk cause needing action' },
+      { rule: 'high-risk-unmitigated', severity: 'error', count: 1, label: '1 high-risk consequence needing action' },
       { rule: 'missing-consequence', severity: 'warning', count: 1, label: '1 missing consequence' },
       { rule: 'empty-deviation', severity: 'info', count: 1, label: '1 untouched deviation' },
     ]);
@@ -888,5 +889,76 @@ describe('sorting, summary text, and filtering', () => {
     expect(result.health.deviationsEmpty).toBe(1);
     expect(result.findings.map((f) => f.rule)).toEqual(['empty-deviation']);
     expect(deviationOverviews(index, entries)[0]?.causeCount).toBe(0);
+  });
+});
+
+describe('multi-consequence cause sub-rows', () => {
+  it('counts 1 cause with 3 consequences without flagging duplicate causes, and checks ratings/safeguards per consequence', () => {
+    const records = [
+      ...setups(),
+      entry('n1', 'node', { text: 'Feed drum' }),
+      entry('d1', 'deviation', { parent: 'n1', text: 'High level' }),
+      entry('c1', 'cause', { parent: 'd1', text: 'Level transmitter reads low', position: 0 }),
+      entry('s1a', 'scenario', { parent: 'c1', text: '', detail: 'Drum overfills', position: 0, values: rated('l2', 's2', 'l1', 's2') }),
+      entry('s1b', 'scenario', { parent: 'c1', text: '', detail: 'Relief valve lifts to flare', position: 1, values: rated('l3', 's3', 'l2', 's3') }),
+      entry('s1c', 'scenario', { parent: 'c1', text: '', detail: 'Liquid carry-over to compressor', position: 2, values: rated('l2', 's2', 'l1', 's2') }),
+      // Blank cause should be ignored
+      entry('c-blank', 'cause', { parent: 'd1', text: '', position: 1 }),
+      entry('s-blank', 'scenario', { parent: 'c-blank', text: '', detail: '', position: 0 }),
+      entry('sg1', 'safeguard', { text: 'High level alarm' }),
+      entry('lk1', 'link', { parent: 's1a', item: 'sg1' }),
+      entry('lk2', 'link', { parent: 's1b', item: 'sg1' }),
+      entry('lk3', 'link', { parent: 's1c', item: 'sg1' }),
+      // LOPA sheet linked to s1b (high-risk sub-row) that is short and has no rec
+      entry('lopa1', 'lopa', {
+        text: 'Flare lift LOPA',
+        values: { [LOPA_KEY.from]: 's1b', [LOPA_KEY.event]: 'Level transmitter reads low', [LOPA_KEY.frequency]: '0.1', [LOPA_KEY.severity]: 's3' },
+      }),
+      entry('lay1', 'layer', {
+        parent: 'lopa1',
+        text: 'High level alarm',
+        values: { [LOPA_KEY.from]: 'sg1', [LOPA_KEY.pfd]: '0.1', [LOPA_KEY.check('indep')]: 'yes' },
+      }),
+    ];
+    const entries = toEntries(records);
+    const index = buildIndex(entries);
+    const res = auditStudy(entries, index);
+
+    expect(res.health.causes).toBe(1);
+    expect(res.health.consequences).toBe(3);
+    expect(res.health.consequencesFullyRated).toBe(3);
+    expect(res.health.causesFullyRated).toBe(1);
+    // Must NEVER flag a single cause with 3 consequences as repeated-cause
+    expect(res.findings.filter((f) => f.rule === 'repeated-cause')).toEqual([]);
+    // LOPA finding reads cause wording from parent cause record, not empty scenario.text
+    const lopaNoRec = res.findings.find((f) => f.rule === 'lopa-no-recommendation');
+    expect(lopaNoRec?.detail).toContain('Level transmitter reads low');
+    expect(lopaNoRec?.detail).toContain('Relief valve lifts to flare');
+    // Deviation overview tracks both counts
+    expect(deviationOverviews(index, entries)).toEqual([
+      { nodeId: 'n1', nodeName: 'Feed drum', deviationId: 'd1', deviationName: 'High level', causeCount: 1, consequenceCount: 3, status: '' },
+    ]);
+  });
+
+  it('flags two separate cause records with identical wording as repeated-cause (info)', () => {
+    const res = audit([
+      ...setups(),
+      entry('n1', 'node', { text: 'Feed drum' }),
+      entry('d1', 'deviation', { parent: 'n1', text: 'High level' }),
+      entry('c1', 'cause', { parent: 'd1', text: 'Level transmitter reads low', position: 0 }),
+      entry('s1', 'scenario', { parent: 'c1', text: '', detail: 'Drum overfills', values: rated('l2', 's2', 'l1', 's2') }),
+      entry('c2', 'cause', { parent: 'd1', text: '  level transmitter reads low ', position: 1 }),
+      entry('s2', 'scenario', { parent: 'c2', text: '', detail: 'Relief valve lifts', values: rated('l2', 's2', 'l1', 's2') }),
+      entry('sg1', 'safeguard', { text: 'High level alarm' }),
+      entry('lk1', 'link', { parent: 's1', item: 'sg1' }),
+      entry('lk2', 'link', { parent: 's2', item: 'sg1' }),
+    ]);
+
+    expect(res.health.causes).toBe(2);
+    expect(res.health.consequences).toBe(2);
+    const dup = res.findings.filter((f) => f.rule === 'repeated-cause');
+    expect(dup).toHaveLength(1);
+    expect(dup[0]?.severity).toBe('info');
+    expect(dup[0]?.detail.toLowerCase()).toContain('level transmitter reads low');
   });
 });

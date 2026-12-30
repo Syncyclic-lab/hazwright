@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 
 pub use columns::Role;
 pub use read::{Source, Table, read};
-pub use report::{Counts, LeftOut, Report};
+pub use report::{Counts, LeftOut, Report, causes_and_consequences};
 pub use tabular::{RatingChoices, RatingValue, TablePlan, TableView};
 
 /// The person's choices. The default asks for everything to be guessed.
@@ -55,17 +55,44 @@ pub struct Outcome {
     pub report: Report,
 }
 
-/// One cause as it will appear, for the person to check.
+/// One consequence of a cause as it will appear, for the person to check. A cause
+/// with several consequences gives several rows, with the same cause.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct PreviewRow {
     pub node: String,
     pub deviation: String,
     pub cause: String,
     pub consequence: String,
+    /// "a", "b", … when the cause has more than one consequence, else "".
+    pub letter: String,
+    /// On a cause's first row, how many rows it spans (its consequences shown);
+    /// 0 on the rows after, like a table cell's rowspan.
+    pub span: usize,
+    /// True when this row is another consequence of the cause on the row before.
+    #[serde(rename = "sameCause")]
+    pub same_cause: bool,
     pub safeguards: Vec<String>,
     pub recommendations: Vec<String>,
-    /// Ratings and the team's own columns, as "heading: words".
+    /// Ratings and the team's own columns, as "heading: words". Columns that
+    /// belong to the cause are shown on each of its rows.
     pub other: Vec<String>,
+}
+
+/// "a", "b", … "z", "aa", "ab" for the sub-rows of a cause with more than one
+/// consequence; nothing for a cause with one (as the worksheet numbers them).
+pub fn consequence_letter(index: usize, count: usize) -> String {
+    if count <= 1 {
+        return String::new();
+    }
+    let mut n = index as i64;
+    let mut out = String::new();
+    loop {
+        out.insert(0, char::from(b'a' + (n % 26) as u8));
+        n = n / 26 - 1;
+        if n < 0 {
+            return out;
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -225,7 +252,7 @@ pub fn create(
     let c = &report.counts;
     let mut notice = format!(
         "Imported {} under {} in {}. Check them against the original.",
-        report::number(c.causes, "cause"),
+        report::causes_and_consequences(c.causes, c.consequences),
         report::number(c.deviations, "deviation"),
         report::number(c.nodes, "node")
     );
@@ -256,14 +283,16 @@ pub(crate) fn count(records: &[Record]) -> Counts {
     Counts {
         nodes: of(Kind::Node),
         deviations: of(Kind::Deviation),
-        causes: of(Kind::Scenario),
+        causes: of(Kind::Cause),
+        consequences: of(Kind::Scenario),
         safeguards: of(Kind::Safeguard),
         recommendations: of(Kind::Recommendation),
         lopa: of(Kind::Lopa),
     }
 }
 
-/// The first causes in study order, with everything that hangs from them.
+/// The first consequences in study order, each with its cause and everything that
+/// hangs from it.
 fn rows(imported: &Imported, matrix: &Matrix) -> Vec<PreviewRow> {
     use std::collections::HashMap;
     let mut children: HashMap<&str, Vec<&Record>> = HashMap::new();
@@ -279,59 +308,79 @@ fn rows(imported: &Imported, matrix: &Matrix) -> Vec<PreviewRow> {
     }
     let columns: &[hazwright_core::Column] = imported.hazop.as_ref().map_or(&[], |h| &h.columns);
     let under = |id: &str| children.get(id).cloned().unwrap_or_default();
+    let shown = |record: &Record, row: &mut PreviewRow| {
+        for column in columns {
+            if let Some(value) = record.values.get(&hazwright_core::value_key(&column.id)) {
+                let shown = match column.kind {
+                    hazwright_core::ColumnType::List => column
+                        .choices
+                        .iter()
+                        .find(|choice| choice.id == *value)
+                        .map_or(value.as_str(), |choice| choice.name.as_str()),
+                    _ => value.as_str(),
+                };
+                row.other.push(format!("{}: {shown}", column.name));
+            }
+        }
+    };
     let mut rows = Vec::new();
     for node in nodes {
         for deviation in under(&node.id) {
-            for scenario in under(&deviation.id) {
+            for cause in under(&deviation.id) {
+                // A scenario straight under a deviation is an older shape: its own cause.
+                let scenarios = match cause.kind {
+                    Kind::Cause => under(&cause.id).into_iter().filter(|s| s.kind == Kind::Scenario).collect(),
+                    Kind::Scenario => vec![cause],
+                    _ => continue,
+                };
+                let count = scenarios.len();
+                let room = PREVIEW_ROWS - rows.len();
+                let span = count.min(room);
+                for (at, scenario) in scenarios.into_iter().take(room).enumerate() {
+                    let mut row = PreviewRow {
+                        node: node.text.clone(),
+                        deviation: deviation.text.clone(),
+                        cause: cause.text.clone(),
+                        consequence: scenario.detail.clone(),
+                        letter: consequence_letter(at, count),
+                        span: if at == 0 { span } else { 0 },
+                        same_cause: at > 0,
+                        ..PreviewRow::default()
+                    };
+                    for link in under(&scenario.id) {
+                        let Some(item) = link.item.as_deref().and_then(|id| by_id.get(id)) else { continue };
+                        match item.kind {
+                            Kind::Safeguard => row.safeguards.push(item.text.clone()),
+                            _ => row.recommendations.push(item.text.clone()),
+                        }
+                    }
+                    for stage in &matrix.stages {
+                        let code = |levels: &[hazwright_core::Level], key: String| {
+                            scenario
+                                .values
+                                .get(&key)
+                                .and_then(|id| levels.iter().find(|l| l.id == *id))
+                                .map(|l| l.code.clone())
+                        };
+                        let severity = matrix
+                            .categories
+                            .iter()
+                            .find_map(|c| code(&matrix.severities, format!("risk.{}.s.{}", stage.id, c.id)));
+                        let likelihood = code(&matrix.likelihoods, format!("risk.{}.l", stage.id));
+                        if severity.is_some() || likelihood.is_some() {
+                            let part = |v: Option<String>| v.unwrap_or_else(|| "?".into());
+                            row.other.push(format!("{}: {}{}", stage.name, part(severity), part(likelihood)));
+                        }
+                    }
+                    if cause.kind == Kind::Cause {
+                        shown(cause, &mut row);
+                    }
+                    shown(scenario, &mut row);
+                    rows.push(row);
+                }
                 if rows.len() == PREVIEW_ROWS {
                     return rows;
                 }
-                let mut row = PreviewRow {
-                    node: node.text.clone(),
-                    deviation: deviation.text.clone(),
-                    cause: scenario.text.clone(),
-                    consequence: scenario.detail.clone(),
-                    ..PreviewRow::default()
-                };
-                for link in under(&scenario.id) {
-                    let Some(item) = link.item.as_deref().and_then(|id| by_id.get(id)) else { continue };
-                    match item.kind {
-                        Kind::Safeguard => row.safeguards.push(item.text.clone()),
-                        _ => row.recommendations.push(item.text.clone()),
-                    }
-                }
-                for stage in &matrix.stages {
-                    let code = |levels: &[hazwright_core::Level], key: String| {
-                        scenario
-                            .values
-                            .get(&key)
-                            .and_then(|id| levels.iter().find(|l| l.id == *id))
-                            .map(|l| l.code.clone())
-                    };
-                    let severity = matrix
-                        .categories
-                        .iter()
-                        .find_map(|c| code(&matrix.severities, format!("risk.{}.s.{}", stage.id, c.id)));
-                    let likelihood = code(&matrix.likelihoods, format!("risk.{}.l", stage.id));
-                    if severity.is_some() || likelihood.is_some() {
-                        let part = |v: Option<String>| v.unwrap_or_else(|| "?".into());
-                        row.other.push(format!("{}: {}{}", stage.name, part(severity), part(likelihood)));
-                    }
-                }
-                for column in columns {
-                    if let Some(value) = scenario.values.get(&hazwright_core::value_key(&column.id)) {
-                        let shown = match column.kind {
-                            hazwright_core::ColumnType::List => column
-                                .choices
-                                .iter()
-                                .find(|choice| choice.id == *value)
-                                .map_or(value.as_str(), |choice| choice.name.as_str()),
-                            _ => value.as_str(),
-                        };
-                        row.other.push(format!("{}: {shown}", column.name));
-                    }
-                }
-                rows.push(row);
             }
         }
     }

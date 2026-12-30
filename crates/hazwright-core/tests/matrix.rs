@@ -29,6 +29,8 @@ fn a_cause(study: &mut Study) -> Record {
             consequence: None,
             values: Default::default(),
             items: Vec::new(),
+            cause_values: Default::default(),
+            more: Vec::new(),
         })
         .unwrap();
     added.changes[0].after.clone().unwrap()
@@ -188,11 +190,15 @@ fn a_study_from_the_first_version_opens_and_gains_the_new_parts() {
     .unwrap();
     drop(db);
 
-    let mut study = Study::open(&path).unwrap();
+    let study = Study::open(&path).unwrap();
     assert_eq!(study.matrix().unwrap(), Matrix::default());
-    assert_eq!(reload(&study, &cause.id).text, "Valve shuts");
-    // History written by the old version can still be undone.
-    study.undo().unwrap();
-    study.redo().unwrap();
-    assert_eq!(reload(&study, &cause.id).values, Values::new());
+    let loaded = study.load().unwrap();
+    let scenario = reload(&study, &cause.id);
+    let parent_cause = reload(&study, scenario.parent.as_deref().unwrap());
+    assert_eq!(parent_cause.kind, Kind::Cause);
+    assert_eq!(parent_cause.text, "Valve shuts");
+    assert_eq!(scenario.values, Values::new());
+    // Pre-v4 undo history is cleared on upgrade so legacy steps cannot corrupt the v4 tree.
+    assert_eq!(loaded.undo, None);
+    assert_eq!(loaded.redo, None);
 }

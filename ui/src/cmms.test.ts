@@ -23,7 +23,8 @@ import {
   type CmmsStorageLike,
   type CmmsTransport,
 } from './cmms';
-import type { RecommendationRow } from './registers';
+import { buildRegisters, type RecommendationRow } from './registers';
+import { subrowStudy } from './walk-fixture';
 
 function memoryStorage(initial: Record<string, string> = {}): CmmsStorageLike & { data: Record<string, string> } {
   const data: Record<string, string> = { ...initial };
@@ -492,5 +493,17 @@ describe('cmms: Generic Webhook, status metadata, masking & transport', () => {
     const ping = await testCmmsConnection(cfg, { studyTitle: 'Unit 100' }, transport);
     expect(ping.ok).toBe(true);
     expect(seen).toHaveLength(2);
+  });
+
+  test('includes cause wording, consequence, and 1.1.1c ref for sub-row recommendations in CMMS payloads', () => {
+    const recs = buildRegisters(subrowStudy()).recommendations;
+    expect(recs).toHaveLength(1);
+    const req = buildCmmsRequest(
+      { ...defaultCmmsConfig('sap'), endpoint: 'https://sap.example.com/api' },
+      recs[0]!,
+      { studyTitle: 'Feed Drum HAZOP' },
+    );
+    const body = JSON.parse(req.body) as { LongText: string };
+    expect(body.LongText).toContain('[1.1.1c] Feed drum/High level: Level transmitter reads low -> Liquid carry-over to compressor');
   });
 });

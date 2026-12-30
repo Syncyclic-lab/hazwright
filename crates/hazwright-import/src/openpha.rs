@@ -728,13 +728,14 @@ impl<'a> Converter<'a> {
         let mut first = None;
         for cause in causes {
             unknown(&mut self.report, cause, CAUSE, &place);
+            let cause_id = self.build.new_cause(&id, &text(cause, "Cause"));
             let mut consequences: Vec<&Value> = list(cause, "Consequences").iter().filter(|c| has_words(c)).collect();
             let none = Value::Null;
             if consequences.is_empty() {
                 consequences.push(&none);
             }
             for consequence in consequences {
-                let scenario = self.build.cause(&id, &text(cause, "Cause"), &text(consequence, "Consequence"));
+                let scenario = self.build.consequence(&cause_id, &text(consequence, "Consequence"));
                 first.get_or_insert_with(|| scenario.clone());
                 unknown(&mut self.report, consequence, CONSEQUENCE, &place);
                 self.consequence(&scenario, cause, consequence, &format!("{node_name}: {name}"), &place);
@@ -897,8 +898,7 @@ pub fn convert(
     }
     converter.rest(study);
 
-    let Converter { build, mut report, risk, columns, node_fields, lopa_columns, uses_later, .. } = converter;
-    let records = build.records;
+    let Converter { mut build, mut report, risk, columns, node_fields, lopa_columns, uses_later, .. } = converter;
 
     let targets = risk.as_ref().map(|r| r.targets.clone()).unwrap_or_default();
     let matrix = risk.map(|risk| {
@@ -921,6 +921,8 @@ pub fn convert(
     });
 
     let hazop = merge_hazop_extras(base_hazop, columns.0, node_fields.0, review_column, true);
+    build.settle_cause_side(&hazop);
+    let records = build.records;
     report.counts = crate::count(&records);
     let lopa = (report.counts.lopa > 0).then(|| {
         let mut columns = base_lopa.columns.clone();

@@ -2,6 +2,7 @@ import { moved, newId } from './columns';
 import { causeOf, KEY, layerInput, notCounted, rowsOf, setupOf as lopaSetupOf } from './lopa';
 import { linkedItems, type Entries, type Entry, type Index } from './model';
 import { levelLabel, matrixOf, ratingOf, type Matrix } from './risk';
+import { causeWording, locate } from './study-walk';
 
 export const BOWTIES_ID = 'setup:bowties';
 export type BarrierType = 'engineered' | 'sis' | 'procedural' | 'alarm' | 'passive' | 'mitigation';
@@ -146,7 +147,8 @@ function stageRate(m: Matrix, c: Entry): { severity?: string; riskColor?: string
 export function bowtieFromScenario(entries: Entries, index: Index, scenarioId: string): BowtieDiagram | null {
   const sc = entries.get(scenarioId);
   if (!sc || sc.kind !== 'scenario') return null;
-  const dev = sc.parent ? entries.get(sc.parent) : undefined, node = dev?.parent ? entries.get(dev.parent) : undefined;
+  const loc = locate(entries, scenarioId);
+  const dev = loc?.deviation, node = loc?.node;
   const { severity, riskColor } = stageRate(matrixOf(entries), sc);
   const barriers = linkedItems(entries, index, sc.id, 'safeguard').map(({ item }) => createBlankBarrier({ title: item.text || 'Safeguard', barrierType: inferBarrierType(item.text), linkedSafeguardId: item.id }));
   const nt = node?.text?.trim() || 'Process Hazard', dt = dev?.text?.trim() || 'Loss of Control';
@@ -154,7 +156,7 @@ export function bowtieFromScenario(entries: Entries, index: Index, scenarioId: s
     id: newId(), name: node?.text?.trim() ? `${nt} — ${dt}` : dt,
     hazard: { title: nt, description: node?.detail?.trim() ?? '' }, topEvent: { title: dt, description: dev?.detail?.trim() ?? '' },
     ...(node ? { linkedNodeId: node.id } : {}), linkedScenarioId: sc.id,
-    threats: [createBlankThreat({ title: sc.text.trim() || 'Initiating cause', barriers })],
+    threats: [createBlankThreat({ title: causeWording(entries, sc).trim() || 'Initiating cause', barriers })],
     consequences: [createBlankConsequence({ title: sc.detail.trim() || 'Consequence', ...(severity ? { severity } : {}), ...(riskColor ? { riskColor } : {}) })],
   };
 }
@@ -181,8 +183,8 @@ export function bowtieFromLopa(entries: Entries, index: Index, lopaId: string): 
     id: newId(), name: sh.text.trim() || `${ht} — ${tt}`,
     hazard: { title: ht, description: from?.node.detail.trim() ?? '' }, topEvent: { title: tt, description: sh.detail.trim() || from?.deviation.detail.trim() || '' },
     ...(from?.node ? { linkedNodeId: from.node.id } : {}), ...(from?.cause ? { linkedScenarioId: from.cause.id } : {}), linkedLopaId: sh.id,
-    threats: [createBlankThreat({ title: sh.values[KEY.event]?.trim() || from?.cause.text.trim() || 'Initiating event', ...(fq ? { frequency: fq } : {}), barriers })],
-    consequences: [createBlankConsequence({ title: sh.detail.trim() || from?.cause.detail.trim() || sh.text.trim() || 'Consequence', ...(severity ? { severity } : {}), ...(riskColor ? { riskColor } : {}) })],
+    threats: [createBlankThreat({ title: sh.values[KEY.event]?.trim() || from?.text.trim() || 'Initiating event', ...(fq ? { frequency: fq } : {}), barriers })],
+    consequences: [createBlankConsequence({ title: sh.detail.trim() || from?.consequence.trim() || sh.text.trim() || 'Consequence', ...(severity ? { severity } : {}), ...(riskColor ? { riskColor } : {}) })],
   };
 }
 

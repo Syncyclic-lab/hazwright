@@ -45,6 +45,8 @@ fn crash_child() {
                 consequence: None,
                 values: Default::default(),
                 items: Vec::new(),
+                cause_values: Default::default(),
+                more: Vec::new(),
             })
             .unwrap();
         println!("\nsaved {number}");
@@ -76,7 +78,7 @@ fn killing_the_program_loses_nothing_saved() {
         child.wait().unwrap();
 
         let records = Study::open(&path).unwrap().load().unwrap().records;
-        let causes: Vec<_> = records.iter().filter(|r| r.kind == Kind::Scenario).collect();
+        let causes: Vec<_> = records.iter().filter(|r| r.kind == Kind::Cause).collect();
         assert!(causes.len() > last, "round {round}: {} causes, but {last} was saved", causes.len());
         assert!(causes.iter().enumerate().all(|(n, r)| r.text == format!("cause {n}")));
     }
@@ -97,6 +99,8 @@ fn saved_then_idle_child() {
             consequence: None,
             values: Default::default(),
             items: Vec::new(),
+            cause_values: Default::default(),
+            more: Vec::new(),
         };
         study.apply(action).unwrap();
         if std::env::var("HAZWRIGHT_UNTIDY").is_err() {
@@ -131,9 +135,10 @@ fn a_backup_put_back_after_a_crash_is_what_opens() {
     child.wait().unwrap();
 
     // The crashed study is complete on its own, so sending just that file loses nothing.
+    // Each of the 200 AddScenario calls creates 1 Cause + 1 Scenario = 400 records.
     let alone = folder.path().join("alone.hazw");
     std::fs::copy(&path, &alone).unwrap();
-    assert_eq!(Study::open(&alone).unwrap().load().unwrap().records.len(), before.len() + 200);
+    assert_eq!(Study::open(&alone).unwrap().load().unwrap().records.len(), before.len() + 400);
 
     std::fs::copy(&backup, &path).unwrap();
     let restored = Study::open(&path).unwrap().load().unwrap().records;
@@ -202,6 +207,8 @@ fn a_backup_put_back_over_a_full_side_file_is_what_opens() {
             consequence: None,
             values: Default::default(),
             items: Vec::new(),
+            cause_values: Default::default(),
+            more: Vec::new(),
         })
         .unwrap();
     study.tidy().unwrap();
@@ -220,6 +227,8 @@ fn a_backup_put_back_over_a_full_side_file_is_what_opens() {
             consequence: None,
             values: Default::default(),
             items: Vec::new(),
+            cause_values: Default::default(),
+            more: Vec::new(),
         })
         .unwrap();
     drop(elsewhere);

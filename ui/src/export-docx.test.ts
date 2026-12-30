@@ -623,4 +623,69 @@ describe('makeDocx (.docx)', () => {
     expect(imported.setup.sections.some((s) => s.kind === 'hazop')).toBe(true);
     expect(imported.setup.sections.some((s) => s.kind === 'signoff')).toBe(true);
   });
+
+  test('emits Word vMerge restart/continue across multi-consequence sub-rows, numbers a/b only when >1, and prints cause + consequence counts', () => {
+    const setting = (id: string, detail: unknown) => entry('setup', { id, detail: JSON.stringify(detail) });
+    const matrix = {
+      severities: [{ id: 's4', code: '4', name: 'Major', description: '', byCategory: {}, perYear: null }],
+      likelihoods: [{ id: 'l3', code: 'C', name: 'Likely', description: '', byCategory: {}, perYear: 0.1 }],
+      risks: [{ id: 'high', name: 'High', color: '#dc2626', action: 'Act' }],
+      categories: [{ id: 'people', name: 'People' }],
+      stages: [{ id: 'before', name: 'Before safeguards' }],
+      cells: [['high']],
+      severityOnRows: false,
+      locked: false,
+    };
+    const columns = [
+      { id: 'cause', name: 'Cause', type: 'text', choices: [], width: 'normal', hidden: false, builtin: true },
+      { id: 'tag', name: 'Tag', type: 'text', choices: [], width: 'narrow', hidden: false, builtin: false },
+      { id: 'consequence', name: 'Consequence', type: 'text', choices: [], width: 'normal', hidden: false, builtin: true },
+      { id: 'risk:before', name: 'Before safeguards', type: 'risk', choices: [], width: 'narrow', hidden: false, builtin: false },
+      { id: 'safeguards', name: 'Safeguards', type: 'text', choices: [], width: 'normal', hidden: false, builtin: true },
+      { id: 'recommendations', name: 'Recommendations', type: 'text', choices: [], width: 'normal', hidden: false, builtin: true },
+    ];
+    const node = entry('node', { text: 'Feed Drum V-101', position: 0 });
+    const dev = entry('deviation', { parent: node.id, text: 'High level', position: 0 });
+    const c1 = entry('cause', { parent: dev.id, text: 'Level transmitter reads low', position: 0, values: { 'col.tag': 'LT-101' } });
+    const s1a = entry('scenario', { parent: c1.id, detail: 'Drum overfills', position: 0, values: { 'risk.before.s.people': 's4', 'risk.before.l': 'l3' } });
+    const s1b = entry('scenario', { parent: c1.id, detail: 'Relief valve lifts to flare', position: 1 });
+    const c2 = entry('cause', { parent: dev.id, text: 'Outlet valve fails closed', position: 1, values: { 'col.tag': 'LV-102' } });
+    const s2 = entry('scenario', { parent: c2.id, detail: 'Pipe overpressure', position: 0 });
+    const entries = toEntries([
+      setting('setup:matrix', matrix),
+      setting('setup:hazop', { columns, nodeFields: [], nodeTypes: [], guidewords: [], parameters: [] }),
+      setting('setup:report', {
+        ...EMPTY,
+        sections: [
+          { id: 'summary', kind: 'summary', title: 'Summary', text: '', on: true, newPage: false },
+          { id: 'hazop', kind: 'hazop', title: 'HAZOP', text: '', on: true, newPage: false },
+        ],
+      }),
+      node, dev, c1, s1a, s1b, c2, s2,
+    ]);
+
+    const bytes = makeDocx(entries, 'Word Subrows Study', '2026-12-29');
+    const files = unzipSync(bytes);
+    const docXml = strFromU8(files['word/document.xml']!);
+    // Well-formed XML check
+    parseXmlStrict('word/document.xml', files['word/document.xml']!);
+
+    // Summary count label
+    expect(docXml).toContain('2 causes, 3 consequences');
+
+    // Cause 1 spans 2 sub-rows across 3 merged columns (No., Cause, Tag):
+    // 3 restart cells on sub-row 0, 3 continue cells on sub-row 1.
+    expect(docXml.match(/<w:vMerge w:val="restart"\/>/g)).toHaveLength(3);
+    expect(docXml.match(/<w:vMerge\/>/g)).toHaveLength(3);
+
+    // Cause wording appears ONCE (not repeated on continuation cell)
+    expect(docXml.match(/Level transmitter reads low/g)).toHaveLength(1);
+    expect(docXml.match(/LT-101/g)).toHaveLength(1);
+
+    // Multi-consequence cause gets a./b., single-consequence cause does NOT
+    expect(docXml).toContain('a. Drum overfills');
+    expect(docXml).toContain('b. Relief valve lifts to flare');
+    expect(docXml).toContain('Pipe overpressure');
+    expect(docXml).not.toContain('a. Pipe overpressure');
+  });
 });

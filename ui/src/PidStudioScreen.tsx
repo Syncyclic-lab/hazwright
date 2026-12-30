@@ -1,9 +1,11 @@
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { api } from './api';
 import { newId } from './columns';
 import { DEFAULT_DEVIATIONS, type Entries, type Entry, type Index } from './model';
+import { drawingRegister, legacyDrawings, type DrawingEdit } from './pid-drawings';
+import { PidDrawingsTab } from './PidDrawingsTab';
 import * as PS from './pid-studio';
 import type { MarkupKind, MarkupTool, NodeLinetype, NormalizedPoint, PidEdit, PidLayoutMode, PidMarkup, PidNavHistory, PidPhaPin, PidQuickLink, PidStudioData, PidViewport, PinMode } from './pid-studio';
 import { boundsOfNodeMarkups, markupsForNode, pagesWithNode, type PageSize } from './pid-tiled';
@@ -29,6 +31,7 @@ export type PidStudioScreenProps = {
   onSelectPin?: (pin: PidPhaPin) => void;
 };
 
+type StudioView = 'viewer' | 'drawings';
 type DrawerTab = 'drawings' | 'bookmarks' | 'pins';
 type PendingPopover = { kind: 'pin' | 'quick-link' | 'tag'; point: NormalizedPoint } | { kind: 'callout'; points: NormalizedPoint[] } | null;
 
@@ -103,6 +106,8 @@ export function PidStudioScreen({
   const [layout, setLayout] = useState<PidLayoutMode>('full-pid');
   const [splitRatio, setSplitRatio] = useState(0.56);
   const [draggingSplit, setDraggingSplit] = useState(false);
+  const [studioView, setStudioView] = useState<StudioView>('viewer');
+  const viewId = useId();
   const [drawerOpen, setDrawerOpen] = useState(true);
   const [tab, setTab] = useState<DrawerTab>('drawings');
 
@@ -120,8 +125,13 @@ export function PidStudioScreen({
   const [pageSize, setPageSize] = useState<PageSize>({ width: 1100, height: 850 });
 
   const [bmForm, setBmForm] = useState({ open: false, label: '', notes: '' });
-  const [pop, setPop] = useState({ text: '', pinMode: data.defaultPinMode as PinMode, nodeId: '', newNode: '', deviationId: '', newDeviation: '', targetBookmarkId: '', busy: false });
+  const [pop, setPop] = useState({ text: '', pinMode: data.defaultPinMode as PinMode, scenarioId: '', nodeId: '', newNode: '', deviationId: '', newDeviation: '', targetBookmarkId: '', busy: false });
   const patchPop = (p: Partial<typeof pop>) => setPop((s) => ({ ...s, ...p }));
+  const drawings = useMemo(() => drawingRegister(entries, data), [entries, data]);
+  const onDrawingEdit = useCallback(
+    (edit: DrawingEdit) => onEdit({ change: 'drawing', edit, ...(data.drawings ? {} : { legacy: legacyDrawings(entries) }) }),
+    [onEdit, data.drawings, entries],
+  );
 
   const fileRef = useRef<HTMLInputElement>(null), relinkRef = useRef<HTMLInputElement>(null), wsRef = useRef<HTMLDivElement>(null);
   const b64Cache = useRef(new Map<string, { b64: string; bytes: Uint8Array }>());
@@ -360,7 +370,7 @@ export function PidStudioScreen({
   const onPointTool = (t: 'tag' | 'quick-link' | 'pin-pha', point: NormalizedPoint) => {
     if (!docId) return;
     const nid = nodeId || index.nodes[0]?.id || '';
-    if (t === 'pin-pha') { patchPop({ pinMode: data.defaultPinMode, text: '', nodeId: nid, newNode: '', deviationId: firstDevId(nid), newDeviation: '' }); setPopover({ kind: 'pin', point }); }
+    if (t === 'pin-pha') { patchPop({ pinMode: data.defaultPinMode, text: '', scenarioId: '', nodeId: nid, newNode: '', deviationId: firstDevId(nid), newDeviation: '' }); setPopover({ kind: 'pin', point }); }
     else if (t === 'quick-link') { patchPop({ text: '', targetBookmarkId: data.bookmarks[0]?.id ?? '' }); setPopover({ kind: 'quick-link', point }); }
     else { patchPop({ text: '' }); setPopover({ kind: 'tag', point }); }
   };
@@ -390,21 +400,37 @@ export function PidStudioScreen({
     window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
   };
 
+  const allPinTargets = useMemo(() => PS.pinTargets(entries, index), [entries, index]);
+  const pinTargetById = useMemo(() => new Map(allPinTargets.map((t) => [t.scenarioId, t])), [allPinTargets]);
+
   const submitPopover = async () => {
     const text = pop.text.trim();
-    if (!popover || !docId || !text) return;
+    if (!popover || !docId) return;
     if (popover.kind === 'tag' || popover.kind === 'callout') {
+      if (!text) return;
       const pts = popover.kind === 'callout' ? popover.points : [popover.point], isTag = popover.kind === 'tag';
       const markup: PidMarkup = { id: newId(), docId, page, kind: popover.kind, nodeId: nodeId || undefined, color: isTag ? PS.DEFAULT_TAG_COLOR : PS.DEFAULT_NOTE_COLOR, points: pts, text, layer: isTag ? 'tags' : 'notes', visible: true };
       onEdit({ change: 'addMarkup', markup }); setSel({ kind: 'markup', id: markup.id });
       return void setPopover(null);
     }
     if (popover.kind === 'quick-link') {
-      if (!pop.targetBookmarkId) return;
+      if (!text || !pop.targetBookmarkId) return;
       const quickLink: PidQuickLink = { id: newId(), docId, page, x: popover.point.x, y: popover.point.y, label: text, targetBookmarkId: pop.targetBookmarkId };
       onEdit({ change: 'addQuickLink', quickLink }); setSel({ kind: 'quicklink', id: quickLink.id });
       return void setPopover(null);
     }
+    if (pop.scenarioId) {
+      const target = pinTargetById.get(pop.scenarioId);
+      if (!target) return;
+      const pin: PidPhaPin = {
+        id: newId(), docId, page, x: popover.point.x, y: popover.point.y, pinMode: pop.pinMode,
+        nodeId: target.nodeId, deviationId: target.deviationId,
+        scenarioId: target.scenarioId, label: PS.nextPinLabel(data.pins, pop.pinMode),
+      };
+      onEdit({ change: 'addPin', pin }); setSel({ kind: 'pin', id: pin.id }); onSelectPin?.(pin); setPopover(null);
+      return;
+    }
+    if (!text) return;
     patchPop({ busy: true });
     setErrMsg('');
     try {
@@ -441,10 +467,16 @@ export function PidStudioScreen({
   const pageLinks = useMemo(() => PS.quickLinksOnPage(data, docId, page), [data, docId, page]);
   const pagePins = useMemo(() => PS.pinsOnPage(data, docId, page), [data, docId, page]);
   const selPin = sel?.kind === 'pin' ? data.pins.find((p) => p.id === sel.id) ?? null : null;
+  const selLivePin = selPin ? PS.livePin(entries, selPin) : null;
+  const selPinDesc = selPin ? PS.pinDescription(entries, selPin, pinTargetById) : undefined;
   const selMarkup = sel?.kind === 'markup' ? data.markups.find((m) => m.id === sel.id) ?? null : null;
   const selLink = sel?.kind === 'quicklink' ? data.quickLinks.find((q) => q.id === sel.id) ?? null : null;
   const popDevs: Entry[] = useMemo(() => (!pop.nodeId || pop.nodeId === '__new__' ? [] : index.childrenOf(pop.nodeId).filter((e) => e.kind === 'deviation')), [pop.nodeId, index]);
-  const openFull = (pin: PidPhaPin | null) => { setLayout('full-worksheet'); onOpenFullWorksheet?.(pin, curVp()); };
+  const popTargets = useMemo(
+    () => (pop.nodeId && pop.nodeId !== '__new__' ? allPinTargets.filter((t) => t.nodeId === pop.nodeId) : allPinTargets),
+    [allPinTargets, pop.nodeId],
+  );
+  const openFull = (pin: PidPhaPin | null) => { setLayout('full-worksheet'); onOpenFullWorksheet?.(pin ? PS.livePin(entries, pin) : null, curVp()); };
 
   const popCoords = useMemo(() => {
     if (!popover) return null;
@@ -458,13 +490,30 @@ export function PidStudioScreen({
     : selLink
       ? { info: <span>Quick Link: <strong>{selLink.label}</strong> → {PS.findBookmark(data, selLink.targetBookmarkId)?.label ?? 'Missing target'}</span>, act: <Button kind="primary" onClick={() => { const t = PS.resolveQuickLink(data, selLink.id); if (t) jumpTo(t); }}>Jump ↗</Button>, del: { change: 'removeQuickLink', id: selLink.id } as PidEdit }
       : selPin
-        ? { info: <><span className={`pid-badge is-${selPin.pinMode}`}>{selPin.pinMode === 'cause' ? 'Cause' : 'Consequence'}</span><strong>{selPin.label}</strong></>, act: <Button kind="primary" onClick={() => openFull(selPin)}>Open in Full Worksheet →</Button>, del: { change: 'removePin', id: selPin.id } as PidEdit }
+        ? { info: <><span className={`pid-badge is-${selPin.pinMode}`}>{selPin.pinMode === 'cause' ? 'Cause' : 'Consequence'}</span><strong>{selPin.label}</strong>{selPinDesc && <span className="pid-sel-desc"> · {selPinDesc}</span>}</>, act: <Button kind="primary" onClick={() => openFull(selLivePin)}>Open in Full Worksheet →</Button>, del: { change: 'removePin', id: selPin.id } as PidEdit }
         : null;
 
   return (
     <section className="pid-studio" aria-label="P&ID Studio">
       <input ref={fileRef} type="file" accept="application/pdf" multiple hidden onChange={(e) => onFileInput('add', e)} />
       <input ref={relinkRef} type="file" accept="application/pdf" hidden onChange={(e) => onFileInput('relink', e)} />
+
+      <div className="pid-mode-tabs" role="tablist" aria-label="P&ID Studio views">
+        <button type="button" role="tab" id={`${viewId}-tab-viewer`} aria-selected={studioView === 'viewer'} aria-controls={`${viewId}-panel-viewer`} className={studioView === 'viewer' ? 'is-active' : ''} onClick={() => setStudioView('viewer')}>P&amp;ID Viewer</button>
+        <button type="button" role="tab" id={`${viewId}-tab-drawings`} aria-selected={studioView === 'drawings'} aria-controls={`${viewId}-panel-drawings`} className={studioView === 'drawings' ? 'is-active' : ''} onClick={() => setStudioView('drawings')}>Drawings</button>
+      </div>
+
+      {studioView === 'drawings' ? (
+        <PidDrawingsTab
+          id={`${viewId}-panel-drawings`}
+          labelledBy={`${viewId}-tab-drawings`}
+          drawings={drawings}
+          index={index}
+          onEdit={onDrawingEdit}
+          onSelectNode={onSelectNode ? (nid) => { pickNode(nid); setStudioView('viewer'); } : undefined}
+        />
+      ) : (
+      <div id={`${viewId}-panel-viewer`} role="tabpanel" aria-labelledby={`${viewId}-tab-viewer`} className="pid-viewer-panel">
 
       <div className="pid-toolbar" role="toolbar" aria-label="P&ID Studio controls">
         <div className="pid-toolbar-group">
@@ -525,7 +574,7 @@ export function PidStudioScreen({
           {!drawerOpen ? <Button kind="subtle" aria-label="Expand P&ID drawer" onClick={() => setDrawerOpen(true)}>»</Button> : (
             <>
               <div className="pid-drawer-tabs" role="tablist">
-                {([['drawings', `Drawings (${data.documents.length})`], ['bookmarks', `Bookmarks (${data.bookmarks.length})`], ['pins', `Pins (${data.pins.length})`]] as const).map(([id, lbl]) => (
+                {([['drawings', `PDFs (${data.documents.length})`], ['bookmarks', `Bookmarks (${data.bookmarks.length})`], ['pins', `Pins (${data.pins.length})`]] as const).map(([id, lbl]) => (
                   <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? 'is-active' : ''} onClick={() => setTab(id)}>{lbl}</button>
                 ))}
                 <button type="button" className="pid-drawer-collapse" aria-label="Collapse drawer" onClick={() => setDrawerOpen(false)}>«</button>
@@ -571,9 +620,10 @@ export function PidStudioScreen({
                   <>
                     {!data.pins.length && <p className="pid-drawer-meta">Switch to <strong>Pin PHA</strong> tool and click anywhere on a P&amp;ID to drop a Cause or Consequence pin.</p>}
                     {data.pins.map((pin) => {
-                      const ne = entries.get(pin.nodeId), sc = entries.get(pin.scenarioId);
+                      const live = PS.livePin(entries, pin);
+                      const ne = entries.get(live.nodeId);
                       return (
-                        <Card key={pin.id} active={sel?.kind === 'pin' && sel.id === pin.id} badge={<span className={`pid-badge is-${pin.pinMode}`}>{pin.pinMode === 'cause' ? 'Cause' : 'Conseq.'}</span>} title={pin.label} onOpen={() => { setSel({ kind: 'pin', id: pin.id }); onSelectPin?.(pin); jumpTo(PS.pinToViewport(pin, Math.max(zoom, 1.25))); }} action={<Button kind="subtle" title="Open in Full Worksheet" onClick={() => openFull(pin)}>↗</Button>} del={`Remove pin ${pin.label}`} onDel={() => onEdit({ change: 'removePin', id: pin.id })} meta={`${ne?.text ? `${ne.text} · ` : ''}p.${pin.page}`} extra={sc ? (pin.pinMode === 'cause' ? sc.text : sc.detail) : undefined} />
+                        <Card key={pin.id} active={sel?.kind === 'pin' && sel.id === pin.id} badge={<span className={`pid-badge is-${pin.pinMode}`}>{pin.pinMode === 'cause' ? 'Cause' : 'Conseq.'}</span>} title={pin.label} onOpen={() => { setSel({ kind: 'pin', id: pin.id }); onSelectPin?.(live); jumpTo(PS.pinToViewport(pin, Math.max(zoom, 1.25))); }} action={<Button kind="subtle" title="Open in Full Worksheet" onClick={() => openFull(live)}>↗</Button>} del={`Remove pin ${pin.label}`} onDel={() => onEdit({ change: 'removePin', id: pin.id })} meta={`${ne?.text ? `${ne.text} · ` : ''}p.${pin.page}`} extra={PS.pinDescription(entries, pin, pinTargetById)} />
                       );
                     })}
                   </>
@@ -603,7 +653,7 @@ export function PidStudioScreen({
                   markups={pageMarkups} quickLinks={pageLinks} pins={pagePins} selection={sel}
                   onSelectItem={setSel} onSelectNode={pickNode}
                   onClickQuickLink={(ql) => { setSel({ kind: 'quicklink', id: ql.id }); const t = PS.resolveQuickLink(data, ql.id); if (t) jumpTo(t); }}
-                  onClickPin={(p) => { setSel({ kind: 'pin', id: p.id }); if (p.nodeId) pickNode(p.nodeId); onSelectPin?.(p); }}
+                  onClickPin={(p) => { const live = PS.livePin(entries, p); setSel({ kind: 'pin', id: p.id }); if (live.nodeId) pickNode(live.nodeId); onSelectPin?.(live); }}
                   onPointToolClick={onPointTool} onCompleteDraft={onCompleteDraft}
                 />
               </>
@@ -615,16 +665,29 @@ export function PidStudioScreen({
                 {popover.kind === 'pin' && (
                   <>
                     <Seg label="Pin entry type" value={pop.pinMode} opts={[['cause', 'Cause'], ['consequence', 'Consequence']]} onSelect={(pinMode) => patchPop({ pinMode })} />
-                    <label>Node<select value={pop.nodeId} onChange={(e) => { const nid = e.target.value; patchPop({ nodeId: nid, deviationId: firstDevId(nid) }); }}>{index.nodes.map((n, i) => <option key={n.id} value={n.id}>N-{i + 1}: {n.text || 'Untitled'}</option>)}<option value="__new__">+ New Node…</option></select></label>
+                    <label>Node<select value={pop.nodeId} onChange={(e) => { const nid = e.target.value; patchPop({ nodeId: nid, deviationId: firstDevId(nid), scenarioId: '' }); }}>{index.nodes.map((n, i) => <option key={n.id} value={n.id}>N-{i + 1}: {n.text || 'Untitled'}</option>)}<option value="__new__">+ New Node…</option></select></label>
                     {pop.nodeId === '__new__' && <TxtField label="New Node Name" v={pop.newNode} set={(newNode) => patchPop({ newNode })} ph="e.g. Feed Pump P-101 to Reactor" />}
-                    <label>Deviation<select value={pop.deviationId} onChange={(e) => patchPop({ deviationId: e.target.value })}>{popDevs.map((d) => <option key={d.id} value={d.id}>{d.text}</option>)}<option value="__new__">+ New Deviation…</option></select></label>
-                    {(pop.deviationId === '__new__' || !popDevs.length) && (
+                    {popTargets.length > 0 && pop.nodeId !== '__new__' && (
+                      <label>
+                        Link existing consequence
+                        <select aria-label="Link existing consequence" value={pop.scenarioId} onChange={(e) => patchPop({ scenarioId: e.target.value })}>
+                          <option value="">+ Create new {pop.pinMode === 'cause' ? 'cause' : 'consequence'}…</option>
+                          {popTargets.map((t) => <option key={t.scenarioId} value={t.scenarioId}>{t.label}</option>)}
+                        </select>
+                      </label>
+                    )}
+                    {!pop.scenarioId && (
                       <>
-                        <TxtField label="Deviation Name" list="pid-default-deviations" v={pop.newDeviation} set={(newDeviation) => patchPop({ newDeviation })} ph="e.g. High pressure" />
-                        <datalist id="pid-default-deviations">{DEFAULT_DEVIATIONS.map((d) => <option key={d} value={d} />)}</datalist>
+                        <label>Deviation<select value={pop.deviationId} onChange={(e) => patchPop({ deviationId: e.target.value })}>{popDevs.map((d) => <option key={d.id} value={d.id}>{d.text}</option>)}<option value="__new__">+ New Deviation…</option></select></label>
+                        {(pop.deviationId === '__new__' || !popDevs.length) && (
+                          <>
+                            <TxtField label="Deviation Name" list="pid-default-deviations" v={pop.newDeviation} set={(newDeviation) => patchPop({ newDeviation })} ph="e.g. High pressure" />
+                            <datalist id="pid-default-deviations">{DEFAULT_DEVIATIONS.map((d) => <option key={d} value={d} />)}</datalist>
+                          </>
+                        )}
+                        <label>{pop.pinMode === 'cause' ? 'Cause description' : 'Consequence description'}<textarea autoFocus value={pop.text} onChange={(e) => patchPop({ text: e.target.value })} placeholder={pop.pinMode === 'cause' ? 'e.g. FV-101 fails closed on instrument air loss' : 'e.g. Pump deadheads, seal failure and flammable release'} /></label>
                       </>
                     )}
-                    <label>{pop.pinMode === 'cause' ? 'Cause description' : 'Consequence description'}<textarea autoFocus value={pop.text} onChange={(e) => patchPop({ text: e.target.value })} placeholder={pop.pinMode === 'cause' ? 'e.g. FV-101 fails closed on instrument air loss' : 'e.g. Pump deadheads, seal failure and flammable release'} /></label>
                   </>
                 )}
                 {popover.kind === 'quick-link' && (
@@ -638,7 +701,7 @@ export function PidStudioScreen({
                 )}
                 <div className="pid-form-actions">
                   <Button kind="subtle" onClick={() => setPopover(null)}>Cancel</Button>
-                  <Button kind="primary" disabled={pop.busy || !pop.text.trim() || (popover.kind === 'quick-link' && !pop.targetBookmarkId)} onClick={() => void submitPopover()}>{pop.busy ? 'Saving…' : 'Place'}</Button>
+                  <Button kind="primary" disabled={pop.busy || (popover.kind === 'pin' ? !pop.scenarioId && !pop.text.trim() : !pop.text.trim()) || (popover.kind === 'quick-link' && !pop.targetBookmarkId)} onClick={() => void submitPopover()}>{pop.busy ? 'Saving…' : 'Place'}</Button>
                 </div>
               </div>
             )}
@@ -656,7 +719,7 @@ export function PidStudioScreen({
             <>
               <div className={`pid-splitter${draggingSplit ? ' is-dragging' : ''}`} role="separator" aria-orientation="vertical" aria-label="Resize P&ID and HAZOP worksheet split" onPointerDown={onSplitDown} />
               <div className="pid-worksheet-pane">
-                {renderWorksheetSlot ? renderWorksheetSlot({ selectedPin: selPin, activeNodeId: nodeId || null }) : (
+                {renderWorksheetSlot ? renderWorksheetSlot({ selectedPin: selLivePin, activeNodeId: nodeId || null }) : (
                   <div className="pid-worksheet-empty"><h4>HAZOP Worksheet (Split View)</h4><p>Connect `renderWorksheetSlot` from App to edit the live HAZOP worksheet beside the P&amp;ID.</p></div>
                 )}
               </div>
@@ -664,6 +727,8 @@ export function PidStudioScreen({
           )}
         </div>
       </div>
+      </div>
+      )}
     </section>
   );
 }

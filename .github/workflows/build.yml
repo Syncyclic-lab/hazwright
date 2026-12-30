@@ -78,3 +78,4 @@ jobs:
       - run: xvfb-run -a -s "-screen 0 1400x900x24" npm run test:app
       - run: xvfb-run -a -s "-screen 0 1400x900x24" node tests/import-app.mjs
       - run: xvfb-run -a -s "-screen 0 1400x900x24" node tests/new-screens-app.mjs
+      - run: xvfb-run -a -s "-screen 0 1400x900x24" node tests/subrows-app.mjs

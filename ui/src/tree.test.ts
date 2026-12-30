@@ -64,4 +64,20 @@ describe('the study tree', () => {
     const empty = buildIndex(toEntries([entry('n1', 'node', null, 0, 'Flare header')]));
     expect(studyTree(empty, 'flare')).toHaveLength(1);
   });
+
+  it('ignores blank causes created by Ctrl+Enter when counting started deviations', () => {
+    const idx = buildIndex(
+      toEntries([
+        entry('n1', 'node', null, 0, 'Feed reactor'),
+        entry('d1', 'deviation', 'n1', 0, 'High pressure'),
+        entry('d2', 'deviation', 'n1', 1, 'No flow'),
+        entry('c1', 'cause', 'd1', 0, 'Valve fails open'),
+        entry('s1', 'scenario', 'c1', 0, ''),
+        entry('cBlank', 'cause', 'd2', 0, ''),
+        entry('sBlank', 'scenario', 'cBlank', 0, ''),
+      ]),
+    );
+    expect(studyProgress(idx)).toEqual({ started: 1, total: 2 });
+    expect(studyTree(idx, '')[0]).toMatchObject({ started: 1, total: 2 });
+  });
 });

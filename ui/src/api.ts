@@ -21,19 +21,35 @@ export type ScenarioItemInput = {
   values?: Record<string, string>;
 };
 
+/** One more consequence of a cause: its wording, its own values (ratings, right-hand columns) and links. */
+export type ConsequenceInput = {
+  consequence?: string;
+  values?: Record<string, string>;
+  items?: ScenarioItemInput[];
+};
+
 export type Action =
   | { do: 'addNode'; name: string; intent: string; deviations: string[] }
   | { do: 'addDeviation'; node: string; name: string }
   | {
+      /** A new cause (after the cause `after`, or after the cause of scenario `after`) and its first consequence. */
       do: 'addScenario';
       deviation: string;
       after: string | null;
       cause: string;
       consequence?: string;
+      /** Values of the first consequence (scenario). */
       values?: Record<string, string>;
       items?: ScenarioItemInput[];
+      /** Cause-side values, kept on the cause record. */
+      causeValues?: Record<string, string>;
+      /** Further consequences of the same new cause, in order, in the same step. */
+      more?: ConsequenceInput[];
     }
+  | ({ do: 'addConsequence'; cause: string; after?: string | null } & ConsequenceInput)
   | { do: 'copyScenario'; id: string }
+  | { do: 'copyCause'; id: string }
+  | { do: 'mergeCauses'; into: string; from: string[] }
   | { do: 'setText'; id: string; field: 'text' | 'detail'; value: string }
   | { do: 'setValues'; id: string; values: Record<string, string> }
   | { do: 'matrix'; edit: MatrixEdit }

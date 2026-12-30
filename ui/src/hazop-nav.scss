@@ -312,9 +312,45 @@
 .banner-deviation {
   grid-column: 1 / -1;
 }
+.banner-node-name {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
 .banner-node .cell textarea {
   font-size: 15px;
   font-weight: 600;
+}
+// Item 14: clamp long node names to at most two lines with ellipsis when not editing;
+// when focused, reveal the full editable textarea.
+.banner-node-name:not(:focus-within) {
+  .cell textarea {
+    color: transparent;
+    caret-color: transparent;
+    max-height: calc(2 * var(--hw-cell-line, 1.35) * 15px + 18px);
+    overflow: hidden;
+  }
+  .banner-node-clamped {
+    position: absolute;
+    inset: 0;
+    margin: var(--hw-cell-pad, 4px 8px);
+    padding: 0;
+    max-height: calc(2 * var(--hw-cell-line, 1.35) * 1em);
+    pointer-events: none;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: var(--hw-cell-line, 1.35);
+    color: var(--hw-ink, #161616);
+  }
+}
+.banner-node-name:focus-within .banner-node-clamped {
+  display: none;
 }
 .banner-deviation .cell textarea {
   font-weight: 600;

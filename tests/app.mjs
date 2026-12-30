@@ -57,36 +57,39 @@ try {
 
   // A new cause and its consequence, without the mouse.
   await driver.executeScript(() => document.querySelector('[aria-label="Add cause"]').focus());
-  await type('Outlet valve LV-101 fails closed', Key.ENTER);
+  await type('Bypass valve BV-101 fails open', Key.ENTER);
   await pause();
   assert.equal(await focused(), 'Consequence', 'the cursor moves to the consequence');
   await type('Drum overfills', Key.ENTER);
-  assert.equal(await focused(), 'Before safeguards: not rated. Open the risk matrix');
-  await type(Key.TAB);
+  assert.equal(await focused(), 'Before safeguards severity: People');
+  await type(Key.ENTER);
+  assert.equal(await focused(), 'Before safeguards frequency');
+  await type(Key.ENTER);
   assert.equal(await focused(), 'Add safeguard');
 
   // Reuse an earlier safeguard: two letters, Down, Enter.
+  // (The sample study already uses LSHH-103 on both sub-rows of cause 1.1.1, so reuse makes 3.)
   await type('LS', Key.ARROW_DOWN);
   await shot('suggest');
   await type(Key.ENTER);
   await pause();
-  assert.equal((await values()).filter((v) => v === 'LSHH-103 trip closes inlet valve XV-103').length, 2);
+  assert.equal((await values()).filter((v) => v === 'LSHH-103 trip closes inlet valve XV-103').length, 3);
 
   // Undo and redo.
   await chord(Key.CONTROL, 'z');
   await pause();
-  assert.equal((await values()).filter((v) => v.startsWith('LSHH-103')).length, 1, 'undo removes the reuse');
+  assert.equal((await values()).filter((v) => v.startsWith('LSHH-103')).length, 2, 'undo removes the reuse');
   await chord(Key.CONTROL, 'y');
   await pause();
-  assert.equal((await values()).filter((v) => v.startsWith('LSHH-103')).length, 2);
+  assert.equal((await values()).filter((v) => v.startsWith('LSHH-103')).length, 3);
 
-  // Clearing a safeguard removes it from that cause only, without an error.
+  // Clearing a safeguard removes it from that consequence only, without an error.
   await driver.executeScript(() =>
-    document.querySelectorAll('tbody tr')[1].querySelector('[aria-label="safeguard wording"]').select(),
+    [...document.querySelectorAll('tbody tr[data-scenario]')].at(-1).querySelector('[aria-label="safeguard wording"]').select(),
   );
   await type(Key.BACK_SPACE, Key.ENTER);
   await pause();
-  assert.equal((await values()).filter((v) => v.startsWith('LSHH-103')).length, 1);
+  assert.equal((await values()).filter((v) => v.startsWith('LSHH-103')).length, 2);
   assert.equal((await driver.findElements(By.css('.message'))).length, 0, 'no error');
   await chord(Key.CONTROL, 'z');
   await pause();
@@ -95,7 +98,7 @@ try {
   await driver.executeScript(() => document.querySelector('[aria-label="Add cause"]').focus());
   await type('Thrown away', Key.ESCAPE);
   assert.equal(await has('Thrown away'), false);
-  // Words that two causes share offer a choice beside the box. Nothing pops up.
+  // Words that several consequences share offer a choice beside the box. Nothing pops up.
   const shared = () =>
     driver.executeScript(() => {
       const box = [...document.querySelectorAll('[aria-label="safeguard wording"]')].find((t) =>
@@ -113,40 +116,40 @@ try {
   await shot('shared');
   // Escape throws the typing away.
   await type(' changed', Key.ESCAPE);
-  assert.deepEqual(await lshh(), [original, original]);
+  assert.deepEqual(await lshh(), [original, original, original]);
   // Left alone, only the row being typed in changes.
   await type(' here', Key.ENTER);
   await pause();
-  assert.deepEqual(await lshh(), [original, `${original} here`]);
+  assert.deepEqual(await lshh(), [original, original, `${original} here`]);
   assert.equal((await driver.findElements(By.css('dialog[open]'))).length, 0, 'no dialog');
   await chord(Key.CONTROL, 'z');
   await pause();
   // Ctrl+E changes every row that uses the words.
   await shared();
   await chord(Key.CONTROL, 'e');
-  assert.equal(await pressed(), 'Edit everywhere (2)');
+  assert.equal(await pressed(), 'Edit everywhere (3)');
   await shot('shared-everywhere');
   await type(' both', Key.ENTER);
   await pause();
-  assert.deepEqual(await lshh(), [`${original} both`, `${original} both`]);
+  assert.deepEqual(await lshh(), [`${original} both`, `${original} both`, `${original} both`]);
   await chord(Key.CONTROL, 'z');
   await pause();
-  assert.deepEqual(await lshh(), [original, original]);
+  assert.deepEqual(await lshh(), [original, original, original]);
   // So does the button, without losing the cursor.
   await shared();
   await driver.findElement(By.xpath('//div[@class="scope"]/button[starts-with(., "Edit everywhere")]')).click();
   assert.equal(await focused(), 'safeguard wording');
-  assert.equal(await pressed(), 'Edit everywhere (2)');
+  assert.equal(await pressed(), 'Edit everywhere (3)');
   await type(Key.ESCAPE);
 
   // The command box finds a deviation by name.
   await chord(Key.CONTROL, 'k');
   await type('go low level', Key.ENTER);
   await pause();
-  assert.equal(await has('Outlet valve LV-101 fails closed'), false);
+  assert.equal(await has('Bypass valve BV-101 fails open'), false);
   await chord(Key.ALT, Key.PAGE_UP);
   await pause();
-  assert.equal(await has('Outlet valve LV-101 fails closed'), true);
+  assert.equal(await has('Bypass valve BV-101 fails open'), true);
   await shot('sheet');
 
   // The tree's filter finds a line by node and deviation words, and Enter goes there.
@@ -212,14 +215,14 @@ try {
   await driver.executeScript(() => document.querySelector('[aria-label="Deviation"]').focus());
   await driver.actions().move({ x: 5, y: 5 }).perform();
   assert.equal(await barShown(0), false);
-  await driver.executeScript(() => document.querySelector('tbody tr textarea').focus());
+  await driver.executeScript(() => document.querySelector('tbody tr[data-scenario] textarea[aria-label="Consequence"]').focus());
   assert.equal(await barShown(0), true);
   assert.ok(await driver.executeScript(() => document.querySelector('td.row-head').offsetWidth < 70));
   // Nothing the strip covers is a word box.
   const covered = () =>
     driver.executeScript(() => {
       const strip = document.querySelector('.row-strip').getBoundingClientRect();
-      return [...document.querySelectorAll('tbody tr:first-child textarea, tbody tr:first-child .rating')].filter(
+      return [...document.querySelectorAll('tbody tr[data-scenario]:first-child textarea, tbody tr[data-scenario]:first-child .rating')].filter(
         (box) => {
           const r = box.getBoundingClientRect();
           return r.left < strip.right && r.right > strip.left && r.top < strip.bottom - 1 && r.bottom > strip.top + 1;
@@ -228,6 +231,7 @@ try {
     });
   assert.equal(await covered(), 0);
   await shot('row-actions');
+  await driver.executeScript(() => document.querySelector('tbody tr[data-scenario] textarea[aria-label="Cause"]').focus());
   await click('//button[@aria-label="Add cause below"]');
   await pause();
   assert.equal(await rowCount(), rowsBefore + 1);
@@ -240,16 +244,26 @@ try {
       [...document.querySelectorAll('tbody tr[data-scenario] textarea[aria-label="Cause"]')].map((t) => t.value),
     );
   assert.equal((await causes())[1], 'Moved cause');
+  await driver.executeScript(() => {
+    const el = document.querySelectorAll('tbody tr[data-scenario] textarea[aria-label="Cause"]')[1];
+    el.scrollIntoView({ block: 'center' });
+    el.focus();
+  });
   await driver.findElement(By.xpath('(//button[@aria-label="Move cause up"])[2]')).click();
   await pause();
   assert.equal((await causes())[0], 'Moved cause');
+  await driver.executeScript(() => {
+    const el = document.querySelectorAll('tbody tr[data-scenario] textarea[aria-label="Cause"]')[0];
+    el.scrollIntoView({ block: 'center' });
+    el.focus();
+  });
   await driver.findElement(By.xpath('(//button[@aria-label="Delete cause"])[1]')).click();
   await pause();
   assert.equal(await rowCount(), rowsBefore);
   // A right click on the row opens the same menu.
   await driver.executeScript(() =>
     document
-      .querySelector('tbody td.row-head')
+      .querySelector('tbody tr[data-scenario]')
       .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 300 })),
   );
   await driver.wait(until.elementLocated(By.css('.menu.context')), 5000);
@@ -265,9 +279,9 @@ try {
   await driver.switchTo().window(room);
   await driver.wait(until.elementLocated(By.css('.room .big')), 10000);
   await pause();
-  assert.match(await driver.findElement(By.css('.room .big')).getText(), /Outlet valve|Level transmitter/);
+  assert.match(await driver.findElement(By.css('.room .big')).getText(), /Outlet valve|Level transmitter|Bypass valve/);
   // What was recorded earlier can be looked back on, without moving the worksheet.
-  assert.equal((await driver.findElements(By.css('.recorded tbody tr'))).length, 2);
+  assert.equal((await driver.findElements(By.css('.recorded tbody tr'))).length, 4);
   await shot('room');
 
   // Light to start with, dark on request.
@@ -335,25 +349,25 @@ try {
 
   // Typing a sentence on the compact rating button must not set a rating (#1);
   // Enter opens the picker, and two code keys rate and auto-close (#6).
-  assert.equal((await ratings())[2], 'Rate…', 'the second cause is not rated yet');
-  await driver.executeScript(() => document.querySelectorAll('.rating')[2].focus());
+  assert.equal((await ratings())[6], 'Rate…', 'the newly added cause is not rated yet');
+  await driver.executeScript(() => document.querySelectorAll('.rating')[6].focus());
   await type('Check the trip every year');
   await pause();
-  assert.equal((await ratings())[2], 'Rate…', 'stray typing does not set a rating');
+  assert.equal((await ratings())[6], 'Rate…', 'stray typing does not set a rating');
   await type(Key.ENTER);
   await driver.wait(until.elementLocated(By.css('.picker')), 5000);
   await type('4');
   await pause();
-  assert.equal((await ratings())[2], 'Needs frequency');
+  assert.equal((await ratings())[6], 'Needs frequency');
   await type('d');
   await pause();
   assert.equal((await driver.findElements(By.css('.picker'))).length, 0, 'picker closes automatically');
-  assert.equal((await ratings())[2], '4D High');
+  assert.equal((await ratings())[6], '4D High');
   await shot('severity-frequency');
   await chord(Key.CONTROL, 'z');
   await chord(Key.CONTROL, 'z');
   await pause();
-  assert.equal((await ratings())[2], 'Rate…');
+  assert.equal((await ratings())[6], 'Rate…');
 
   // The team's own matrix: rename a rank and add a level, and the worksheet follows.
   await click('//button[normalize-space()="Study setup"]');
@@ -461,20 +475,20 @@ try {
   await click('(//select[@aria-label="Status"])[1]/option[normalize-space()="Open"]');
   await pause();
 
-  // Every row action has a button. A copy brings the team's own words with it.
+  // Every row action has a button. A copy brings the team's own words and all sub-rows with it.
   const rows = () => driver.executeScript(() => document.querySelectorAll('tbody tr[data-scenario]').length);
   const before = await rows();
-  await click('//button[@aria-label="Actions for cause 1"]');
+  await click('//button[@aria-label="Actions for cause 1.1.1"]');
   await click('//button[@role="menuitem"][starts-with(normalize-space(), "Copy cause")]');
   await pause();
-  assert.equal(await rows(), before + 1);
+  assert.equal(await rows(), before + 2);
   assert.equal((await values()).filter((v) => v === 'Sam').length, 2);
   await shot('own-columns');
   await chord(Key.CONTROL, 'z');
   await pause();
   assert.equal(await rows(), before);
 
-  // Every cause has a LOPA pill. It starts a sheet once, then opens that sheet.
+  // Every consequence has a LOPA pill. It starts a sheet once, then opens that sheet.
   const pill = () => driver.executeScript(() => document.querySelector('.lopa-pill').textContent);
   const sheets = () => driver.executeScript(() => document.querySelectorAll('nav .lopa-link').length);
   assert.equal(await pill(), '+ LOPA');
@@ -491,7 +505,7 @@ try {
   assert.equal(await sheets(), 1, 'no second sheet');
   await click('//header//button[normalize-space()="HAZOP"]');
   await pause();
-  // Pill and actions together stay inside the two columns that leave room for them,
+  // Pill and actions together stay inside the column that leaves room for them,
   // so they never lie over a rating.
   const overhang = () =>
     driver.executeScript(() => {
@@ -535,7 +549,7 @@ try {
   await chord(Key.CONTROL, 'z');
   await chord(Key.CONTROL, 'z');
   await pause();
-  assert.equal(await has('Outlet valve LV-101 fails closed'), true, 'back on the first node');
+  assert.equal(await has('Bypass valve BV-101 fails open'), true, 'back on the first node');
 
   // The other setup pages, and the command box with its headings and keys.
   await click('//button[normalize-space()="Study setup"]');
@@ -569,7 +583,7 @@ try {
   await start();
   await pause();
   assert.equal(await has('Half typed wor'), true, 'half-typed text is recovered');
-  assert.equal(await has('Outlet valve LV-101 fails closed'), true, 'saved work is still there');
+  assert.equal(await has('Bypass valve BV-101 fails open'), true, 'saved work is still there');
   await shot('recovered');
   await crash();
 
@@ -594,8 +608,9 @@ try {
   // in for a full disk: it refuses this cause until one other change has been saved.
   const failing = sample('failing.hazw');
   const db = new DatabaseSync(failing);
+  const baseSteps = db.prepare('SELECT COUNT(*) AS n FROM history').get().n;
   db.exec(`CREATE TRIGGER refuse BEFORE INSERT ON record
-           WHEN NEW.text LIKE 'FAILSAVE%' AND (SELECT COUNT(*) FROM history) < 8
+           WHEN NEW.text LIKE 'FAILSAVE%' AND (SELECT COUNT(*) FROM history) <= ${baseSteps}
            BEGIN SELECT RAISE(ABORT, 'disk full (imitated)'); END;`);
   db.close();
   await start(failing);

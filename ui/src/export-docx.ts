@@ -38,8 +38,8 @@ const TBL_BDR = ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map((e)
 const tblPr = (w: number) => `<w:tblPr><w:tblW w:w="${w}" w:type="dxa"/><w:tblBorders>${TBL_BDR}</w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="55" w:type="dxa"/><w:left w:w="80" w:type="dxa"/><w:bottom w:w="55" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tblCellMar></w:tblPr>`;
 const EMPTY_P = wP('', { spaceAfter: 0 });
 const cellRuns = (runs: Run[], sz: number) => (runs.length ? runs.map((r) => wP(wRun(r.text, { bold: r.bold, color: r.color ? normHex(r.color, INK) : r.muted ? MUTED : INK, sizeHalfPt: sz }), { spaceAfter: 0 })).join('') : EMPTY_P);
-const tcXml = (w: number, body: string, o: { fill?: string; span?: number; vAlign?: 'top' | 'center' | 'bottom' } = {}) =>
-  `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/>${o.span && o.span > 1 ? `<w:gridSpan w:val="${o.span}"/>` : ''}${o.fill ? `<w:shd w:val="clear" w:color="auto" w:fill="${normHex(o.fill, BAND).toUpperCase()}"/>` : ''}<w:vAlign w:val="${o.vAlign ?? 'top'}"/></w:tcPr>${body || EMPTY_P}</w:tc>`;
+const tcXml = (w: number, body: string, o: { fill?: string; span?: number; vAlign?: 'top' | 'center' | 'bottom'; vMerge?: 'restart' | 'continue' } = {}) =>
+  `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/>${o.span && o.span > 1 ? `<w:gridSpan w:val="${o.span}"/>` : ''}${o.vMerge === 'restart' ? '<w:vMerge w:val="restart"/>' : o.vMerge === 'continue' ? '<w:vMerge/>' : ''}${o.fill ? `<w:shd w:val="clear" w:color="auto" w:fill="${normHex(o.fill, BAND).toUpperCase()}"/>` : ''}<w:vAlign w:val="${o.vAlign ?? 'top'}"/></w:tcPr>${body || EMPTY_P}</w:tc>`;
 
 type Logo = { bytes: Uint8Array; ext: 'png' | 'jpg'; mime: 'image/png' | 'image/jpeg'; name: string; cx: number; cy: number; relId: string };
 
@@ -90,7 +90,15 @@ function renderTable(block: Extract<Block, { type: 'table' }>, cw: number, accen
   for (const row of block.rows) {
     n++;
     if (row.band) { const f = row.cells[0] ?? { runs: [] }; out.push(`<w:tr><w:trPr><w:cantSplit/></w:trPr>${tcXml(total, cellRuns(f.runs, 16), { fill: f.fill ?? BAND, span: cols.length, vAlign: 'center' })}</w:tr>`); }
-    else { out.push(trH); cols.forEach((w, i) => { const c: Cell = row.cells[i] ?? { runs: [] }; out.push(tcXml(w, cellRuns(c.runs, 16), { fill: c.fill, vAlign })); }); out.push('</w:tr>'); }
+    else {
+      out.push(trH);
+      cols.forEach((w, i) => {
+        const c: Cell = row.cells[i] ?? { runs: [] };
+        const vMerge = c.cont ? 'continue' : c.span && c.span > 1 ? 'restart' : undefined;
+        out.push(tcXml(w, c.cont ? EMPTY_P : cellRuns(c.runs, 16), { fill: c.fill, vAlign, vMerge }));
+      });
+      out.push('</w:tr>');
+    }
   }
   if (!n) out.push(`<w:tr><w:trPr><w:cantSplit/></w:trPr>${cols.map((w) => tcXml(w, EMPTY_P)).join('')}</w:tr>`);
   out.push('</w:tbl>', wP('', { spaceAfter: 100 }));

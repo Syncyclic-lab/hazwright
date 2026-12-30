@@ -63,7 +63,8 @@ try {
   await click(button('Import an existing PHA…'));
   await shot('1-choose');
   await choose(sample('worksheet.xlsx'));
-  assert.match(await words(), /2 nodes, 3 deviations, 4 causes, 6 safeguards, 2 recommendations/);
+  await driver.wait(async () => /2 nodes, 3 deviations, 4 causes, 4 consequences, 6 safeguards, 2 recommendations/.test(await words()), 10000);
+  assert.match(await words(), /2 nodes, 3 deviations, 4 causes, 4 consequences, 6 safeguards, 2 recommendations/);
   assert.match(await words(), /match(es)? no level of the matrix/);
   await shot('2-check');
 
@@ -79,7 +80,7 @@ try {
   await driver.wait(until.elementLocated(By.css('tbody textarea')), 20000);
   await driver.sleep(500);
   assert.ok((await values()).includes('Pump P-101 stops'));
-  assert.match(await words(), /Imported 4 causes/);
+  assert.match(await words(), /Imported 4 causes, 4 consequences/);
   assert.match(await words(), /Possible Causes/i, 'the headings are the file’s own');
   assert.ok(existsSync(study));
   const report = readFileSync(join(folder, 'Unit 1 update import report.txt'), 'utf8');

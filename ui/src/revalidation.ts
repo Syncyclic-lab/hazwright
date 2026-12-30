@@ -1,7 +1,8 @@
 // 5-Year Revalidation & MOC Diff Engine, Standard MOC List Import, and Extra Report Attachments.
 import { strFromU8 } from 'fflate';
 import { moved, newId } from './columns';
-import { buildIndex, linkedItems, type Entries, type Entry, type Index } from './model';
+import { buildIndex, causeCountLabel, linkedItems, type Entries, type Entry, type Index } from './model';
+import { filledCauseGroups, locate, walkScenarios, type CauseGroup } from './study-walk';
 import { colLetter, excelSerialToIso, parseCsvGrid, readXlsxRows } from './ooxml';
 import { matrixOf, ratingOf, ratingText, type Matrix } from './risk';
 
@@ -41,11 +42,17 @@ const daysBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00
 
 export type DiffStatus = 'added' | 'removed' | 'modified' | 'unchanged';
 export type FieldChange = { field: string; before: string; after: string };
-export type NodeDelta = { status: DiffStatus; baselineId?: string; currentId?: string; nodeNumber?: string | null; baselineName?: string; currentName?: string; displayName: string; fieldChanges: FieldChange[]; addedDeviations: string[]; removedDeviations: string[]; addedCauses: number; removedCauses: number; modifiedCauses: number };
-export type CauseDelta = { status: 'added' | 'removed' | 'modified'; nodeName: string; nodeId?: string; deviationName: string; baselineId?: string; currentId?: string; baselineCause?: string; currentCause?: string; baselineConsequence?: string; currentConsequence?: string; changes: FieldChange[] };
-export type SafeguardDelta = { status: 'added' | 'removed'; nodeName: string; nodeId?: string; deviationName: string; causeText: string; itemId: string; text: string };
+/**
+ * Node-level counts. `addedCauses` / `removedCauses` / `modifiedCauses` count consequence deltas
+ * (one per scenario); `addedCauseRecords` / `removedCauseRecords` count whole causes added or removed.
+ */
+export type NodeDelta = { status: DiffStatus; baselineId?: string; currentId?: string; nodeNumber?: string | null; baselineName?: string; currentName?: string; displayName: string; fieldChanges: FieldChange[]; addedDeviations: string[]; removedDeviations: string[]; addedCauses: number; removedCauses: number; modifiedCauses: number; addedCauseRecords?: number; removedCauseRecords?: number };
+/** One consequence (scenario) added, removed or changed; the cause wording is read from its cause. Ids are scenario ids. */
+export type CauseDelta = { status: 'added' | 'removed' | 'modified'; nodeName: string; nodeId?: string; deviationName: string; baselineId?: string; currentId?: string; baselineCause?: string; currentCause?: string; baselineConsequence?: string; currentConsequence?: string; changes: FieldChange[]; baselineRef?: string; currentRef?: string };
+export type SafeguardDelta = { status: 'added' | 'removed'; nodeName: string; nodeId?: string; deviationName: string; causeText: string; consequence?: string; ref?: string; itemId: string; text: string };
 export type RiskDirection = 'increased' | 'decreased' | 'changed' | 'added' | 'removed';
-export type RiskRatingDelta = { nodeName: string; nodeId?: string; deviationName: string; causeText: string; causeId: string; stageId: string; stageName: string; beforeRating: string; afterRating: string; beforeRiskIndex: number | null; afterRiskIndex: number | null; direction: RiskDirection };
+/** `causeId` is the SCENARIO id the rating belongs to. */
+export type RiskRatingDelta = { nodeName: string; nodeId?: string; deviationName: string; causeText: string; consequence?: string; ref?: string; causeId: string; stageId: string; stageName: string; beforeRating: string; afterRating: string; beforeRiskIndex: number | null; afterRiskIndex: number | null; direction: RiskDirection };
 export type RecommendationLifecycle = 'added' | 'closed' | 'open' | 'overdue';
 export type RecommendationDelta = { lifecycle: RecommendationLifecycle; baselineId?: string; currentId?: string; text: string; baselineStatus: string; currentStatus: string; owner: string; dueDate: string; isOverdue: boolean; daysOverdue: number; closedReason?: 'marked-closed' | 'removed-from-study'; nodeNames: string[] };
 export type RevalidationDiffSummary = { nodesAdded: number; nodesRemoved: number; nodesModified: number; nodesUnchanged: number; causesAdded: number; causesRemoved: number; causesModified: number; safeguardsAdded: number; safeguardsRemoved: number; riskRatingsChanged: number; riskIncreased: number; riskDecreased: number; recommendationsAdded: number; recommendationsClosed: number; recommendationsStillOpen: number; recommendationsOverdue: number; totalBaselineRecommendations: number; totalCurrentRecommendations: number };
@@ -90,6 +97,33 @@ function matchEntries(baseList: Entry[], currList: Entry[], keyFns: ((e: Entry) 
   return { pairs, added: currList.filter((c) => !usedC.has(c.id)), removed: baseList.filter((b) => !usedB.has(b.id)) };
 }
 
+/**
+ * Pairs the causes of two versions of one deviation. Tried in turn: the same record (the cause id, or
+ * any of its scenario ids — scenario ids survive the file-version-4 upgrade that created cause records),
+ * the same cause wording, then any shared consequence wording (a cause that was reworded).
+ */
+function matchCauseGroups(baseList: CauseGroup[], currList: CauseGroup[]) {
+  const keyFns: ((g: CauseGroup) => string[])[] = [
+    (g) => [g.cause.id, ...g.scenarios.map((s) => s.id)],
+    (g) => [normalizeText(g.text)].filter(Boolean),
+    (g) => g.scenarios.map((s) => normalizeText(s.detail)).filter(Boolean),
+  ];
+  const usedB = new Set<CauseGroup>(), usedC = new Set<CauseGroup>(), pairs: { base: CauseGroup; curr: CauseGroup }[] = [];
+  for (const fn of keyFns) {
+    if (usedB.size === baseList.length || usedC.size === currList.length) break;
+    const buckets = new Map<string, CauseGroup[]>();
+    for (const c of currList) if (!usedC.has(c)) for (const k of fn(c)) { let l = buckets.get(k); if (!l) buckets.set(k, (l = [])); l.push(c); }
+    for (const b of baseList) {
+      if (usedB.has(b)) continue;
+      for (const k of fn(b)) {
+        const c = buckets.get(k)?.find((x) => !usedC.has(x));
+        if (c) { pairs.push({ base: b, curr: c }); usedB.add(b); usedC.add(c); break; }
+      }
+    }
+  }
+  return { pairs, added: currList.filter((c) => !usedC.has(c)), removed: baseList.filter((b) => !usedB.has(b)) };
+}
+
 const byName = (e: Entry) => normalizeText(e.text) || null;
 const byCore = (e: Entry) => normCoreName(e.text) || null;
 const byDetail = (e: Entry) => normalizeText(e.detail) || null;
@@ -98,11 +132,18 @@ function itemNodeNames(entries: Entries): Map<string, string[]> {
   const sets = new Map<string, Set<string>>();
   for (const e of entries.values()) {
     if (e.kind !== 'link' || !e.item || !e.parent) continue;
-    const sc = entries.get(e.parent), dev = sc?.parent ? entries.get(sc.parent) : undefined, nm = (dev?.parent ? entries.get(dev.parent) : undefined)?.text.trim();
+    const nm = locate(entries, e.parent)?.node.text.trim();
     if (nm) { let s = sets.get(e.item); if (!s) sets.set(e.item, (s = new Set())); s.add(nm); }
   }
   const out = new Map<string, string[]>();
   for (const [id, s] of sets) out.set(id, [...s]);
+  return out;
+}
+
+/** Scenario id -> worksheet ref (1.1.1 or 1.1.1a). */
+function refsOf(entries: Entries, index: Index): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const slot of walkScenarios(entries, index)) out.set(slot.scenario.id, slot.ref);
   return out;
 }
 
@@ -111,31 +152,47 @@ export function diffStudies(baseline: StudyRecord[], current: StudyRecord[], opt
   const baseE: Entries = new Map(baseline.map((r) => [r.id, r])), currE: Entries = new Map(current.map((r) => [r.id, r]));
   const baseI = buildIndex(baseE), currI = buildIndex(currE), bMat = matrixOf(baseE), cMat = matrixOf(currE);
   const effB = bMat.stages.length ? bMat : cMat, effC = cMat.stages.length ? cMat : bMat;
+  const bRefs = refsOf(baseE, baseI), cRefs = refsOf(currE, currI);
 
   const nodes: NodeDelta[] = [], causes: CauseDelta[] = [], safeguards: SafeguardDelta[] = [], riskChanges: RiskRatingDelta[] = [];
   const kids = (idx: Index, id: string, kind: Entry['kind']) => idx.childrenOf(id).filter((x) => x.kind === kind);
+  const baseGroups = (devId: string) => filledCauseGroups(baseI, devId, baseE);
+  const currGroups = (devId: string) => filledCauseGroups(currI, devId, currE);
 
-  const emitScens = (status: 'added' | 'removed', scens: Entry[], nodeName: string, nodeId: string | undefined, deviationName: string, entries: Entries, idx: Index) => {
+  type Where = { nodeName: string; nodeId: string | undefined; deviationName: string };
+  /** One consequence added or removed, with its safeguards. */
+  const emitScen = (status: 'added' | 'removed', sc: Entry, causeText: string, where: Where) => {
+    const { nodeName, nodeId, deviationName } = where;
     const np = nodeId ? { nodeId } : {};
-    for (const sc of scens) {
-      causes.push({ status, nodeName, ...np, deviationName, changes: [], ...(status === 'added' ? { currentId: sc.id, currentCause: sc.text, currentConsequence: sc.detail } : { baselineId: sc.id, baselineCause: sc.text, baselineConsequence: sc.detail }) });
-      for (const { item } of linkedItems(entries, idx, sc.id, 'safeguard')) safeguards.push({ status, nodeName, ...np, deviationName, causeText: sc.text, itemId: item.id, text: item.text });
-    }
-    return scens.length;
+    const added = status === 'added';
+    const entries = added ? currE : baseE, idx = added ? currI : baseI;
+    const ref = (added ? cRefs : bRefs).get(sc.id);
+    causes.push({
+      status, nodeName, ...np, deviationName, changes: [],
+      ...(added ? { currentId: sc.id, currentCause: causeText, currentConsequence: sc.detail } : { baselineId: sc.id, baselineCause: causeText, baselineConsequence: sc.detail }),
+      ...(ref ? (added ? { currentRef: ref } : { baselineRef: ref }) : {}),
+    });
+    for (const { item } of linkedItems(entries, idx, sc.id, 'safeguard')) safeguards.push({ status, nodeName, ...np, deviationName, causeText, consequence: sc.detail, ...(ref ? { ref } : {}), itemId: item.id, text: item.text });
+  };
+  /** Whole causes added or removed: one delta per consequence. */
+  const emitGroups = (status: 'added' | 'removed', groups: CauseGroup[], where: Where) => {
+    let consequences = 0;
+    for (const g of groups) for (const sc of g.scenarios) { emitScen(status, sc, g.text, where); consequences++; }
+    return { causes: groups.length, consequences };
   };
 
   const nodeMatch = matchEntries(baseI.nodes, currI.nodes, [byName, byCore, extractNodeNumber]);
   for (const node of nodeMatch.added) {
     const nm = node.text.trim() || '(Untitled node)', devs = kids(currI, node.id, 'deviation');
-    let ac = 0;
-    for (const d of devs) ac += emitScens('added', kids(currI, d.id, 'scenario'), nm, node.id, d.text.trim() || '(Untitled deviation)', currE, currI);
-    nodes.push({ status: 'added', currentId: node.id, nodeNumber: extractNodeNumber(node), currentName: node.text, displayName: nm, fieldChanges: [], addedDeviations: devs.map((d) => d.text), removedDeviations: [], addedCauses: ac, removedCauses: 0, modifiedCauses: 0 });
+    let ac = 0, acr = 0;
+    for (const d of devs) { const n = emitGroups('added', currGroups(d.id), { nodeName: nm, nodeId: node.id, deviationName: d.text.trim() || '(Untitled deviation)' }); ac += n.consequences; acr += n.causes; }
+    nodes.push({ status: 'added', currentId: node.id, nodeNumber: extractNodeNumber(node), currentName: node.text, displayName: nm, fieldChanges: [], addedDeviations: devs.map((d) => d.text), removedDeviations: [], addedCauses: ac, removedCauses: 0, modifiedCauses: 0, addedCauseRecords: acr, removedCauseRecords: 0 });
   }
   for (const node of nodeMatch.removed) {
     const nm = node.text.trim() || '(Untitled node)', devs = kids(baseI, node.id, 'deviation');
-    let rc = 0;
-    for (const d of devs) rc += emitScens('removed', kids(baseI, d.id, 'scenario'), nm, undefined, d.text.trim() || '(Untitled deviation)', baseE, baseI);
-    nodes.push({ status: 'removed', baselineId: node.id, nodeNumber: extractNodeNumber(node), baselineName: node.text, displayName: nm, fieldChanges: [], addedDeviations: [], removedDeviations: devs.map((d) => d.text), addedCauses: 0, removedCauses: rc, modifiedCauses: 0 });
+    let rc = 0, rcr = 0;
+    for (const d of devs) { const n = emitGroups('removed', baseGroups(d.id), { nodeName: nm, nodeId: undefined, deviationName: d.text.trim() || '(Untitled deviation)' }); rc += n.consequences; rcr += n.causes; }
+    nodes.push({ status: 'removed', baselineId: node.id, nodeNumber: extractNodeNumber(node), baselineName: node.text, displayName: nm, fieldChanges: [], addedDeviations: [], removedDeviations: devs.map((d) => d.text), addedCauses: 0, removedCauses: rc, modifiedCauses: 0, addedCauseRecords: 0, removedCauseRecords: rcr });
   }
 
   for (const { base, curr } of nodeMatch.pairs) {
@@ -147,46 +204,61 @@ export function diffStudies(baseline: StudyRecord[], current: StudyRecord[], opt
       if (normalizeText(bv) !== normalizeText(cv)) fieldChanges.push({ field: k.replace(/^col\./, ''), before: bv, after: cv });
     }
     const devMatch = matchEntries(kids(baseI, base.id, 'deviation'), kids(currI, curr.id, 'deviation'), [byName]);
-    let addedCauses = 0, removedCauses = 0, modifiedCauses = 0, childChanged = devMatch.added.length > 0 || devMatch.removed.length > 0;
-    for (const d of devMatch.added) addedCauses += emitScens('added', kids(currI, d.id, 'scenario'), nodeName, curr.id, d.text, currE, currI);
-    for (const d of devMatch.removed) removedCauses += emitScens('removed', kids(baseI, d.id, 'scenario'), nodeName, curr.id, d.text, baseE, baseI);
+    let addedCauses = 0, removedCauses = 0, modifiedCauses = 0, addedCauseRecords = 0, removedCauseRecords = 0, childChanged = devMatch.added.length > 0 || devMatch.removed.length > 0;
+    for (const d of devMatch.added) { const n = emitGroups('added', currGroups(d.id), { nodeName, nodeId: curr.id, deviationName: d.text }); addedCauses += n.consequences; addedCauseRecords += n.causes; }
+    for (const d of devMatch.removed) { const n = emitGroups('removed', baseGroups(d.id), { nodeName, nodeId: curr.id, deviationName: d.text }); removedCauses += n.consequences; removedCauseRecords += n.causes; }
 
     for (const { base: bDev, curr: cDev } of devMatch.pairs) {
       const devName = cDev.text.trim() || bDev.text.trim() || '(Untitled deviation)';
-      const scMatch = matchEntries(kids(baseI, bDev.id, 'scenario'), kids(currI, cDev.id, 'scenario'), [byName, byDetail]);
-      if (scMatch.added.length || scMatch.removed.length) childChanged = true;
-      addedCauses += emitScens('added', scMatch.added, nodeName, curr.id, devName, currE, currI);
-      removedCauses += emitScens('removed', scMatch.removed, nodeName, curr.id, devName, baseE, baseI);
+      const where: Where = { nodeName, nodeId: curr.id, deviationName: devName };
+      const gMatch = matchCauseGroups(baseGroups(bDev.id), currGroups(cDev.id));
+      if (gMatch.added.length || gMatch.removed.length) childChanged = true;
+      const ga = emitGroups('added', gMatch.added, where), gr = emitGroups('removed', gMatch.removed, where);
+      addedCauses += ga.consequences; addedCauseRecords += ga.causes;
+      removedCauses += gr.consequences; removedCauseRecords += gr.causes;
 
-      for (const { base: bSc, curr: cSc } of scMatch.pairs) {
-        const changes: FieldChange[] = [];
-        if (normalizeText(bSc.text) !== normalizeText(cSc.text)) changes.push({ field: 'Cause', before: bSc.text, after: cSc.text });
-        if (normalizeText(bSc.detail) !== normalizeText(cSc.detail)) changes.push({ field: 'Consequence', before: bSc.detail, after: cSc.detail });
+      for (const { base: bG, curr: cG } of gMatch.pairs) {
+        // Consequences of one cause: same record, same wording, or (when single-consequence on both sides) the lone consequence.
+        const onlyOne = bG.scenarios.length === 1 && cG.scenarios.length === 1;
+        const scMatch = matchEntries(bG.scenarios, cG.scenarios, onlyOne ? [byDetail, () => '#0'] : [byDetail]);
+        if (scMatch.added.length || scMatch.removed.length) childChanged = true;
+        for (const sc of scMatch.added) { emitScen('added', sc, cG.text, where); addedCauses++; }
+        for (const sc of scMatch.removed) { emitScen('removed', sc, bG.text, where); removedCauses++; }
+        // A reworded cause is one change, reported on its first matched consequence.
+        let causeReworded = normalizeText(bG.text) !== normalizeText(cG.text);
 
-        const sgMatch = matchEntries(linkedItems(baseE, baseI, bSc.id, 'safeguard').map((x) => x.item), linkedItems(currE, currI, cSc.id, 'safeguard').map((x) => x.item), [byName]);
-        for (const sg of sgMatch.added) { childChanged = true; safeguards.push({ status: 'added', nodeName, nodeId: curr.id, deviationName: devName, causeText: cSc.text, itemId: sg.id, text: sg.text }); }
-        for (const sg of sgMatch.removed) { childChanged = true; safeguards.push({ status: 'removed', nodeName, nodeId: curr.id, deviationName: devName, causeText: cSc.text, itemId: sg.id, text: sg.text }); }
+        for (const { base: bSc, curr: cSc } of scMatch.pairs) {
+          const changes: FieldChange[] = [];
+          const ref = cRefs.get(cSc.id), bRef = bRefs.get(bSc.id);
+          if (causeReworded) { changes.push({ field: 'Cause', before: bG.text, after: cG.text }); causeReworded = false; }
+          if (normalizeText(bSc.detail) !== normalizeText(cSc.detail)) changes.push({ field: 'Consequence', before: bSc.detail, after: cSc.detail });
 
-        const stages = new Map<string, string>();
-        for (const s of effB.stages) stages.set(s.id, s.name);
-        for (const s of effC.stages) if (!stages.has(s.id)) stages.set(s.id, s.name);
-        for (const e of [bSc, cSc]) for (const k of Object.keys(e.values)) { const m = /^risk\.([^.]+)\.(?:l|s\..+)$/.exec(k); if (m?.[1] && !stages.has(m[1])) stages.set(m[1], m[1]); }
+          const sgMatch = matchEntries(linkedItems(baseE, baseI, bSc.id, 'safeguard').map((x) => x.item), linkedItems(currE, currI, cSc.id, 'safeguard').map((x) => x.item), [byName]);
+          const sgWhere = { nodeName, nodeId: curr.id, deviationName: devName, causeText: cG.text, consequence: cSc.detail, ...(ref ? { ref } : {}) };
+          for (const sg of sgMatch.added) { childChanged = true; safeguards.push({ status: 'added', ...sgWhere, itemId: sg.id, text: sg.text }); }
+          for (const sg of sgMatch.removed) { childChanged = true; safeguards.push({ status: 'removed', ...sgWhere, itemId: sg.id, text: sg.text }); }
 
-        for (const [stageId, stageName] of stages) {
-          const bR = describeRisk(effB, bSc, stageId), aR = describeRisk(effC, cSc, stageId);
-          if (normalizeText(bR.text) !== normalizeText(aR.text)) {
-            childChanged = true;
-            const direction: RiskDirection = !bR.text && aR.text ? 'added' : bR.text && !aR.text ? 'removed' : bR.index !== null && aR.index !== null ? (aR.index > bR.index ? 'increased' : aR.index < bR.index ? 'decreased' : 'changed') : 'changed';
-            riskChanges.push({ nodeName, nodeId: curr.id, deviationName: devName, causeText: cSc.text, causeId: cSc.id, stageId, stageName, beforeRating: bR.text || 'Unrated', afterRating: aR.text || 'Unrated', beforeRiskIndex: bR.index, afterRiskIndex: aR.index, direction });
+          const stages = new Map<string, string>();
+          for (const s of effB.stages) stages.set(s.id, s.name);
+          for (const s of effC.stages) if (!stages.has(s.id)) stages.set(s.id, s.name);
+          for (const e of [bSc, cSc]) for (const k of Object.keys(e.values)) { const m = /^risk\.([^.]+)\.(?:l|s\..+)$/.exec(k); if (m?.[1] && !stages.has(m[1])) stages.set(m[1], m[1]); }
+
+          for (const [stageId, stageName] of stages) {
+            const bR = describeRisk(effB, bSc, stageId), aR = describeRisk(effC, cSc, stageId);
+            if (normalizeText(bR.text) !== normalizeText(aR.text)) {
+              childChanged = true;
+              const direction: RiskDirection = !bR.text && aR.text ? 'added' : bR.text && !aR.text ? 'removed' : bR.index !== null && aR.index !== null ? (aR.index > bR.index ? 'increased' : aR.index < bR.index ? 'decreased' : 'changed') : 'changed';
+              riskChanges.push({ nodeName, nodeId: curr.id, deviationName: devName, causeText: cG.text, consequence: cSc.detail, ...(ref ? { ref } : {}), causeId: cSc.id, stageId, stageName, beforeRating: bR.text || 'Unrated', afterRating: aR.text || 'Unrated', beforeRiskIndex: bR.index, afterRiskIndex: aR.index, direction });
+            }
           }
-        }
-        if (changes.length) {
-          childChanged = true; modifiedCauses++;
-          causes.push({ status: 'modified', nodeName, nodeId: curr.id, deviationName: devName, baselineId: bSc.id, currentId: cSc.id, baselineCause: bSc.text, currentCause: cSc.text, baselineConsequence: bSc.detail, currentConsequence: cSc.detail, changes });
+          if (changes.length) {
+            childChanged = true; modifiedCauses++;
+            causes.push({ status: 'modified', nodeName, nodeId: curr.id, deviationName: devName, baselineId: bSc.id, currentId: cSc.id, baselineCause: bG.text, currentCause: cG.text, baselineConsequence: bSc.detail, currentConsequence: cSc.detail, changes, ...(bRef ? { baselineRef: bRef } : {}), ...(ref ? { currentRef: ref } : {}) });
+          }
         }
       }
     }
-    nodes.push({ status: fieldChanges.length > 0 || childChanged ? 'modified' : 'unchanged', baselineId: base.id, currentId: curr.id, nodeNumber: extractNodeNumber(curr) ?? extractNodeNumber(base), baselineName: base.text, currentName: curr.text, displayName: nodeName, fieldChanges, addedDeviations: devMatch.added.map((d) => d.text), removedDeviations: devMatch.removed.map((d) => d.text), addedCauses, removedCauses, modifiedCauses });
+    nodes.push({ status: fieldChanges.length > 0 || childChanged ? 'modified' : 'unchanged', baselineId: base.id, currentId: curr.id, nodeNumber: extractNodeNumber(curr) ?? extractNodeNumber(base), baselineName: base.text, currentName: curr.text, displayName: nodeName, fieldChanges, addedDeviations: devMatch.added.map((d) => d.text), removedDeviations: devMatch.removed.map((d) => d.text), addedCauses, removedCauses, modifiedCauses, addedCauseRecords, removedCauseRecords });
   }
 
   const bItemNodes = itemNodeNames(baseE), cItemNodes = itemNodeNames(currE), recMatch = matchEntries(baseI.items.recommendation, currI.items.recommendation, [byName]);
@@ -220,6 +292,26 @@ export function diffStudies(baseline: StudyRecord[], current: StudyRecord[], opt
   };
 }
 
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const countPart = (consequences: number, causeRecords: number | undefined) =>
+  causeRecords ? causeCountLabel(causeRecords, consequences) : plural(consequences, 'consequence', 'consequences');
+
+/** "+1 cause, 3 consequences", "2 modified consequences", "-1 consequence" for a node delta. */
+export function nodeCauseParts(n: NodeDelta): string[] {
+  return [
+    n.addedCauses ? `+${countPart(n.addedCauses, n.addedCauseRecords)}` : '',
+    n.modifiedCauses ? `${n.modifiedCauses} modified ${n.modifiedCauses === 1 ? 'consequence' : 'consequences'}` : '',
+    n.removedCauses ? `-${countPart(n.removedCauses, n.removedCauseRecords)}` : '',
+  ].filter(Boolean);
+}
+
+/** "1.1.1a Cause → Consequence": how a consequence is named in deltas. */
+export function consequenceLabel(ref: string | undefined, cause: string | undefined, consequence: string | undefined): string {
+  const c = cause?.trim() || '(no cause written)';
+  const q = consequence?.trim();
+  return `${ref ? `${ref} ` : ''}${c}${q ? ` → ${q}` : ''}`;
+}
+
 export type ReportTable = { headers: string[]; rows: string[][] };
 export type ChangeLogSection = { id: string; title: string; intro?: string; bullets?: string[]; table?: ReportTable };
 export type RevalidationChangeLogMeta = { studyTitle?: string; baselineLabel?: string; baselineDate?: string; revalidationDate?: string; nextDueDate?: string; facilitator?: string; regulatoryBasis?: string; mocs?: MocItem[] };
@@ -248,7 +340,7 @@ export function formatRevalidationChangeLog(diff: RevalidationDiff, meta: Revali
         headers: ['Category', 'Added', 'Modified', 'Removed / Closed', 'Open / Overdue'],
         rows: [
           ['Nodes', String(s.nodesAdded), String(s.nodesModified), String(s.nodesRemoved), `${s.nodesUnchanged} unchanged`],
-          ['Causes / Scenarios', String(s.causesAdded), String(s.causesModified), String(s.causesRemoved), '—'],
+          ['Causes / Consequences', String(s.causesAdded), String(s.causesModified), String(s.causesRemoved), '—'],
           ['Safeguards', String(s.safeguardsAdded), '—', String(s.safeguardsRemoved), '—'],
           ['Risk Ratings', `${s.riskIncreased} increased`, `${s.riskRatingsChanged} total changed`, `${s.riskDecreased} decreased`, '—'],
           ['Recommendations', String(s.recommendationsAdded), '—', `${s.recommendationsClosed} closed`, `${s.recommendationsStillOpen} still open (${s.recommendationsOverdue} overdue)`],
@@ -256,13 +348,13 @@ export function formatRevalidationChangeLog(diff: RevalidationDiff, meta: Revali
       },
     },
     sec('nodes', '2. Node Changes', cn.length ? `${cn.length} node(s) changed since the baseline study.` : 'No nodes were added, removed, or modified relative to the baseline study.', ['Status', 'Node', 'Details'],
-      cn.map((n) => [n.status.toUpperCase(), n.displayName, [...n.fieldChanges.map((f) => `${f.field}: "${f.before || '—'}" -> "${f.after || '—'}"`), n.addedDeviations.length && `+${n.addedDeviations.length} deviation(s)`, n.removedDeviations.length && `-${n.removedDeviations.length} deviation(s)`, n.addedCauses && `+${n.addedCauses} cause(s)`, n.modifiedCauses && `${n.modifiedCauses} modified cause(s)`, n.removedCauses && `-${n.removedCauses} cause(s)`].filter(Boolean).join('; ') || 'Structure updated'])),
-    sec('causes', '3. Cause & Consequence Changes', diff.causes.length ? `${diff.causes.length} cause/scenario delta(s) identified.` : 'No causes or consequences were added, removed, or modified.', ['Status', 'Node', 'Deviation', 'Cause / Change'],
-      diff.causes.map((c) => [c.status.toUpperCase(), c.nodeName, c.deviationName, c.status === 'modified' ? c.changes.map((ch) => `${ch.field}: "${ch.before}" -> "${ch.after}"`).join('; ') : c.currentCause || c.baselineCause || '—'])),
+      cn.map((n) => [n.status.toUpperCase(), n.displayName, [...n.fieldChanges.map((f) => `${f.field}: "${f.before || '—'}" -> "${f.after || '—'}"`), n.addedDeviations.length && `+${n.addedDeviations.length} deviation(s)`, n.removedDeviations.length && `-${n.removedDeviations.length} deviation(s)`, ...nodeCauseParts(n)].filter(Boolean).join('; ') || 'Structure updated'])),
+    sec('causes', '3. Cause & Consequence Changes', diff.causes.length ? `${diff.causes.length} consequence delta(s) identified.` : 'No causes or consequences were added, removed, or modified.', ['Status', 'Node', 'Deviation', 'Cause / Change'],
+      diff.causes.map((c) => [c.status.toUpperCase(), c.nodeName, c.deviationName, c.status === 'modified' ? c.changes.map((ch) => `${ch.field}: "${ch.before}" -> "${ch.after}"`).join('; ') : c.status === 'added' ? consequenceLabel(c.currentRef, c.currentCause, c.currentConsequence) : consequenceLabel(c.baselineRef, c.baselineCause, c.baselineConsequence)])),
     sec('safeguards', '4. Safeguard Changes', diff.safeguards.length ? `${s.safeguardsAdded} safeguard(s) added, ${s.safeguardsRemoved} removed.` : 'No safeguards were added or removed.', ['Change', 'Node', 'Deviation', 'Cause', 'Safeguard'],
-      diff.safeguards.map((sg) => [sg.status === 'added' ? 'ADDED' : 'REMOVED', sg.nodeName, sg.deviationName, sg.causeText, sg.text])),
+      diff.safeguards.map((sg) => [sg.status === 'added' ? 'ADDED' : 'REMOVED', sg.nodeName, sg.deviationName, consequenceLabel(sg.ref, sg.causeText, sg.consequence), sg.text])),
     sec('risk', '5. Risk Rating Changes', diff.riskChanges.length ? `${diff.riskChanges.length} risk rating change(s) (${s.riskIncreased} increased, ${s.riskDecreased} decreased).` : 'No scenario risk ratings changed.', ['Node', 'Deviation', 'Cause', 'Stage', 'Baseline', 'Current', 'Direction'],
-      diff.riskChanges.map((r) => [r.nodeName, r.deviationName, r.causeText, r.stageName, r.beforeRating, r.afterRating, r.direction.toUpperCase()])),
+      diff.riskChanges.map((r) => [r.nodeName, r.deviationName, consequenceLabel(r.ref, r.causeText, r.consequence), r.stageName, r.beforeRating, r.afterRating, r.direction.toUpperCase()])),
     sec('recommendations', '6. Recommendation Lifecycle Status', diff.recommendations.length ? `${s.recommendationsAdded} newly added, ${s.recommendationsClosed} closed, ${s.recommendationsStillOpen} still open (${s.recommendationsOverdue} overdue as of ${diff.asOfDate}).` : 'No recommendations present in either baseline or current study.', ['Lifecycle', 'Recommendation', 'Owner', 'Due Date', 'Status', 'Nodes'],
       diff.recommendations.map((r) => [r.lifecycle === 'overdue' ? `OVERDUE (${r.daysOverdue}d)` : r.lifecycle === 'added' && r.isOverdue ? `ADDED (OVERDUE ${r.daysOverdue}d)` : r.lifecycle.toUpperCase(), r.text, r.owner || '—', r.dueDate || '—', r.currentStatus || '—', r.nodeNames.join(', ') || '—'])),
   ];

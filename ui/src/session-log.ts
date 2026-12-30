@@ -1,7 +1,8 @@
 import { newId } from './columns';
-import { buildIndex, linkedItems, type Entries, type Entry } from './model';
+import { buildIndex, causeCountLabel, linkedItems, type Entries, type Entry } from './model';
 import { detailsOf } from './report';
 import { matrixOf, ratingOf, ratingText, type Matrix, type RiskLevel } from './risk';
+import { deviationCounts, walkDeviation } from './study-walk';
 
 export const SESSIONS_ID = 'setup:sessions';
 export const SESSIONS_SECTION = 'sessions' as const;
@@ -283,7 +284,7 @@ export function formatParkingLotAppendix(data: SessionLogData, entries: Entries)
   ].join('\n');
 }
 
-export type WrapUpTouchedNode = { id: string; number: number; name: string; intent: string; deviationCount: number; scenarioCount: number };
+export type WrapUpTouchedNode = { id: string; number: number; name: string; intent: string; deviationCount: number; causeCount: number; scenarioCount: number };
 export type WrapUpRiskFinding = { causeId: string; ref: string; nodeId: string; nodeName: string; deviationName: string; cause: string; consequence: string; riskName: string; riskCode: string; riskColor: string; stageName: string; isResidual: boolean };
 export type WrapUpRecommendation = { itemId: string; ref: string; text: string; nodeNames: string[]; causeRefs: string[]; owner?: string; status?: string };
 export type WrapUpPsiGap = ParkingLotItem & { nodeName?: string };
@@ -302,8 +303,14 @@ export function buildDailyWrapUp(data: SessionLogData, entries: Entries, date?: 
   idx.nodes.forEach((n, i) => { nNum.set(n.id, i + 1); nName.set(n.id, n.text || `Node ${i + 1}`); });
 
   const touchedNodes: WrapUpTouchedNode[] = idx.nodes.filter((n) => tIds.has(n.id)).map((n) => {
-    const ds = idx.childrenOf(n.id);
-    return { id: n.id, number: nNum.get(n.id) ?? 0, name: nName.get(n.id) ?? n.text, intent: n.detail, deviationCount: ds.length, scenarioCount: ds.reduce((s, d) => s + idx.childrenOf(d.id).length, 0) };
+    const ds = idx.childrenOf(n.id).filter((d) => d.kind === 'deviation');
+    let causeCount = 0, scenarioCount = 0;
+    for (const d of ds) {
+      const c = deviationCounts(idx, d.id, entries);
+      causeCount += c.causes;
+      scenarioCount += c.consequences;
+    }
+    return { id: n.id, number: nNum.get(n.id) ?? 0, name: nName.get(n.id) ?? n.text, intent: n.detail, deviationCount: ds.length, causeCount, scenarioCount };
   });
 
   const scope = tIds.size ? tIds : new Set(idx.nodes.map((n) => n.id));
@@ -313,8 +320,9 @@ export function buildDailyWrapUp(data: SessionLogData, entries: Entries, date?: 
   idx.nodes.forEach((node, ni) => {
     const num = ni + 1, nLbl = `Node ${num}: ${nName.get(node.id) ?? `Node ${num}`}`, inS = scope.has(node.id);
     idx.childrenOf(node.id).forEach((dev, di) => {
-      idx.childrenOf(dev.id).forEach((sc, ci) => {
-        const ref = `${num}.${di + 1}.${ci + 1}`;
+      if (dev.kind !== 'deviation') return;
+      walkDeviation(entries, idx, node, num, dev, di + 1).forEach((slot) => {
+        const { scenario: sc, ref, causeText: ct, consequence: cq } = slot;
         for (const { item } of linkedItems(entries, idx, sc.id, 'recommendation')) {
           if (!recRef.has(item.id)) recRef.set(item.id, `R${++seq}`);
           if (inS && !isClosed(item)) {
@@ -330,7 +338,7 @@ export function buildDailyWrapUp(data: SessionLogData, entries: Entries, date?: 
         for (let si = mat.stages.length - 1; si >= 0; si--) {
           const stg = mat.stages[si], r = ratingOf(mat, sc, stg.id);
           if (r.worst) {
-            if (isHigh(mat, r.worst.risk)) highRiskFindings.push({ causeId: sc.id, ref, nodeId: node.id, nodeName: nLbl, deviationName: dev.text || 'Deviation', cause: sc.text || '(No cause written)', consequence: sc.detail || '(No consequence written)', riskName: r.worst.risk.name, riskCode: ratingText(r), riskColor: r.worst.risk.color, stageName: stg.name, isResidual: si > 0 });
+            if (isHigh(mat, r.worst.risk)) highRiskFindings.push({ causeId: sc.id, ref, nodeId: node.id, nodeName: nLbl, deviationName: dev.text || 'Deviation', cause: ct || '(No cause written)', consequence: cq || '(No consequence written)', riskName: r.worst.risk.name, riskCode: ratingText(r), riskColor: r.worst.risk.color, stageName: stg.name, isResidual: si > 0 });
             break;
           }
         }
@@ -348,7 +356,7 @@ export function buildDailyWrapUp(data: SessionLogData, entries: Entries, date?: 
     `# Daily PHA Workshop Wrap-Up — ${title}`, `**Date:** ${dt}`, '', '## Executive Summary',
     `- **Sessions Held:** ${sessStr}`, `- **Nodes Reviewed Today:** ${touchedNodes.length}`, `- **Active High-Risk Findings:** ${highRiskFindings.length}`, `- **Open Recommendations:** ${recs.length}`, `- **Open PSI Gaps:** ${psi.length} (${openCnt} total open parking lot items)`, '',
     ...(warns.length ? ['## OSHA 29 CFR 1910.119(e)(4) Attendance Alerts', '', ...warns.map((w) => `- **${w.nodeName}:** Missing ${w.missing.join(', ')} representation.`), ''] : []),
-    '## Nodes Reviewed Today', '', ...(touchedNodes.length ? [...mdTbl(['Node', 'Design Intent', 'Deviations', 'Scenarios'], touchedNodes.map((n) => [`Node ${n.number}: ${n.name}`, n.intent || '—', String(n.deviationCount), String(n.scenarioCount)])), ''] : ['_No nodes were stamped during sessions on this date._', '']),
+    '## Nodes Reviewed Today', '', ...(touchedNodes.length ? [...mdTbl(['Node', 'Design Intent', 'Deviations', 'Causes & Consequences'], touchedNodes.map((n) => [`Node ${n.number}: ${n.name}`, n.intent || '—', String(n.deviationCount), causeCountLabel(n.causeCount, n.scenarioCount)])), ''] : ['_No nodes were stamped during sessions on this date._', '']),
     '## Active High-Risk Findings', '', ...(highRiskFindings.length ? [...mdTbl(['Ref', 'Node', 'Deviation', 'Cause', 'Consequence', 'Risk Rating'], highRiskFindings.map((f) => [f.ref, f.nodeName, f.deviationName, f.cause, f.consequence, `${f.riskCode} (${f.stageName})`])), ''] : ['_No active High-Risk scenarios identified in scope._', '']),
     '## Open Recommendations', '', ...(recs.length ? [...recs.map((r) => { const m = [r.nodeNames.join(', '), r.owner ? `Owner: ${r.owner}` : ''].filter(Boolean).join(' · '); return `- **${r.ref}:** ${r.text}${m ? ` _(${m})_` : ''}`; }), ''] : ['_No open recommendations in scope._', '']),
     '## Open PSI Gaps', '', ...(psi.length ? psi.map((g) => `- **${g.title}** (${g.nodeName ?? 'Study-wide'} · ${g.owner ? `Owner: ${g.owner}` : 'Unassigned'})${g.detail ? ` — ${g.detail}` : ''}`) : ['_No open Process Safety Information (PSI) gaps._']),
@@ -358,14 +366,14 @@ export function buildDailyWrapUp(data: SessionLogData, entries: Entries, date?: 
     `Subject: Daily PHA Workshop Wrap-Up — ${title} (${dt})`, '', 'Team,', '', `Here is the ${dt} daily wrap-up for ${title}:`, '', 'SUMMARY',
     `  Sessions:             ${sessStr}`, `  Nodes Reviewed Today: ${touchedNodes.length}`, `  High-Risk Findings:   ${highRiskFindings.length}`, `  Open Recommendations: ${recs.length}`, `  Open PSI Gaps:        ${psi.length}`, '',
     ...(warns.length ? ['OSHA 29 CFR 1910.119(e)(4) ATTENDANCE ALERTS', ...warns.map((w) => `  ! ${w.nodeName}: Missing ${w.missing.join(', ')}`), ''] : []),
-    'NODES REVIEWED TODAY', ...(touchedNodes.length ? touchedNodes.map((n) => `  - Node ${n.number}: ${n.name} (${n.deviationCount} deviations, ${n.scenarioCount} scenarios)`) : ['  (None stamped on this date)']), '',
+    'NODES REVIEWED TODAY', ...(touchedNodes.length ? touchedNodes.map((n) => `  - Node ${n.number}: ${n.name} (${n.deviationCount} deviations, ${causeCountLabel(n.causeCount, n.scenarioCount)})`) : ['  (None stamped on this date)']), '',
     'HIGH-RISK FINDINGS', ...(highRiskFindings.length ? highRiskFindings.flatMap((f) => [`  - [${f.ref}] ${f.nodeName} / ${f.deviationName}: ${f.cause}`, `      Consequence: ${f.consequence}`, `      Rating: ${f.riskCode} (${f.stageName})`]) : ['  (None in scope)']), '',
     'OPEN RECOMMENDATIONS', ...(recs.length ? recs.map((r) => `  - ${r.ref}: ${r.text} [${r.nodeNames.join(', ')}${r.owner ? `; Owner: ${r.owner}` : ''}]`) : ['  (None in scope)']), '',
     'OPEN PSI GAPS', ...(psi.length ? psi.flatMap((g) => [`  - ${g.title} [${g.nodeName ?? 'Study-wide'}; Owner: ${g.owner || 'Unassigned'}]`, ...(g.detail ? [`      ${g.detail}`] : [])]) : ['  (None open)']), '',
     'Generated by Hazwright PHA Workshop Suite.',
   ].join('\n');
 
-  const hN = !touchedNodes.length ? '<p class="muted">No nodes were stamped during sessions on this date.</p>' : `<table><thead><tr><th>Node</th><th>Design Intent</th><th>Deviations</th><th>Scenarios</th></tr></thead><tbody>${touchedNodes.map((n) => `<tr><td><strong>Node ${n.number}: ${esc(n.name)}</strong></td><td>${esc(n.intent || '—')}</td><td>${n.deviationCount}</td><td>${n.scenarioCount}</td></tr>`).join('')}</tbody></table>`;
+  const hN = !touchedNodes.length ? '<p class="muted">No nodes were stamped during sessions on this date.</p>' : `<table><thead><tr><th>Node</th><th>Design Intent</th><th>Deviations</th><th>Causes &amp; Consequences</th></tr></thead><tbody>${touchedNodes.map((n) => `<tr><td><strong>Node ${n.number}: ${esc(n.name)}</strong></td><td>${esc(n.intent || '—')}</td><td>${n.deviationCount}</td><td>${esc(causeCountLabel(n.causeCount, n.scenarioCount))}</td></tr>`).join('')}</tbody></table>`;
   const hR = !highRiskFindings.length ? '<p class="muted">No active High-Risk scenarios identified in scope.</p>' : `<table><thead><tr><th>Ref</th><th>Node / Deviation</th><th>Cause &amp; Consequence</th><th>Risk</th></tr></thead><tbody>${highRiskFindings.map((f) => `<tr><td><code>${esc(f.ref)}</code></td><td><strong>${esc(f.nodeName)}</strong><br/>${esc(f.deviationName)}</td><td>${esc(f.cause)}<br/><span class="muted">${esc(f.consequence)}</span></td><td><span class="badge" style="background:${esc(f.riskColor)};color:#fff">${esc(f.riskCode)}</span><br/><small>${esc(f.stageName)}</small></td></tr>`).join('')}</tbody></table>`;
   const hO = !recs.length ? '<p class="muted">No open recommendations in scope.</p>' : `<ul>${recs.map((r) => `<li><strong>${esc(r.ref)}:</strong> ${esc(r.text)} <span class="muted">(${esc(r.nodeNames.join(', '))}${r.owner ? ` · Owner: ${esc(r.owner)}` : ''})</span></li>`).join('')}</ul>`;
   const hP = !psi.length ? '<p class="muted">No open PSI gaps.</p>' : `<ul>${psi.map((g) => `<li><strong>${esc(g.title)}</strong> <span class="muted">(${esc(g.nodeName ?? 'Study-wide')} · Owner: ${esc(g.owner || 'Unassigned')})</span>${g.detail ? `<br/><span class="muted">${esc(g.detail)}</span>` : ''}</li>`).join('')}</ul>`;

@@ -41,8 +41,8 @@ export function HazopTab({ entries, send }: Props) {
   const setup = setupOf(entries);
   const [typeName, setTypeName] = useState('');
   const change = (edit: HazopEdit) => send({ do: 'hazop', edit });
-  const used = (kind: Kind) => (column: string) =>
-    [...entries.values()].filter((e) => e.kind === kind && e.values[valueKey(column)]).length;
+  const used = (...kinds: Kind[]) => (column: string) =>
+    [...entries.values()].filter((e) => kinds.includes(e.kind) && e.values[valueKey(column)]).length;
 
   const types = setup.nodeTypes;
   const saveTypes = (next: NodeType[]) => change({ change: 'nodeTypes', types: next });
@@ -64,7 +64,7 @@ export function HazopTab({ entries, send }: Props) {
             columns={columns}
             onChange={(columns) => change({ change: 'columns', columns })}
             alwaysShown="cause"
-            used={used('scenario')}
+            used={used('cause', 'scenario')}
           />
         </SettingsExpander>
         <SettingsExpander

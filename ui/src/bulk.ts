@@ -2,7 +2,7 @@
 // No React, no Tauri, no DOM access.
 import type { Action } from './api';
 import { valueKey } from './hazop';
-import type { Entries } from './model';
+import { buildIndex, consequencesOf, type Entries } from './model';
 import { likelihoodKey, severityKey } from './risk';
 
 export type BulkValueOptions = {
@@ -10,6 +10,8 @@ export type BulkValueOptions = {
   orderedIds?: readonly string[];
   /** When true, only rows whose target value is currently empty/unset are updated. */
   onlyIfEmpty?: boolean;
+  /** When true, write to cause records directly instead of expanding causes to their consequences. */
+  causeSide?: boolean;
 };
 
 export type BulkRateInput = {
@@ -68,6 +70,25 @@ function resolveTargets(selected: Iterable<string>, orderedIds?: readonly string
   return [...new Set(selected)];
 }
 
+/** Expands selected cause IDs to their consequence (scenario) IDs when updating scenario-side values. */
+function expandScenarioTargets(entries: Entries, ids: string[], causeSide = false): string[] {
+  if (causeSide) return ids;
+  const hasCause = ids.some((id) => entries.get(id)?.kind === 'cause');
+  if (!hasCause) return ids;
+  const index = buildIndex(entries);
+  const out: string[] = [];
+  for (const id of ids) {
+    const entry = entries.get(id);
+    if (!entry) continue;
+    if (entry.kind === 'cause') {
+      for (const sc of consequencesOf(index, entry.id)) out.push(sc.id);
+    } else {
+      out.push(id);
+    }
+  }
+  return out;
+}
+
 /**
  * Plans setting a review/status (or any custom column) value across selected rows.
  * Only the targeted column key is emitted in `setValues`, so all other entry values are preserved.
@@ -81,7 +102,8 @@ export function planBulkReview(
 ): Action[] {
   const key = valueKey(columnId);
   const actions: Action[] = [];
-  for (const id of resolveTargets(selected, options.orderedIds)) {
+  const targets = expandScenarioTargets(entries, resolveTargets(selected, options.orderedIds), options.causeSide);
+  for (const id of targets) {
     const entry = entries.get(id);
     if (!entry) continue;
     if (options.onlyIfEmpty && (entry.values[key] ?? '').trim() !== '') continue;
@@ -115,7 +137,8 @@ export function planBulkRate(
   if (keys.length === 0) return [];
 
   const actions: Action[] = [];
-  for (const id of resolveTargets(selected, options.orderedIds)) {
+  const targets = expandScenarioTargets(entries, resolveTargets(selected, options.orderedIds), false);
+  for (const id of targets) {
     const entry = entries.get(id);
     if (!entry) continue;
     const values: Record<string, string> = {};
@@ -189,9 +212,10 @@ export function planBulkDelete(orderedIds: readonly string[], selected: Iterable
 /**
  * Plans duplicating selected rows in reverse display order so each copy lands directly
  * below its original without shifting earlier target positions.
+ * Emits `copyCause` for cause records and `copyScenario` for scenarios.
  */
-export function planBulkCopy(orderedIds: readonly string[], selected: Iterable<string>): Action[] {
+export function planBulkCopy(orderedIds: readonly string[], selected: Iterable<string>, entries?: Entries): Action[] {
   const targets = orderedUnique(orderedIds, selected);
   targets.reverse();
-  return targets.map((id) => ({ do: 'copyScenario', id }));
+  return targets.map((id) => (entries?.get(id)?.kind === 'cause' ? { do: 'copyCause', id } : { do: 'copyScenario', id }));
 }

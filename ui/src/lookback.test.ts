@@ -55,4 +55,32 @@ describe('recorded', () => {
       },
     ]);
   });
+
+  it('reads cause wording and cause-side values from the parent cause, prefixes sub-rows a/b/c, skips blank causes, and handles legacy rows', async () => {
+    const { subrowStudy } = await import('./walk-fixture');
+    const study = subrowStudy([
+      entry('setup:hazop', 'setup', {
+        detail: JSON.stringify({
+          columns: [
+            column('cause', 'Cause', 'text'),
+            column('tag', 'Tag', 'text'),
+            column('consequence', 'Consequence', 'text'),
+            column('safeguards', 'Safeguards', 'text'),
+          ],
+        }),
+      }),
+    ]);
+    study.get('c1')!.values['col.tag'] = 'LT-101';
+    const history = recorded(study, buildIndex(study));
+    expect(history.deviations).toHaveLength(2);
+    const high = history.deviations[0]!;
+    expect(high.causes.map((c) => [c.id, c.cells[0]![0], c.cells[1]![0], c.cells[2]![0]])).toEqual([
+      ['s1a', 'Level transmitter reads low', 'LT-101', 'a. Drum overfills'],
+      ['s1b', 'Level transmitter reads low', 'LT-101', 'b. Relief valve lifts to flare'],
+      ['s1c', 'Level transmitter reads low', 'LT-101', 'c. Liquid carry-over to compressor'],
+      ['s2', 'Outlet valve fails closed', '', 'Drum overfills'],
+    ]);
+    // Legacy row under d2
+    expect(history.deviations[1]!.causes[0]!.cells[0]).toEqual(['Legacy cause wording']);
+  });
 });

@@ -7,7 +7,9 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use hazwright_core::{Choice, Column, ColumnType, HazopSetup, Imported, Kind, Matrix, Width, clean, match_key};
+use hazwright_core::{
+    Choice, Column, ColumnType, HazopSetup, Imported, Kind, Matrix, Width, clean, match_key, value_key,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::Outcome;
@@ -385,9 +387,25 @@ struct Context {
     guideword: String,
     parameter: String,
     /// The cause that rows without a cause of their own belong to.
-    cause: Option<(String, String, String)>, // id, cause, consequence
+    cause: Option<Current>,
     /// Details of the node: box id, heading, words.
     fields: Vec<(&'static str, &'static str, String)>,
+}
+
+/// The cause being read, and the consequence the last row went to.
+#[derive(Clone)]
+struct Current {
+    /// The cause record.
+    cause: String,
+    /// Its wording.
+    text: String,
+    /// Its number in a Hazwright export, such as "1.1.1".
+    reference: String,
+    /// The scenario (consequence) the last row went to.
+    scenario: String,
+    consequence: String,
+    /// The "a", "b" a Hazwright export writes before each consequence of a cause.
+    letter: Option<String>,
 }
 
 impl Context {
@@ -542,6 +560,57 @@ fn strip_item_ref(text: &str, prefix: char) -> String {
     clean(text)
 }
 
+/// Columns a Hazwright export writes for people to read, which are not columns of
+/// the study it came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Helper {
+    /// The cause's number ("No.", or "Cause Ref" in older exports): it tells which
+    /// rows are sub-rows of one cause, and is worked out again by the study.
+    Reference,
+    /// Worked out from elsewhere in the study, such as "LOPA Notes".
+    Derived,
+}
+
+fn helper_column(heading: &str) -> Option<Helper> {
+    let key = match_key(heading);
+    match key.trim_end_matches(['.', ':', ' ']) {
+        "no" | "no." | "ref" | "cause ref" | "cause no" | "cause number" | "number" | "#" => Some(Helper::Reference),
+        "lopa notes" | "lopa note" => Some(Helper::Derived),
+        _ => None,
+    }
+}
+
+/// The sub-row letter a Hazwright export writes before each consequence of a cause
+/// with more than one: "a. Drum overfills" gives ("a", "Drum overfills"), and a blank
+/// consequence written as "a." gives ("a", "").
+fn sub_row_letter(words: &str) -> Option<(&str, &str)> {
+    let words = words.trim();
+    if let Some((letter, rest)) = words.split_once(". ") {
+        let fits = (1..=3).contains(&letter.len()) && letter.bytes().all(|b| b.is_ascii_lowercase());
+        let rest = rest.trim_start();
+        return (fits && !rest.is_empty()).then_some((letter, rest));
+    }
+    if let Some(letter) = words.strip_suffix('.') {
+        let fits = (1..=3).contains(&letter.len()) && letter.bytes().all(|b| b.is_ascii_lowercase());
+        return fits.then_some((letter, ""));
+    }
+    None
+}
+
+/// Splits a Hazwright cause/sub-row reference like `"1.1.1a"` into `("1.1.1", Some("a"))`,
+/// or `"1.1.1"` into `("1.1.1", None)`.
+fn split_hazwright_ref(raw: &str) -> (String, Option<String>) {
+    let s = clean(raw);
+    let digit_end = s.rfind(|c: char| c.is_ascii_digit()).map(|i| i + 1).unwrap_or(0);
+    if digit_end > 0 && digit_end < s.len() {
+        let tail = &s[digit_end..];
+        if (1..=3).contains(&tail.len()) && tail.bytes().all(|b| b.is_ascii_lowercase()) {
+            return (s[..digit_end].to_owned(), Some(tail.to_owned()));
+        }
+    }
+    (s, None)
+}
+
 /// The level a written rating plainly means, or nothing. No guessing by position.
 pub(crate) fn matching_level(value: &str, levels: &[hazwright_core::Level]) -> Option<String> {
     let find = |word: &str| {
@@ -647,6 +716,9 @@ struct Reader<'a> {
     ranks_differ: Vec<String>,
     /// Cause, column heading, the rank written, and whether the matrix says the same.
     ranks: Vec<(String, String, String, bool)>,
+    /// Scenarios whose consequence lost a Hazwright sub-row letter, with the words
+    /// as written, for putting back on a cause that turns out to have one consequence.
+    lettered: Vec<(String, String)>,
 }
 
 /// A row's words, sorted by what they are.
@@ -659,6 +731,12 @@ struct Row {
     parameter: String,
     cause: String,
     consequence: String,
+    /// The consequence as written, when a Hazwright sub-row letter was taken off it.
+    lettered: Option<(String, String)>, // letter, words as written
+    /// The cause's number in a Hazwright export ("No." or "Cause Ref"), without any sub-row letter.
+    reference: String,
+    /// A sub-row letter attached to the reference, such as "a" from "1.1.1a".
+    ref_letter: Option<String>,
     safeguards: Vec<String>,
     recommendations: Vec<String>,
     /// Heading and words, for columns of the team's own.
@@ -743,6 +821,13 @@ impl Reader<'_> {
                 }
                 Role::Guideword if !has_deviation => row.guideword = words.into(),
                 Role::Parameter if !has_deviation => row.parameter = words.into(),
+                Role::Keep if self.hazwright && helper_column(heading) == Some(Helper::Reference) => {
+                    let (base, letter) = split_hazwright_ref(words);
+                    row.reference = base;
+                    row.ref_letter = letter;
+                }
+                // Worked out again from the LOPA sheets: not a column of the study.
+                Role::Keep if self.hazwright && helper_column(heading) == Some(Helper::Derived) => {}
                 Role::Guideword | Role::Parameter | Role::Keep => row.own.push((heading.into(), words.into())),
                 Role::Cause => {
                     if self.hazwright && words.eq_ignore_ascii_case("(no causes recorded)") {
@@ -753,7 +838,17 @@ impl Reader<'_> {
                     }
                     row.cause = one(words);
                 }
-                Role::Consequence => row.consequence = one(words),
+                Role::Consequence => {
+                    let text = one(words);
+                    if self.hazwright
+                        && let Some((letter, rest)) = sub_row_letter(&text)
+                    {
+                        row.consequence = rest.to_owned();
+                        row.lettered = Some((letter.to_owned(), text));
+                    } else {
+                        row.consequence = text;
+                    }
+                }
                 Role::Safeguards if numbered && self.split => row.safeguards.extend(numbered_entries(words)),
                 Role::Safeguards => {
                     let list = entries(words, self.split);
@@ -907,32 +1002,66 @@ impl Reader<'_> {
             return;
         }
 
-        // Does this row carry on the cause above, or start one?
-        let carried = context.cause.clone().filter(|(id, cause, consequence)| {
-            let same_cause = row.cause.is_empty() || row.cause == *cause;
-            let same_consequence = row.consequence.is_empty() || row.consequence == *consequence;
-            let values = &self.build.get(id).values;
-            let same_rating = row.rating.iter().all(|(key, level)| values.get(key).is_none_or(|there| there == level));
-            same_cause && same_consequence && same_rating
+        // Does this row carry on the cause above, or start one? A blank cause box is
+        // another row of the cause above; so is the same wording again (a merged cell
+        // is read as its words on every row it spans). A Hazwright export numbers its
+        // causes, which tells two causes with the same words apart.
+        let letter = row.lettered.as_ref().map(|(letter, _)| letter.clone()).or_else(|| row.ref_letter.clone());
+        let same_cause = context.cause.as_ref().is_some_and(|current| {
+            if row.cause.is_empty() {
+                return true;
+            }
+            if !row.reference.is_empty() && !current.reference.is_empty() {
+                return row.reference == current.reference;
+            }
+            match_key(&row.cause) == match_key(&current.text)
         });
-        let scenario = match carried {
-            Some((id, ..)) => id,
-            None => {
-                let (mut cause, mut consequence) = (row.cause.clone(), row.consequence.clone());
-                if let Some((_, above, its)) = &context.cause {
-                    // A second consequence of the same cause leaves the cause box empty.
-                    if cause.is_empty() {
-                        cause.clone_from(above);
-                    }
-                    if consequence.is_empty() && cause == *above {
-                        consequence.clone_from(its);
-                    }
+        // And the same consequence: more safeguards for it, or ratings it lacked.
+        let same_scenario = same_cause
+            && context.cause.as_ref().is_some_and(|current| {
+                let same_consequence = match (&letter, &current.letter) {
+                    (Some(this), Some(that)) => this == that,
+                    _ => row.consequence.is_empty() || row.consequence == current.consequence,
+                };
+                let values = &self.build.get(&current.scenario).values;
+                let same_rating =
+                    row.rating.iter().all(|(key, level)| values.get(key).is_none_or(|there| there == level));
+                same_consequence && same_rating
+            });
+        let scenario = match context.cause.as_mut() {
+            Some(current) if same_scenario => current.scenario.clone(),
+            Some(current) if same_cause => {
+                // Another consequence of the cause above.
+                let mut consequence = row.consequence.clone();
+                if consequence.is_empty() && letter.is_none() {
+                    consequence.clone_from(&current.consequence);
                 }
-                let id = self.build.cause(&deviation, &cause, &consequence);
-                context.cause = Some((id.clone(), cause, consequence));
+                let id = self.build.consequence(&current.cause, &consequence);
+                current.scenario.clone_from(&id);
+                current.consequence = consequence;
+                current.letter.clone_from(&letter);
+                if current.reference.is_empty() {
+                    current.reference.clone_from(&row.reference);
+                }
+                id
+            }
+            _ => {
+                let cause = self.build.new_cause(&deviation, &row.cause);
+                let id = self.build.consequence(&cause, &row.consequence);
+                context.cause = Some(Current {
+                    cause,
+                    text: row.cause.clone(),
+                    reference: row.reference.clone(),
+                    scenario: id.clone(),
+                    consequence: row.consequence.clone(),
+                    letter: letter.clone(),
+                });
                 id
             }
         };
+        if let Some((_, written)) = &row.lettered {
+            self.lettered.push((scenario.clone(), written.clone()));
+        }
         for (heading, words, before) in &row.rank {
             let confirmed = self.check_rank(&row, words, *before, place);
             self.ranks.push((scenario.clone(), heading.clone(), words.clone(), confirmed));
@@ -984,6 +1113,7 @@ pub fn convert(input: Input) -> (Outcome, Vec<RatingValue>) {
         no_deviation: 0,
         ranks_differ: Vec::new(),
         ranks: Vec::new(),
+        lettered: Vec::new(),
     };
     if input.hazwright {
         let note = "Hazwright Excel export detected: only the HAZOP worksheet is imported. \
@@ -1089,7 +1219,10 @@ impl Reader<'_> {
                 self.layout.builtin(&id, &stage.name);
             }
             // A column of the team's own keeps its place even if its first rows are empty.
-            if *role == Role::Keep && !heading.starts_with("Column ") {
+            if *role == Role::Keep
+                && !heading.starts_with("Column ")
+                && !(self.hazwright && helper_column(heading).is_some())
+            {
                 self.layout.own(heading, "");
             }
             let became =
@@ -1155,7 +1288,30 @@ impl Reader<'_> {
                 if rating.level.is_empty() { "kept as words".to_owned() } else { format!("level {}", rating.level) }
             ));
         }
-        let setup = hazop_setup(base, &self.layout, review_column);
+        let (setup, renamed) = hazop_setup(base, &self.layout, review_column);
+        // A column of the file that is a column of the template keeps the template's id.
+        if !renamed.is_empty() {
+            for record in &mut self.build.records {
+                for (from, to) in &renamed {
+                    if let Some(value) = record.values.remove(from) {
+                        record.values.insert(to.clone(), value);
+                    }
+                }
+            }
+        }
+        // Words that lost a sub-row letter get it back when their cause has only one
+        // consequence: there the letter was part of the words.
+        let mut consequences: HashMap<String, usize> = HashMap::new();
+        for record in self.build.records.iter().filter(|r| r.kind == Kind::Scenario) {
+            *consequences.entry(record.parent.clone().unwrap_or_default()).or_default() += 1;
+        }
+        for (scenario, written) in std::mem::take(&mut self.lettered) {
+            let cause = self.build.parent_of(&scenario).unwrap_or_default();
+            if consequences.get(&cause).copied().unwrap_or_default() <= 1 {
+                self.build.get(&scenario).detail = clean(&written);
+            }
+        }
+        self.build.settle_cause_side(&setup);
         let records = self.build.records;
         report.counts = crate::count(&records);
         let imported = Imported { matrix: None, hazop: Some(setup), lopa: None, records };
@@ -1165,7 +1321,10 @@ impl Reader<'_> {
 
 /// The team's columns (from the standard setup or a template), laid out as the file
 /// had them.
-fn hazop_setup(base: &HazopSetup, layout: &Layout, review_column: bool) -> HazopSetup {
+/// Also gives the value keys to rename, for a column of the file that turned out to be
+/// one of the template's own.
+fn hazop_setup(base: &HazopSetup, layout: &Layout, review_column: bool) -> (HazopSetup, Vec<(String, String)>) {
+    let mut renamed = Vec::new();
     let mut left: Vec<Column> = base.columns.clone();
     let mut columns: Vec<Column> = Vec::with_capacity(layout.columns.len() + left.len() + 1);
     for wanted in &layout.columns {
@@ -1176,6 +1335,9 @@ fn hazop_setup(base: &HazopSetup, layout: &Layout, review_column: bool) -> Hazop
         let column = match found {
             Some(at) => {
                 let mut column = left.remove(at);
+                if column.id != wanted.id && !wanted.id.starts_with("risk:") {
+                    renamed.push((value_key(&wanted.id), value_key(&column.id)));
+                }
                 column.hidden = false;
                 if column.builtin {
                     column.name.clone_from(&wanted.name);
@@ -1215,7 +1377,7 @@ fn hazop_setup(base: &HazopSetup, layout: &Layout, review_column: bool) -> Hazop
             node_fields.push(Column { id: id.into(), name: name.into(), ..Column::default() });
         }
     }
-    HazopSetup { columns, node_fields, ..base.clone() }
+    (HazopSetup { columns, node_fields, ..base.clone() }, renamed)
 }
 
 /// For going through an old study: is each cause still right?
@@ -1302,7 +1464,8 @@ mod tests {
         let of = |kind: Kind| records.iter().filter(|r| r.kind == kind).collect::<Vec<_>>();
         let words = |kind: Kind| of(kind).iter().map(|r| r.text.clone()).collect::<Vec<_>>();
         assert_eq!(words(Kind::Deviation), ["No flow"]);
-        assert_eq!(words(Kind::Scenario), ["Valve shut", "Pipe blocked"]);
+        assert_eq!(words(Kind::Cause), ["Valve shut", "Pipe blocked"]);
+        assert_eq!(words(Kind::Scenario), ["", ""]);
         assert_eq!(words(Kind::Safeguard), ["Flow alarm", "Operator rounds"]);
         assert_eq!(of(Kind::Link).len(), 3);
         assert!(of(Kind::Scenario)[0].values.contains_key("risk.after.s.env"));

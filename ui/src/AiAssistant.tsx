@@ -92,7 +92,7 @@ export function AiAssistant(props: AiAssistantProps) {
     </div>
     <div className="ai-box ai-col">
       <span className="cap">Study Context</span>
-      {([['Node', base.nodeName || '(none)'], ['Deviation', base.deviationName], ['Cause', base.causeText]] as const).map(([k, v]) => v && <div key={k} className="cut"><strong>{k}:</strong> {v}</div>)}
+      {([['Node', base.nodeName || '(none)'], ['Deviation', base.deviationName], ['Cause', base.causeText], ['Consequence', base.consequenceText]] as const).map(([k, v]) => v && <div key={k} className="cut"><strong>{k}:</strong> {v}</div>)}
     </div>
     <Sel id="ai-task-select" label="PHA Task" v={taskId} opts={AI_TASKS} hint={task.description} set={(v) => { setTaskId(v as AiTaskId); setErr(null); }} />
     {task.needsPidInput && <><Inp id="ai-drawings-input" label="P&ID Drawings" v={inp.drawings} set={put('drawings')} ph={base.drawings || 'PID-100-01'} /><Inp id="ai-pid-tags-input" label="P&ID Tags" v={inp.pidTags} set={put('pidTags')} ph={base.pidTags || 'V-101, P-101A, PSV-101'} /></>}

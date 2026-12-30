@@ -339,4 +339,70 @@ describe('makeInteractiveHtmlReport', () => {
     expect(html).toContain('Tank Farm What-If Study');
     expect(html).toContain('What if breather valve freezes?');
   });
+
+  test('renders multi-consequence causes with rowspan, cause-side columns, page-break print repeat, lettered numbering, and cause/consequence counts', () => {
+    const setting = (id: string, detail: unknown) => entry('setup', { id, detail: JSON.stringify(detail) });
+    const matrix = {
+      severities: [{ id: 's4', code: '4', name: 'Major', description: '', byCategory: {}, perYear: null }],
+      likelihoods: [{ id: 'l3', code: 'C', name: 'Likely', description: '', byCategory: {}, perYear: 0.1 }],
+      risks: [{ id: 'high', name: 'High', color: '#dc2626', action: 'Act' }],
+      categories: [{ id: 'people', name: 'People' }],
+      stages: [{ id: 'before', name: 'Before safeguards' }],
+      cells: [['high']],
+      severityOnRows: false,
+      locked: false,
+    };
+    const columns = [
+      { id: 'cause', name: 'Cause', type: 'text', choices: [], width: 'normal', hidden: false, builtin: true },
+      { id: 'tag', name: 'Equipment Tag', type: 'text', choices: [], width: 'narrow', hidden: false, builtin: false },
+      { id: 'consequence', name: 'Consequence', type: 'text', choices: [], width: 'normal', hidden: false, builtin: true },
+      { id: 'risk:before', name: 'Before safeguards', type: 'risk', choices: [], width: 'narrow', hidden: false, builtin: false },
+      { id: 'safeguards', name: 'Safeguards', type: 'text', choices: [], width: 'normal', hidden: false, builtin: true },
+      { id: 'recommendations', name: 'Recommendations', type: 'text', choices: [], width: 'normal', hidden: false, builtin: true },
+      { id: 'notes', name: 'Notes', type: 'text', choices: [], width: 'normal', hidden: false, builtin: false },
+    ];
+    const node = entry('node', { text: 'Feed Drum V-101', position: 0 });
+    const dev = entry('deviation', { parent: node.id, text: 'High level', position: 0 });
+    const c1 = entry('cause', { parent: dev.id, text: 'Level transmitter reads low', position: 0, values: { 'col.tag': 'LT-101' } });
+    const s1a = entry('scenario', { parent: c1.id, detail: 'Drum overfills', position: 0, values: { 'risk.before.s.people': 's4', 'risk.before.l': 'l3', 'col.notes': 'High risk' } });
+    const s1b = entry('scenario', { parent: c1.id, detail: 'Relief valve lifts to flare', position: 1, values: { 'col.notes': 'Flare load' } });
+    const s1c = entry('scenario', { parent: c1.id, detail: 'Carryover to compressor', position: 2 });
+    const c2 = entry('cause', { parent: dev.id, text: 'Outlet valve fails closed', position: 1, values: { 'col.tag': 'LV-102' } });
+    const s2 = entry('scenario', { parent: c2.id, detail: 'Pipe overpressure', position: 0 });
+    const cBlank = entry('cause', { parent: dev.id, text: ' ', position: 2 });
+    const sBlank = entry('scenario', { parent: cBlank.id, detail: '', position: 0 });
+    const entries = toEntries([
+      setting('setup:matrix', matrix),
+      setting('setup:hazop', { columns, nodeFields: [], nodeTypes: [], guidewords: [], parameters: [] }),
+      setting('setup:report', { ...EMPTY }),
+      node, dev, c1, s1a, s1b, s1c, c2, s2, cBlank, sBlank,
+    ]);
+
+    const html = makeInteractiveHtmlReport(entries, 'HTML Subrows Study', '2026-12-29');
+
+    // Summary count label: blank cause skipped -> 2 causes, 4 consequences
+    expect(html).toContain('2 causes, 4 consequences');
+
+    // Rowspan on No., Node, Deviation, Cause, and cause-side Equipment Tag (5 merged cells for Cause 1 with 3 sub-rows)
+    expect(html.match(/rowspan="3"/g)).toHaveLength(5);
+    expect(html).toContain('<td rowspan="3" class="mono nowrap cause-span">1.1.1</td>');
+    expect(html).toContain('<td rowspan="3" class="cause-span">Level transmitter reads low</td>');
+    expect(html).toContain('<td rowspan="3" class="cause-span">LT-101</td>');
+
+    // Numbering rule: a./b./c. only on multi-consequence cause, plain on single-consequence cause
+    expect(html).toContain('a. Drum overfills');
+    expect(html).toContain('b. Relief valve lifts to flare');
+    expect(html).toContain('c. Carryover to compressor');
+    expect(html).toContain('data-ref="1.1.1a"');
+    expect(html).toContain('data-ref="1.1.1b"');
+    expect(html).toContain('data-ref="1.1.1c"');
+    expect(html).toContain('data-ref="1.1.2"');
+    expect(html).toContain('Pipe overpressure');
+    expect(html).not.toContain('a. Pipe overpressure');
+
+    // Page-break repeat markup and @media print CSS rule
+    expect(html).toContain('class="cause-repeat" data-repeat-cause="1">1.1.1 — Level transmitter reads low</div>');
+    expect(html).toContain('@media print');
+    expect(html).toContain('tr.sub-row .cause-repeat{display:block}');
+  });
 });

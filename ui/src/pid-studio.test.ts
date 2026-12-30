@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Entry } from './model';
+import { buildIndex, type Entry } from './model';
 import {
   applyPidEdit,
   base64ToBytes,
@@ -19,6 +19,7 @@ import {
   goForward,
   isNetworkPath,
   linetypeDash,
+  livePin,
   markupsOnPage,
   MAX_INLINE_PDF_BYTES,
   MAX_NAV_HISTORY,
@@ -30,9 +31,13 @@ import {
   parsePidStudioJson,
   PID_ID,
   pidStudioOf,
+  pinDescription,
   pinsForNode,
   pinsForScenario,
   pinsOnPage,
+  pinTargetLabel,
+  pinTargetMap,
+  pinTargets,
   pinToViewport,
   pushJump,
   quickLinksOnPage,
@@ -46,6 +51,7 @@ import {
   type PidPhaPin,
   type PidQuickLink,
 } from './pid-studio';
+import { subrowStudy } from './walk-fixture';
 
 const doc1: PidDocument = { id: 'doc-1', name: 'PID-101.pdf', pageCount: 3, filePath: '/drawings/PID-101.pdf' };
 const doc2: PidDocument = { id: 'doc-2', name: 'PID-102.pdf', pageCount: 2 };
@@ -425,5 +431,76 @@ describe('revision cloud path generator', () => {
     expect(d.startsWith('M 100.0 80.0')).toBe(true);
     expect(d.includes('A ')).toBe(true);
     expect(d.endsWith('Z')).toBe(true);
+  });
+});
+
+describe('sub-row pin targets and labels', () => {
+  it('lists multi-consequence scenarios as "<ref> <cause> → <consequence>" pointing at scenario ids', () => {
+    const entries = subrowStudy();
+    const index = buildIndex(entries);
+    const targets = pinTargets(entries, index);
+
+    expect(targets.map((t) => [t.scenarioId, t.ref, t.label])).toEqual([
+      ['s1a', '1.1.1a', '1.1.1a Level transmitter reads low → Drum overfills'],
+      ['s1b', '1.1.1b', '1.1.1b Level transmitter reads low → Relief valve lifts to flare'],
+      ['s1c', '1.1.1c', '1.1.1c Level transmitter reads low → Liquid carry-over to compressor'],
+      ['s2', '1.1.2', '1.1.2 Outlet valve fails closed → Drum overfills'],
+      ['l1', '1.2.1', '1.2.1 Legacy cause wording → Legacy consequence'],
+    ]);
+    // Blank cause (c3 / s3) is excluded from numbered targets
+    expect(targets.some((t) => t.scenarioId === 's3')).toBe(false);
+    // Node filter narrows targets cleanly
+    expect(pinTargets(entries, index, 'n1')).toHaveLength(5);
+    expect(pinTargets(entries, index, 'missing-node')).toEqual([]);
+  });
+
+  it('describes pins from parent cause wording (never blank scenario.text) and handles deleted/unnumbered scenarios', () => {
+    const entries = subrowStudy();
+    const index = buildIndex(entries);
+    const byId = pinTargetMap(entries, index);
+
+    expect(pinDescription(entries, { scenarioId: 's1b' }, byId)).toBe(
+      '1.1.1b Level transmitter reads low → Relief valve lifts to flare',
+    );
+    expect(pinDescription(entries, { scenarioId: 's2' }, byId)).toBe(
+      '1.1.2 Outlet valve fails closed → Drum overfills',
+    );
+    expect(pinDescription(entries, { scenarioId: 'l1' }, byId)).toBe(
+      '1.2.1 Legacy cause wording → Legacy consequence',
+    );
+    // Unnumbered blank scenario still falls back safely without crashing
+    expect(pinDescription(entries, { scenarioId: 's3' }, byId)).toBe('(no cause) → (no consequence)');
+    // Without prebuilt target map, falls back to direct causeWording lookup
+    expect(pinDescription(entries, { scenarioId: 's1a' })).toBe('Level transmitter reads low → Drum overfills');
+    // Deleted scenario returns undefined
+    expect(pinDescription(entries, { scenarioId: 'deleted-scenario' }, byId)).toBeUndefined();
+    expect(pinTargetLabel('1.1.1a', '  Pump stops ', ' Flow drops ')).toBe('1.1.1a Pump stops → Flow drops');
+  });
+
+  it('resolves livePin nodeId and deviationId from where the scenario currently lives', () => {
+    const entries = subrowStudy();
+    const stalePin: PidPhaPin = {
+      id: 'p1',
+      docId: 'doc-1',
+      page: 1,
+      x: 0.4,
+      y: 0.5,
+      pinMode: 'consequence',
+      nodeId: 'old-node',
+      deviationId: 'old-dev',
+      scenarioId: 's1b',
+      label: 'Q-1',
+    };
+    const resolved = livePin(entries, stalePin);
+    expect(resolved.nodeId).toBe('n1');
+    expect(resolved.deviationId).toBe('d1');
+    expect(resolved.scenarioId).toBe('s1b');
+
+    // Already up-to-date pin returns the same object reference
+    expect(livePin(entries, resolved)).toBe(resolved);
+
+    // Deleted scenario leaves pin unchanged
+    const orphan: PidPhaPin = { ...stalePin, scenarioId: 'gone' };
+    expect(livePin(entries, orphan)).toBe(orphan);
   });
 });

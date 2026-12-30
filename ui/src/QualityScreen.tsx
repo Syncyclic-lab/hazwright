@@ -1,5 +1,5 @@
 import {useMemo,useState} from 'react';
-import type {Entries,Index} from './model';
+import {causeCountLabel,type Entries,type Index} from './model';
 import {
 auditStudy,CATEGORY_LABELS,CATEGORY_ORDER,DEVIATION_STATUS_LABELS,DEVIATION_STATUS_OPTIONS,
 deviationOverviews,deviationStatusOf,filterFindings,ruleSummaryCounts,SEVERITY_LABELS,SEVERITY_ORDER,
@@ -36,7 +36,7 @@ const tone=c.error>0?'is-error':c.warning>0?'is-warn':'is-healthy';
 const done=h.deviationsWithCauses+h.deviationsResolved,empty=devs.filter((d)=>!d.causeCount);
 const stats:[string,string,string,boolean][]=[
 ['Deviations',`${done}/${h.deviations}`,h.deviationsResolved>0?`${h.deviationsResolved} marked`:`${h.deviationsEmpty} empty`,h.deviations>0&&!h.deviationsEmpty],
-['Causes rated',`${h.causesFullyRated}/${h.causes}`,`${h.causesWithConsequence}/${h.causes} consequences`,h.causes>0&&h.causesFullyRated===h.causes],
+['Consequences rated',`${h.consequencesFullyRated}/${h.consequences}`,causeCountLabel(h.causes,h.consequences),h.consequences>0&&h.consequencesFullyRated===h.consequences],
 ['LOPA met',`${h.lopaMet}/${h.lopaSheets}`,`${h.lopaShort} short · ${h.lopaIncomplete} incomplete`,h.lopaSheets>0&&h.lopaMet===h.lopaSheets],
 ];
 return (
@@ -108,13 +108,13 @@ return (
 <summary><strong>Deviation status</strong><span>{done}/{devs.length} addressed ({empty.length} empty)</span></summary>
 <div className="quality-deviations-body">
 <table className="quality-deviations-table">
-<thead><tr>{['Node','Deviation','Causes','Status'].map((x)=><th key={x} scope="col">{x}</th>)}</tr></thead>
+<thead><tr>{['Node','Deviation','Causes & consequences','Status'].map((x)=><th key={x} scope="col">{x}</th>)}</tr></thead>
 <tbody>
 {devs.map((d)=>(
 <tr key={d.deviationId}>
 <td>{d.nodeName}</td>
 <td><button type="button" className="quality-dev-link" onClick={()=>onJump({view:'hazop',nodeId:d.nodeId,deviationId:d.deviationId})}>{d.deviationName}</button></td>
-<td className="quality-dev-count">{d.causeCount}</td>
+<td className="quality-dev-count">{d.causeCount>0?causeCountLabel(d.causeCount,d.consequenceCount):'0'}</td>
 <td>{d.causeCount>0?<span className="quality-badge cat">Has causes</span>:<StatusSel label={`Status for ${d.nodeName} · ${d.deviationName}`} v={d.status} set={(s)=>setDev(d.deviationId,s)}/>}</td>
 </tr>
 ))}

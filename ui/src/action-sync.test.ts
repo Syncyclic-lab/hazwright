@@ -11,6 +11,7 @@ import {
 } from './action-sync';
 import { toEntries, type Entry } from './model';
 import { EMPTY } from './report';
+import { subrowStudy } from './walk-fixture';
 
 let next = 0;
 const entry = (kind: Entry['kind'], more: Partial<Entry> = {}): Entry => ({
@@ -152,7 +153,7 @@ describe('Round-Trip Excel Action Tracking Sync', () => {
       ref: 'R1',
       node: '1. Separator V-101',
       deviation: 'High level',
-      cause: 'LV-101 fails closed',
+      cause: 'LV-101 fails closed → Overfill to flare',
       recommendation: 'Verify LSHH-103 proof test interval & setpoint',
       priority: 'High',
       owner: 'M. Rivera',
@@ -367,5 +368,20 @@ describe('Round-Trip Excel Action Tracking Sync', () => {
 
   test('throws a clear error on corrupted .xlsx bytes', () => {
     expect(() => parseActionTrackerXlsx(new Uint8Array([1, 2, 3, 4]))).toThrow(/Invalid \.xlsx archive/i);
+  });
+
+  test('exports sub-row recommendation context with cause wording + consequence from parent cause record', () => {
+    const entries = subrowStudy();
+    const bytes = exportActionTrackerXlsx(entries, 'Feed Drum HAZOP', '2026-06-15');
+    const rows = parseActionTrackerXlsx(bytes);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      hazwrightId: 'r1',
+      ref: 'R1',
+      node: '1. Feed drum',
+      deviation: 'High level',
+      cause: 'Level transmitter reads low → Liquid carry-over to compressor',
+      recommendation: 'Add independent level transmitter',
+    });
   });
 });

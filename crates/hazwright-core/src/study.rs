@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -6,14 +7,15 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
 use serde::Serialize;
 
 use crate::error::{Error, Result};
+use crate::hazop::HazopSetup;
 use crate::leftover;
-use crate::model::{Kind, Record};
+use crate::model::{Kind, Record, Values, clean};
 use crate::setup;
 
 /// Written into every study file so we can recognise our own ("HAZW" in ASCII).
 pub(crate) const APPLICATION_ID: i32 = 0x4841_5A57;
 /// Raise this when the tables below change, and add a step that upgrades old files.
-pub(crate) const FILE_VERSION: i32 = 3;
+pub(crate) const FILE_VERSION: i32 = 4;
 
 pub(crate) const TABLES: &str = "
     CREATE TABLE info (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -349,10 +351,27 @@ impl Study {
         verify_record_crcs(&study.db, version)?;
         let stamp = leftover::stamp(&study.db)?;
         study.in_file.borrow_mut().push(checked.file_stamp.unwrap_or(stamp));
+        let backup = if version < FILE_VERSION {
+            // Checkpoint any WAL frames into the main file before saving the pre-upgrade backup.
+            let _ = study.tidy();
+            Some(study.write_upgrade_backup(version)?)
+        } else {
+            None
+        };
         study.upgrade(version)?; // also gives a study from before stamps its first one
         // If the program crashed last time, this brings the study file up to date.
         let _ = study.tidy();
-        *study.notice.borrow_mut() = checked.notice;
+        let mut notices = Vec::new();
+        if let Some(notice) = checked.notice {
+            notices.push(notice);
+        }
+        if let Some(backup_path) = backup {
+            let name = backup_path.file_name().unwrap_or_default().to_string_lossy();
+            notices.push(format!(
+                "This study was upgraded to the new format (causes with sub-row consequences). A backup of the original file was saved as \"{name}\"."
+            ));
+        }
+        *study.notice.borrow_mut() = (!notices.is_empty()).then(|| notices.join(" "));
         Ok(study)
     }
 
@@ -403,16 +422,18 @@ impl Study {
             "SELECT id, kind, parent, item, position, text, detail, extra_values FROM record"
         };
         let mut stmt = db.prepare(sql)?;
-        let mut records: Vec<Record> = stmt.query_map([], read_record)?.collect::<rusqlite::Result<_>>()?;
+        let records: Vec<Record> = stmt.query_map([], read_record)?.collect::<rusqlite::Result<_>>()?;
+        let mut records = if version < 4 { migrate_records_to_v4(records) } else { records };
         records.sort_by_key(|r| r.position);
         Ok(records)
     }
 
     /// Recovers all readable records, setup, and embedded P&ID assets from a damaged study file
-    /// into a brand-new valid v3 study at `target`, without ever modifying `source`.
+    /// into a brand-new valid v4 study at `target`, without ever modifying `source`.
     ///
     /// Opens `source` read-only without CRC rejection, copies all intact records and P&ID assets,
-    /// recalculates fresh per-record CRCs, and verifies that `target` opens cleanly.
+    /// converts legacy v<=3 scenarios to v4 causes+scenarios if needed, recalculates fresh
+    /// per-record CRCs, and verifies that `target` opens cleanly.
     pub fn recover_damaged_copy(source: &Path, target: &Path, key: Option<&str>) -> Result<()> {
         if is_same_file(source, target) {
             return Err(Error::AlreadyExists);
@@ -478,6 +499,7 @@ impl Study {
             }
             drop(rows);
             drop(stmt);
+            let records = if version < 4 { migrate_records_to_v4(records) } else { records };
 
             let has_pid_assets: bool = db
                 .query_row(
@@ -500,7 +522,7 @@ impl Study {
             (title, records, pid_assets)
         };
 
-        // Write a brand-new v3 study atomically to a sibling temp file, then rename into `target`.
+        // Write a brand-new v4 study atomically to a sibling temp file, then rename into `target`.
         let name = target.file_name().unwrap_or_default().to_string_lossy();
         let working = target.with_file_name(format!("{name}.{}.part", uuid::Uuid::new_v4()));
         let made = (|| -> Result<()> {
@@ -563,9 +585,30 @@ impl Study {
             return made;
         }
 
-        // Verify the recovered copy opens cleanly with valid v3 header and per-record CRCs.
+        // Verify the recovered copy opens cleanly with valid v4 header and per-record CRCs.
         Study::open_readonly(target, active_key)?;
         Ok(())
+    }
+
+    /// Saves a byte-for-byte backup of the study file beside it before upgrading from `from_version`.
+    fn write_upgrade_backup(&self, from_version: i32) -> Result<PathBuf> {
+        let backup = upgrade_backup_path(&self.path, from_version);
+        let name = backup.file_name().unwrap_or_default().to_string_lossy();
+        let working = backup.with_file_name(format!("{name}.{}.part", uuid::Uuid::new_v4()));
+        // Temporarily release the exclusive lock so copying the file succeeds on Windows too.
+        self.db.execute_batch("PRAGMA locking_mode = NORMAL; BEGIN IMMEDIATE; COMMIT;")?;
+        let copied = (|| -> Result<()> {
+            std::fs::copy(&self.path, &working)?;
+            std::fs::rename(&working, &backup)?;
+            Ok(())
+        })();
+        let relock = self.db.execute_batch("PRAGMA locking_mode = EXCLUSIVE; BEGIN IMMEDIATE; COMMIT;");
+        if copied.is_err() {
+            let _ = std::fs::remove_file(&working);
+        }
+        copied?;
+        relock?;
+        Ok(backup)
     }
 
     /// Brings a study made by an earlier version of Hazwright up to date, and adds
@@ -588,9 +631,13 @@ impl Study {
                      crc INTEGER NOT NULL
                  );",
             )?;
-            let crc_count: i64 = self.db.query_row("SELECT count(*) FROM record_crc", [], |row| row.get(0))?;
             // One transaction, so a power cut leaves either the old file or the new one.
             setup::seed(&self.db)?;
+            if from < 4 {
+                migrate_db_to_v4(&self.db)?;
+                self.db.execute_batch("DELETE FROM history; DELETE FROM record_crc;")?;
+            }
+            let crc_count: i64 = self.db.query_row("SELECT count(*) FROM record_crc", [], |row| row.get(0))?;
             if crc_count == 0 {
                 backfill_record_crcs(&self.db)?;
             }
@@ -886,6 +933,158 @@ fn remove_history(path: &Path, passphrase: Option<&str>) -> Result<()> {
     leftover::mark(&db, &[])?;
     db.execute_batch("VACUUM;")?;
     db.close().map_err(|(_, error)| error)?;
+    Ok(())
+}
+
+/// Chooses a non-existent sibling path for a pre-upgrade backup, e.g.
+/// `study.hazw` (v3) -> `study.v3-backup.hazw` (or `study.v3-backup-2.hazw` if taken).
+fn upgrade_backup_path(path: &Path, from_version: i32) -> PathBuf {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let ext = path.extension().map(|e| e.to_string_lossy());
+    let candidate = |suffix: &str| match &ext {
+        Some(e) if !e.is_empty() => path.with_file_name(format!("{stem}.v{from_version}-backup{suffix}.{e}")),
+        _ => path.with_file_name(format!("{stem}.v{from_version}-backup{suffix}")),
+    };
+    let first = candidate("");
+    if !first.exists() {
+        return first;
+    }
+    for n in 2.. {
+        let next = candidate(&format!("-{n}"));
+        if !next.exists() {
+            return next;
+        }
+    }
+    unreachable!()
+}
+
+/// Converts v<=3 records (scenarios sitting directly under deviations, with optional
+/// `cause.group` grouping) into the v4 tree (`deviation > cause > scenario`).
+///
+/// - For each deviation, walks its legacy scenarios in position order.
+/// - Scenarios sharing the same non-empty `cause.group` value collapse into one `Kind::Cause`
+///   record, keeping the first row's cause wording and filling any missing cause-side values.
+/// - Every other scenario gets its own `Kind::Cause` record.
+/// - Cause wording moves from `scenario.text` to `cause.text`; `scenario.text` becomes `""`.
+/// - Cause-side custom column values (columns placed left of `consequence` in `setup:hazop`)
+///   move from the scenario to the cause; ratings and right-side values stay on the scenario.
+/// - `cause.group` is dropped.
+/// - Scenario IDs are preserved verbatim so links, LOPA (`lopa.from`), P&ID pins, and bowties
+///   stay valid without repointing.
+/// - Idempotent: already-v4 scenarios whose parent is a `Kind::Cause` are left intact.
+pub(crate) fn migrate_records_to_v4(records: Vec<Record>) -> Vec<Record> {
+    let existing_causes: HashSet<String> =
+        records.iter().filter(|r| r.kind == Kind::Cause).map(|r| r.id.clone()).collect();
+    let has_legacy = records.iter().any(|r| {
+        (r.kind == Kind::Scenario && !r.parent.as_deref().is_some_and(|p| existing_causes.contains(p)))
+            || r.values.contains_key("cause.group")
+    });
+    if !has_legacy {
+        return records;
+    }
+
+    let hazop_setup: HazopSetup = records
+        .iter()
+        .find(|r| r.kind == Kind::Setup && (r.id == "setup:hazop" || r.text == "hazop"))
+        .and_then(|r| serde_json::from_str(&r.detail).ok())
+        .unwrap_or_default();
+    let cause_keys = hazop_setup.cause_value_keys();
+
+    let mut next_cause_pos_by_parent: HashMap<Option<String>, i64> = HashMap::new();
+    for r in &records {
+        if r.kind == Kind::Cause {
+            let entry = next_cause_pos_by_parent.entry(r.parent.clone()).or_insert(0);
+            *entry = (*entry).max(r.position + 1);
+        }
+    }
+
+    let mut kept = Vec::with_capacity(records.len());
+    let mut legacy_by_parent: BTreeMap<Option<String>, Vec<Record>> = BTreeMap::new();
+    for mut record in records {
+        if record.kind == Kind::Scenario && !record.parent.as_deref().is_some_and(|p| existing_causes.contains(p)) {
+            legacy_by_parent.entry(record.parent.clone()).or_default().push(record);
+        } else {
+            record.values.remove("cause.group");
+            kept.push(record);
+        }
+    }
+
+    for (parent_opt, mut scenarios) in legacy_by_parent {
+        scenarios.sort_by(|a, b| a.position.cmp(&b.position).then_with(|| a.id.cmp(&b.id)));
+        let mut next_cause_pos = next_cause_pos_by_parent.get(&parent_opt).copied().unwrap_or(0);
+        let mut group_to_cause_idx: HashMap<String, usize> = HashMap::new();
+        let mut causes: Vec<(Record, Vec<Record>)> = Vec::new();
+
+        for mut sc in scenarios {
+            let group = sc.values.remove("cause.group").map(|v| clean(&v)).filter(|v| !v.is_empty());
+            let mut cause_vals = Values::new();
+            sc.values.retain(|k, v| {
+                if cause_keys.contains(k) {
+                    cause_vals.insert(k.clone(), v.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+            let cause_text = std::mem::take(&mut sc.text);
+
+            if let Some(idx) = group.as_deref().and_then(|g| group_to_cause_idx.get(g).copied()) {
+                for (k, v) in cause_vals {
+                    causes[idx].0.values.entry(k).or_insert(v);
+                }
+                sc.parent = Some(causes[idx].0.id.clone());
+                sc.position = causes[idx].1.len() as i64;
+                causes[idx].1.push(sc);
+            } else {
+                let mut cause = Record::new(Kind::Cause, parent_opt.as_deref(), &cause_text);
+                cause.position = next_cause_pos;
+                next_cause_pos += 1;
+                cause.values = cause_vals;
+                sc.parent = Some(cause.id.clone());
+                sc.position = 0;
+                let idx = causes.len();
+                if let Some(g) = group {
+                    group_to_cause_idx.insert(g, idx);
+                }
+                causes.push((cause, vec![sc]));
+            }
+        }
+
+        for (cause, scs) in causes {
+            kept.push(cause);
+            kept.extend(scs);
+        }
+    }
+
+    kept
+}
+
+/// Applies `migrate_records_to_v4` to the `record` table inside an active transaction.
+fn migrate_db_to_v4(db: &Connection) -> Result<()> {
+    let records: Vec<Record> = {
+        let mut query =
+            db.prepare("SELECT id, kind, parent, item, position, text, detail, extra_values FROM record")?;
+        query.query_map([], read_record)?.collect::<rusqlite::Result<_>>()?
+    };
+    let migrated = migrate_records_to_v4(records);
+    db.execute("DELETE FROM record", [])?;
+    let mut insert = db.prepare_cached(
+        "INSERT INTO record (id, kind, parent, item, position, text, detail, extra_values) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+    )?;
+    for record in &migrated {
+        let extra = if record.values.is_empty() { "{}".to_owned() } else { serde_json::to_string(&record.values)? };
+        insert.execute(params![
+            record.id,
+            record.kind.as_str(),
+            record.parent,
+            record.item,
+            record.position,
+            record.text,
+            record.detail,
+            extra,
+        ])?;
+    }
     Ok(())
 }
 

@@ -72,12 +72,19 @@ export type PreviewRow = {
   safeguards: string[];
   recommendations: string[];
   other: string[];
+  /** True when this row is another consequence of the cause on the previous preview row. */
+  sameCause?: boolean;
+  /** Letter within the cause ("a", "b", …) when the cause has >1 consequence, else "". */
+  letter?: string;
+  /** Number of preview rows this cause spans (set on the first row of a cause, 0 on later rows). */
+  span?: number;
 };
 export type Report = {
   counts: {
     nodes: number;
     deviations: number;
     causes: number;
+    consequences?: number;
     safeguards: number;
     recommendations: number;
     lopa: number;
@@ -136,12 +143,14 @@ export function setRating(plan: ImportPlan, rating: RatingValue, level: string):
   return { ...plan, ratings: { ...plan.ratings, [rating.axis]: axis } };
 }
 
-/** "3 nodes, 12 deviations, 40 causes" and so on, leaving out what there is none of. */
+/** "3 nodes, 12 deviations, 40 causes, 55 consequences" and so on, leaving out what there is none of. */
 export function countsText(counts: Report['counts']): string {
+  const consequences = counts.consequences ?? counts.causes;
   const words: [number, string, string][] = [
     [counts.nodes, 'node', 'nodes'],
     [counts.deviations, 'deviation', 'deviations'],
     [counts.causes, 'cause', 'causes'],
+    [consequences, 'consequence', 'consequences'],
     [counts.safeguards, 'safeguard', 'safeguards'],
     [counts.recommendations, 'recommendation', 'recommendations'],
     [counts.lopa, 'LOPA sheet', 'LOPA sheets'],

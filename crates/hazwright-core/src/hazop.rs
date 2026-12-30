@@ -6,10 +6,10 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::columns::{Column, ColumnType, Width, check_columns, drop_values};
+use crate::columns::{Column, ColumnType, Width, check_columns, drop_values, value_key};
 use crate::error::{Error, Result};
 use crate::history::Step;
-use crate::model::{clean, match_key};
+use crate::model::{Kind, Record, clean, match_key};
 use crate::setup;
 
 /// The name of the HAZOP setup record.
@@ -121,6 +121,30 @@ impl Default for HazopSetup {
     }
 }
 
+impl HazopSetup {
+    /// The ids of the columns whose values belong to the cause, stored once for all its
+    /// consequences: every column placed before Consequence (hidden ones included), except
+    /// the built-in columns and risk ratings, which always belong to each consequence.
+    pub fn cause_side_columns(&self) -> Vec<String> {
+        self.columns
+            .iter()
+            .take_while(|column| column.id != "consequence")
+            .filter(|column| !BUILTIN_COLUMNS.contains(&column.id.as_str()) && column.kind != ColumnType::Risk)
+            .map(|column| column.id.clone())
+            .collect()
+    }
+
+    /// The `Record::values` keys kept on the cause rather than on each scenario.
+    pub fn cause_value_keys(&self) -> HashSet<String> {
+        self.cause_side_columns().iter().map(|id| value_key(id)).collect()
+    }
+
+    /// Whether a `Record::values` key belongs to the cause.
+    pub fn is_cause_value(&self, key: &str) -> bool {
+        key.strip_prefix("col.").is_some_and(|id| self.cause_side_columns().iter().any(|c| c == id))
+    }
+}
+
 /// One change to the setup. The screen sends the part that changed, never the whole
 /// setup, so two quick changes to different parts cannot overwrite each other.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -159,9 +183,60 @@ pub(crate) fn apply(step: &mut Step, edit: HazopEdit) -> Result<()> {
         HazopEdit::Replace { setup } => new = *setup,
     }
     check_setup(&mut new)?;
+    move_across_consequence(step, &old, &new)?;
+    drop_values(step, "cause", &old.columns, &new.columns)?;
     drop_values(step, "scenario", &old.columns, &new.columns)?;
     drop_values(step, "node", &old.node_fields, &new.node_fields)?;
     setup::write(step, NAME, &new)
+}
+
+/// A column moved to the other side of Consequence: its values follow it, so nothing
+/// typed disappears. Onto a cause, distinct words of its consequences are joined with
+/// "; " (a pick list keeps the first choice); onto consequences, each one gets the cause's
+/// value unless it already has its own.
+fn move_across_consequence(step: &mut Step, old: &HazopSetup, new: &HazopSetup) -> Result<()> {
+    let (was, now) = (old.cause_value_keys(), new.cause_value_keys());
+    let still_there = |key: &String| new.columns.iter().any(|column| value_key(&column.id) == *key);
+    let mut to_cause: Vec<String> = now.difference(&was).cloned().collect();
+    let mut to_scenarios: Vec<String> = was.difference(&now).filter(|key| still_there(key)).cloned().collect();
+    if to_cause.is_empty() && to_scenarios.is_empty() {
+        return Ok(());
+    }
+    to_cause.sort();
+    to_scenarios.sort();
+    let is_list =
+        |key: &str| new.columns.iter().any(|column| value_key(&column.id) == key && column.kind == ColumnType::List);
+    for cause in step.list("kind", Kind::Cause.as_str())? {
+        let scenarios = step.list("parent", &cause.id)?;
+        let mut merged = cause.clone();
+        let mut updated: Vec<Record> = scenarios.clone();
+        for key in &to_cause {
+            let mut words: Vec<String> = merged.values.get(key).cloned().into_iter().collect();
+            for scenario in &mut updated {
+                if let Some(value) = scenario.values.remove(key)
+                    && !words.iter().any(|word| match_key(word) == match_key(&value))
+                {
+                    words.push(value);
+                }
+            }
+            if !words.is_empty() {
+                let value = if is_list(key) { words.swap_remove(0) } else { words.join("; ") };
+                merged.values.insert(key.clone(), value);
+            }
+        }
+        for key in &to_scenarios {
+            if let Some(value) = merged.values.remove(key) {
+                for scenario in &mut updated {
+                    scenario.values.entry(key.clone()).or_insert_with(|| value.clone());
+                }
+            }
+        }
+        for (before, after) in scenarios.into_iter().zip(updated) {
+            step.replace(before, after)?;
+        }
+        step.replace(cause, merged)?;
+    }
+    Ok(())
 }
 
 /// Tidies a setup a person has edited, and refuses one that would not work.

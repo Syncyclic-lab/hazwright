@@ -112,7 +112,7 @@ export function SceScreen({ entries, index: idxProp, pidState, studyTitle, onJum
             {r.causes.map((c, i) => (
               <div key={`${c.causeId}-${i}`} className="sce-detail-item">
                 <div className="sce-detail-item-head">
-                  {onJump ? <button type="button" className="sce-jump-btn" onClick={() => onJump({ view: 'hazop', nodeId: c.nodeId, deviationId: c.deviationId, scenarioId: c.causeId, cell: `${c.causeId}:text` })}>{c.ref}</button> : <strong>{c.ref}</strong>}
+                  {onJump ? <button type="button" className="sce-jump-btn" onClick={() => onJump({ view: 'hazop', nodeId: c.nodeId, deviationId: c.deviationId, scenarioId: c.causeId, cell: `${c.causeId}:detail` })}>{c.ref}</button> : <strong>{c.ref}</strong>}
                   <span className="sce-sub">Node {c.nodeNumber}: {c.nodeName} · {c.deviationName}</span>
                 </div>
                 <div><strong>Cause:</strong> {c.text}</div><div className="sce-sub"><strong>Safeguard:</strong> {c.safeguardText}</div>

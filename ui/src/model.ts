@@ -5,6 +5,9 @@ import type { ColumnType } from './columns';
 export type Kind =
   | 'node'
   | 'deviation'
+  /** A cause, typed once. Its consequences are the scenarios beneath it. */
+  | 'cause'
+  /** One cause–consequence pair (the LOPA scenario): consequence, ratings, links. */
   | 'scenario'
   | 'link'
   | 'safeguard'
@@ -234,9 +237,98 @@ export function causesUsing(entries: Entries, item: string): string[] {
   const causes: string[] = [];
   for (let i = 0; i < links.length; i++) {
     const parent = links[i]!.parent;
-    if (parent) causes.push(entries.get(parent)?.text || '(no cause written)');
+    const scenario = parent ? entries.get(parent) : undefined;
+    if (scenario) causes.push(causeText(entries, scenario) || '(no cause written)');
   }
   return causes;
+}
+
+// ---- Causes and their consequences --------------------------------------------------
+// The tree is node > deviation > cause > scenario > link. A cause is stored once; each
+// scenario beneath it is one consequence of that cause, with its own ratings, safeguards,
+// recommendations and right-hand columns. LOPA sheets, P&ID pins and bowties point at a
+// scenario, because a LOPA scenario is one cause with one consequence.
+
+/** The causes under a deviation, in order. */
+export function causesOf(index: Index, deviation: string): Entry[] {
+  const list = index.childrenOf(deviation);
+  for (let i = 0; i < list.length; i++) {
+    if (list[i]!.kind !== 'cause') return list.filter((e) => e.kind === 'cause');
+  }
+  return list;
+}
+
+/** The consequences (scenarios) of one cause, in order. */
+export function consequencesOf(index: Index, cause: string): Entry[] {
+  const list = index.childrenOf(cause);
+  for (let i = 0; i < list.length; i++) {
+    if (list[i]!.kind !== 'scenario') return list.filter((e) => e.kind === 'scenario');
+  }
+  return list;
+}
+
+const scenariosCache = new WeakMap<Index, Map<string, Entry[]>>();
+
+/** Every scenario under a deviation, cause by cause, in worksheet order. */
+export function scenariosOf(index: Index, deviation: string): Entry[] {
+  let perIndex = scenariosCache.get(index);
+  if (!perIndex) {
+    perIndex = new Map();
+    scenariosCache.set(index, perIndex);
+  }
+  const hit = perIndex.get(deviation);
+  if (hit) return hit;
+  const out: Entry[] = [];
+  const causes = causesOf(index, deviation);
+  for (let i = 0; i < causes.length; i++) {
+    const subs = consequencesOf(index, causes[i]!.id);
+    for (let j = 0; j < subs.length; j++) out.push(subs[j]!);
+  }
+  perIndex.set(deviation, out);
+  return out;
+}
+
+/** The cause a scenario belongs to. */
+export function causeOf(entries: Entries, scenario: Entry): Entry | undefined {
+  const parent = scenario.parent ? entries.get(scenario.parent) : undefined;
+  return parent?.kind === 'cause' ? parent : undefined;
+}
+
+/** The cause wording of a scenario, read from its single cause record. */
+export function causeText(entries: Entries, scenario: Entry): string {
+  if (scenario.kind === 'cause') return scenario.text;
+  return causeOf(entries, scenario)?.text ?? scenario.text;
+}
+
+/** The deviation a cause or scenario sits under. */
+export function deviationOf(entries: Entries, entry: Entry): Entry | undefined {
+  let cur: Entry | undefined = entry;
+  for (let hops = 0; cur && hops < 3; hops++) {
+    if (cur.kind === 'deviation') return cur;
+    cur = cur.parent ? entries.get(cur.parent) : undefined;
+  }
+  return cur?.kind === 'deviation' ? cur : undefined;
+}
+
+/**
+ * Letter for a consequence within its cause: '' when the cause has only one,
+ * otherwise 'a', 'b', … 'z', 'aa', 'ab', … so 1.1.1a and 1.1.1b.
+ */
+export function consequenceLetter(indexInCause: number, countInCause: number): string {
+  if (countInCause <= 1) return '';
+  let n = indexInCause;
+  let out = '';
+  do {
+    out = String.fromCharCode(97 + (n % 26)) + out;
+    n = Math.floor(n / 26) - 1;
+  } while (n >= 0);
+  return out;
+}
+
+/** "2 causes, 3 consequences" style counts. */
+export function causeCountLabel(causes: number, consequences: number): string {
+  const c = `${causes} ${causes === 1 ? 'cause' : 'causes'}`;
+  return `${c}, ${consequences} ${consequences === 1 ? 'consequence' : 'consequences'}`;
 }
 
 /** Our own starter list, built from the usual HAZOP guidewords. */

@@ -2,6 +2,7 @@ import { asChance, causeOf, EMPTY_SETUP, KEY, layerInput, notCounted, scientific
 import { linkedItems, type Entries, type Entry, type Index } from './model';
 import { buildXlsx, XML_DECL, type XlsxCell } from './ooxml';
 import { PID_ID, pidStudioOf, type PidStudioData } from './pid-studio';
+import { locate, walkScenarios } from './study-walk';
 
 export type TagCategory = 'Relief/PSV' | 'SIS/Interlock' | 'Alarm' | 'BPCS/Control' | 'Valve' | 'Rotating/Fixed Equipment' | 'Other';
 export const TAG_CATEGORIES: readonly TagCategory[] = ['Relief/PSV', 'SIS/Interlock', 'Alarm', 'BPCS/Control', 'Valve', 'Rotating/Fixed Equipment', 'Other'] as const;
@@ -126,19 +127,15 @@ export function buildTagCatalog(entries: Entries, pidState?: PidStudioData): Tag
   };
   const visited = new Set<string>(), items: Entry[] = [], shNode = new Map<string, string | undefined>();
   const nodeOfSh = (sh: Entry) => shNode.has(sh.id) ? shNode.get(sh.id) : (shNode.set(sh.id, causeOf(entries, sh)?.node.id), shNode.get(sh.id));
-  const nodeOfDev = (did: string | null) => {
-    const d = did ? entries.get(did) : undefined, n = d?.kind === 'deviation' && d.parent ? entries.get(d.parent) : undefined;
-    return n?.kind === 'node' ? n.id : undefined;
-  };
 
   for (const e of entries.values()) {
     if (e.kind === 'node') rec(slotOf(e, 'full'), 'node', e.id);
     else if (e.kind === 'deviation') { const n = e.parent ? entries.get(e.parent) : undefined; if (n?.kind === 'node') rec(slotOf(e, 't'), 'node', n.id); }
-    else if (e.kind === 'scenario') { const nid = nodeOfDev(e.parent); if (nid) rec(slotOf(e, 'full'), 'cause', nid); }
+    else if (e.kind === 'cause' || e.kind === 'scenario') { const nid = locate(entries, e.id)?.node.id; if (nid) rec(slotOf(e, 'full'), 'cause', nid); }
     else if (e.kind === 'link') {
       const it = e.item ? entries.get(e.item) : undefined;
       if (it?.kind !== 'safeguard' && it?.kind !== 'recommendation') continue;
-      const sc = e.parent ? entries.get(e.parent) : undefined, nid = sc?.kind === 'scenario' ? nodeOfDev(sc.parent) : undefined;
+      const nid = e.parent ? locate(entries, e.parent)?.node.id : undefined;
       if (nid) { visited.add(it.id); rec(slotOf(it, 'full'), it.kind, nid); }
     } else if (e.kind === 'safeguard' || e.kind === 'recommendation') items.push(e);
     else if (e.kind === 'lopa') rec(slotOf(e, 'lopa'), 'lopa', nodeOfSh(e));
@@ -229,7 +226,7 @@ export function auditLopaSheetTagIndependence(sheet: Entry, causeText: string, i
 
 export function auditTagIndependence(entries: Entries, index: Index): TagIndependenceWarning[] {
   const setup = lopaOf(entries);
-  return lopaSheets(entries).flatMap((sh) => auditLopaSheetTagIndependence(sh, causeOf(entries, sh)?.cause.text ?? '', index, setup));
+  return lopaSheets(entries).flatMap((sh) => auditLopaSheetTagIndependence(sh, causeOf(entries, sh)?.text ?? '', index, setup));
 }
 
 export type SceLinkedNode = { nodeId: string; nodeNumber: number; nodeName: string };
@@ -267,28 +264,29 @@ export function buildSceRegister(entries: Entries, index: Index, pidState?: PidS
   const nMeta = new Map<string, SceLinkedNode>();
   index.nodes.forEach((n, i) => nMeta.set(n.id, { nodeId: n.id, nodeNumber: i + 1, nodeName: n.text.trim() || `Node ${i + 1}` }));
 
-  index.nodes.forEach((node, ni) => {
-    const nf = nMeta.get(node.id)!;
-    let di = 0;
-    for (const dev of index.childrenOf(node.id)) {
-      if (dev.kind !== 'deviation') continue;
-      di++; let si = 0;
-      for (const sc of index.childrenOf(dev.id)) {
-        if (sc.kind !== 'scenario') continue;
-        si++; const ref = `${ni + 1}.${di}.${si}`;
-        for (const { link, item } of linkedItems(entries, index, sc.id, 'safeguard')) {
-          for (const tag of slotOf(item, 't')) {
-            const a = get(tag); a.nodes.set(node.id, nf); a.sg++;
-            const ck = `${sc.id}:${link.id}`;
-            if (!a.cks.has(ck)) {
-              a.cks.add(ck);
-              a.causes.push({ causeId: sc.id, ref, text: sc.text.trim() || '(no cause written)', nodeId: node.id, nodeNumber: nf.nodeNumber, nodeName: nf.nodeName, deviationId: dev.id, deviationName: dev.text.trim() || `Deviation ${di}`, safeguardText: item.text.trim() });
-            }
-          }
+  for (const slot of walkScenarios(entries, index)) {
+    const nf = nMeta.get(slot.node.id)!;
+    for (const { link, item } of linkedItems(entries, index, slot.scenario.id, 'safeguard')) {
+      for (const tag of slotOf(item, 't')) {
+        const a = get(tag); a.nodes.set(slot.node.id, nf); a.sg++;
+        const ck = `${slot.scenario.id}:${link.id}`;
+        if (!a.cks.has(ck)) {
+          a.cks.add(ck);
+          a.causes.push({
+            causeId: slot.scenario.id,
+            ref: slot.ref,
+            text: slot.causeText.trim() || '(no cause written)',
+            nodeId: slot.node.id,
+            nodeNumber: nf.nodeNumber,
+            nodeName: nf.nodeName,
+            deviationId: slot.deviation.id,
+            deviationName: slot.deviation.text.trim() || `Deviation ${slot.deviationNumber}`,
+            safeguardText: item.text.trim(),
+          });
         }
       }
     }
-  });
+  }
 
   lopaSheets(entries).forEach((sh, si) => {
     const sn = si + 1, st = sh.text.trim() || `LOPA-${String(sn).padStart(2, '0')}`, ln = nMeta.get(causeOf(entries, sh)?.node.id ?? '');

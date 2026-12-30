@@ -1,5 +1,7 @@
 import { newId } from './columns';
-import type { Entries, Entry } from './model';
+import type { Entries, Entry, Index } from './model';
+import { applyDrawingEdit, normalizeDrawings, type Drawing, type DrawingEdit } from './pid-drawings';
+import { causeWording, locate, walkScenarios, type ScenarioSlot } from './study-walk';
 
 export const PID_ID = 'setup:pid';
 export const MAX_INLINE_PDF_BYTES = 4 * 1024 * 1024;
@@ -49,6 +51,8 @@ export type PidPhaPin = {
 export type PidStudioData = {
   version: 1; documents: PidDocument[]; markups: PidMarkup[]; bookmarks: PidBookmark[];
   quickLinks: PidQuickLink[]; pins: PidPhaPin[]; defaultPinMode: PinMode; layers: Record<MarkupLayer, boolean>;
+  /** The drawing register (Drawings tab). Absent until first edited: until then it is read from `setup:governance`. */
+  drawings?: Drawing[];
 };
 export type PidViewport = { docId: string; page: number; x: number; y: number; zoom: number };
 export type PidNavHistory = { entries: PidViewport[]; index: number };
@@ -74,7 +78,9 @@ export type PidEdit =
   | { change: 'setDefaultPinMode'; mode: PinMode }
   | { change: 'setLayerVisible'; layer: MarkupLayer; visible: boolean }
   | { change: 'toggleLayer'; layer: MarkupLayer }
-  | { change: 'replaceAll'; data: PidStudioData };
+  | { change: 'replaceAll'; data: PidStudioData }
+  /** A drawing-register edit; `legacy` seeds the register from `setup:governance` the first time. */
+  | { change: 'drawing'; edit: DrawingEdit; legacy?: Drawing[] };
 
 export const DEFAULT_LAYERS: Record<MarkupLayer, boolean> = { nodes: true, flow: true, tags: true, notes: true };
 export const emptyPidStudio = (): PidStudioData => ({
@@ -100,10 +106,12 @@ export function parsePidStudioJson(json: string): PidStudioData {
     const r = JSON.parse(json) as Partial<PidStudioData>;
     if (!r || typeof r !== 'object') return emptyPidStudio();
     const a = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
+    const drawings = normalizeDrawings(r.drawings);
     return {
       version: 1, documents: a(r.documents), markups: a(r.markups), bookmarks: a(r.bookmarks),
       quickLinks: a(r.quickLinks), pins: a(r.pins), defaultPinMode: r.defaultPinMode === 'consequence' ? 'consequence' : 'cause',
       layers: { ...DEFAULT_LAYERS, ...(r.layers && typeof r.layers === 'object' ? r.layers : {}) },
+      ...(drawings ? { drawings } : {}),
     };
   } catch { return emptyPidStudio(); }
 }
@@ -194,6 +202,8 @@ export function applyPidEdit(d: PidStudioData, e: PidEdit): PidStudioData {
       return { ...d, layers: { ...d.layers, [e.layer]: !d.layers[e.layer] } };
     case 'replaceAll':
       return e.data;
+    case 'drawing':
+      return { ...d, drawings: applyDrawingEdit(d.drawings ?? e.legacy ?? [], e.edit) };
   }
 }
 
@@ -228,6 +238,55 @@ export const pinsForNode = (d: PidStudioData, nodeId: string) => d.pins.filter((
 export const pinsForScenario = (d: PidStudioData, scenarioId: string) => d.pins.filter((p) => p.scenarioId === scenarioId);
 export const pinToViewport = (p: PidPhaPin, zoom = 1.5): PidViewport => ({ docId: p.docId, page: p.page, x: p.x, y: p.y, zoom: clampZ(zoom) });
 export const nextPinLabel = (pins: PidPhaPin[], m: PinMode) => `${m === 'cause' ? 'C' : 'Q'}-${pins.filter((p) => p.pinMode === m).length + 1}`;
+
+/** A consequence a pin can point at: one scenario, read with its cause wording. */
+export type PinTarget = {
+  scenarioId: string; nodeId: string; deviationId: string; deviation: string;
+  /** 1.1.1 or 1.1.1a. */
+  ref: string; cause: string; consequence: string;
+  /** "1.1.1a Level transmitter reads low → Drum overfills". */
+  label: string;
+};
+
+/** "<ref> <cause> → <consequence>", as pin pickers and the pin list show a consequence. */
+export const pinTargetLabel = (ref: string, cause: string, consequence: string): string =>
+  `${ref ? `${ref} ` : ''}${cause.trim() || '(no cause)'} → ${consequence.trim() || '(no consequence)'}`;
+
+const targetOf = (s: ScenarioSlot): PinTarget => ({
+  scenarioId: s.scenario.id, nodeId: s.node.id, deviationId: s.deviation.id, deviation: s.deviation.text,
+  ref: s.ref, cause: s.causeText, consequence: s.consequence, label: pinTargetLabel(s.ref, s.causeText, s.consequence),
+});
+
+/** Every consequence of the study (or of one node) in worksheet order, one entry per scenario. */
+export function pinTargets(entries: Entries, index: Index, nodeId?: string): PinTarget[] {
+  const nodes = nodeId ? index.nodes.filter((n) => n.id === nodeId) : index.nodes;
+  return walkScenarios(entries, index, nodes).map(targetOf);
+}
+
+/** scenario id -> pin target, for labelling many pins at once. */
+export const pinTargetMap = (entries: Entries, index: Index): Map<string, PinTarget> =>
+  new Map(pinTargets(entries, index).map((t) => [t.scenarioId, t]));
+
+/**
+ * What a pin points at, for the pin list and selection bar. Uses the worksheet ref when the
+ * scenario is numbered; otherwise (blank cause, unusual shape) reads the wording straight
+ * from the records. `undefined` when the scenario was deleted.
+ */
+export function pinDescription(entries: Entries, pin: Pick<PidPhaPin, 'scenarioId'>, targets?: Map<string, PinTarget>): string | undefined {
+  const t = targets?.get(pin.scenarioId);
+  if (t) return t.label;
+  const sc = entries.get(pin.scenarioId);
+  if (!sc || (sc.kind !== 'scenario' && sc.kind !== 'cause')) return undefined;
+  return pinTargetLabel('', causeWording(entries, sc), sc.kind === 'scenario' ? sc.detail : '');
+}
+
+/** The pin with its node and deviation read from where its scenario sits now (a consequence may have moved). */
+export function livePin<P extends Pick<PidPhaPin, 'scenarioId' | 'nodeId' | 'deviationId'>>(entries: Entries, pin: P): P {
+  const at = locate(entries, pin.scenarioId);
+  if (!at || (at.node.id === pin.nodeId && at.deviation.id === pin.deviationId)) return pin;
+  return { ...pin, nodeId: at.node.id, deviationId: at.deviation.id };
+}
+
 export const newPidDocument = (name: string, pageCount: number, extras?: Partial<PidDocument>): PidDocument => ({ id: newId(), name, pageCount: clampP(pageCount), ...extras });
 
 export function buildRevisionCloudPath(points: NormalizedPoint[], width: number, height: number): string {

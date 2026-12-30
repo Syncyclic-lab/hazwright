@@ -1,7 +1,7 @@
 // Pure clipboard grid parser and action planner for pasting Excel/TSV/CSV blocks into HAZOP.
-import type { Action } from './api';
+import type { Action, ConsequenceInput, ScenarioItemInput } from './api';
 import type { Column } from './columns';
-import { deviationName, stageOf, valueKey } from './hazop';
+import { causeSideColumns, deviationName, stageOf, valueKey } from './hazop';
 import { sameWording, type Entry } from './model';
 import { detectCsvDelim, parseCsvGrid } from './ooxml';
 import { likelihoodKey, severityKey, type Matrix } from './risk';
@@ -17,20 +17,30 @@ export type PasteColumnMapping = { index: number; header: string; kind: PasteCol
 export type PlannedCauseRow = {
   sourceRow: number; deviation?: string; nodeName?: string; nodeIntent?: string;
   cause: string; consequence: string; safeguards: string[]; recommendations: string[];
-  values: Record<string, string>; createAction: Extract<Action, { do: 'addScenario' }>; warnings: string[];
+  values: Record<string, string>; causeValues: Record<string, string>; sameCause: boolean;
+  createAction: Extract<Action, { do: 'addScenario' }>; warnings: string[];
+};
+export type PlannedCause = {
+  existingCauseId: string | null; cause: string; causeValues: Record<string, string>; rows: PlannedCauseRow[];
 };
 export type CausePasteOptions = {
   deviationId: string; columns: Column[]; startColumnId?: string; hasHeader?: boolean | 'auto';
   delimiter?: PasteDelimiter | 'auto'; splitItems?: boolean; matrix?: Matrix; afterScenarioId?: string | null;
+  anchorCauseId?: string | null; anchorScenarioId?: string | null;
   maxRows?: number; maxCells?: number;
 };
 export type CausePastePlan = {
   delimiter: PasteDelimiter; hasHeader: boolean; headers: string[]; mappedColumns: PasteColumnMapping[];
-  rows: PlannedCauseRow[]; warnings: string[]; truncated: boolean; totalRowsSeen: number;
+  causes: PlannedCause[]; rows: PlannedCauseRow[]; consequenceCount: number;
+  warnings: string[]; truncated: boolean; totalRowsSeen: number;
+  buildBatch: () => Action[];
   buildFollowUpActions: (rowIndex: number, scenarioId: string) => Action[];
   buildActions: (scenarioIds: readonly string[]) => Action[];
 };
-export type PlannedDeviation = { name: string; existingId: string | null; createAction: Extract<Action, { do: 'addDeviation' }> | null; causes: PlannedCauseRow[] };
+export type PlannedDeviation = {
+  name: string; existingId: string | null; createAction: Extract<Action, { do: 'addDeviation' }> | null;
+  causes: PlannedCauseRow[]; plannedCauses: PlannedCause[];
+};
 export type NodePasteOptions = {
   nodeId: string; columns: Column[]; existingDeviations?: readonly Entry[]; defaultDeviationName?: string;
   hasHeader?: boolean | 'auto'; delimiter?: PasteDelimiter | 'auto'; splitItems?: boolean; matrix?: Matrix;
@@ -38,10 +48,11 @@ export type NodePasteOptions = {
 };
 export type NodePastePlan = {
   delimiter: PasteDelimiter; hasHeader: boolean; headers: string[]; mappedColumns: PasteColumnMapping[];
-  deviations: PlannedDeviation[]; rows: PlannedCauseRow[]; warnings: string[]; truncated: boolean; totalRowsSeen: number;
+  deviations: PlannedDeviation[]; rows: PlannedCauseRow[]; consequenceCount: number;
+  warnings: string[]; truncated: boolean; totalRowsSeen: number;
   buildDeviationActions: () => Extract<Action, { do: 'addDeviation' }>[];
   buildFollowUpActions: (rowIndex: number, scenarioId: string) => Action[];
-  buildActions: (ids: { deviationId: (deviationName: string) => string; scenarioId: (rowIndex: number) => string }) => Action[];
+  buildActions: (ids: { deviationId: (deviationName: string) => string; scenarioId?: (rowIndex: number) => string }) => Action[];
 };
 
 const ALIASES: Record<Exclude<PasteColumnKind, 'risk' | 'custom' | 'skip'>, readonly string[]> = {
@@ -129,9 +140,18 @@ function parseRisk(t: string, col: Column, matrix?: Matrix): { values: Record<st
   return { values };
 }
 
-function parseRow(rawRow: string[], sourceRow: number, maps: PasteColumnMapping[], devId: string, afterId: string | null, split: boolean, matrix?: Matrix): PlannedCauseRow | null {
+function parseRow(
+  rawRow: string[],
+  sourceRow: number,
+  maps: PasteColumnMapping[],
+  causeSideIds: ReadonlySet<string>,
+  devId: string,
+  afterId: string | null,
+  split: boolean,
+  matrix?: Matrix,
+): PlannedCauseRow | null {
   let cause = '', consequence = '', nodeName = '', nodeIntent = '', dev = '', gw = '', param = '', has = false;
-  const safeguards: string[] = [], recommendations: string[] = [], values: Record<string, string> = {}, warnings: string[] = [];
+  const safeguards: string[] = [], recommendations: string[] = [], values: Record<string, string> = {}, causeValues: Record<string, string> = {}, warnings: string[] = [];
   const push = (dst: string[], raw: string) => {
     if (!raw.trim()) return;
     for (const p of split ? splitListCell(raw) : [raw.trim()]) if (p && !EMPTY_PH.has(p) && !dst.some((x) => sameWording(x, p))) dst.push(p);
@@ -150,18 +170,53 @@ function parseRow(rawRow: string[], sourceRow: number, maps: PasteColumnMapping[
     else if (m.kind === 'recommendations') push(recommendations, raw);
     else if (m.kind === 'risk' && t && m.column) { const p = parseRisk(t, m.column, matrix); Object.assign(values, p.values); if (p.warning) warnings.push(p.warning); }
     else if (m.kind === 'custom' && t && m.column) {
+      const target = causeSideIds.has(m.column.id) ? causeValues : values;
       if (m.column.type === 'list') {
         const ch = m.column.choices.find((c) => c.name.trim().toLowerCase() === t.toLowerCase() || c.id.toLowerCase() === t.toLowerCase());
-        if (ch) values[valueKey(m.column.id)] = ch.id; else warnings.push(`Unknown choice "${t}" for column "${m.column.name}".`);
-      } else values[valueKey(m.column.id)] = t;
+        if (ch) target[valueKey(m.column.id)] = ch.id; else warnings.push(`Unknown choice "${t}" for column "${m.column.name}".`);
+      } else target[valueKey(m.column.id)] = t;
     }
   }
   if (!has) return null;
-  if (!cause) warnings.push(`Row ${sourceRow}: blank cause cell.`);
   const comb = dev || (gw || param ? deviationName(gw, param) : '');
   return {
     sourceRow, ...(comb ? { deviation: comb } : {}), ...(nodeName ? { nodeName } : {}), ...(nodeIntent ? { nodeIntent } : {}),
-    cause, consequence, safeguards, recommendations, values, createAction: { do: 'addScenario', deviation: devId, after: afterId, cause }, warnings,
+    cause, consequence, safeguards, recommendations, values, causeValues, sameCause: false,
+    createAction: { do: 'addScenario', deviation: devId, after: afterId, cause }, warnings,
+  };
+}
+
+function rowItems(row: PlannedCauseRow): ScenarioItemInput[] {
+  return [
+    ...row.safeguards.map((text): ScenarioItemInput => ({ kind: 'safeguard', text })),
+    ...row.recommendations.map((text): ScenarioItemInput => ({ kind: 'recommendation', text })),
+  ];
+}
+
+function consequenceInput(row: PlannedCauseRow): ConsequenceInput {
+  const items = rowItems(row);
+  return {
+    ...(row.consequence ? { consequence: row.consequence } : {}),
+    ...(Object.keys(row.values).length ? { values: { ...row.values } } : {}),
+    ...(items.length ? { items } : {}),
+  };
+}
+
+function mergeMissing(target: Record<string, string>, extra: Record<string, string>): void {
+  for (const [k, v] of Object.entries(extra)) if (!(k in target)) target[k] = v;
+}
+
+function buildAddScenario(deviation: string, after: string | null, group: PlannedCause): Extract<Action, { do: 'addScenario' }> {
+  const first = group.rows[0]!;
+  const rest = group.rows.slice(1);
+  return {
+    do: 'addScenario',
+    deviation,
+    after,
+    cause: group.cause,
+    ...(Object.keys(group.causeValues).length ? { causeValues: { ...group.causeValues } } : {}),
+    ...consequenceInput(first),
+    ...(rest.length ? { more: rest.map(consequenceInput) } : {}),
   };
 }
 
@@ -192,16 +247,92 @@ function preparePaste(text: string, o: { delimiter?: PasteDelimiter | 'auto'; ma
   return { grid, hasHeader, headers: hasHeader ? r0.map((h) => h.trim()) : [], mappedColumns, warnings };
 }
 
+function appendRowToCauses(
+  row: PlannedCauseRow,
+  causes: PlannedCause[],
+  hasCauseCol: boolean,
+  anchorCauseId: string | null,
+): void {
+  if (!hasCauseCol) {
+    if (anchorCauseId) {
+      row.sameCause = true;
+      let group = causes[causes.length - 1];
+      if (!group) {
+        group = { existingCauseId: anchorCauseId, cause: '', causeValues: { ...row.causeValues }, rows: [] };
+        causes.push(group);
+      } else mergeMissing(group.causeValues, row.causeValues);
+      group.rows.push(row);
+    } else {
+      row.sameCause = false;
+      row.warnings.push(`Row ${row.sourceRow}: blank cause cell.`);
+      causes.push({ existingCauseId: null, cause: '', causeValues: { ...row.causeValues }, rows: [row] });
+    }
+    return;
+  }
+
+  if (row.cause) {
+    row.sameCause = false;
+    causes.push({ existingCauseId: null, cause: row.cause, causeValues: { ...row.causeValues }, rows: [row] });
+    return;
+  }
+
+  const prev = causes[causes.length - 1];
+  if (prev) {
+    row.sameCause = true;
+    mergeMissing(prev.causeValues, row.causeValues);
+    prev.rows.push(row);
+  } else if (anchorCauseId) {
+    row.sameCause = true;
+    causes.push({ existingCauseId: anchorCauseId, cause: '', causeValues: { ...row.causeValues }, rows: [row] });
+  } else {
+    row.sameCause = false;
+    row.warnings.push(`Row ${row.sourceRow}: blank cause cell.`);
+    causes.push({ existingCauseId: null, cause: '', causeValues: { ...row.causeValues }, rows: [row] });
+  }
+}
+
 export function planCausePaste(text: string, o: CausePasteOptions): CausePastePlan {
   const startAt = Math.max(0, o.columns.findIndex((c) => c.id === (o.startColumnId ?? 'cause')));
   const { grid, hasHeader, headers, mappedColumns, warnings } = preparePaste(text, o, (i) => colMap(i, o.columns[startAt + i]));
+  const causeSideIds = new Set(causeSideColumns(o.columns).map((c) => c.id));
+  const hasCauseCol = mappedColumns.some((m) => m.kind === 'cause');
+  const anchorCauseId = o.anchorCauseId || null;
+  const anchorScenarioId = o.anchorScenarioId || null;
+  const afterScenarioId = o.afterScenarioId ?? null;
   const rows: PlannedCauseRow[] = [];
+  const causes: PlannedCause[] = [];
+
   for (let i = hasHeader ? 1 : 0; i < grid.rows.length; i++) {
-    const p = parseRow(grid.rows[i]!, i + 1, mappedColumns, o.deviationId, o.afterScenarioId ?? null, o.splitItems ?? true, o.matrix);
-    if (p) rows.push(p);
+    const p = parseRow(grid.rows[i]!, i + 1, mappedColumns, causeSideIds, o.deviationId, afterScenarioId, o.splitItems ?? true, o.matrix);
+    if (!p) continue;
+    appendRowToCauses(p, causes, hasCauseCol, anchorCauseId);
+    rows.push(p);
   }
+
+  const buildBatch = (): Action[] => {
+    const out: Action[] = [];
+    for (const group of causes) {
+      if (group.existingCauseId !== null) {
+        const list = anchorScenarioId ? [...group.rows].reverse() : group.rows;
+        for (const row of list) {
+          out.push({
+            do: 'addConsequence',
+            cause: group.existingCauseId,
+            ...(anchorScenarioId ? { after: anchorScenarioId } : {}),
+            ...consequenceInput(row),
+          });
+        }
+      } else {
+        out.push(buildAddScenario(o.deviationId, afterScenarioId, group));
+      }
+    }
+    return out;
+  };
+
   return {
-    delimiter: grid.delimiter, hasHeader, headers, mappedColumns, rows, warnings, truncated: grid.truncated, totalRowsSeen: grid.totalRowsSeen,
+    delimiter: grid.delimiter, hasHeader, headers, mappedColumns, causes, rows, consequenceCount: rows.length,
+    warnings, truncated: grid.truncated, totalRowsSeen: grid.totalRowsSeen,
+    buildBatch,
     buildFollowUpActions: (idx, id) => (rows[idx] ? buildCauseActions(rows[idx]!, id) : []),
     buildActions: (ids) => rows.flatMap((r, i) => (ids[i] ? buildCauseActions(r, ids[i]!) : [])),
   };
@@ -210,12 +341,14 @@ export function planCausePaste(text: string, o: CausePasteOptions): CausePastePl
 export function planNodePaste(text: string, o: NodePasteOptions): NodePastePlan {
   const cIdx = o.columns.findIndex((c) => c.id === 'cause'), tail = cIdx >= 0 ? o.columns.slice(cIdx) : o.columns;
   const { grid, hasHeader, headers, mappedColumns, warnings } = preparePaste(text, o, (i) => (i === 0 ? { index: 0, header: '', kind: 'deviation', columnId: null, columnName: 'Deviation' } : colMap(i, tail[i - 1])));
+  const causeSideIds = new Set(causeSideColumns(o.columns).map((c) => c.id));
+  const hasCauseCol = mappedColumns.some((m) => m.kind === 'cause');
   const existing = o.existingDeviations ?? [], fb = o.defaultDeviationName ?? 'General';
   const rows: PlannedCauseRow[] = [], deviations: PlannedDeviation[] = [], nodeNames = new Set<string>();
   let curDev = '', warned = false;
 
   for (let i = hasHeader ? 1 : 0; i < grid.rows.length; i++) {
-    const p = parseRow(grid.rows[i]!, i + 1, mappedColumns, '', null, o.splitItems ?? true, o.matrix);
+    const p = parseRow(grid.rows[i]!, i + 1, mappedColumns, causeSideIds, '', null, o.splitItems ?? true, o.matrix);
     if (!p) continue;
     if (p.nodeName) nodeNames.add(p.nodeName);
     if (p.deviation) curDev = p.deviation;
@@ -223,26 +356,28 @@ export function planNodePaste(text: string, o: NodePasteOptions): NodePastePlan 
     let g = deviations.find((d) => sameWording(d.name, curDev));
     if (!g) {
       const ex = existing.find((d) => sameWording(d.text, curDev));
-      g = { name: ex ? ex.text : curDev, existingId: ex ? ex.id : null, createAction: ex ? null : { do: 'addDeviation', node: o.nodeId, name: curDev }, causes: [] };
+      g = { name: ex ? ex.text : curDev, existingId: ex ? ex.id : null, createAction: ex ? null : { do: 'addDeviation', node: o.nodeId, name: curDev }, causes: [], plannedCauses: [] };
       deviations.push(g);
     }
     p.deviation = g.name;
     p.createAction = { do: 'addScenario', deviation: g.existingId ?? g.name, after: null, cause: p.cause };
+    appendRowToCauses(p, g.plannedCauses, hasCauseCol, null);
     g.causes.push(p); rows.push(p);
   }
   if (nodeNames.size > 1) warnings.push(`Pasted rows reference multiple nodes (${[...nodeNames].join(', ')}); all will be added to this node.`);
 
   const buildDeviationActions = () => deviations.flatMap((d) => (d.createAction ? [d.createAction] : []));
   return {
-    delimiter: grid.delimiter, hasHeader, headers, mappedColumns, deviations, rows, warnings, truncated: grid.truncated, totalRowsSeen: grid.totalRowsSeen,
+    delimiter: grid.delimiter, hasHeader, headers, mappedColumns, deviations, rows, consequenceCount: rows.length,
+    warnings, truncated: grid.truncated, totalRowsSeen: grid.totalRowsSeen,
     buildDeviationActions,
     buildFollowUpActions: (idx, id) => (rows[idx] ? buildCauseActions(rows[idx]!, id) : []),
     buildActions: (ids) => {
       const out: Action[] = [...buildDeviationActions()];
-      rows.forEach((r, i) => {
-        out.push({ do: 'addScenario', deviation: ids.deviationId(r.deviation ?? fb), after: null, cause: r.cause });
-        const sid = ids.scenarioId(i); if (sid) out.push(...buildCauseActions(r, sid));
-      });
+      for (const d of deviations) {
+        const devId = ids.deviationId(d.name);
+        for (const group of d.plannedCauses) out.push(buildAddScenario(devId, null, group));
+      }
       return out;
     },
   };

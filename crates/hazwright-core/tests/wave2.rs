@@ -30,6 +30,8 @@ fn setup_node_with_causes(study: &mut Study, causes: &[&str]) -> Vec<String> {
                 consequence: None,
                 values: Default::default(),
                 items: Vec::new(),
+                cause_values: Default::default(),
+                more: Vec::new(),
             })
             .unwrap();
         ids.push(patch.changes[0].after.clone().unwrap().id);
@@ -53,7 +55,7 @@ fn batch_executes_atomically_as_one_undo_step() {
     assert_eq!(patch.undo.as_deref(), Some("replace all"));
 
     let texts = |s: &Study| -> Vec<String> {
-        let mut list: Vec<_> = s.load().unwrap().records.into_iter().filter(|r| r.kind == Kind::Scenario).collect();
+        let mut list: Vec<_> = s.load().unwrap().records.into_iter().filter(|r| r.kind == Kind::Cause).collect();
         list.sort_by_key(|r| r.position);
         list.into_iter().map(|r| r.text).collect()
     };
@@ -374,12 +376,16 @@ fn batch_of_add_scenario_pastes_fifty_causes_in_one_undo_step_and_rolls_back_on_
     assert_eq!(patch.undo.as_deref(), Some("paste 50 causes"));
 
     let loaded = study.load().unwrap();
+    let causes: Vec<_> = loaded.records.iter().filter(|r| r.kind == Kind::Cause).collect();
     let scenarios: Vec<_> = loaded.records.iter().filter(|r| r.kind == Kind::Scenario).collect();
     let safeguards: Vec<_> = loaded.records.iter().filter(|r| r.kind == Kind::Safeguard).collect();
     let recs: Vec<_> = loaded.records.iter().filter(|r| r.kind == Kind::Recommendation).collect();
+    assert_eq!(causes.len(), 50);
     assert_eq!(scenarios.len(), 50);
-    assert_eq!(scenarios[0].detail, "Consequence 0");
-    assert_eq!(scenarios[0].values.get("risk.before.l").map(String::as_str), Some("l3"));
+    let first_scenario = scenarios.iter().find(|s| s.parent.as_deref() == Some(causes[0].id.as_str())).unwrap();
+    assert_eq!(causes[0].text, "Pasted cause 0");
+    assert_eq!(first_scenario.detail, "Consequence 0");
+    assert_eq!(first_scenario.values.get("risk.before.l").map(String::as_str), Some("l3"));
     assert_eq!(safeguards.len(), 1, "shared safeguard must be deduplicated across pasted rows");
     assert_eq!(recs.len(), 50);
     assert_eq!(recs[0].values.get("rec.owner").map(String::as_str), Some("Ops"));
@@ -387,6 +393,7 @@ fn batch_of_add_scenario_pastes_fifty_causes_in_one_undo_step_and_rolls_back_on_
     // ONE undo removes all 50 causes, links, safeguards, and recommendations.
     study.undo().unwrap();
     let after_undo = study.load().unwrap();
+    assert_eq!(after_undo.records.iter().filter(|r| r.kind == Kind::Cause).count(), 0);
     assert_eq!(after_undo.records.iter().filter(|r| r.kind == Kind::Scenario).count(), 0);
     assert_eq!(after_undo.records.iter().filter(|r| r.kind == Kind::Safeguard).count(), 0);
     assert_eq!(after_undo.records.iter().filter(|r| r.kind == Kind::Recommendation).count(), 0);

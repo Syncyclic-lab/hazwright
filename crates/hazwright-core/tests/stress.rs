@@ -49,12 +49,14 @@ fn broken_rules(state: &State) -> Vec<String> {
     let mut linked = HashSet::new();
     let mut seen_links = HashSet::new();
     let mut positions = HashSet::new();
+    let mut scenarios_under_cause = HashSet::new();
     for r in state.values() {
         let parent = r.parent.as_ref().and_then(|p| state.get(p)).map(|p| p.kind);
         let fits = match r.kind {
             Kind::Node | Kind::Safeguard | Kind::Recommendation => r.parent.is_none(),
             Kind::Deviation => parent == Some(Kind::Node),
-            Kind::Scenario => parent == Some(Kind::Deviation),
+            Kind::Cause => parent == Some(Kind::Deviation),
+            Kind::Scenario => parent == Some(Kind::Cause),
             Kind::Link => parent == Some(Kind::Scenario),
             Kind::Setup => r.parent.is_none(),
             Kind::Lopa => r.parent.is_none(),
@@ -62,6 +64,11 @@ fn broken_rules(state: &State) -> Vec<String> {
         };
         if !fits {
             broken.push(format!("{} {} has a missing or wrong parent", r.kind.as_str(), r.id));
+        }
+        if r.kind == Kind::Scenario
+            && let Some(cause_id) = &r.parent
+        {
+            scenarios_under_cause.insert(cause_id.clone());
         }
         if r.kind == Kind::Link {
             match r.item.as_ref().and_then(|i| state.get(i)) {
@@ -79,6 +86,11 @@ fn broken_rules(state: &State) -> Vec<String> {
             && !positions.insert((r.kind.as_str(), r.parent.clone(), r.position))
         {
             broken.push(format!("two {}s share a place in the order: {}", r.kind.as_str(), r.id));
+        }
+    }
+    for r in state.values().filter(|r| r.kind == Kind::Cause) {
+        if !scenarios_under_cause.contains(&r.id) {
+            broken.push(format!("cause {} has no scenarios", r.id));
         }
     }
     for r in state.values().filter(|r| r.kind.is_item()) {
@@ -110,7 +122,8 @@ fn build(path: &Path, rows: usize, causes: usize, nodes: Option<usize>) {
          INSERT INTO record (id, kind, parent, item, position, text, detail)
          SELECT 'n' || i, 'node', NULL, NULL, i, 'Node ' || i, 'Design intent ' || i FROM n WHERE i < {nodes}
          UNION ALL SELECT 'd' || i, 'deviation', 'n' || (i / {per_node}), NULL, i % {per_node}, 'Deviation ' || i, '' FROM n WHERE i < {deviations}
-         UNION ALL SELECT 's' || i, 'scenario', 'd' || (i / {causes}), NULL, i % {causes}, 'Cause ' || i || ' level transmitter reads low so the valve stays closed', 'Drum overfills and liquid carries over ' || i FROM n WHERE i < {rows}
+         UNION ALL SELECT 'c' || i, 'cause', 'd' || (i / {causes}), NULL, i % {causes}, 'Cause ' || i || ' level transmitter reads low so the valve stays closed', '' FROM n WHERE i < {rows}
+         UNION ALL SELECT 's' || i, 'scenario', 'c' || i, NULL, 0, '', 'Drum overfills and liquid carries over ' || i FROM n WHERE i < {rows}
          UNION ALL SELECT 'g' || i, 'safeguard', NULL, NULL, 0, 'LSHH-' || i || ' trip closes inlet valve', '' FROM n WHERE i < {shared}
          UNION ALL SELECT 'l' || i, 'link', 's' || i, 'g' || (i % {shared}), 0, '', '' FROM n WHERE i < {rows};",
         max = rows.max(deviations).max(nodes).max(shared),
@@ -167,6 +180,8 @@ fn timings(rows: usize, causes: usize, nodes: Option<usize>, label: &str) {
             consequence: None,
             values: Default::default(),
             items: Vec::new(),
+            cause_values: Default::default(),
+            more: Vec::new(),
         },
     );
     run(
@@ -178,6 +193,8 @@ fn timings(rows: usize, causes: usize, nodes: Option<usize>, label: &str) {
             consequence: None,
             values: Default::default(),
             items: Vec::new(),
+            cause_values: Default::default(),
+            more: Vec::new(),
         },
     );
     run("add a new safeguard", Action::AddItem { scenario: "s1".into(), kind: Kind::Safeguard, text: text() });
@@ -255,6 +272,8 @@ fn a_long_meeting_of_5000_entries() {
                 consequence: None,
                 values: Default::default(),
                 items: Vec::new(),
+                cause_values: Default::default(),
+                more: Vec::new(),
             },
             1 => Action::SetText { id: scenario.clone(), field: Field::Detail, value: format!("Consequence {i}") },
             _ => Action::AddItem {
@@ -364,6 +383,8 @@ fn random_action(state: &State, rng: &mut Rng) -> Action {
                 consequence: None,
                 values: Default::default(),
                 items: Vec::new(),
+                cause_values: Default::default(),
+                more: Vec::new(),
             }
         }
         4 => Action::CopyScenario { id: pick(state, rng, Kind::Scenario) },
@@ -450,6 +471,8 @@ fn changing_capitals_in_one_place_only() {
                 consequence: None,
                 values: Default::default(),
                 items: Vec::new(),
+                cause_values: Default::default(),
+                more: Vec::new(),
             })
             .unwrap();
         study
@@ -689,6 +712,8 @@ fn saving_when_the_disk_is_full() {
             consequence: None,
             values: Default::default(),
             items: Vec::new(),
+            cause_values: Default::default(),
+            more: Vec::new(),
         }) {
             Ok(_) => saved += 1,
             Err(error) => break error,

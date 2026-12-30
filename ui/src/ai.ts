@@ -1,5 +1,6 @@
 import { api } from './api';
-import { linkedItems, type Entries, type Index } from './model';
+import { causeCountLabel, consequencesOf, linkedItems, type Entries, type Index } from './model';
+import { causeWording, deviationCounts, locate } from './study-walk';
 
 const V1 = '/v1/chat/completions', LH = 'http://localhost:', HS = 'https://';
 const P_DATA = [
@@ -340,7 +341,10 @@ export function extractSuggestions(id: AiTaskId, rawText: string): AiSuggestion[
 export function buildContextFromEntries(entries: Entries, index: Index, focus?: { studyTitle?: string; nodeId?: string; deviationId?: string; causeId?: string }): AiTaskContext {
   const ctx: AiTaskContext = focus?.studyTitle ? { studyTitle: focus.studyTitle } : {};
   const get = (id?: string | null) => (id ? entries.get(id) : undefined);
-  const cause = get(focus?.causeId), dev = get(focus?.deviationId) ?? get(cause?.parent), node = get(focus?.nodeId) ?? get(dev?.parent) ?? index.nodes[0];
+  const focused = get(focus?.causeId);
+  const loc = focus?.causeId ? locate(entries, focus.causeId) : null;
+  const dev = get(focus?.deviationId) ?? loc?.deviation ?? get(focused?.parent);
+  const node = get(focus?.nodeId) ?? loc?.node ?? get(dev?.parent) ?? index.nodes[0];
   if (node) {
     ctx.nodeName = node.text;
     if (node.detail) ctx.nodeIntent = node.detail;
@@ -349,14 +353,27 @@ export function buildContextFromEntries(entries: Entries, index: Index, focus?: 
     if (dwg.length) ctx.drawings = dwg.join(', ');
     if (tags.length) ctx.pidTags = tags.join(', ');
     const devs = index.childrenOf(node.id).filter((e) => e.kind === 'deviation');
-    if (devs.length) ctx.nodeSummary = devs.slice(0, 12).map((d) => `- ${d.text} (${index.childrenOf(d.id).filter((c) => c.kind === 'scenario').length} causes)`).join('\n');
+    if (devs.length) {
+      ctx.nodeSummary = devs.slice(0, 12).map((d) => {
+        const { causes, consequences } = deviationCounts(index, d.id, entries);
+        return `- ${d.text} (${causeCountLabel(causes, consequences)})`;
+      }).join('\n');
+    }
   }
   if (dev) ctx.deviationName = dev.text;
-  if (cause) {
-    ctx.causeText = cause.text;
-    if (cause.detail) ctx.consequenceText = cause.detail;
-    ctx.existingSafeguards = linkedItems(entries, index, cause.id, 'safeguard').map((x) => x.item.text);
-    ctx.existingRecommendations = linkedItems(entries, index, cause.id, 'recommendation').map((x) => x.item.text);
+  if (focused) {
+    ctx.causeText = causeWording(entries, focused);
+    if (focused.kind === 'cause') {
+      const subs = consequencesOf(index, focused.id);
+      const cqs = subs.map((sc) => sc.detail.trim()).filter(Boolean);
+      if (cqs.length) ctx.consequenceText = cqs.join('; ');
+      ctx.existingSafeguards = [...new Set(subs.flatMap((sc) => linkedItems(entries, index, sc.id, 'safeguard').map((x) => x.item.text)))];
+      ctx.existingRecommendations = [...new Set(subs.flatMap((sc) => linkedItems(entries, index, sc.id, 'recommendation').map((x) => x.item.text)))];
+    } else {
+      if (focused.detail) ctx.consequenceText = focused.detail;
+      ctx.existingSafeguards = linkedItems(entries, index, focused.id, 'safeguard').map((x) => x.item.text);
+      ctx.existingRecommendations = linkedItems(entries, index, focused.id, 'recommendation').map((x) => x.item.text);
+    }
   }
   return ctx;
 }

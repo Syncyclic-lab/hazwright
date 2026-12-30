@@ -412,10 +412,10 @@ fn set(values: &mut Values, key: &str, value: &str) {
     }
 }
 
-/// The most severe level a cause was rated at, before safeguards, in any category.
-fn severity_of(matrix: &Matrix, cause: &Record) -> Option<String> {
+/// The most severe level a scenario was rated at, before safeguards, in any category.
+fn severity_of(matrix: &Matrix, scenario: &Record) -> Option<String> {
     let prefix = format!("risk.{}.s.", matrix.stages.first()?.id);
-    cause
+    scenario
         .values
         .iter()
         .filter(|(key, _)| key.starts_with(&prefix))
@@ -424,24 +424,32 @@ fn severity_of(matrix: &Matrix, cause: &Record) -> Option<String> {
         .map(|at| matrix.severities[at].id.clone())
 }
 
-/// A new sheet. Started from a HAZOP cause it carries over what the team already
-/// wrote: the cause, the consequence, its severity and its safeguards.
+/// A new sheet. Started from a HAZOP scenario (one cause and one consequence) it
+/// carries over what the team already wrote: the cause, the consequence, its
+/// severity and its safeguards. The sheet keeps pointing at the scenario.
 pub(crate) fn add_sheet(step: &mut Step, from: Option<&str>) -> Result<()> {
     let mut sheet = Record::new(Kind::Lopa, None, "New LOPA");
     sheet.position = step.next_position("kind", Kind::Lopa.as_str())?;
     let Some(from) = from else { return step.insert_new(sheet) };
 
-    let cause = step.get(from)?;
-    if cause.kind != Kind::Scenario {
+    let scenario = step.get(from)?;
+    if scenario.kind != Kind::Scenario {
         return Err(Error::WrongKind);
     }
-    let deviation = step.get(cause.parent.as_deref().ok_or(Error::MissingRecord)?)?;
+    let parent = step.get(scenario.parent.as_deref().ok_or(Error::MissingRecord)?)?;
+    // The cause wording is stored once on the cause; a study from before causes kept it on the scenario.
+    let (cause_text, deviation) = if parent.kind == Kind::Cause {
+        let deviation = step.get(parent.parent.as_deref().ok_or(Error::MissingRecord)?)?;
+        (parent.text, deviation)
+    } else {
+        (scenario.text.clone(), parent)
+    };
     let node = step.get(deviation.parent.as_deref().ok_or(Error::MissingRecord)?)?;
     sheet.text = clean(&format!("{}: {}", node.text, deviation.text));
-    sheet.detail = cause.detail.clone();
-    set(&mut sheet.values, "lopa.from", &cause.id);
-    set(&mut sheet.values, "lopa.event", &cause.text);
-    if let Some(severity) = severity_of(&setup::read(step, matrix::NAME)?, &cause) {
+    sheet.detail = scenario.detail.clone();
+    set(&mut sheet.values, "lopa.from", &scenario.id);
+    set(&mut sheet.values, "lopa.event", &cause_text);
+    if let Some(severity) = severity_of(&setup::read(step, matrix::NAME)?, &scenario) {
         set(&mut sheet.values, "lopa.severity", &severity);
     }
     let id = sheet.id.clone();

@@ -3,6 +3,7 @@ node_modules/
 ui/dist/
 src-tauri/gen/
 *.hazw
+!tests/fixtures/*.hazw
 *.hazw-journal
 web/dist/
 web/pkg/

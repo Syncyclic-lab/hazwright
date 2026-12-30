@@ -4,6 +4,7 @@ import { KEY, LOPA_ID, type LopaSetup } from './lopa';
 import { toEntries, type Entry } from './model';
 import { MATRIX_ID, type Matrix } from './risk';
 import { findOccurrences, makeSnippet, planReplace, searchStudy } from './search';
+import { subrowRecords } from './walk-fixture';
 
 const entry = (id: string, kind: Entry['kind'], more: Partial<Entry> = {}): Entry => ({
   id,
@@ -270,5 +271,74 @@ describe('planReplace', () => {
     const matches = searchStudy(study, 'PSV-101');
     const plan = planReplace(matches, 'PSV-102', study);
     expect(plan.warnings.some((w) => w.includes('merge with existing safeguard'))).toBe(true);
+  });
+
+  it('searches and replaces sub-rows: cause once on cause id -> first scenario, consequences with 1.1.1a/b/c refs, cause-side vs scenario-side columns, LOPA ref, legacy fallback', () => {
+    const hazop: HazopSetup = {
+      columns: [
+        { id: 'cause', name: 'Cause', type: 'text', choices: [], width: 'normal', hidden: false, builtin: true },
+        { id: 'causeRef', name: 'Cause Tag', type: 'text', choices: [], width: 'narrow', hidden: false, builtin: false },
+        { id: 'consequence', name: 'Consequence', type: 'text', choices: [], width: 'normal', hidden: false, builtin: true },
+        { id: 'safeguards', name: 'Safeguards', type: 'text', choices: [], width: 'normal', hidden: false, builtin: true },
+        { id: 'recommendations', name: 'Recommendations', type: 'text', choices: [], width: 'normal', hidden: false, builtin: true },
+        { id: 'owner', name: 'Owner', type: 'text', choices: [], width: 'narrow', hidden: false, builtin: false },
+      ],
+      nodeFields: [],
+      nodeTypes: [],
+      guidewords: [],
+      parameters: [],
+    };
+    const records = subrowRecords().map((r) => {
+      if (r.id === 'c1') return { ...r, values: { 'col.causeRef': 'TAG-LT-101' } };
+      if (r.id === 's1b') return { ...r, values: { 'col.owner': 'Flare Team TAG-LT-101' } };
+      return r;
+    });
+    const study = toEntries([
+      entry(HAZOP_ID, 'setup', { detail: JSON.stringify(hazop) }),
+      ...records,
+      entry('lopa-s1b', 'lopa', { position: 0, text: 'Flare relief LOPA', values: { [KEY.from]: 's1b' } }),
+    ]);
+
+    // Cause wording hits ONCE on cause record c1 (not 3 times for s1a/s1b/s1c) and jumps to first scenario s1a.
+    const causeHits = searchStudy(study, 'Level transmitter reads low', { kinds: ['cause'] });
+    expect(causeHits).toHaveLength(1);
+    expect(causeHits[0]).toMatchObject({
+      entryId: 'c1',
+      ref: '1.1.1',
+      affectedCauses: 3,
+      causeRefs: ['1.1.1a', '1.1.1b', '1.1.1c'],
+      target: { view: 'hazop', nodeId: 'n1', deviationId: 'd1', scenarioId: 's1a', cell: 'c1:text' },
+    });
+    const plan = planReplace(causeHits, 'LT-101 reads low', study);
+    expect(plan.actions).toEqual([{ do: 'setText', id: 'c1', field: 'text', value: 'LT-101 reads low' }]);
+
+    // Consequence hits per scenario with 1.1.1a / 1.1.1b / 1.1.1c and 1.1.2 (single consequence) and 1.2.1 (legacy).
+    const flareHits = searchStudy(study, 'flare', { kinds: ['consequence'] });
+    expect(flareHits).toHaveLength(1);
+    expect(flareHits[0]).toMatchObject({ entryId: 's1b', ref: '1.1.1b', target: { scenarioId: 's1b', cell: 's1b:detail' } });
+
+    const overfillHits = searchStudy(study, 'Drum overfills', { kinds: ['consequence'] });
+    expect(overfillHits.map((m) => [m.entryId, m.ref])).toEqual([
+      ['s1a', '1.1.1a'],
+      ['s2', '1.1.2'],
+    ]);
+
+    const legacyHits = searchStudy(study, 'Legacy');
+    expect(legacyHits.map((m) => [m.kind, m.entryId, m.ref])).toEqual([
+      ['cause', 'l1', '1.2.1'],
+      ['consequence', 'l1', '1.2.1'],
+    ]);
+
+    // Cause-side custom column (causeRef) hits on c1 -> jumps to s1a; scenario-side column (owner) hits on s1b -> ref 1.1.1b.
+    const colHits = searchStudy(study, 'TAG-LT-101', { kinds: ['column'] });
+    expect(colHits).toHaveLength(2);
+    expect(colHits[0]).toMatchObject({ entryId: 'c1', ref: '1.1.1', fieldLabel: 'Cause Tag', target: { scenarioId: 's1a', cell: 'c1:col:causeRef' } });
+    expect(colHits[1]).toMatchObject({ entryId: 's1b', ref: '1.1.1b', fieldLabel: 'Owner', target: { scenarioId: 's1b', cell: 's1b:col:owner' } });
+
+    // LOPA sheet pointing at sub-row s1b displays ref 1.1.1b in its context.
+    const lopaHits = searchStudy(study, 'Flare relief LOPA', { areas: ['lopa'] });
+    expect(lopaHits).toHaveLength(1);
+    expect(lopaHits[0]?.context).toContain('1.1.1b');
+    expect(lopaHits[0]?.causeRefs).toEqual(['1.1.1b']);
   });
 });

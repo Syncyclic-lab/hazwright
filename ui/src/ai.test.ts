@@ -22,6 +22,7 @@ import {
   type StorageLike,
 } from './ai';
 import { buildIndex, toEntries, type Entry } from './model';
+import { subrowStudy } from './walk-fixture';
 
 function memoryStorage(initial: Record<string, string> = {}): StorageLike & { data: Record<string, string> } {
   const data: Record<string, string> = { ...initial };
@@ -327,6 +328,35 @@ describe('ai: structured PHA tasks, context extraction & mocked transport', () =
     const prompts = buildTaskPrompts('suggest-hazop', ctx);
     expect(prompts.userPrompt).toContain('Node 1: Feed Drum');
     expect(prompts.userPrompt).toContain('High pressure');
+  });
+
+  test('buildContextFromEntries handles node > deviation > cause > scenario sub-rows and legacy fallback', () => {
+    const entries = subrowStudy();
+    const index = buildIndex(entries);
+
+    // Focusing a sub-row scenario (s1b) resolves cause wording from c1, consequence from s1b, and counts '(2 causes, 4 consequences)' on d1.
+    const ctx = buildContextFromEntries(entries, index, { studyTitle: 'Feed Unit', causeId: 's1b' });
+    expect(ctx.nodeName).toBe('Feed drum');
+    expect(ctx.deviationName).toBe('High level');
+    expect(ctx.causeText).toBe('Level transmitter reads low');
+    expect(ctx.consequenceText).toBe('Relief valve lifts to flare');
+    expect(ctx.existingSafeguards).toEqual(['High-high level trip']);
+    expect(ctx.nodeSummary).toContain('- High level (2 causes, 4 consequences)');
+    expect(ctx.nodeSummary).toContain('- Low level (1 cause, 1 consequence)');
+
+    // Focusing a cause record directly (c1) gathers its wording and consequences/safeguards.
+    const causeCtx = buildContextFromEntries(entries, index, { causeId: 'c1' });
+    expect(causeCtx.deviationName).toBe('High level');
+    expect(causeCtx.causeText).toBe('Level transmitter reads low');
+    expect(causeCtx.consequenceText).toContain('Drum overfills');
+    expect(causeCtx.existingSafeguards).toEqual(['High level alarm', 'High-high level trip']);
+    expect(causeCtx.existingRecommendations).toEqual(['Add independent level transmitter']);
+
+    // Legacy scenario l1 under d2 falls back cleanly.
+    const legacyCtx = buildContextFromEntries(entries, index, { causeId: 'l1' });
+    expect(legacyCtx.deviationName).toBe('Low level');
+    expect(legacyCtx.causeText).toBe('Legacy cause wording');
+    expect(legacyCtx.consequenceText).toBe('Legacy consequence');
   });
 
   test('runAiTask & testAiConnection execute via mocked injectable AiTransport', async () => {

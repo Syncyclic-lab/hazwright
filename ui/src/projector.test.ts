@@ -86,6 +86,37 @@ describe('what the projector is told', () => {
     expect(data.fields.map((f) => f.lines)).toEqual([['Pump stops'], [], [], []]);
     expect(data.fields[1].color).toBe('#e0e0e0');
   });
+
+  it('counts causes (not scenarios), reads cause wording from parent cause, and labels sub-row consequence (2 of 3)', async () => {
+    const { subrowStudy } = await import('./walk-fixture');
+    const sub = subrowStudy([
+      entry('setup:matrix', 'setup', { detail: JSON.stringify(matrix) }),
+      entry('setup:hazop', 'setup', {
+        detail: JSON.stringify({
+          columns: [
+            column('cause', 'Cause', 'text'),
+            column('consequence', 'Consequence', 'text'),
+            column('safeguards', 'Safeguards', 'text'),
+          ],
+          nodeFields: [],
+        }),
+      }),
+    ]);
+    sub.get('s1b')!.values = { 'risk.before.l': 'l1', 'risk.before.s.people': 's1' };
+    const idx = buildIndex(sub);
+    const data = discussing(sub, idx, 'Study', sub.get('n1')!, sub.get('d1')!, 's1b');
+    expect(data.causeNumber).toBe(1);
+    expect(data.causeCount).toBe(3); // c1, c2, c3
+    expect(data.causeId).toBe('s1b');
+    expect(data.deviationsDone).toBe(2); // d1 and d2
+    expect(data.fields.find((f) => f.id === 'cause')?.lines).toEqual(['Level transmitter reads low']);
+    expect(data.fields.find((f) => f.id === 'consequence')).toMatchObject({
+      name: 'Consequence (2 of 3)',
+      lines: ['Relief valve lifts to flare'],
+    });
+    expect(data.fields.find((f) => f.type === 'risk')?.lines).toEqual(['4D High']);
+    expect(data.fields.find((f) => f.id === 'safeguards')?.lines).toEqual(['High-high level trip']);
+  });
 });
 
 describe('freeze', () => {

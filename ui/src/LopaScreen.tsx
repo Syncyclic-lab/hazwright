@@ -35,6 +35,7 @@ import {
 import { Menu } from './Menu';
 import type { Draft, Entries, Entry, Index, Patch } from './model';
 import { matrixOf } from './risk';
+import { walkScenarios } from './study-walk';
 import { auditLopaSheetTagIndependence, type TagCatalogEntry } from './tags';
 import { Button } from './ui';
 import './lopa.scss';
@@ -81,15 +82,11 @@ export function Lopa(props: Props) {
 
   const causes = useMemo(
     () =>
-      index.nodes.flatMap((node) =>
-        index.childrenOf(node.id).flatMap((deviation) =>
-          index.childrenOf(deviation.id).map((cause) => ({
-            id: cause.id,
-            label: `${node.text} › ${deviation.text}: ${cause.text || '(no cause written)'}`,
-          })),
-        ),
-      ),
-    [index],
+      walkScenarios(entries, index).map((slot) => ({
+        id: slot.scenario.id,
+        label: `${slot.ref} ${slot.node.text} › ${slot.deviation.text}: ${slot.causeText || '(no cause written)'}${slot.consequence ? ` → ${slot.consequence}` : ''}`,
+      })),
+    [entries, index],
   );
 
   return (
@@ -191,8 +188,8 @@ function SheetView(props: SheetProps) {
   const from = useMemo(() => causeOf(entries, sheet), [entries, sheet]);
   const missing = useMemo(() => unlisted(entries, index, sheet), [entries, index, sheet]);
   const tagWarnings = useMemo(
-    () => auditLopaSheetTagIndependence(sheet, from?.cause.text ?? '', index, setup),
-    [sheet, from?.cause.text, index, setup],
+    () => auditLopaSheetTagIndependence(sheet, from?.text ?? '', index, setup),
+    [sheet, from?.text, index, setup],
   );
   const severity = matrix.severities.find((s) => s.id === sheet.values[KEY.severity]);
   const setValues = (id: string, values: Record<string, string>) => latest.current.send({ do: 'setValues', id, values });
@@ -313,7 +310,7 @@ function SheetView(props: SheetProps) {
           <span className="lopa-number">{props.number}</span>
           <div className="lopa-name">
             {text(sheet, 'Sheet title')}
-            <p>{from ? `From HAZOP: ${from.node.text} › ${from.deviation.text}` : 'Not linked to a HAZOP cause'}</p>
+            <p>{from ? `From HAZOP: ${from.node.text} › ${from.deviation.text}${from.consequence ? ` · ${from.consequence}` : ''}` : 'Not linked to a HAZOP cause'}</p>
           </div>
           {from && <Button onClick={() => props.onCause(from.node.id, from.deviation.id)}>Go to HAZOP cause</Button>}
           {props.onOpenBowtieFromLopa && (
@@ -376,8 +373,8 @@ function SheetView(props: SheetProps) {
               setValues(sheet.id, { [KEY.event]: value }),
             )}
           </label>
-          {from && from.cause.text !== (sheet.values[KEY.event] ?? '') && (
-            <p className="hint">The HAZOP cause now reads “{from.cause.text}”.</p>
+          {from && from.text !== (sheet.values[KEY.event] ?? '') && (
+            <p className="hint">The HAZOP cause now reads “{from.text}”.</p>
           )}
           <div className="pair">
             <label>

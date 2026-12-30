@@ -93,6 +93,8 @@ pub struct PhaScenario {
     /// Additional `(category, severity, likelihood, risk_rank)` ratings on the same consequence
     /// so multi-category rows keep all category severities and safeguards on one scenario row.
     pub category_ratings: Vec<(String, String, String, String)>,
+    /// Groups consequences that belong to the same PHA-Pro cause record.
+    pub cause_key: Option<String>,
     pub extra: Vec<(String, String)>,
 }
 
@@ -777,9 +779,14 @@ pub(crate) fn read_native_phapro(bytes: &[u8]) -> Result<Source, String> {
     if let Some(t49) = tables.get("49") {
         for (rid, pid, vals) in &t49.rows {
             let cause_text = strip_phapro_rich_text(vals.get(&0).map(NativeVal::as_str).unwrap_or(""));
+            let cause_key = Some(format!("t49:{rid}"));
             let conseqs = cause_conseqs.get(rid).map(Vec::as_slice).unwrap_or(&[]);
             if conseqs.is_empty() {
-                dev_causes.entry(*pid).or_default().push(PhaScenario { cause: cause_text, ..Default::default() });
+                dev_causes.entry(*pid).or_default().push(PhaScenario {
+                    cause: cause_text,
+                    cause_key,
+                    ..Default::default()
+                });
             } else {
                 for (cid, cons_text) in conseqs {
                     let sgs = conseq_sgs.get(cid).cloned().unwrap_or_default();
@@ -796,6 +803,7 @@ pub(crate) fn read_native_phapro(bytes: &[u8]) -> Result<Source, String> {
                             consequence: cons_text.clone(),
                             safeguards: sgs,
                             recommendations: recs,
+                            cause_key: cause_key.clone(),
                             extra,
                             ..Default::default()
                         });
@@ -812,6 +820,7 @@ pub(crate) fn read_native_phapro(bytes: &[u8]) -> Result<Source, String> {
                             likelihood_after: like.clone(),
                             risk_after: rr.clone(),
                             category_ratings,
+                            cause_key: cause_key.clone(),
                             extra,
                             ..Default::default()
                         });
@@ -2260,10 +2269,16 @@ fn parse_xml_cause(
         }
         return vec![sc];
     }
+    let cause_key = {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT_XML_CAUSE: AtomicU64 = AtomicU64::new(1);
+        Some(format!("xml:{}", NEXT_XML_CAUSE.fetch_add(1, Ordering::Relaxed)))
+    };
     consequence_els
         .into_iter()
         .map(|cons_el| {
             let mut sc = parse_xml_consequence(&cause_text, cons_el, sg_lib, rec_lib, left_out);
+            sc.cause_key.clone_from(&cause_key);
             sc.safeguards.extend(cause_sgs.iter().cloned());
             sc.recommendations.extend(cause_recs.iter().cloned());
             if !freq.is_empty() {
@@ -2723,6 +2738,7 @@ fn assemble_relational_study(
                 likelihood_after: resolve(cell(row, la)),
                 risk_after: resolve(cell(row, ra)),
                 category_ratings: Vec::new(),
+                cause_key: None,
                 extra: Vec::new(),
             };
             if !parent_id.is_empty() {
@@ -2748,7 +2764,7 @@ fn assemble_relational_study(
             cols.find(&["likelihood", "l"]),
             cols.find(&["risk", "riskrank", "rr"]),
         );
-        for row in &rt.rows {
+        for (ri, row) in rt.rows.iter().enumerate() {
             let (id, parent_id, cause_text, inline_cons, freq) = (
                 cell(row, id_col),
                 cell(row, parent_col),
@@ -2759,6 +2775,7 @@ fn assemble_relational_study(
             if cause_text.is_empty() && inline_cons.is_empty() {
                 continue;
             }
+            let cause_key = Some(format!("rel:{id}:{ri}"));
             let (cause_sgs, cause_recs) =
                 (take_items(&sg_by_parent, &mut sg_used, &id), take_items(&rec_by_parent, &mut rec_used, &id));
             let scenarios = if let Some(linked) = cons_by_parent.get(&id) {
@@ -2767,6 +2784,7 @@ fn assemble_relational_study(
                     .iter()
                     .map(|base| {
                         let mut sc = base.clone();
+                        sc.cause_key.clone_from(&cause_key);
                         if sc.cause.is_empty() {
                             sc.cause.clone_from(&cause_text);
                         }
@@ -2787,6 +2805,7 @@ fn assemble_relational_study(
                     severity_after: cell(row, sa),
                     likelihood_after: cell(row, la),
                     risk_after: cell(row, ra),
+                    cause_key,
                     extra: if freq.is_empty() { Vec::new() } else { vec![("Cause frequency".into(), freq)] },
                     ..Default::default()
                 }]
@@ -3010,8 +3029,22 @@ pub(crate) fn convert_structured(
             let dev_name = if dev.name.trim().is_empty() { "Not stated" } else { &dev.name };
             let dev_id = build.add(Record::new(Kind::Deviation, Some(&node_id), &clean(dev_name)));
             let mut first_scenario = None;
+            let mut last_cause: Option<(Option<String>, String)> = None;
             for sc in &dev.scenarios {
-                let sc_id = build.cause(&dev_id, &sc.cause, &sc.consequence);
+                let reuse_cause = last_cause.as_ref().and_then(|(last_key, cause_id)| {
+                    let same = (sc.cause_key.is_some() && sc.cause_key == *last_key)
+                        || (sc.cause_key.is_none() && sc.cause.trim().is_empty());
+                    same.then(|| cause_id.clone())
+                });
+                let cause_id = match reuse_cause {
+                    Some(id) => id,
+                    None => {
+                        let id = build.new_cause(&dev_id, &sc.cause);
+                        last_cause = Some((sc.cause_key.clone(), id.clone()));
+                        id
+                    }
+                };
+                let sc_id = build.consequence(&cause_id, &sc.consequence);
                 first_scenario.get_or_insert_with(|| sc_id.clone());
                 for (items, kind, id, label) in [
                     (&sc.safeguards, Kind::Safeguard, "sg_details", "Safeguard details"),
@@ -3156,8 +3189,9 @@ pub(crate) fn convert_structured(
         }
     }
 
-    let records = build.records;
     let hazop = merge_hazop_extras(base_hazop, columns.0, node_fields.0, review_column, false);
+    build.settle_cause_side(&hazop);
+    let records = build.records;
     report.counts = crate::count(&records);
     let lopa = (report.counts.lopa > 0).then(|| LopaSetup { checks: imported_lopa_checks(), ..base_lopa.clone() });
     Outcome { imported: Imported { matrix: study.matrix.clone(), hazop: Some(hazop), lopa, records }, report }
