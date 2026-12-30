@@ -10,6 +10,11 @@ GlobalWorkerOptions.workerSrc = workerUrl;
 function Sheet({ pdf, number, ratio }: { pdf: PDFDocumentProxy; number: number; ratio: number }) {
   const holder = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(false);
+  const [pageRatio, setPageRatio] = useState(ratio);
+
+  useEffect(() => {
+    setPageRatio(ratio);
+  }, [ratio]);
 
   useEffect(() => {
     const watch = new IntersectionObserver(([entry]) => setNear(!!entry?.isIntersecting), { rootMargin: '600px' });
@@ -29,8 +34,13 @@ function Sheet({ pdf, number, ratio }: { pdf: PDFDocumentProxy; number: number; 
         page.cleanup();
         return;
       }
-      const width = holder.current.clientWidth * window.devicePixelRatio;
-      const viewport = page.getViewport({ scale: width / page.getViewport({ scale: 1 }).width });
+      const base = page.getViewport({ scale: 1 });
+      const actualRatio = base.width / Math.max(1, base.height);
+      setPageRatio(actualRatio);
+      const isPortrait = actualRatio < 1;
+      const targetCssWidth = Math.min(holder.current.clientWidth || (isPortrait ? 660 : 900), isPortrait ? 680 : 900);
+      const width = Math.max(120, targetCssWidth) * window.devicePixelRatio;
+      const viewport = page.getViewport({ scale: width / base.width });
       const canvas = document.createElement('canvas');
       canvas.width = Math.round(viewport.width);
       canvas.height = Math.round(viewport.height);
@@ -51,11 +61,14 @@ function Sheet({ pdf, number, ratio }: { pdf: PDFDocumentProxy; number: number; 
     };
   }, [pdf, number, near]);
 
+  const orientation = pageRatio < 1 ? 'portrait' : 'landscape';
+
   return (
     <div
       ref={holder}
-      className="report-sheet"
-      style={{ aspectRatio: ratio }}
+      className={`report-sheet is-${orientation}`}
+      data-orientation={orientation}
+      style={{ aspectRatio: pageRatio }}
       role="img"
       aria-label={`Page ${number}`}
     />

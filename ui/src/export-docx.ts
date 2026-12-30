@@ -123,26 +123,68 @@ function renderCover(block: Extract<Block, { type: 'cover' }>, cw: number, accen
   return p.join('');
 }
 
-export function makeDocx(entries: Entries, studyTitle: string, today: string): Uint8Array {
+export type DocxImage = { png: Uint8Array; width: number; height: number };
+
+function drawingXml(relId: string, docPrId: number, name: string, cx: number, cy: number): string {
+  const nm = escXml(name);
+  return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="${docPrId}" name="${nm}" descr="${nm}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="${PIC_NS}"><pic:pic><pic:nvPicPr><pic:cNvPr id="${docPrId}" name="${nm}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${relId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
+}
+
+export function makeDocx(
+  entries: Entries,
+  studyTitle: string,
+  today: string,
+  images: Record<string, DocxImage> = {},
+): Uint8Array {
   const { report, words } = read(entries, studyTitle, today), accent = normHex(report.accent, '0f6cbd');
   const blocks: Block[] = blocksOf(entries, studyTitle, today);
-  const [bw, bh] = PAPER[report.paper], width = report.landscape ? bh : bw, height = report.landscape ? bw : bh;
+  const [bw, bh] = PAPER[report.paper];
   const mg = { top: mmToTwips(report.margins.top), bottom: mmToTwips(report.margins.bottom), left: mmToTwips(report.margins.left), right: mmToTwips(report.margins.right) };
-  const cw = Math.max(2000, width - mg.left - mg.right);
+  const dimsOf = (orient: 'portrait' | 'landscape') => {
+    const w = orient === 'landscape' ? bh : bw;
+    const h = orient === 'landscape' ? bw : bh;
+    return { w, h, cw: Math.max(2000, w - mg.left - mg.right), ch: Math.max(2000, h - mg.top - mg.bottom) };
+  };
   const hdrTxt = fill(report.header, words).trim(), ftrTxt = fill(report.footer, words).trim();
   const hasHdr = hdrTxt.length > 0, hasFtr = ftrTxt.length > 0 || report.pageNumbers;
   let nextRel = 3;
+  let nextDocPr = 2;
   const hdrRel = hasHdr ? `rId${nextRel++}` : '', ftrRel = hasFtr ? `rId${nextRel++}` : '';
   const logo = blocks.some((b) => b.type === 'cover') && report.logo ? prepareLogo(pictureOf(entries, report.logo), `rId${nextRel++}`) : null;
+  const embeddedMedia: { relId: string; file: string; bytes: Uint8Array }[] = [];
+
+  const buildSectPr = (orient: 'portrait' | 'landscape', firstSection: boolean) => {
+    const { w, h } = dimsOf(orient);
+    return `<w:sectPr>${hasHdr ? `<w:headerReference w:type="default" r:id="${hdrRel}"/>` : ''}${hasFtr ? `<w:footerReference w:type="default" r:id="${ftrRel}"/>` : ''}<w:pgSz w:w="${w}" w:h="${h}" w:orient="${orient}"/><w:pgMar w:top="${mg.top}" w:right="${mg.right}" w:bottom="${mg.bottom}" w:left="${mg.left}" w:header="360" w:footer="360" w:gutter="0"/>${firstSection && blocks[0]?.type === 'cover' ? '<w:titlePg/>' : ''}</w:sectPr>`;
+  };
 
   let lastNonPage = blocks.length - 1;
   while (lastNonPage >= 0 && blocks[lastNonPage]!.type === 'page') lastNonPage--;
   const body: string[] = [];
+  let curOrient: 'portrait' | 'landscape' = report.landscape ? 'landscape' : 'portrait';
+  let sectionIndex = 0;
+  let hasContentInSection = false;
   let wasPage = true;
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i]!;
-    if (b.type === 'page') { if (!wasPage && i < lastNonPage) { body.push('<w:p><w:r><w:br w:type="page"/></w:r></w:p>'); wasPage = true; } continue; }
+    if (b.type === 'page') {
+      if (b.orientation && b.orientation !== curOrient) {
+        if (hasContentInSection) {
+          body.push(`<w:p><w:pPr>${buildSectPr(curOrient, sectionIndex === 0)}</w:pPr></w:p>`);
+          sectionIndex++;
+          hasContentInSection = false;
+          wasPage = true;
+        }
+        curOrient = b.orientation;
+      } else if (!wasPage && i < lastNonPage) {
+        body.push('<w:p><w:r><w:br w:type="page"/></w:r></w:p>');
+        wasPage = true;
+      }
+      continue;
+    }
     wasPage = false;
+    hasContentInSection = true;
+    const { cw, ch } = dimsOf(curOrient);
     if (b.type === 'cover') body.push(renderCover(b, cw, accent, logo));
     else if (b.type === 'contents') {
       const hs = blocks.filter((x): x is Extract<Block, { type: 'heading' }> => x.type === 'heading');
@@ -150,23 +192,44 @@ export function makeDocx(entries: Entries, studyTitle: string, today: string): U
       body.push(wP(wRun(b.title, { bold: true, color: accent, sizeHalfPt: 32 }), { style: 'Heading1', keepNext: true, spaceBefore: 120, spaceAfter: 160 }));
       if (!hs.length) body.push(wP(`${s0}${wRun('No sections included.', { italic: true, color: MUTED, sizeHalfPt: 18 })}${s1}`));
       else hs.forEach((h, idx) => body.push(wP(`${idx === 0 ? s0 : ''}${wRun(h.level === 2 ? `    ${h.text}` : h.text, { bold: h.level === 1, color: h.level === 1 ? INK : MUTED, sizeHalfPt: h.level === 1 ? 19 : 17 })}${idx === hs.length - 1 ? s1 : ''}`, { spaceAfter: h.level === 1 ? 70 : 40 })));
-    } else if (b.type === 'heading') body.push(b.level === 1 ? wP(wRun(b.text, { bold: true, color: accent, sizeHalfPt: 32 }), { style: 'Heading1', keepNext: true, outlineLvl: 0 }) : wP(wRun(b.text, { bold: true, color: INK, sizeHalfPt: 23 }), { style: 'Heading2', keepNext: true, outlineLvl: 1 }));
-    else if (b.type === 'text') for (const l of cleanXmlText(b.text).split('\n')) body.push(wP(l ? wRun(l, { bold: b.bold, color: b.muted ? MUTED : INK, sizeHalfPt: 19 }) : '', { spaceAfter: 80 }));
+    } else if (b.type === 'heading') body.push(b.level === 1 ? wP(wRun(b.text, { bold: true, color: accent, sizeHalfPt: 32 }), { style: 'Heading1', keepNext: true, outlineLvl: 0, align: b.align }) : wP(wRun(b.text, { bold: true, color: INK, sizeHalfPt: 23 }), { style: 'Heading2', keepNext: true, outlineLvl: 1, align: b.align }));
+    else if (b.type === 'text') for (const l of cleanXmlText(b.text).split('\n')) body.push(wP(l ? wRun(l, { bold: b.bold, color: b.muted ? MUTED : INK, sizeHalfPt: 19 }) : '', { spaceAfter: 80, align: b.align }));
     else if (b.type === 'table') body.push(renderTable(b, cw, accent));
+    else if (b.type === 'image') {
+      const img = images[b.key];
+      if (img?.png?.length) {
+        const relId = `rId${nextRel++}`;
+        const file = `pid_${embeddedMedia.length + 1}.png`;
+        embeddedMedia.push({ relId, file, bytes: img.png });
+        const maxW = Math.round(cw * 635);
+        const maxH = Math.round(ch * 635 * 0.78);
+        const iw = Math.max(1, img.width || 1200);
+        const ih = Math.max(1, img.height || 800);
+        const sc = Math.min(maxW / iw, maxH / ih);
+        const cx = Math.max(1, Math.round(iw * sc));
+        const cy = Math.max(1, Math.round(ih * sc));
+        body.push(wP(drawingXml(relId, nextDocPr++, b.docName || file, cx, cy), { align: 'center', spaceBefore: 100, spaceAfter: 80 }));
+        if (b.caption) body.push(wP(wRun(b.caption, { italic: true, color: MUTED, sizeHalfPt: 17 }), { align: 'center', spaceAfter: 160 }));
+      } else {
+        body.push(wP(wRun(b.caption ? `${b.caption} (drawing preview unavailable)` : 'P&ID drawing preview unavailable.', { italic: true, color: MUTED, sizeHalfPt: 18 }), { spaceAfter: 120 }));
+      }
+    }
   }
   if (!body.length) body.push(wP(''));
 
   const accUp = accent.toUpperCase(), ov = (p: string, t: string) => `<Override PartName="${p}" ContentType="${t}"/>`, rel = (id: string, t: string, tg: string) => `<Relationship Id="${id}" Type="${DOC_REL}/${t}" Target="${tg}"/>`;
   const pSt = (id: string, nm: string, bodyXml: string) => `<w:style w:type="paragraph" w:styleId="${id}"><w:name w:val="${nm}"/><w:basedOn w:val="Normal"/>${bodyXml}</w:style>`;
-  const sectPr = `<w:sectPr>${hasHdr ? `<w:headerReference w:type="default" r:id="${hdrRel}"/>` : ''}${hasFtr ? `<w:footerReference w:type="default" r:id="${ftrRel}"/>` : ''}<w:pgSz w:w="${width}" w:h="${height}" w:orient="${report.landscape ? 'landscape' : 'portrait'}"/><w:pgMar w:top="${mg.top}" w:right="${mg.right}" w:bottom="${mg.bottom}" w:left="${mg.left}" w:header="360" w:footer="360" w:gutter="0"/>${blocks[0]?.type === 'cover' ? '<w:titlePg/>' : ''}</w:sectPr>`;
+  const sectPr = buildSectPr(curOrient, sectionIndex === 0);
   const stylesXml = `${XML_DECL}<w:styles xmlns:w="${W_NS}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:color w:val="18212D"/><w:sz w:val="19"/><w:szCs w:val="19"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="100" w:line="252" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>${pSt('Title', 'Title', `<w:pPr><w:spacing w:after="160"/></w:pPr><w:rPr><w:b/><w:color w:val="${accUp}"/><w:sz w:val="52"/><w:szCs w:val="52"/></w:rPr>`)}${pSt('Subtitle', 'Subtitle', `<w:rPr><w:color w:val="5B6678"/><w:sz w:val="26"/><w:szCs w:val="26"/></w:rPr>`)}${pSt('Heading1', 'heading 1', `<w:next w:val="Normal"/><w:pPr><w:keepNext/><w:pBdr><w:bottom w:val="single" w:sz="8" w:space="4" w:color="${accUp}"/></w:pBdr><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:color w:val="${accUp}"/><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr>`)}${pSt('Heading2', 'heading 2', `<w:next w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="200" w:after="80"/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/><w:color w:val="18212D"/><w:sz w:val="23"/><w:szCs w:val="23"/></w:rPr>`)}</w:styles>`;
 
+  const hasPng = logo?.ext === 'png' || embeddedMedia.length > 0;
+  const hasJpg = logo?.ext === 'jpg';
   const files: Record<string, Uint8Array> = {
-    '[Content_Types].xml': strToU8(`${XML_DECL}<Types xmlns="${CT_NS}"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${logo ? `<Default Extension="${logo.ext}" ContentType="${logo.mime}"/>` : ''}${ov('/word/document.xml', `${CT_W}document.main+xml`)}${ov('/word/styles.xml', `${CT_W}styles+xml`)}${ov('/word/settings.xml', `${CT_W}settings+xml`)}${hasHdr ? ov('/word/header1.xml', `${CT_W}header+xml`) : ''}${hasFtr ? ov('/word/footer1.xml', `${CT_W}footer+xml`) : ''}${ov('/docProps/core.xml', 'application/vnd.openxmlformats-package.core-properties+xml')}${ov('/docProps/app.xml', 'application/vnd.openxmlformats-officedocument.extended-properties+xml')}</Types>`),
+    '[Content_Types].xml': strToU8(`${XML_DECL}<Types xmlns="${CT_NS}"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${hasPng ? '<Default Extension="png" ContentType="image/png"/>' : ''}${hasJpg ? '<Default Extension="jpg" ContentType="image/jpeg"/>' : ''}${ov('/word/document.xml', `${CT_W}document.main+xml`)}${ov('/word/styles.xml', `${CT_W}styles+xml`)}${ov('/word/settings.xml', `${CT_W}settings+xml`)}${hasHdr ? ov('/word/header1.xml', `${CT_W}header+xml`) : ''}${hasFtr ? ov('/word/footer1.xml', `${CT_W}footer+xml`) : ''}${ov('/docProps/core.xml', 'application/vnd.openxmlformats-package.core-properties+xml')}${ov('/docProps/app.xml', 'application/vnd.openxmlformats-officedocument.extended-properties+xml')}</Types>`),
     '_rels/.rels': strToU8(rootRelsXml('word/document.xml', true)),
     'docProps/core.xml': strToU8(corePropsXml(words.title || studyTitle)),
     'docProps/app.xml': strToU8(`${XML_DECL}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Hazwright</Application></Properties>`),
-    'word/_rels/document.xml.rels': strToU8(`${XML_DECL}<Relationships xmlns="${REL_NS}">${rel('rId1', 'styles', 'styles.xml')}${rel('rId2', 'settings', 'settings.xml')}${hdrRel ? rel(hdrRel, 'header', 'header1.xml') : ''}${ftrRel ? rel(ftrRel, 'footer', 'footer1.xml') : ''}${logo ? rel(logo.relId, 'image', `media/logo.${logo.ext}`) : ''}</Relationships>`),
+    'word/_rels/document.xml.rels': strToU8(`${XML_DECL}<Relationships xmlns="${REL_NS}">${rel('rId1', 'styles', 'styles.xml')}${rel('rId2', 'settings', 'settings.xml')}${hdrRel ? rel(hdrRel, 'header', 'header1.xml') : ''}${ftrRel ? rel(ftrRel, 'footer', 'footer1.xml') : ''}${logo ? rel(logo.relId, 'image', `media/logo.${logo.ext}`) : ''}${embeddedMedia.map((m) => rel(m.relId, 'image', `media/${m.file}`)).join('')}</Relationships>`),
     'word/styles.xml': strToU8(stylesXml),
     'word/settings.xml': strToU8(`${XML_DECL}<w:settings xmlns:w="${W_NS}"><w:updateFields w:val="true"/></w:settings>`),
     'word/document.xml': strToU8(`${XML_DECL}<w:document xmlns:w="${W_NS}" xmlns:r="${DOC_REL}" xmlns:wp="${WP_NS}" xmlns:a="${A_NS}" xmlns:pic="${PIC_NS}"><w:body>${body.join('')}${sectPr}</w:body></w:document>`),
@@ -179,5 +242,6 @@ export function makeDocx(entries: Entries, studyTitle: string, today: string): U
     files['word/footer1.xml'] = strToU8(`${XML_DECL}<w:ftr xmlns:w="${W_NS}">${wP(runs, { spaceAfter: 0, align: 'right' })}</w:ftr>`);
   }
   if (logo) files[`word/media/logo.${logo.ext}`] = logo.bytes;
+  for (const m of embeddedMedia) files[`word/media/${m.file}`] = m.bytes;
   return zipSync(files, { level: 6 });
 }

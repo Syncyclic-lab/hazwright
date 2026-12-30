@@ -1,7 +1,8 @@
 // Lays the pieces of a report out on pages. It only decides where things go: it is
 // given a way to measure words, and returns what to draw on each page, so it can be
 // tested without a PDF. All sizes are in points (72 to the inch), from the top left.
-import type { Block, Cell, Row, Run } from './report-content';
+import type { Block, Cell, PageOrientation, Row, Run } from './report-content';
+import type { TextAlign } from './report';
 
 export type Style = 'regular' | 'bold' | 'italic';
 export type Measure = (text: string, size: number, style: Style) => number;
@@ -9,8 +10,9 @@ export type Measure = (text: string, size: number, style: Style) => number;
 export type Item =
   | { kind: 'text'; x: number; y: number; text: string; size: number; style: Style; color: string }
   | { kind: 'rect'; x: number; y: number; w: number; h: number; fill?: string; stroke?: string }
-  | { kind: 'logo'; x: number; y: number; w: number; h: number };
-export type Page = { items: Item[]; cover: boolean };
+  | { kind: 'logo'; x: number; y: number; w: number; h: number }
+  | { kind: 'image'; key: string; x: number; y: number; w: number; h: number };
+export type Page = { width: number; height: number; items: Item[]; cover: boolean };
 
 export type Sheet = {
   width: number;
@@ -85,20 +87,43 @@ class Pages {
   y = 0;
   private fresh = true;
   private wanted = true;
+  private readonly shortSide: number;
+  private readonly longSide: number;
+  private nextOrientation: PageOrientation;
+  private currentWidth: number;
+  private currentHeight: number;
 
   constructor(
     readonly sheet: Sheet,
     readonly measure: Measure,
-  ) {}
+  ) {
+    this.shortSide = Math.min(sheet.width, sheet.height);
+    this.longSide = Math.max(sheet.width, sheet.height);
+    this.nextOrientation = sheet.width >= sheet.height ? 'landscape' : 'portrait';
+    this.currentWidth = sheet.width;
+    this.currentHeight = sheet.height;
+  }
 
+  private dimsFor(orientation: PageOrientation) {
+    return orientation === 'landscape'
+      ? { width: this.longSide, height: this.shortSide }
+      : { width: this.shortSide, height: this.longSide };
+  }
+
+  get pageWidth() {
+    return this.wanted ? this.dimsFor(this.nextOrientation).width : this.currentWidth;
+  }
+  get pageHeight() {
+    return this.wanted ? this.dimsFor(this.nextOrientation).height : this.currentHeight;
+  }
   get width() {
-    return this.sheet.width - this.sheet.margins.left - this.sheet.margins.right;
+    return this.pageWidth - this.sheet.margins.left - this.sheet.margins.right;
   }
   get left() {
     return this.sheet.margins.left;
   }
   get bottom() {
-    return this.sheet.height - this.sheet.margins.bottom;
+    return this.pageHeight - this.sheet.margins.bottom;
   }
   get room() {
     return this.bottom - this.y;
@@ -108,14 +133,18 @@ class Pages {
   }
 
   /** Ask for a fresh page. It is only made once there is something to put on it. */
-  turn() {
+  turn(orientation?: PageOrientation) {
+    if (orientation) this.nextOrientation = orientation;
     this.wanted = true;
   }
 
   /** The page to draw on, starting a new one if one was asked for. */
   page(): Page {
     if (this.wanted) {
-      this.pages.push({ items: [], cover: false });
+      const { width, height } = this.dimsFor(this.nextOrientation);
+      this.currentWidth = width;
+      this.currentHeight = height;
+      this.pages.push({ width, height, items: [], cover: false });
       this.y = this.sheet.margins.top;
       this.fresh = true;
       this.wanted = false;
@@ -142,11 +171,22 @@ class Pages {
   }
 
   /** Lines of text down the page, turning over when it is full. */
-  paragraph(text: string, size: number, style: Style, color: string, width = this.width, x = this.left) {
+  paragraph(
+    text: string,
+    size: number,
+    style: Style,
+    color: string,
+    width = this.width,
+    x = this.left,
+    align?: TextAlign,
+  ) {
     const step = size * 1.4;
     for (const line of wrap(text, width, size, style, this.measure)) {
       this.need(step);
-      this.words(x, this.y + size, line, size, style, color);
+      let lx = x;
+      if (align === 'center') lx = x + Math.max(0, (width - this.measure(line, size, style)) / 2);
+      else if (align === 'right') lx = x + Math.max(0, width - this.measure(line, size, style));
+      this.words(lx, this.y + size, line, size, style, color);
       this.y += step;
       this.fresh = false;
     }
@@ -348,7 +388,7 @@ function cover(pages: Pages, block: Extract<Block, { type: 'cover' }>) {
     const size = fitInside(sheet.logo, 220, 64);
     pages.add({ kind: 'logo', x: pages.left, y: pages.y, ...size });
   }
-  pages.y = Math.max(pages.y + 80, sheet.height * 0.24);
+  pages.y = Math.max(pages.y + 80, pages.pageHeight * 0.24);
   if (block.kicker) pages.paragraph(block.kicker, 13, 'regular', sheet.accent);
   pages.y += 4;
   pages.paragraph(block.title, 26, 'bold', INK);
@@ -391,22 +431,26 @@ function reserveContents(pages: Pages, count: number): number[] {
 function writeContents(pages: Pages, at: number[], title: string, entries: Entry[]) {
   if (!at.length) return;
   const { sheet, measure } = pages;
-  const right = sheet.width - sheet.margins.right;
   let page = 0;
   let y = sheet.margins.top;
-  const items = () => pages.pages[at[page]!]?.items;
-  const first = items();
-  if (!first) return;
-  first.push({ kind: 'text', x: pages.left, y: y + 15, text: title, size: 15, style: 'bold', color: sheet.accent });
+  const targetPage = () => pages.pages[at[page]!];
+  const firstPage = targetPage();
+  if (!firstPage) return;
+  firstPage.items.push({ kind: 'text', x: pages.left, y: y + 15, text: title, size: 15, style: 'bold', color: sheet.accent });
   y += TOC_LINE * 2;
   for (const entry of entries) {
-    if (y + TOC_LINE > pages.bottom) {
+    let cur = targetPage();
+    if (!cur) break;
+    const bottom = cur.height - sheet.margins.bottom;
+    if (y + TOC_LINE > bottom) {
       if (page + 1 >= at.length) break;
       page++;
       y = sheet.margins.top;
+      cur = targetPage();
+      if (!cur) break;
     }
-    const target = items();
-    if (!target) break;
+    const right = cur.width - sheet.margins.right;
+    const target = cur.items;
     const x = pages.left + (entry.level === 2 ? 16 : 0);
     const style: Style = entry.level === 1 ? 'bold' : 'regular';
     const number = String(entry.page);
@@ -429,19 +473,20 @@ function writeContents(pages: Pages, at: number[], title: string, entries: Entry
 /** The header, footer and page number of every page but the cover. */
 function frame(pages: Pages) {
   const { sheet, measure } = pages;
-  const right = sheet.width - sheet.margins.right;
   const showHeader = sheet.margins.top >= 18;
   const showFooter = sheet.margins.bottom >= 18;
   const headerY = Math.max(9, sheet.margins.top - 9);
-  const footerY = Math.min(sheet.height - 6, sheet.height - sheet.margins.bottom + 16);
   const one = (text: string, width: number) => wrap(text, width, 8, 'regular', measure)[0] ?? '';
   pages.pages.forEach((page, i) => {
     if (page.cover) return;
+    const right = page.width - sheet.margins.right;
+    const contentW = Math.max(40, page.width - sheet.margins.left - sheet.margins.right);
+    const footerY = Math.min(page.height - 6, page.height - sheet.margins.bottom + 16);
     const put = (x: number, y: number, text: string) =>
       text && page.items.push({ kind: 'text', x, y, text, size: 8, style: 'regular', color: MUTED });
-    if (showHeader) put(pages.left, headerY, one(sheet.header, pages.width - 100));
+    if (showHeader) put(pages.left, headerY, one(sheet.header, contentW - 100));
     if (showFooter) {
-      put(pages.left, footerY, one(sheet.footer, pages.width - 100));
+      put(pages.left, footerY, one(sheet.footer, contentW - 100));
       if (sheet.pageNumbers) {
         const number = `Page ${i + 1} of ${pages.pages.length}`;
         put(right - measure(number, 8, 'regular'), footerY, number);
@@ -457,15 +502,59 @@ function frame(pages: Pages) {
   });
 }
 
-export function paginate(blocks: Block[], sheet: Sheet, measure: Measure): Page[] {
+function imageBlock(
+  pages: Pages,
+  block: Extract<Block, { type: 'image' }>,
+  images: Record<string, { width: number; height: number }>,
+) {
+  const dims = images[block.key];
+  const captionLines = block.caption ? wrap(block.caption, pages.width, 8.5, 'italic', pages.measure) : [];
+  const captionH = captionLines.length ? captionLines.length * (8.5 * 1.4) + 6 : 0;
+  if (!dims || dims.width <= 0 || dims.height <= 0) {
+    pages.paragraph(
+      block.caption ? `${block.caption} (drawing preview unavailable)` : 'P&ID drawing preview unavailable.',
+      BODY,
+      'italic',
+      MUTED,
+    );
+    pages.y += 6;
+    return;
+  }
+  pages.page();
+  const minImgH = 140;
+  if (pages.room < minImgH + captionH && !pages.atTop) {
+    pages.turn();
+    pages.page();
+  }
+  const availW = pages.width;
+  const availH = Math.max(80, pages.room - captionH - 8);
+  const fitted = fitInside(dims, availW, availH);
+  const x = pages.left + Math.max(0, (availW - fitted.w) / 2);
+  const y = pages.y;
+  pages.add({ kind: 'rect', x, y, w: fitted.w, h: fitted.h, stroke: LINE });
+  pages.add({ kind: 'image', key: block.key, x, y, w: fitted.w, h: fitted.h });
+  pages.y = y + fitted.h + 4;
+  if (block.caption) {
+    pages.paragraph(block.caption, 8.5, 'italic', MUTED, pages.width, pages.left, 'center');
+  }
+  pages.y += 8;
+}
+
+export function paginate(
+  blocks: Block[],
+  sheet: Sheet,
+  measure: Measure,
+  images: Record<string, { width: number; height: number }> = {},
+): Page[] {
   const pages = new Pages(sheet, measure);
   const entries: Entry[] = [];
   const headings = blocks.filter((b) => b.type === 'heading').length;
   let contents: { at: number[]; title: string } | undefined;
   for (const block of blocks) {
-    if (block.type === 'page') pages.turn();
+    if (block.type === 'page') pages.turn(block.orientation);
     else if (block.type === 'cover') cover(pages, block);
     else if (block.type === 'table') table(pages, block);
+    else if (block.type === 'image') imageBlock(pages, block, images);
     else if (block.type === 'contents') {
       contents = { at: reserveContents(pages, headings), title: block.title };
       pages.turn();
@@ -475,10 +564,10 @@ export function paginate(blocks: Block[], sheet: Sheet, measure: Measure): Page[
       pages.need(size * 1.4 + 70);
       if (!pages.atTop) pages.y += block.level === 1 ? 10 : 6;
       entries.push({ text: block.text, level: block.level, page: pages.pages.length });
-      pages.paragraph(block.text, size, 'bold', block.level === 1 ? sheet.accent : INK);
+      pages.paragraph(block.text, size, 'bold', block.level === 1 ? sheet.accent : INK, pages.width, pages.left, block.align);
       pages.y += 4;
     } else {
-      pages.paragraph(block.text, BODY, block.bold ? 'bold' : 'regular', block.muted ? MUTED : INK);
+      pages.paragraph(block.text, BODY, block.bold ? 'bold' : 'regular', block.muted ? MUTED : INK, pages.width, pages.left, block.align);
       pages.y += BODY_LINE / 2;
     }
   }

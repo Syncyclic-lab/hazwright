@@ -9,6 +9,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { Builder, By, Key, until } from 'selenium-webdriver';
 
 const windows = process.platform === 'win32';
@@ -747,7 +748,192 @@ try {
     15000,
   );
 
-  console.log('ALL GATE 0 + GATE 1 + GATE 2 ACCEPTANCE CHECKS PASSED');
+  // ---------------------------------------------------------------------------
+  // GATE 3: Report Builder Overhaul (A19, A20)
+  // ---------------------------------------------------------------------------
+  // Helper: generate a real schematic P&ID PDF for A20 highlighted P&ID report embedding.
+  async function createSamplePidPdf() {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([792, 540]);
+    const font = await doc.embedFont(StandardFonts.HelveticaBold);
+    page.drawRectangle({ x: 24, y: 24, width: 744, height: 492, borderColor: rgb(0.1, 0.15, 0.25), borderWidth: 1.5 });
+    page.drawText('UNIT 100 — FEED DRUM V-101 P&ID (DWG-100-PID-01 REV A)', { x: 40, y: 486, size: 14, font, color: rgb(0.08, 0.12, 0.2) });
+    // Vessel V-101
+    page.drawRectangle({ x: 300, y: 170, width: 140, height: 220, borderColor: rgb(0.1, 0.15, 0.25), borderWidth: 2, color: rgb(0.95, 0.97, 1) });
+    page.drawText('V-101', { x: 348, y: 285, size: 16, font, color: rgb(0.1, 0.15, 0.25) });
+    page.drawText('FEED DRUM', { x: 325, y: 262, size: 11, font, color: rgb(0.25, 0.3, 0.4) });
+    // Inlet & outlet piping lines
+    page.drawLine({ start: { x: 80, y: 310 }, end: { x: 300, y: 310 }, thickness: 2.5, color: rgb(0.1, 0.15, 0.25) });
+    page.drawLine({ start: { x: 440, y: 220 }, end: { x: 680, y: 220 }, thickness: 2.5, color: rgb(0.1, 0.15, 0.25) });
+    page.drawText('FEED INLET (LV-101)', { x: 110, y: 324, size: 10, font, color: rgb(0.1, 0.15, 0.25) });
+    page.drawText('TO PUMP P-101A/B', { x: 510, y: 234, size: 10, font, color: rgb(0.1, 0.15, 0.25) });
+    const outPath = join(folder, 'DWG-100-PID-01.pdf');
+    writeFileSync(outPath, await doc.save());
+    return outPath;
+  }
+
+  // A20 prep: upload sample P&ID PDF in P&ID Studio and draw a node highlight stroke
+  const pidPdfPath = await createSamplePidPdf();
+  await driver.findElement(By.xpath('//header//button[normalize-space()="P&ID"]')).click();
+  await driver.wait(until.elementLocated(By.css('.pid-studio')), 15000);
+  await pause(300);
+  await js(() => {
+    const inp = document.querySelector('.pid-studio input[type="file"][multiple]');
+    if (inp) inp.hidden = false;
+  });
+  await driver.findElement(By.css('.pid-studio input[type="file"][multiple]')).sendKeys(pidPdfPath);
+  await driver.wait(
+    () => js(() => document.querySelector('.pid-studio')?.textContent?.includes('DWG-100-PID-01.pdf')),
+    15000,
+    'A20: P&ID Studio must load uploaded PDF drawing',
+  );
+  await pause(700);
+  // Select Node highlight tool and draw a highlight stroke across the vessel & piping
+  const nodeToolBtn = await driver.findElement(By.xpath('//div[@aria-label="Markup tools"]//button[contains(normalize-space(),"Node")]'));
+  await nodeToolBtn.click();
+  await pause(200);
+  const pidOverlay = await driver.findElement(By.css('[data-testid="pid-tiled-canvas"]'));
+  await driver
+    .actions()
+    .move({ origin: pidOverlay, x: -120, y: 0 })
+    .press()
+    .move({ origin: pidOverlay, x: 120, y: -20 })
+    .release()
+    .perform();
+  await pause(500);
+
+  // Switch to Report Builder for A19 + A20 verification
+  await driver.findElement(By.xpath('//header//button[normalize-space()="Report"]')).click();
+  await driver.wait(until.elementLocated(By.css('.report-sections summary')), 15000);
+  const waitReportReady = async () => {
+    await driver.wait(
+      () =>
+        js(() => {
+          const count = document.querySelector('.report-count')?.textContent?.trim() ?? '';
+          return /^\d+ pages?$/.test(count) && Boolean(document.querySelector('.report-sheet canvas'));
+        }),
+      30000,
+      'Report preview did not finish drawing',
+    );
+    await pause(300);
+  };
+  await waitReportReady();
+
+  const scrollCenter = async (el) => {
+    await js((node) => node.scrollIntoView({ block: 'center' }), el);
+    await pause(120);
+  };
+
+  // A19: Set Risk matrix section to Portrait (while default orientation is Landscape),
+  // insert + Table and + Text blocks, edit & align text, and reorder.
+  const matrixSummary = await driver.findElement(By.xpath('//ul[contains(@class,"report-sections")]//summary[normalize-space()="Risk matrix"]'));
+  await scrollCenter(matrixSummary);
+  await matrixSummary.click();
+  await pause(200);
+  const matrixOrientSel = await driver.findElement(By.css('select[aria-label="Page orientation for Risk matrix"]'));
+  await scrollCenter(matrixOrientSel);
+  await matrixOrientSel.findElement(By.css('option[value="portrait"]')).click();
+  await pause(300);
+
+  const addTableBtn = await driver.findElement(By.xpath('//div[@aria-label="Insert report block"]//button[normalize-space()="+ Table"]'));
+  await scrollCenter(addTableBtn);
+  await addTableBtn.click();
+  await pause(300);
+  const addTextBtn = await driver.findElement(By.xpath('//div[@aria-label="Insert report block"]//button[normalize-space()="+ Text"]'));
+  await scrollCenter(addTextBtn);
+  await addTextBtn.click();
+  await pause(300);
+  const newTextSummary = await driver.findElement(By.xpath('//ul[contains(@class,"report-sections")]//summary[normalize-space()="New text block"]'));
+  await scrollCenter(newTextSummary);
+  await newTextSummary.click();
+  await pause(200);
+  const newTextArea = await driver.findElement(By.css('li[data-section-kind="text"] details[open] textarea[aria-label="Section words"]'));
+  await scrollCenter(newTextArea);
+  await newTextArea.sendKeys('Custom narrative block placed and centered in Portrait orientation.', Key.TAB);
+  await pause(250);
+  const newTextAlign = await driver.findElement(By.css('li[data-section-kind="text"] details[open] select[aria-label^="Alignment for"]'));
+  await scrollCenter(newTextAlign);
+  await newTextAlign.findElement(By.css('option[value="center"]')).click();
+  await pause(250);
+  const newTextOrient = await driver.findElement(By.css('li[data-section-kind="text"] details[open] select[aria-label^="Page orientation for"]'));
+  await scrollCenter(newTextOrient);
+  await newTextOrient.findElement(By.css('option[value="portrait"]')).click();
+  await pause(250);
+  // Move it up one position via its quick reorder button
+  const moveUpBtn = await driver.findElement(By.css('li[data-section-kind="text"] details[open] button[aria-label$="up"]'));
+  await scrollCenter(moveUpBtn);
+  await moveUpBtn.click();
+  await pause(350);
+  await waitReportReady();
+
+  // Scroll through every preview page so pdf.js inspects each page's actual dimensions
+  const sheetCount = await js(() => document.querySelectorAll('.report-sheet').length);
+  for (let p = 0; p < sheetCount; p++) {
+    await js((idx) => {
+      const sheets = document.querySelectorAll('.report-sheet');
+      sheets[idx]?.scrollIntoView({ block: 'center' });
+    }, p);
+    await pause(220);
+  }
+  await driver.wait(
+    () =>
+      js(() => {
+        const sheets = [...document.querySelectorAll('.report-sheet')];
+        const hasPortrait = sheets.some((el) => {
+          const c = el.querySelector('canvas');
+          return el.getAttribute('data-orientation') === 'portrait' && c && c.width < c.height;
+        });
+        const hasLandscape = sheets.some((el) => {
+          const c = el.querySelector('canvas');
+          return el.getAttribute('data-orientation') === 'landscape' && c && c.width > c.height;
+        });
+        return hasPortrait && hasLandscape;
+      }),
+    15000,
+    'A19: Report preview must render mixed Portrait and Landscape pages with distinct orientations',
+  );
+  // Scroll to the first Portrait page so screenshot 17 clearly displays the mixed-orientation transition
+  await js(() => {
+    const p = document.querySelector('.report-sheet[data-orientation="portrait"]');
+    p?.scrollIntoView({ block: 'center' });
+  });
+  await pause(350);
+  await shot('17-report-mixed-orientation');
+  console.log('PASS A19: Report Builder supports mixed Portrait/Landscape sections, custom Text/Table blocks, alignment, and reordering');
+
+  // A20: Insert a Highlighted P&ID block and verify it lists the uploaded drawing and renders in preview
+  const addPidBtn = await driver.findElement(By.xpath('//div[@aria-label="Insert report block"]//button[normalize-space()="+ Highlighted P&ID"]'));
+  await scrollCenter(addPidBtn);
+  await addPidBtn.click();
+  await pause(350);
+  const pidSummary = await driver.findElement(By.xpath('//ul[contains(@class,"report-sections")]//summary[normalize-space()="Highlighted P&ID"]'));
+  await scrollCenter(pidSummary);
+  await pidSummary.click();
+  await pause(250);
+  const pidSelectText = await js(() => document.querySelector('select[aria-label="P&ID drawing"]')?.textContent ?? '');
+  assert.ok(pidSelectText.includes('DWG-100-PID-01.pdf'), `A20: P&ID picker in Report Builder must list uploaded drawing (got "${pidSelectText}")`);
+  await waitReportReady();
+  // Scroll to the last sheet (where the newly added Highlighted P&ID page sits) and verify its canvas rendered cleanly
+  await js(() => {
+    const sheets = document.querySelectorAll('.report-sheet');
+    sheets[sheets.length - 1]?.scrollIntoView({ block: 'center' });
+  });
+  await pause(500);
+  await driver.wait(
+    () =>
+      js(() => {
+        const sheets = document.querySelectorAll('.report-sheet');
+        const last = sheets[sheets.length - 1];
+        const c = last?.querySelector('canvas');
+        return Boolean(c && c.width > c.height);
+      }),
+    15000,
+    'A20: Highlighted P&ID section must render as a landscape page in the Report preview',
+  );
+  await shot('18-report-highlighted-pid');
+  console.log('PASS A20: Highlighted P&IDs embed cleanly into the Report Builder and preview');
+
+  console.log('ALL GATE 0 + GATE 1 + GATE 2 + GATE 3 ACCEPTANCE CHECKS PASSED');
 } finally {
   kill();
   await driver?.quit().catch(() => {});

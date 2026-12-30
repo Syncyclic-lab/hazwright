@@ -11,7 +11,8 @@ import { causeSideColumns, layout, ownText, setupOf as hazopOf, stageOf, valueKe
 import { asChance, causeOf, formatNumber, KEY, layerInput, notCounted, rowsOf, scientific, setupOf as lopaOf, shortAnswer, silFor, sumOf, summarize, times } from './lopa';
 import { METHOD_CODE_LABELS, cellDisplayText, computeRpn, methodologiesOf, resolveRiskStage, rpnBand, type MethodColumn, type RiskAssessment } from './methodologies';
 import { buildIndex, causeCountLabel, consequenceLetter, linkedItems, type Entries, type Entry, type Index, type ItemKind } from './model';
-import { detailsOf, fill, nodeKey, reportOf, wordsFor, type ReportSetup, type Section } from './report';
+import { pidStudioOf } from './pid-studio';
+import { detailsOf, fill, nodeKey, reportOf, wordsFor, type ReportSetup, type Section, type TextAlign } from './report';
 import { attachmentsOf, formatAttachmentsForReport, revalidationOf } from './revalidation';
 import { chipText, matrixOf, rankAt, ratingOf, textOn, type Level, type Matrix, type RiskLevel } from './risk';
 import { buildAttendanceMatrix, PARKING_LOT_CATEGORY_LABELS, sessionsOf } from './session-log';
@@ -30,13 +31,17 @@ export type Cell = { runs: Run[]; fill?: string; span?: number; cont?: boolean }
  * consequence (the number of rows the cause covers); `sub` marks its later sub-rows.
  */
 export type Row = { cells: Cell[]; band?: boolean; group?: number; sub?: boolean };
+export type PageOrientation = 'portrait' | 'landscape';
 export type Block =
   | { type: 'cover'; kicker: string; title: string; subtitle: string; facts: [string, string][]; text: string }
   | { type: 'contents'; title: string }
-  | { type: 'heading'; text: string; level: 1 | 2 }
-  | { type: 'text'; text: string; muted?: boolean; bold?: boolean }
+  | { type: 'heading'; text: string; level: 1 | 2; align?: TextAlign }
+  | { type: 'text'; text: string; muted?: boolean; bold?: boolean; align?: TextAlign }
   | { type: 'table'; widths: number[]; head?: string[]; rows: Row[] }
-  | { type: 'page' };
+  | { type: 'image'; key: string; caption?: string; docName?: string; pageNum?: number }
+  | { type: 'page'; orientation?: PageOrientation };
+
+export const pidImageKey = (docId: string, page: number): string => `pid:${docId}:${page}`;
 
 /** One consequence of a cause, numbered: letter '' when the cause has one consequence, else a, b, … */
 export type SubRow = { scenario: Entry; letter: string; ref: string };
@@ -65,8 +70,8 @@ const cell = (text: string, more: Omit<Run, 'text'> = {}): Cell => ({ runs: text
 const filled = (color: string, text: string, bold = false): Cell => ({ fill: color, runs: [{ text, color: textOn(color), bold }] });
 const pill = (bg: string, ink: string, text: string): Cell => ({ fill: bg, runs: [{ text, color: ink, bold: true }] });
 const tbl = (widths: number[], head: string[] | undefined, rows: Row[]): Block => ({ type: 'table', widths, ...(head ? { head } : {}), rows });
-const txt = (text: string, o: { muted?: boolean; bold?: boolean } = {}): Block => ({ type: 'text', text, ...o });
-const hdg = (level: 1 | 2, text: string): Block => ({ type: 'heading', level, text });
+const txt = (text: string, o: { muted?: boolean; bold?: boolean; align?: TextAlign } = {}): Block => ({ type: 'text', text, ...o });
+const hdg = (level: 1 | 2, text: string, align?: TextAlign): Block => ({ type: 'heading', level, text, ...(align && align !== 'left' ? { align } : {}) });
 
 /** "a. Drum overfills" when the cause has several consequences, else the words alone. */
 export const lettered = (letter: string, consequence: string): string => (letter ? `${letter}. ${consequence}`.trim() : consequence);
@@ -491,23 +496,145 @@ function rawSectionKinds(entries: Entries): Set<Section['kind']> {
   }
 }
 
+/** Parses pipe-separated (`a | b`) or tab-separated text into a report table block. */
+export function parseCustomTable(raw: string): { head?: string[]; rows: Row[]; widths: number[] } {
+  const lines = raw
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (!lines.length) return { rows: [], widths: [1] };
+  const usesPipe = lines.some((l) => l.includes('|'));
+  const parsed: string[][] = [];
+  for (const line of lines) {
+    let parts = usesPipe ? line.split('|').map((c) => c.trim()) : line.split('\t').map((c) => c.trim());
+    if (usesPipe && parts.length > 1 && parts[0] === '') parts = parts.slice(1);
+    if (usesPipe && parts.length > 1 && parts[parts.length - 1] === '') parts = parts.slice(0, -1);
+    if (parts.length && parts.every((c) => /^:?-{2,}:?$/.test(c))) continue;
+    parsed.push(parts);
+  }
+  if (!parsed.length) return { rows: [], widths: [1] };
+  const colCount = Math.max(1, ...parsed.map((r) => r.length));
+  const pad = (r: string[]) => Array.from({ length: colCount }, (_, i) => r[i] ?? '');
+  const widths = Array.from({ length: colCount }, () => 1 / colCount);
+  if (parsed.length === 1) {
+    return { rows: [{ cells: pad(parsed[0]!).map((t) => cell(t)) }], widths };
+  }
+  return {
+    head: pad(parsed[0]!),
+    rows: parsed.slice(1).map((r) => ({ cells: pad(r).map((t) => cell(t)) })),
+    widths,
+  };
+}
+
+function pidBlocks(study: Study, section: Section, orient: PageOrientation): Block[] {
+  const studio = pidStudioOf(study.entries);
+  const docs = section.pidDocId
+    ? studio.documents.filter((d) => d.id === section.pidDocId)
+    : studio.documents;
+  if (!docs.length) {
+    return [
+      txt(
+        section.pidDocId
+          ? 'The selected P&ID drawing could not be found in P&ID Studio.'
+          : 'No P&ID drawings are uploaded in P&ID Studio yet. Open P&ID Studio to attach and highlight drawings.',
+        { muted: true },
+      ),
+    ];
+  }
+  const nm = nodeLabels(study);
+  const out: Block[] = [];
+  let firstImg = true;
+  for (const doc of docs) {
+    const totalPages = Math.max(1, doc.pageCount || 1);
+    const pages =
+      section.pidPage && section.pidPage > 0
+        ? [Math.min(section.pidPage, totalPages)]
+        : Array.from({ length: totalPages }, (_, i) => i + 1);
+    for (const p of pages) {
+      if (!firstImg) out.push({ type: 'page', orientation: orient });
+      firstImg = false;
+      const highlightedNodes = [
+        ...new Set(
+          studio.markups
+            .filter((m) => m.docId === doc.id && m.page === p && m.visible !== false && m.nodeId)
+            .map((m) => nm.get(m.nodeId!) ?? m.nodeId!),
+        ),
+      ];
+      const pageLabel = totalPages > 1 ? ` — Page ${p} of ${totalPages}` : '';
+      const nodeSuffix = highlightedNodes.length ? `  |  Highlighted: ${highlightedNodes.join(', ')}` : '';
+      out.push({
+        type: 'image',
+        key: pidImageKey(doc.id, p),
+        caption: `${doc.name}${pageLabel}${nodeSuffix}`,
+        docName: doc.name,
+        pageNum: p,
+      });
+    }
+  }
+  return out;
+}
+
 export function blocksOf(entries: Entries, studyTitle: string, today: string): Block[] {
   const study = read(entries, studyTitle, today), blocks: Block[] = [];
   const rawKinds = rawSectionKinds(entries);
   const hasBody = study.report.sections.some(
     (s) => s.on && (s.kind === 'hazop' || s.kind === 'summary' || s.kind === 'cover' || (s.kind === 'lopa' && study.sheets.length > 0)),
   );
+  const defaultOrient: PageOrientation = study.report.landscape ? 'landscape' : 'portrait';
+  let currentOrient: PageOrientation = defaultOrient;
+  const resolveOrient = (s: Section): PageOrientation =>
+    s.orientation === 'portrait' || s.orientation === 'landscape' ? s.orientation : defaultOrient;
+
+  const ensureOrientationAndBreak = (orient: PageOrientation, forceBreak: boolean) => {
+    if (forceBreak || orient !== currentOrient || (blocks.length === 0 && orient !== defaultOrient)) {
+      blocks.push({ type: 'page', orientation: orient });
+      currentOrient = orient;
+    }
+  };
+
   for (const s of study.report.sections) {
     if (!s.on) continue;
-    if (s.kind === 'cover') { blocks.push(cover(study, s), { type: 'page' }); continue; }
-    if (s.kind === 'contents') { if (s.newPage) blocks.push({ type: 'page' }); blocks.push({ type: 'contents', title: fill(s.title, study.words) }); continue; }
+    const orient = resolveOrient(s);
+    const align = s.align && s.align !== 'left' ? s.align : undefined;
+    if (s.kind === 'pagebreak') {
+      blocks.push({ type: 'page', orientation: orient });
+      currentOrient = orient;
+      continue;
+    }
+    if (s.kind === 'cover') {
+      ensureOrientationAndBreak(orient, blocks.length > 0);
+      blocks.push(cover(study, s), { type: 'page' });
+      continue;
+    }
+    if (s.kind === 'contents') {
+      ensureOrientationAndBreak(orient, s.newPage && blocks.length > 0);
+      blocks.push({ type: 'contents', title: fill(s.title, study.words) });
+      continue;
+    }
+    if (s.kind === 'table') {
+      const text = fill(s.text, study.words);
+      const parsed = parseCustomTable(text);
+      ensureOrientationAndBreak(orient, s.newPage && blocks.length > 0);
+      blocks.push(hdg(1, fill(s.title, study.words), align));
+      if (parsed.head || parsed.rows.length) blocks.push(tbl(parsed.widths, parsed.head, parsed.rows));
+      else blocks.push(txt('Empty table — add rows separated by "|".', { muted: true }));
+      continue;
+    }
+    if (s.kind === 'pid') {
+      const text = fill(s.text, study.words);
+      ensureOrientationAndBreak(orient, s.newPage && blocks.length > 0);
+      blocks.push(hdg(1, fill(s.title, study.words), align));
+      if (text) blocks.push(txt(text, align ? { align } : {}));
+      blocks.push(...pidBlocks(study, s, orient));
+      continue;
+    }
     const text = fill(s.text, study.words);
     if (s.kind === 'text' && !text) continue;
     const body = BODY[s.kind]?.(study, hasBody, rawKinds.has(s.kind)) ?? [];
     if (DATA_DRIVEN_KINDS.has(s.kind) && !body.length && !text) continue;
-    if (s.newPage && blocks.length > 0) blocks.push({ type: 'page' });
-    blocks.push(hdg(1, fill(s.title, study.words)));
-    if (text) blocks.push(txt(text));
+    ensureOrientationAndBreak(orient, s.newPage && blocks.length > 0);
+    blocks.push(hdg(1, fill(s.title, study.words), align));
+    if (text) blocks.push(txt(text, align ? { align } : {}));
     blocks.push(...body);
   }
   return blocks;

@@ -46,9 +46,15 @@ pub enum Paper {
 pub enum SectionKind {
     Cover,
     Contents,
-    /// The team's own words. There can be any number of these; the rest appear once.
+    /// The team's own words. Repeatable (any number of blocks).
     #[default]
     Text,
+    /// Custom editable table block. Repeatable.
+    Table,
+    /// Highlighted P&ID drawing page(s) from P&ID Studio. Repeatable.
+    Pid,
+    /// Explicit page break (optionally changing orientation). Repeatable.
+    PageBreak,
     Matrix,
     Summary,
     Hazop,
@@ -67,6 +73,10 @@ pub enum SectionKind {
 }
 
 impl SectionKind {
+    pub fn is_repeatable(self) -> bool {
+        matches!(self, Self::Text | Self::Table | Self::Pid | Self::PageBreak)
+    }
+
     pub fn is_appendix(self) -> bool {
         matches!(
             self,
@@ -82,6 +92,26 @@ impl SectionKind {
     }
 }
 
+/// Per-section page orientation override (A19).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Orientation {
+    #[default]
+    Inherit,
+    Portrait,
+    Landscape,
+}
+
+/// Text alignment for custom text blocks (A19).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TextAlign {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Section {
@@ -92,6 +122,12 @@ pub struct Section {
     pub text: String,
     pub on: bool,
     pub new_page: bool,
+    pub orientation: Orientation,
+    pub align: TextAlign,
+    /// For `SectionKind::Pid`: target P&ID document id (empty = all drawings in study).
+    pub pid_doc_id: String,
+    /// For `SectionKind::Pid`: 1-based page number (0 = all pages of the chosen drawing).
+    pub pid_page: u32,
 }
 
 /// The white edge of the page, in millimetres. A letterhead needs a deeper one.
@@ -141,6 +177,10 @@ impl Default for ReportSetup {
             text: text.into(),
             on,
             new_page,
+            orientation: Orientation::Inherit,
+            align: TextAlign::Left,
+            pid_doc_id: String::new(),
+            pid_page: 0,
         };
         use SectionKind::*;
         ReportSetup {
@@ -231,6 +271,10 @@ pub enum SectionField {
     Text,
     On,
     NewPage,
+    Orientation,
+    Align,
+    PidDocId,
+    PidPage,
 }
 
 /// One change to the report. As elsewhere, the screen sends what changed and never
@@ -249,7 +293,22 @@ pub enum ReportEdit {
     },
     /// Adds an empty text section at the end.
     AddSection,
-    /// Removes a text section. The others can only be switched off.
+    /// Adds a repeatable custom block (Text, Table, Highlighted P&ID, or PageBreak).
+    #[serde(rename_all = "camelCase")]
+    AddBlock {
+        kind: SectionKind,
+        #[serde(default)]
+        title: String,
+        #[serde(default)]
+        after: Option<String>,
+        #[serde(default)]
+        orientation: Option<Orientation>,
+        #[serde(default)]
+        pid_doc_id: Option<String>,
+        #[serde(default)]
+        pid_page: Option<u32>,
+    },
+    /// Removes a repeatable block (Text, Table, Pid, PageBreak). Built-ins can only be switched off.
     RemoveSection {
         id: String,
     },
@@ -391,14 +450,15 @@ impl ReportSetup {
         for section in &mut self.sections {
             section.title = clean(&section.title);
             section.text = tidy_text(&section.text)?;
-            let again = section.kind != SectionKind::Text && !kinds.insert(section.kind as u8);
+            section.pid_doc_id = clean(&section.pid_doc_id);
+            let again = !section.kind.is_repeatable() && !kinds.insert(section.kind as u8);
             if section.id.is_empty() || !ids.insert(section.id.clone()) || again {
                 return Err(Error::Rule("Two sections of the report are the same. Remove one."));
             }
         }
         // A section that is missing comes back switched off, so it can be switched on.
         for standard in ReportSetup::default().sections {
-            if standard.kind != SectionKind::Text && !kinds.contains(&(standard.kind as u8)) {
+            if !standard.kind.is_repeatable() && !kinds.contains(&(standard.kind as u8)) {
                 self.sections.push(Section { on: false, ..standard });
             }
         }
@@ -427,6 +487,25 @@ impl ReportSetup {
                     SectionField::Text => section.text = value,
                     SectionField::On => section.on = on(&value),
                     SectionField::NewPage => section.new_page = on(&value),
+                    SectionField::Orientation => {
+                        section.orientation = match value.trim().to_ascii_lowercase().as_str() {
+                            "portrait" => Orientation::Portrait,
+                            "landscape" => Orientation::Landscape,
+                            _ => Orientation::Inherit,
+                        };
+                    }
+                    SectionField::Align => {
+                        section.align = match value.trim().to_ascii_lowercase().as_str() {
+                            "center" => TextAlign::Center,
+                            "right" => TextAlign::Right,
+                            _ => TextAlign::Left,
+                        };
+                    }
+                    SectionField::PidDocId => section.pid_doc_id = clean(&value),
+                    SectionField::PidPage => {
+                        let parsed = value.trim().parse::<u32>().unwrap_or(0);
+                        section.pid_page = parsed.min(999);
+                    }
                 }
             }
             ReportEdit::AddSection => self.sections.push(Section {
@@ -436,8 +515,49 @@ impl ReportSetup {
                 on: true,
                 ..Section::default()
             }),
+            ReportEdit::AddBlock { kind, title, after, orientation, pid_doc_id, pid_page } => {
+                if !kind.is_repeatable() {
+                    return Err(Error::Rule("That section can only appear once in a report."));
+                }
+                let default_title = match kind {
+                    SectionKind::Text => "New text block",
+                    SectionKind::Table => "Custom table",
+                    SectionKind::Pid => "Highlighted P&ID",
+                    SectionKind::PageBreak => "Page break",
+                    _ => "New section",
+                };
+                let default_text = match kind {
+                    SectionKind::Table => "Column 1 | Column 2\nItem A | Value A",
+                    _ => "",
+                };
+                let default_orientation = match kind {
+                    SectionKind::Pid => Orientation::Landscape,
+                    _ => Orientation::Inherit,
+                };
+                let section = Section {
+                    id: new_id(),
+                    kind,
+                    title: if clean(&title).is_empty() { default_title.into() } else { clean(&title) },
+                    text: default_text.into(),
+                    on: true,
+                    new_page: matches!(kind, SectionKind::Pid | SectionKind::PageBreak),
+                    orientation: orientation.unwrap_or(default_orientation),
+                    align: TextAlign::Left,
+                    pid_doc_id: clean(pid_doc_id.as_deref().unwrap_or("")),
+                    pid_page: pid_page.unwrap_or(0).min(999),
+                };
+                if let Some(after_id) = after.as_deref().filter(|s| !s.is_empty()) {
+                    if let Some(pos) = self.sections.iter().position(|s| s.id == after_id) {
+                        self.sections.insert(pos + 1, section);
+                    } else {
+                        self.sections.push(section);
+                    }
+                } else {
+                    self.sections.push(section);
+                }
+            }
             ReportEdit::RemoveSection { id } => {
-                if self.section(&id)?.kind != SectionKind::Text {
+                if !self.section(&id)?.kind.is_repeatable() {
                     return Err(Error::Rule("That section can be switched off, but not removed."));
                 }
                 self.sections.retain(|section| section.id != id);
@@ -558,7 +678,7 @@ mod tests {
         let mut layout = ReportSetup { sections: Vec::new(), ..Default::default() };
         layout.check().unwrap();
         assert!(layout.sections.iter().any(|s| s.kind == SectionKind::Hazop && !s.on));
-        assert!(layout.sections.iter().all(|s| s.kind != SectionKind::Text));
+        assert!(layout.sections.iter().all(|s| !s.kind.is_repeatable()));
     }
 
     #[test]
@@ -580,5 +700,78 @@ mod tests {
             .unwrap();
         assert_eq!(legacy.sections[0].kind, SectionKind::Checklists);
         assert!(legacy.sections.iter().any(|s| s.kind == SectionKind::Sce && !s.on));
+    }
+
+    #[test]
+    fn repeatable_blocks_and_per_section_orientation_and_pid_fields_work() {
+        let mut layout = ReportSetup::default();
+        layout
+            .change(ReportEdit::AddBlock {
+                kind: SectionKind::Pid,
+                title: "Unit 100 P&ID".into(),
+                after: Some("summary".into()),
+                orientation: Some(Orientation::Landscape),
+                pid_doc_id: Some("doc-1".into()),
+                pid_page: Some(2),
+            })
+            .unwrap();
+        layout
+            .change(ReportEdit::AddBlock {
+                kind: SectionKind::Table,
+                title: "Design Basis".into(),
+                after: None,
+                orientation: Some(Orientation::Portrait),
+                pid_doc_id: None,
+                pid_page: None,
+            })
+            .unwrap();
+        layout
+            .change(ReportEdit::AddBlock {
+                kind: SectionKind::PageBreak,
+                title: String::new(),
+                after: None,
+                orientation: Some(Orientation::Portrait),
+                pid_doc_id: None,
+                pid_page: None,
+            })
+            .unwrap();
+
+        let summary_idx = layout.sections.iter().position(|s| s.id == "summary").unwrap();
+        let pid = &layout.sections[summary_idx + 1];
+        assert_eq!(pid.kind, SectionKind::Pid);
+        assert_eq!(pid.orientation, Orientation::Landscape);
+        assert_eq!(pid.pid_doc_id, "doc-1");
+        assert_eq!(pid.pid_page, 2);
+        assert!(pid.new_page);
+
+        let pid_id = pid.id.clone();
+        layout
+            .change(ReportEdit::SetSection {
+                id: "matrix".into(),
+                field: SectionField::Orientation,
+                value: "portrait".into(),
+            })
+            .unwrap();
+        layout
+            .change(ReportEdit::SetSection { id: "method".into(), field: SectionField::Align, value: "center".into() })
+            .unwrap();
+        assert_eq!(layout.sections.iter().find(|s| s.id == "matrix").unwrap().orientation, Orientation::Portrait);
+        assert_eq!(layout.sections.iter().find(|s| s.id == "method").unwrap().align, TextAlign::Center);
+
+        // Repeatable blocks can be removed; built-in sections cannot.
+        layout.change(ReportEdit::RemoveSection { id: pid_id }).unwrap();
+        assert!(layout.change(ReportEdit::RemoveSection { id: "matrix".into() }).is_err());
+        assert!(
+            layout
+                .change(ReportEdit::AddBlock {
+                    kind: SectionKind::Hazop,
+                    title: String::new(),
+                    after: None,
+                    orientation: None,
+                    pid_doc_id: None,
+                    pid_page: None,
+                })
+                .is_err()
+        );
     }
 }

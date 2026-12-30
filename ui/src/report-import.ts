@@ -301,7 +301,7 @@ export function fromWord(file: Uint8Array, current: ReportSetup, readXml: ReadXm
   const section = (kind: SectionKind, title: string, text: string): Section => {
     const old = before.get(kind);
     return {
-      id: kind === 'text' ? crypto.randomUUID().slice(0, 8) : (old?.id ?? kind),
+      id: kind === 'text' || kind === 'table' || kind === 'pid' || kind === 'pagebreak' ? crypto.randomUUID().slice(0, 8) : (old?.id ?? kind),
       kind,
       title: title || old?.title || kind,
       text,
@@ -316,7 +316,13 @@ export function fromWord(file: Uint8Array, current: ReportSetup, readXml: ReadXm
     ...(contents ? [] : [before.get('contents')].filter((s): s is Section => !!s)),
     ...found.map((f) => section(f.kind, f.title, f.kind === 'contents' ? '' : f.lines.join('\n'))),
     ...current.sections.filter(
-      (s) => s.kind !== 'text' && !['cover', 'contents'].includes(s.kind) && !used.has(s.kind),
+      (s) =>
+        s.kind !== 'text' &&
+        s.kind !== 'table' &&
+        s.kind !== 'pid' &&
+        s.kind !== 'pagebreak' &&
+        !['cover', 'contents'].includes(s.kind) &&
+        !used.has(s.kind),
     ),
   ];
 
