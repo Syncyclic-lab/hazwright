@@ -796,7 +796,7 @@ try {
   const nodeToolBtn = await driver.findElement(By.xpath('//div[@aria-label="Markup tools"]//button[contains(normalize-space(),"Node")]'));
   await nodeToolBtn.click();
   await pause(200);
-  const pidOverlay = await driver.findElement(By.css('[data-testid="pid-tiled-canvas"]'));
+  const pidOverlay = await driver.wait(until.elementLocated(By.css('[data-testid="pid-tiled-canvas"]')), 15000);
   await driver
     .actions()
     .move({ origin: pidOverlay, x: -120, y: 0 })
@@ -1422,9 +1422,16 @@ try {
   console.log('PASS A18: Offline LAN Shared Room View supports PIN join, equal facilitator control handoff, per-cell locks, and live study sync');
 
   console.log('ALL GATE 0 + GATE 1 + GATE 2 + GATE 3 + GATE 4 + GATE 5 + GATE 6 ACCEPTANCE CHECKS PASSED');
+} catch (err) {
+  console.error('ACCEPTANCE TEST ERROR:', err);
+  throw err;
 } finally {
   kill();
   await driver?.quit().catch(() => {});
   driverProcess.kill();
-  rmSync(folder, { recursive: true, force: true });
+  try {
+    rmSync(folder, { recursive: true, force: true });
+  } catch {
+    // Windows may briefly keep the SQLite handle open while hazwright.exe exits.
+  }
 }
