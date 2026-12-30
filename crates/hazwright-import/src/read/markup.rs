@@ -21,7 +21,13 @@ pub fn read(text: &str, stem: &str) -> Result<Source, String> {
         && !head.contains("<html")
     {
         let tables = spreadsheet_xml(text)?;
-        return Ok(Source::Tables { format: "Excel XML spreadsheet", tables, document: false, notes: Vec::new() });
+        return Ok(Source::Tables {
+            format: "Excel XML spreadsheet",
+            tables,
+            document: false,
+            notes: Vec::new(),
+            hazwright: false,
+        });
     }
     let lower = head.to_lowercase();
     if !["<!doctype html", "<html", "<table", "<head", "<body", "<meta"].iter().any(|tag| lower.contains(tag)) {
@@ -31,7 +37,7 @@ pub fn read(text: &str, stem: &str) -> Result<Source, String> {
     }
     let tables = web_page(text, stem)?;
     let notes = vec!["Pictures in the web page are not imported.".into()];
-    Ok(Source::Tables { format: "web page", tables, document: true, notes })
+    Ok(Source::Tables { format: "web page", tables, document: true, notes, hazwright: false })
 }
 
 // ---- web pages ----

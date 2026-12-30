@@ -61,6 +61,8 @@ try {
   await pause();
   assert.equal(await focused(), 'Consequence', 'the cursor moves to the consequence');
   await type('Drum overfills', Key.ENTER);
+  assert.equal(await focused(), 'Before safeguards: not rated. Open the risk matrix');
+  await type(Key.TAB);
   assert.equal(await focused(), 'Add safeguard');
 
   // Reuse an earlier safeguard: two letters, Down, Enter.
@@ -317,11 +319,12 @@ try {
   assert.equal((await ratings())[0], '4D High', 'the sample cause is rated');
   await driver.executeScript(() => document.querySelectorAll('.rating')[1].click());
   await driver.wait(until.elementLocated(By.css('.picker')), 5000);
-  await type('4', 'b');
+  await type('4');
   await pause();
   await shot('picker');
-  await type(Key.ESCAPE);
+  await type('b');
   await pause();
+  assert.equal((await driver.findElements(By.css('.picker'))).length, 0, 'picker auto-closes after both values');
   assert.equal((await ratings())[1], '4B Medium');
 
   // The Room view shows the ratings of the cause being discussed.
@@ -330,27 +333,27 @@ try {
   await shot('room-rated');
   await driver.switchTo().window(main);
 
-  // Or pick severity and frequency in the row itself. Typing a code is enough.
-  const box = (name, row) =>
-    driver.executeScript(
-      (label, at) => document.querySelectorAll(`tbody [aria-label="${label}"]`)[at].focus(),
-      name,
-      row,
-    );
-  assert.equal((await ratings())[2], 'Matrix', 'the second cause is not rated yet');
-  await box('Before safeguards: severity', 1);
+  // Typing a sentence on the compact rating button must not set a rating (#1);
+  // Enter opens the picker, and two code keys rate and auto-close (#6).
+  assert.equal((await ratings())[2], 'Rate…', 'the second cause is not rated yet');
+  await driver.executeScript(() => document.querySelectorAll('.rating')[2].focus());
+  await type('Check the trip every year');
+  await pause();
+  assert.equal((await ratings())[2], 'Rate…', 'stray typing does not set a rating');
+  await type(Key.ENTER);
+  await driver.wait(until.elementLocated(By.css('.picker')), 5000);
   await type('4');
   await pause();
   assert.equal((await ratings())[2], 'Needs frequency');
-  await box('Before safeguards: frequency', 1);
   await type('d');
   await pause();
+  assert.equal((await driver.findElements(By.css('.picker'))).length, 0, 'picker closes automatically');
   assert.equal((await ratings())[2], '4D High');
   await shot('severity-frequency');
   await chord(Key.CONTROL, 'z');
   await chord(Key.CONTROL, 'z');
   await pause();
-  assert.equal((await ratings())[2], 'Matrix');
+  assert.equal((await ratings())[2], 'Rate…');
 
   // The team's own matrix: rename a rank and add a level, and the worksheet follows.
   await click('//button[normalize-space()="Study setup"]');
@@ -431,9 +434,9 @@ try {
   await click('//button[@role="menuitem"][normalize-space()="Move up"]');
   await pause();
   assert.equal((await columnNames())[0], 'Owner');
-  // Undo is on the setup page too, and says what it takes back.
+  // Single top-bar Undo works on the setup page too.
   for (let i = 0; i < 3; i++) {
-    await click('//button[normalize-space()="Undo: change HAZOP setup"]');
+    await click('//header//button[normalize-space()="Undo"]');
     await pause();
   }
   assert.deepEqual(await columnNames(), firstOrder);
@@ -447,7 +450,7 @@ try {
   await click('//button[@role="menuitem"][normalize-space()="Move up"]');
   await pause();
   assert.equal((await typeNames())[0], 'Vessel or tank');
-  await click('//button[normalize-space()="Undo: change HAZOP setup"]');
+  await click('//header//button[normalize-space()="Undo"]');
   await pause();
   assert.equal((await typeNames())[0], 'General');
   await driver.executeScript(() => document.querySelector('.setup-page').scrollTo(0, 0));
@@ -623,16 +626,15 @@ try {
   assert.ok((await listed()).includes('steady.hazw'));
   await shot('start');
 
-  // A new study cannot be made until both methods are chosen, standard or blank.
+  // A new study starts with sensible defaults preselected so Create study is enabled immediately (#12).
   const create = () => driver.findElement(By.xpath('//dialog[@open]//button[normalize-space()="Create study"]'));
   const choose = (group, id) => driver.findElement(By.css(`dialog[open] input[name="${group}"][value="${id}"]`)).click();
   await click2('//button[normalize-space()="New study"]');
   await driver.wait(until.elementLocated(By.css('dialog[open] .new-study')), 5000);
-  assert.equal(await create().isEnabled(), false, 'nothing is chosen in advance');
+  assert.equal(await create().isEnabled(), true, 'defaults are preselected so Create study is enabled on open');
+  await driver.findElement(By.css('dialog[open] details.template-fold summary')).click();
   await choose('hazop', 'guideword');
-  assert.equal(await create().isEnabled(), false, 'a LOPA method is still to choose');
   await choose('lopa', 'blank');
-  assert.equal(await create().isEnabled(), false, 'how to write LOPA numbers is still to choose');
   await choose('numbers', 'factor');
   assert.equal(await create().isEnabled(), true);
   await shot('new-study');

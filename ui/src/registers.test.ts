@@ -276,4 +276,14 @@ describe('High-Risk Scenarios Register', () => {
     expect(filterScenarios(reg.scenarios, { missingLopa: true, nodeId: 'n1' }).map((s) => s.ref)).toEqual(['1.1.2']);
     expect(filterScenarios(reg.scenarios, { hasLopaGap: true }).map((s) => s.ref)).toEqual(['1.1.1']);
   });
+
+  it('ignores untouched blank causes so refs stay aligned with report-content.ts (#5)', () => {
+    const study = buildFixture();
+    study.set('c-blank', entry('c-blank', 'scenario', { parent: 'd1', position: -1, text: '  ', detail: '' }));
+    const reg = buildRegisters(study);
+    const reportStudy = read(study, 'Test', '2026-12-29');
+    expect(reg.scenarios.find((s) => s.causeId === 'c-blank')).toBeUndefined();
+    expect(reg.scenarios.find((s) => s.causeId === 'c1')?.ref).toBe('1.1.1');
+    expect(reportStudy.refs.get('c1')).toBe('1.1.1');
+  });
 });

@@ -101,6 +101,16 @@ fn same_path(a: &Path, b: &Path) -> bool {
     normalize_path(a) == normalize_path(b)
 }
 
+const FILE_IN_USE_HINT: &str = "Could not overwrite the file because it is open in another program (such as Word, Excel, or Acrobat). Close it and try again.";
+
+fn is_file_in_use(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::PermissionDenied || matches!(error.raw_os_error(), Some(5 | 32))
+}
+
+fn format_write_error(prefix: &str, error: &std::io::Error) -> String {
+    if is_file_in_use(error) { FILE_IN_USE_HINT.to_owned() } else { format!("{prefix}: {error}") }
+}
+
 /// Writes bytes atomically via a sibling `.part` temp file and rename.
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -247,6 +257,14 @@ fn redo(app: AppHandle, current: State<Current>) -> Answer<Patch> {
 }
 
 #[tauri::command]
+fn clear_history(app: AppHandle, current: State<Current>) -> Answer<Opened> {
+    current.mutate(app, |study| {
+        study.clear_history()?;
+        study.load()
+    })
+}
+
+#[tauri::command]
 fn save_draft(app: AppHandle, current: State<Current>, draft: Option<String>) -> Answer<()> {
     current.mutate(app, |study| study.save_draft(draft.as_deref()))
 }
@@ -281,7 +299,13 @@ fn save_raw_checked(
         return Err(bad_ext.into());
     }
     write_atomic(&path, bytes).map_err(|error| {
-        format!("The {what} could not be written. If it is open in another program, close it and try again. ({error})")
+        if is_file_in_use(&error) {
+            FILE_IN_USE_HINT.to_owned()
+        } else {
+            format!(
+                "The {what} could not be written. If it is open in another program, close it and try again. ({error})"
+            )
+        }
     })
 }
 
@@ -312,7 +336,8 @@ fn save_pdf(request: tauri::ipc::Request) -> Answer<()> {
 #[tauri::command]
 fn save_setup(current: State<Current>, path: PathBuf) -> Answer<()> {
     let text = current.with(|study| study.setup_file())?;
-    write_atomic(&path, text.as_bytes()).map_err(|error| format!("The setup file could not be written: {error}"))
+    write_atomic(&path, text.as_bytes())
+        .map_err(|error| format_write_error("The setup file could not be written", &error))
 }
 
 #[tauri::command]
@@ -389,6 +414,7 @@ async fn open_room(app: AppHandle) -> Answer<()> {
     let room = WebviewWindowBuilder::new(&app, "room", WebviewUrl::App("index.html#room".into()))
         .title("Hazwright Room view")
         .inner_size(1280.0, 720.0)
+        .browser_accelerator_keys(false)
         .build()
         .map_err(|error| error.to_string())?;
     let main = app.get_webview_window("main").and_then(|window| window.current_monitor().ok().flatten());
@@ -573,12 +599,35 @@ async fn ai_request(request: AiHttpRequest) -> Answer<AiHttpResponse> {
     Ok(AiHttpResponse { status, ok, body: String::from_utf8_lossy(&bytes).into_owned() })
 }
 
+#[cfg(target_os = "windows")]
+fn disable_browser_accelerator_keys(window: &tauri::WebviewWindow) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3;
+    use windows_core::Interface;
+    let _ = window.with_webview(|wv| unsafe {
+        if let Ok(core) = wv.controller().CoreWebView2()
+            && let Ok(settings) = core.Settings()
+            && let Ok(settings3) = settings.cast::<ICoreWebView2Settings3>()
+        {
+            let _ = settings3.SetAreBrowserAcceleratorKeysEnabled(false);
+        }
+    });
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Current(Mutex::new(None)))
         .manage(PickedFiles::default())
         .manage(SecretVault::default())
+        .setup(|app| {
+            #[cfg(target_os = "windows")]
+            if let Some(window) = app.get_webview_window("main") {
+                disable_browser_accelerator_keys(&window);
+            }
+            #[cfg(not(target_os = "windows"))]
+            let _ = app;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             start,
             create_study,
@@ -590,6 +639,7 @@ fn main() {
             apply,
             undo,
             redo,
+            clear_history,
             save_draft,
             save_copy,
             encrypt_copy,
@@ -702,5 +752,23 @@ mod tests {
         ] {
             assert!(validate_request_url(rejected).is_err(), "expected URL to be rejected: {rejected}");
         }
+    }
+
+    #[test]
+    fn formats_file_in_use_write_errors_with_clear_hint() {
+        for err in [
+            std::io::Error::new(std::io::ErrorKind::PermissionDenied, "access denied"),
+            std::io::Error::from_raw_os_error(5),
+            std::io::Error::from_raw_os_error(32),
+        ] {
+            assert!(is_file_in_use(&err));
+            assert_eq!(format_write_error("The setup file could not be written", &err), FILE_IN_USE_HINT);
+        }
+        let other = std::io::Error::new(std::io::ErrorKind::NotFound, "missing");
+        assert!(!is_file_in_use(&other));
+        assert!(
+            format_write_error("The setup file could not be written", &other)
+                .starts_with("The setup file could not be written:")
+        );
     }
 }

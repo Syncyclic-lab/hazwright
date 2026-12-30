@@ -55,7 +55,7 @@ pub fn read(decoded: Decoded, stem: &str) -> Result<Source, String> {
         Vec::new()
     };
     let table = Table { name: stem.to_owned(), rows };
-    Ok(Source::Tables { format: "text table", tables: vec![table], document: false, notes })
+    Ok(Source::Tables { format: "text table", tables: vec![table], document: false, notes, hazwright: false })
 }
 
 fn parse(text: &str, delimiter: u8) -> Result<Vec<Vec<String>>, String> {

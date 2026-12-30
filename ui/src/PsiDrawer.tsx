@@ -82,17 +82,23 @@ export function PsiDrawer({ open, data, entries, activeNodeId, onChange, onClose
       </form>
 
       <div className="psi-filters">
-        <div className="psi-filter-tabs" role="tablist" aria-label="Filter by category">
-          {(['all', ...PARKING_LOT_CATEGORIES] as const).map((k) => (
-            <button key={k} type="button" role="tab" aria-selected={catFilter === k} className={catFilter === k ? 'active' : ''} onClick={() => setCatFilter(k)}>
-              {k === 'all' ? 'All' : PARKING_LOT_CATEGORY_LABELS[k]} ({counts[k]})
-            </button>
-          ))}
+        <div className="psi-filter-row">
+          <span className="psi-filter-label">Category:</span>
+          <div className="psi-filter-tabs" role="tablist" aria-label="Filter by category">
+            {(['all', ...PARKING_LOT_CATEGORIES] as const).map((k) => (
+              <button key={k} type="button" role="tab" aria-selected={catFilter === k} className={catFilter === k ? 'active' : ''} onClick={() => setCatFilter(k)}>
+                {k === 'all' ? 'All' : PARKING_LOT_CATEGORY_LABELS[k]} ({counts[k]})
+              </button>
+            ))}
+          </div>
         </div>
-        <div className="psi-status-toggle" role="group" aria-label="Filter by status">
-          {([['open', 'Open'], ['resolved', 'Resolved'], ['all', 'All']] as const).map(([st, l]) => (
-            <button key={st} type="button" className={stFilter === st ? 'active' : ''} onClick={() => setStFilter(st)}>{l}</button>
-          ))}
+        <div className="psi-filter-row">
+          <span className="psi-filter-label">Status:</span>
+          <div className="psi-status-toggle" role="group" aria-label="Filter by status">
+            {([['open', 'Open'], ['resolved', 'Resolved'], ['all', 'All']] as const).map(([st, l]) => (
+              <button key={st} type="button" className={stFilter === st ? 'active' : ''} onClick={() => setStFilter(st)}>{l}</button>
+            ))}
+          </div>
         </div>
       </div>
 

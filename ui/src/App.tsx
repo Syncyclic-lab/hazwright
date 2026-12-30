@@ -9,10 +9,10 @@ import { newId } from './columns';
 import { Commands, type Command } from './Commands';
 import { useDensity } from './density';
 import { DropHint, useFileDrop } from './drop';
-import { governanceOf, type ParkingCategory, type ParkingItem } from './governance';
+import { governanceOf, type ParkingCategory } from './governance';
 import { setupOf } from './hazop';
 import { NOTHING, recorded } from './lookback';
-import { formatNumber, KEY as LOPA_KEY, summarize } from './lopa';
+import { formatNumber, KEY as LOPA_KEY, sheetsOf, summarize } from './lopa';
 import { Lopa } from './LopaScreen';
 import { Menu } from './Menu';
 import type { StudyMode } from './methodologies';
@@ -37,6 +37,7 @@ import {
   type DeviationStatus, type JumpTarget,
 } from './quality';
 import { addTemplate, remember, sortDropped, tally } from './recent';
+import type { RegisterTab } from './registers';
 import { ReportScreen } from './ReportScreen';
 import type { StudyRecord } from './revalidation';
 import { matrixOf } from './risk';
@@ -62,6 +63,13 @@ type AuditResult = ReturnType<typeof auditStudy>;
 type SectionName = Extract<Action, { do: 'setSection' }>['section'];
 type Study = { path: string; title: string; entries: Entries; undo: string | null; redo: string | null; encrypted: boolean };
 type Unsaved = { action: Action; words: string; reason: string };
+type DeleteConfirm = {
+  id: string;
+  title: string;
+  summary: string;
+  deletedMessage: string;
+  lopaSheets: string[];
+};
 type PromoteTarget = {
   recText: string;
   fallbackCause: string;
@@ -81,18 +89,16 @@ type UnlockState = {
 };
 type View =
   | 'projects' | 'hazop' | 'lopa' | 'pid' | 'checklists' | 'bowtie' | 'methodologies'
-  | 'registers' | 'sce' | 'revalidation' | 'cmms' | 'quality' | 'governance' | 'report' | 'setup';
+  | 'registers' | 'revalidation' | 'cmms' | 'quality' | 'report' | 'setup';
 
 const lazyPick = <M, K extends keyof M>(load: () => Promise<M>, key: K) =>
   lazy(() => load().then((m) => ({ default: m[key] as unknown as ComponentType<M[K] extends ComponentType<infer P> ? P : never> })));
 
 const LazyImport = lazyPick(() => import('./ImportScreen'), 'Import');
 const LazyPidStudioScreen = lazyPick(() => import('./PidStudioScreen'), 'PidStudioScreen');
-const LazySceScreen = lazyPick(() => import('./SceScreen'), 'SceScreen');
 const LazyCmmsScreen = lazyPick(() => import('./CmmsScreen'), 'CmmsScreen');
 const LazyQualityScreen = lazyPick(() => import('./QualityScreen'), 'QualityScreen');
 const LazyRegistersScreen = lazyPick(() => import('./RegistersScreen'), 'RegistersScreen');
-const LazyGovernanceScreen = lazyPick(() => import('./GovernanceScreen'), 'GovernanceScreen');
 const LazyQuickParkingLot = lazyPick(() => import('./GovernanceScreen'), 'QuickParkingLot');
 const LazyAiAssistant = lazyPick(() => import('./AiAssistant'), 'AiAssistant');
 const LazyDailyWrapUp = lazyPick(() => import('./DailyWrapUp'), 'DailyWrapUp');
@@ -212,7 +218,7 @@ const KEY_HELP = [
   ['Ctrl+Shift+A', 'AI Assistant'], ['Ctrl+Shift+D', 'Row spacing'], ['Ctrl+Shift+P', 'Freeze Room view'], ['Ctrl+K', 'Any command'],
 ];
 
-const GO_TO_SPECS: { view: View; name: string; keys?: string; keywords?: string }[] = [
+const GO_TO_SPECS: { view: View; name: string; keys?: string; keywords?: string; registersTab?: RegisterTab }[] = [
   { view: 'projects', name: 'Go to Project', keywords: 'hub modules study mode files' },
   { view: 'hazop', name: 'Go to HAZOP' },
   { view: 'lopa', name: 'Go to LOPA', keys: 'Ctrl+L' },
@@ -220,20 +226,30 @@ const GO_TO_SPECS: { view: View; name: string; keys?: string; keywords?: string 
   { view: 'checklists', name: 'Go to Checklists', keywords: 'osha human factors facility siting compliance builder' },
   { view: 'bowtie', name: 'Go to Bowtie', keywords: 'barriers threats top event consequences degradation svg' },
   { view: 'methodologies', name: 'Go to Risk Assessments', keywords: 'tra jsa what-if fmea rpn swift custom methodology' },
-  { view: 'registers', name: 'Go to Registers', keywords: 'recommendations safeguards ipl high risk scenarios' },
-  { view: 'sce', name: 'Go to SCE Register', keywords: 'safety critical equipment tags ipl independence pfd rrf' },
+  { view: 'registers', name: 'Go to Registers', keywords: 'recommendations safeguards ipl high risk scenarios', registersTab: 'recommendations' },
+  { view: 'registers', name: 'Go to SCE Register', keywords: 'safety critical equipment tags ipl independence pfd rrf', registersTab: 'sce' },
   { view: 'revalidation', name: 'Go to Revalidation & MOC', keywords: '5-year diff baseline change log moc attachments appendices' },
   { view: 'cmms', name: 'Go to CMMS / Action Sync', keywords: 'sap pm maximo jira webhook work order notification actions sync' },
   { view: 'quality', name: 'Go to Quality', keywords: 'audit completeness issues checks review' },
-  { view: 'governance', name: 'Go to Governance', keywords: 'parking lot team attendance drawings pid checklists osha' },
   { view: 'report', name: 'Go to Report', keywords: 'pdf export print word excel template' },
 ];
 
 const HEADER_MODULES: { key?: ModuleKey; view: View; label: string }[] = [
-  { view: 'projects', label: 'Project' }, { key: 'hazop', view: 'hazop', label: 'HAZOP' },
-  { key: 'lopa', view: 'lopa', label: 'LOPA' }, { key: 'pid', view: 'pid', label: 'P&ID' },
-  { key: 'checklists', view: 'checklists', label: 'Checklists' }, { key: 'bowties', view: 'bowtie', label: 'Bowtie' },
-  { key: 'methodologies', view: 'methodologies', label: 'Methods' }, { view: 'report', label: 'Report' },
+  { key: 'hazop', view: 'hazop', label: 'HAZOP' },
+  { key: 'lopa', view: 'lopa', label: 'LOPA' },
+  { key: 'pid', view: 'pid', label: 'P&ID' },
+  { view: 'report', label: 'Report' },
+];
+
+const TOOL_ITEMS: { view: View; label: string; shortLabel: string; registersTab?: RegisterTab }[] = [
+  { view: 'bowtie', label: 'Bowtie', shortLabel: 'Bowtie' },
+  { view: 'checklists', label: 'Checklists', shortLabel: 'Checklists' },
+  { view: 'methodologies', label: 'Methods', shortLabel: 'Methods' },
+  { view: 'registers', label: 'Registers & SCE', shortLabel: 'Registers', registersTab: 'recommendations' },
+  { view: 'revalidation', label: 'Revalidation & MOC', shortLabel: 'Revalidation' },
+  { view: 'cmms', label: 'CMMS / Action Sync', shortLabel: 'CMMS' },
+  { view: 'quality', label: 'Quality', shortLabel: 'Quality' },
+  { view: 'projects', label: 'Project', shortLabel: 'Project' },
 ];
 
 const EMPTY_MAP: Entries = new Map();
@@ -486,11 +502,15 @@ export function App() {
   const [unlock, setUnlock] = useState<UnlockState | null>(null);
   const [encCopy, setEncCopy] = useState<{ pass: string; confirm: string } | null>(null);
   const [promote, setPromote] = useState<PromoteTarget | null>(null);
+  const [deleteConfirm, setDeleteConfirm] = useState<DeleteConfirm | null>(null);
+  const [registersTab, setRegistersTab] = useState<RegisterTab>('recommendations');
+  const [sessionStartReq, setSessionStartReq] = useState(0);
   const [setupTab, setSetupTab] = useState<string>();
   const [error, setError] = useState('');
   const [damagedStudy, setDamagedStudy] = useState<{ path: string; passphrase?: string } | null>(null);
   const [recovering, setRecovering] = useState(false);
   const [note, setNote] = useState('');
+  const [noteUndo, setNoteUndo] = useState(false);
   const [unsaved, setUnsaved] = useState<Unsaved[]>([]);
   const [density, switchDensity] = useDensity();
   const [roomOpen, setRoomOpen] = useState(false);
@@ -501,6 +521,19 @@ export function App() {
   useEffect(() => {
     if (aiOpen && !aiEverOpened) setAiEverOpened(true);
   }, [aiOpen, aiEverOpened]);
+
+  // Block browser default context menu outside editable text inputs (#26).
+  useEffect(() => {
+    const onContextMenu = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && (target.matches('input, textarea') || target.isContentEditable || target.closest('[contenteditable="true"]'))) {
+        return;
+      }
+      event.preventDefault();
+    };
+    window.addEventListener('contextmenu', onContextMenu);
+    return () => window.removeEventListener('contextmenu', onContextMenu);
+  }, []);
 
   const entries = study?.entries ?? EMPTY_MAP;
   const index = useMemo(() => buildIndex(entries), [entries]);
@@ -513,6 +546,17 @@ export function App() {
   const pidData = useMemo(() => pidStudioOf(entries), [pidEntry]);
   const sessionsEntry = entries.get('setup:sessions');
   const sessionsData = useMemo(() => sessionsOf(entries), [sessionsEntry]);
+  const activeSession = useMemo(() => getActiveSession(sessionsData), [sessionsData]);
+  const { parkingCount, psiCount } = useMemo(() => {
+    let park = 0, psi = 0;
+    for (const item of sessionsData.parkingLot) {
+      if (!item.resolved) {
+        park++;
+        if (item.category === 'psi-gap') psi++;
+      }
+    }
+    return { parkingCount: park, psiCount: psi };
+  }, [sessionsData.parkingLot]);
   const hazopEntry = entries.get('setup:hazop');
   const setup = useMemo(() => setupOf(entries), [hazopEntry]);
   const matrixEntry = entries.get('setup:matrix');
@@ -544,6 +588,7 @@ export function App() {
 
   const queue = useRef(Promise.resolve());
   const focusNext = useRef<string | null>(null);
+  const selectNext = useRef(false);
   const typing = useRef<{ scenario: string | null; text: string }>({ scenario: null, text: '' });
   const stayOpen = useRef(false);
   const roomData = useRef<RoomData | null>(null);
@@ -637,6 +682,8 @@ export function App() {
     setReturnToPid(null);
     setPidInitialViewport(null);
     setPromote(null);
+    setDeleteConfirm(null);
+    setNoteUndo(false);
   }, []);
 
   const show = useCallback(
@@ -669,8 +716,11 @@ export function App() {
       resetTransient();
       const recovered = where && draft?.text ? `Recovered what you were typing: “${draft.text}”. Press Enter to keep it.` : '';
       setNote([opened.notice, recovered].filter(Boolean).join(' '));
+      setNoteUndo(false);
       const firstDev = idx.nodes[0] ? idx.childrenOf(idx.nodes[0].id)[0] : undefined;
-      focusNext.current = where && draft ? draft.cell : firstDev ? `add:cause:${firstDev.id}` : null;
+      const firstDevHasCauses = firstDev ? idx.childrenOf(firstDev.id).some((c) => c.kind === 'scenario') : false;
+      focusNext.current = where && draft ? draft.cell : firstDev && !firstDevHasCauses ? `add:cause:${firstDev.id}` : null;
+      selectNext.current = false;
 
       if (map.has('setup:governance')) {
         const openedPath = opened.path;
@@ -704,7 +754,11 @@ export function App() {
     const cell = document.querySelector<HTMLElement>(`[data-cell="${CSS.escape(focusNext.current)}"]`);
     if (cell) {
       cell.focus();
+      if (selectNext.current && (cell instanceof HTMLInputElement || cell instanceof HTMLTextAreaElement)) {
+        cell.select();
+      }
       focusNext.current = null;
+      selectNext.current = false;
     }
   });
 
@@ -770,7 +824,18 @@ export function App() {
     setDeviationId(id);
     setRestored(null);
     typing.current = { scenario: null, text: '' };
-    focusNext.current = `add:cause:${id}`;
+    const hasCauses = id ? index.childrenOf(id).some((c) => c.kind === 'scenario') : false;
+    if (!hasCauses && id) {
+      focusNext.current = `add:cause:${id}`;
+      selectNext.current = false;
+    } else {
+      focusNext.current = null;
+      selectNext.current = false;
+      requestAnimationFrame(() => {
+        document.querySelector('.sheet-scroll')?.scrollTo({ top: 0 });
+        document.querySelector('.body > main')?.scrollTo({ top: 0 });
+      });
+    }
   };
   const goNode = (id: string) => goDeviation(index.childrenOf(id)[0]?.id ?? '', id);
   const goView = (next: View) => {
@@ -878,11 +943,6 @@ export function App() {
     );
   };
 
-  const promoteToRecommendation = (item: ParkingItem, targetNodeId?: string) =>
-    promoteTextToNode(item.text, 'Parking lot follow-up', 'parking lot item', targetNodeId || item.nodeId, item.deviationId, (id) =>
-      send({ do: 'governance', edit: { change: 'markPromoted', id: item.id, promotedItemId: id } }),
-    );
-
   const newNode = (typeId?: string) => {
     flush();
     setView('hazop');
@@ -890,7 +950,143 @@ export function App() {
     const type = setup.nodeTypes.find((t) => t.id === typeId) ?? setup.nodeTypes[0];
     send({ do: 'addNode', name, intent: '', deviations: type?.deviations ?? DEFAULT_DEVIATIONS }, (patch) => {
       const added = created(patch, 'node');
-      if (added) { setNodeId(added.id); setDeviationId(''); focusNext.current = `${added.id}:text`; }
+      if (added) {
+        setNodeId(added.id);
+        setDeviationId('');
+        focusNext.current = `${added.id}:text`;
+        selectNext.current = true;
+      }
+    });
+  };
+
+  const handleSetDeviationStatus = useCallback(
+    (id: string, status: DeviationStatus) => send({ do: 'setValues', id, values: { [DEVIATION_STATUS_KEY]: status } }),
+    [send],
+  );
+
+  const handleAddConsequence = useCallback(
+    (scenarioId: string) => {
+      flush();
+      const curEntries = studyRef.current?.entries ?? entriesRef.current;
+      const src = curEntries.get(scenarioId);
+      if (!src || !src.parent) return;
+      const groupId = src.values['cause.group']?.trim() || src.id;
+      const addAction: Action = {
+        do: 'addScenario',
+        deviation: src.parent,
+        after: src.id,
+        cause: src.text,
+        values: { 'cause.group': groupId },
+      };
+      const onAdded = (patch: Patch) => {
+        const added = created(patch, 'scenario');
+        if (added) {
+          focusNext.current = `${added.id}:detail`;
+          selectNext.current = false;
+        }
+      };
+      if (!src.values['cause.group']?.trim()) {
+        send(
+          {
+            do: 'batch',
+            label: 'add consequence',
+            actions: [{ do: 'setValues', id: src.id, values: { 'cause.group': groupId } }, addAction],
+          },
+          onAdded,
+        );
+      } else {
+        send(addAction, onAdded);
+      }
+    },
+    [send],
+  );
+
+  const requestDelete = useCallback(
+    (id: string) => {
+      flush();
+      const curEntries = studyRef.current?.entries ?? entriesRef.current;
+      const target = curEntries.get(id);
+      if (!target) return;
+      if (target.kind !== 'node' && target.kind !== 'deviation' && target.kind !== 'scenario') {
+        send({ do: 'delete', id });
+        return;
+      }
+      const curIndex = buildIndex(curEntries);
+      const affectedScenarios = new Set<string>();
+      let causeCount = 0;
+      if (target.kind === 'node') {
+        for (const dev of curIndex.childrenOf(target.id)) {
+          for (const sc of curIndex.childrenOf(dev.id)) {
+            if (sc.kind === 'scenario') {
+              affectedScenarios.add(sc.id);
+              causeCount++;
+            }
+          }
+        }
+      } else if (target.kind === 'deviation') {
+        for (const sc of curIndex.childrenOf(target.id)) {
+          if (sc.kind === 'scenario') {
+            affectedScenarios.add(sc.id);
+            causeCount++;
+          }
+        }
+      } else {
+        affectedScenarios.add(target.id);
+        causeCount = 1;
+      }
+
+      const lopaSheets = sheetsOf(curEntries)
+        .map((s, i) => ({ sheet: s, label: s.text.trim() || `LOPA sheet ${i + 1}` }))
+        .filter(({ sheet }) => affectedScenarios.has(sheet.values[LOPA_KEY.from] ?? ''))
+        .map(({ label }) => label);
+
+      const pluralCauses = `${causeCount} ${causeCount === 1 ? 'cause' : 'causes'}`;
+      if (target.kind === 'scenario') {
+        const label = target.text.trim()
+          ? `Cause “${target.text.trim().slice(0, 60)}${target.text.trim().length > 60 ? '…' : ''}”`
+          : 'Cause';
+        const lopaNote = lopaSheets.length
+          ? ` (${lopaSheets.length} LOPA ${lopaSheets.length === 1 ? 'sheet' : 'sheets'} unlinked)`
+          : '';
+        send({ do: 'delete', id }, () => {
+          setNote(`${label} deleted${lopaNote}.`);
+          setNoteUndo(true);
+        });
+        return;
+      }
+
+      const label = target.text.trim() || (target.kind === 'node' ? 'Unnamed node' : 'Unnamed deviation');
+      const deletedMessage = causeCount > 0 ? `${label} deleted (${pluralCauses}).` : `${label} deleted.`;
+      const hasContent = causeCount > 0 || lopaSheets.length > 0;
+      if (!hasContent) {
+        send({ do: 'delete', id }, () => {
+          setNote(deletedMessage);
+          setNoteUndo(true);
+        });
+        return;
+      }
+
+      setDeleteConfirm({
+        id,
+        title: causeCount > 0 ? `Delete ${label} (${pluralCauses})?` : `Delete ${label}?`,
+        summary:
+          target.kind === 'node'
+            ? `This removes ${label} and its ${pluralCauses}. You can restore it with Undo.`
+            : `This removes ${label} and its ${pluralCauses}. You can restore it with Undo.`,
+        deletedMessage,
+        lopaSheets,
+      });
+    },
+    [send],
+  );
+
+  const confirmDelete = () => {
+    if (!deleteConfirm) return;
+    const pending = deleteConfirm;
+    setDeleteConfirm(null);
+    send({ do: 'delete', id: pending.id }, () => {
+      setNote(pending.deletedMessage);
+      setNoteUndo(true);
     });
   };
 
@@ -914,7 +1110,11 @@ export function App() {
 
   const history = (way: 'undo' | 'redo') => {
     const { cell } = flush();
-    run(async () => { receive(await (way === 'undo' ? api.undo() : api.redo())); focusNext.current = cell; });
+    run(async () => {
+      receive(await (way === 'undo' ? api.undo() : api.redo()));
+      if (way === 'undo') setNoteUndo(false);
+      focusNext.current = cell;
+    });
   };
 
   const onCause = (action: (scenario: string) => Action) => {
@@ -1018,6 +1218,8 @@ export function App() {
       const nextProject: ProjectConfig = { ...base, projectName: base.projectName || title, studyMode: mode, enabledModules: defaultModulesForMode(mode) };
       if (mode !== 'hazop-lopa') await apply({ do: 'setSection', section: 'project', json: serializeProjectConfig(nextProject) });
       if (nextProject.enabledModules.hazop) await apply({ do: 'addNode', name: 'Node 1', intent: '', deviations: setupOf(initial).nodeTypes[0]?.deviations ?? DEFAULT_DEVIATIONS });
+      const clean = await api.clearHistory();
+      show(clean);
       setView(primaryViewForMode(mode));
     }));
   };
@@ -1315,7 +1517,7 @@ export function App() {
       const { cell } = flush();
       send({ do: 'move', id, by }, () => (focusNext.current = cell ?? `${id}:text`));
     },
-    remove: (id) => { flush(); send({ do: 'delete', id }); },
+    remove: (id) => requestDelete(id),
     batch: (label, actions) => { if (actions.length) { flush(); send({ do: 'batch', label, actions }); } },
     pasteCauses: (plan: CausePastePlan) => {
       flush();
@@ -1336,6 +1538,7 @@ export function App() {
         const added = patch.changes.filter((c) => !c.before && c.after?.kind === 'scenario').map((c) => c.after!);
         if (added.length) {
           setNote(`Pasted ${added.length} ${added.length === 1 ? 'cause' : 'causes'}.`);
+          setNoteUndo(false);
           focusNext.current = `${added[0]!.id}:text`;
         }
       });
@@ -1347,7 +1550,7 @@ export function App() {
       if (deviationRef.current) draftCopy.push({ deviation: deviationRef.current.id, cell, text });
     },
     typing: (scenario, text) => { typing.current = { scenario: scenario ?? typing.current.scenario, text }; publishRoom(); },
-  }), [draftCopy, lopaFrom, newCause, publishRoom, run, send]);
+  }), [draftCopy, lopaFrom, newCause, publishRoom, requestDelete, run, send]);
 
   const openPanel = (fn: () => void) => () => { flush(); fn(); };
   const cmd = (group: Command['group'], name: string, run: () => void, keys?: string, keywords?: string, note?: Command['note']): Command => ({
@@ -1358,7 +1561,14 @@ export function App() {
     ? [
         { name: 'New cause', keys: 'Ctrl+Enter', run: () => deviation && newCause(deviation.id, null, '') },
         { name: 'Copy cause', keys: 'Ctrl+D', run: () => onCause((id) => ({ do: 'copyScenario', id })) },
-        { name: 'Delete cause', keys: 'Ctrl+Shift+Delete', run: () => onCause((id) => ({ do: 'delete', id })) },
+        {
+          name: 'Delete cause',
+          keys: 'Ctrl+Shift+Delete',
+          run: () => {
+            const { scenario } = flush();
+            if (scenario) requestDelete(scenario);
+          },
+        },
         { name: 'Move cause up', keys: 'Alt+Up', run: () => onCause((id) => ({ do: 'move', id, by: -1 })) },
         { name: 'Move cause down', keys: 'Alt+Down', run: () => onCause((id) => ({ do: 'move', id, by: 1 })) },
         {
@@ -1368,14 +1578,25 @@ export function App() {
             if (added) { setDeviationId(added.id); focusNext.current = `${added.id}:text`; }
           })),
         },
-        { name: 'Delete this deviation', run: () => deviation && send({ do: 'delete', id: deviation.id }) },
-        { name: 'Delete this node', run: () => node && send({ do: 'delete', id: node.id }) },
+        { name: 'Delete this deviation', run: () => deviation && requestDelete(deviation.id) },
+        { name: 'Delete this node', run: () => node && requestDelete(node.id) },
       ]
     : [];
 
   const commands: Command[] = study
     ? [
-        ...GO_TO_SPECS.map((s) => cmd('Go to', s.name, () => goView(s.view), s.keys, s.keywords)),
+        ...GO_TO_SPECS.map((s) =>
+          cmd(
+            'Go to',
+            s.name,
+            () => {
+              if (s.registersTab) setRegistersTab(s.registersTab);
+              goView(s.view);
+            },
+            s.keys,
+            s.keywords,
+          ),
+        ),
         ...index.nodes.map((n) => cmd('Go to', `Go to node: ${n.text}`, () => goNode(n.id))),
         ...sheets.map(({ sheet, verdict }, i): Command => cmd(
           'Go to',
@@ -1399,8 +1620,8 @@ export function App() {
         cmd('Edit', 'New LOPA sheet', newLopa),
         cmd('Workshop and projector', 'Open AI Assistant', openPanel(() => setAiOpen((o) => !o)), 'Ctrl+Shift+A', 'ai ollama claude openai gemini local llm suggest brainstorm'),
         cmd('Workshop and projector', 'Quick parking lot', openPanel(() => setQuickParkingOpen(true)), 'Ctrl+Shift+N', 'note question follow up issue'),
-        cmd('Workshop and projector', 'Toggle PSI / Parking Lot drawer', openPanel(() => setPsiDrawerOpen((o) => !o)), 'Ctrl+Shift+Q', 'psi gap parking lot assumption redline drawer'),
-        cmd('Workshop and projector', '4:30 PM Daily Wrap-Up', openPanel(() => setWrapUpOpen(true)), undefined, 'daily summary brief plant manager email attendance'),
+        cmd('Workshop and projector', 'Toggle Parking lot drawer', openPanel(() => setPsiDrawerOpen((o) => !o)), 'Ctrl+Shift+Q', 'psi gap parking lot assumption redline drawer'),
+        cmd('Workshop and projector', 'Daily summary', openPanel(() => setWrapUpOpen(true)), undefined, '4:30 pm wrap up daily summary brief plant manager email attendance'),
         cmd('Workshop and projector', 'Open Room view', openRoom, undefined, 'projector'),
         cmd('Workshop and projector', 'Freeze or unfreeze the Room view', () => room.toggleFreeze(), 'Ctrl+Shift+P'),
         cmd('Workshop and projector', 'Switch row spacing: compact or comfortable', switchDensity, 'Ctrl+Shift+D', 'density'),
@@ -1419,7 +1640,7 @@ export function App() {
   useEffect(() => {
     const GLOBAL_KEYS: Record<string, string> = {
       'ctrl+shift+a': 'Open AI Assistant', 'ctrl+f': 'Find in study', 'ctrl+h': 'Find and replace',
-      'ctrl+shift+n': 'Quick parking lot', 'ctrl+shift+q': 'Toggle PSI / Parking Lot drawer',
+      'ctrl+shift+n': 'Quick parking lot', 'ctrl+shift+q': 'Toggle Parking lot drawer',
       'ctrl+shift+s': 'Export study file', 'ctrl+l': 'Go to LOPA',
     };
     const HAZOP_KEYS: Record<string, string> = {
@@ -1582,6 +1803,35 @@ export function App() {
     </Dialog>
   );
 
+  const deleteConfirmDialog = deleteConfirm && (
+    <Dialog
+      title={deleteConfirm.title}
+      primaryText="Delete"
+      secondaryText="Cancel"
+      onPrimary={confirmDelete}
+      onSecondary={() => setDeleteConfirm(null)}
+      onClose={() => setDeleteConfirm(null)}
+    >
+      <div className="passphrase-dialog">
+        <p>{deleteConfirm.summary}</p>
+        {deleteConfirm.lopaSheets.length > 0 && (
+          <div className="delete-confirm-lopa" role="alert">
+            <strong>
+              {deleteConfirm.lopaSheets.length === 1
+                ? '1 LOPA sheet will lose its HAZOP cause link:'
+                : `${deleteConfirm.lopaSheets.length} LOPA sheets will lose their HAZOP cause link:`}
+            </strong>
+            <ul>
+              {deleteConfirm.lopaSheets.map((name, i) => (
+                <li key={`${name}-${i}`}>{name}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+    </Dialog>
+  );
+
   const dragging = useFileDrop((paths) => {
     if (document.querySelector('dialog[open]')) return;
     const { file, setups } = sortDropped(paths);
@@ -1630,11 +1880,12 @@ export function App() {
   const lopaTally = sheets.length ? `LOPA: ${met} of ${sheets.length} meet target` : '';
   const qualityBadge = audit
     ? {
-        label: audit.counts.error || audit.counts.warning ? qualitySummaryText(audit.counts) : `Quality: ${audit.health.score}`,
+        label: qualitySummaryText(audit.counts),
         tone: (audit.counts.error > 0 ? 'error' : audit.counts.warning > 0 ? 'warn' : 'ok') as 'error' | 'warn' | 'ok',
         onOpen: () => goView('quality'),
       }
     : undefined;
+  const activeTool = TOOL_ITEMS.find((t) => t.view === view);
 
   const selectNodeWithFirstDev = (id: string) => {
     setNodeId(id);
@@ -1652,7 +1903,7 @@ export function App() {
           items={[
             { name: 'New study', run: newStudy }, { name: 'Open a study', run: openStudy },
             { name: 'Import an existing PHA', run: importPha }, { name: 'Export study file', run: saveCopy },
-            { name: 'Export encrypted copy…', run: startEncryptCopy }, { name: 'Export PDF report', run: () => goView('report') },
+            { name: 'Export encrypted copy…', run: startEncryptCopy }, { name: 'Report…', run: () => goView('report') },
             { name: 'Start screen', run: closeStudy },
           ]}
         />
@@ -1666,26 +1917,48 @@ export function App() {
           ))}
           <Button kind="subtle" aria-current={view === 'setup' || undefined} onClick={() => openSetup(view === 'lopa' ? 'lopa' : undefined)}>Study setup</Button>
         </span>
-        <Menu
-          label="More"
-          items={[
-            { name: 'Registers', run: () => goView('registers') }, { name: 'SCE Register', run: () => goView('sce') },
-            { name: 'Revalidation & MOC', run: () => goView('revalidation') }, { name: 'CMMS / Action Sync', run: () => goView('cmms') },
-            { name: 'Quality', run: () => goView('quality') }, { name: 'Governance', run: () => goView('governance') },
-          ]}
-        />
-        {modules.hazop && <span className="group"><Button kind="subtle" onClick={() => newNode()}>New node</Button></span>}
+        <span className={activeTool ? 'tools-menu is-active' : 'tools-menu'}>
+          <Menu
+            label={activeTool ? `Tools: ${activeTool.shortLabel}` : 'Tools'}
+            name="Tools"
+            items={TOOL_ITEMS.map((item) => ({
+              name: item.label,
+              run: () => {
+                if (item.registersTab) setRegistersTab(item.registersTab);
+                goView(item.view);
+              },
+            }))}
+          />
+        </span>
         <Button kind="subtle" aria-pressed={aiOpen} title="AI Assistant (Ctrl+Shift+A)" onClick={() => setAiOpen((o) => !o)}>AI</Button>
         <details className="keys">
           <summary>Keys</summary>
           <dl>{KEY_HELP.map(([keys, does]) => <div key={keys}><dt>{keys}</dt><dd>{does}</dd></div>)}</dl>
         </details>
-        <Button onClick={() => setCommandsOpen(true)}>Commands (Ctrl+K)</Button>
+        <Button title="Commands (Ctrl+K)" onClick={() => setCommandsOpen(true)}>Commands</Button>
         <Button kind="primary" onClick={openRoom}>Room view</Button>
       </header>
-      <SessionStampBar data={sessionsData} entries={study.entries} activeNodeId={node?.id ?? null} onChange={handleSessionsChange} onOpenWrapUp={() => setWrapUpOpen(true)} onOpenPsiDrawer={() => setPsiDrawerOpen((o) => !o)} />
+      <SessionStampBar
+        data={sessionsData}
+        entries={study.entries}
+        activeNodeId={node?.id ?? null}
+        startRequest={sessionStartReq}
+        onChange={handleSessionsChange}
+        onOpenWrapUp={() => setWrapUpOpen(true)}
+        onOpenPsiDrawer={() => setPsiDrawerOpen((o) => !o)}
+      />
       {damagedErrorBanner ?? (error && <Message kind="error" text={error} onClose={clearError} />)}
-      {note && <Message kind="info" text={note} onClose={() => setNote('')} />}
+      {note && (
+        noteUndo && study.undo ? (
+          <div className="message info" role="status">
+            <p>{note}</p>
+            <Button kind="primary" onClick={() => { setNote(''); setNoteUndo(false); history('undo'); }}>Undo</Button>
+            <Button kind="subtle" aria-label="Close message" onClick={() => { setNote(''); setNoteUndo(false); }}>✕</Button>
+          </div>
+        ) : (
+          <Message kind="info" text={note} onClose={() => { setNote(''); setNoteUndo(false); }} />
+        )
+      )}
       {unsaved.map((entry, i) => (
         <div className="unsaved" role="alert" key={i}>
           <p><strong>Not saved:</strong> “{entry.words}”<small>{entry.reason}</small></p>
@@ -1694,7 +1967,7 @@ export function App() {
         </div>
       ))}
       {view === 'setup' ? (
-        <Setup first={setupTab} entries={study.entries} send={send} files={files} undo={study.undo} onUndo={() => history('undo')} />
+        <Setup first={setupTab} entries={study.entries} send={send} files={files} />
       ) : view === 'report' ? (
         <ReportScreen entries={study.entries} title={study.title} send={send} onExportStudy={saveCopy} onOpenQuality={() => goView('quality')} />
       ) : view === 'lopa' ? (
@@ -1731,12 +2004,15 @@ export function App() {
                 key={study.path} studyKey={study.path} index={index} setup={setup} node={node}
                 deviationId={deviation?.id ?? ''} onNode={goNode} onDeviation={goDeviation}
                 onAddNode={newNode} onAddDeviation={newDeviation}
+                onSetDeviationStatus={handleSetDeviationStatus}
               />
               {deviation ? (
                 <Sheet
                   entries={study.entries} index={index} node={node} deviation={deviation} setup={setup}
                   matrix={matrix} restored={restored} edits={edits} tagCatalog={tagCatalog}
                   onOpenBowtieFromScenario={handleOpenBowtieFromScenario}
+                  onSetDeviationStatus={handleSetDeviationStatus}
+                  onAddConsequence={handleAddConsequence}
                 />
               ) : (
                 <main className="welcome">
@@ -1759,7 +2035,7 @@ export function App() {
               config={projectConfig} entries={study.entries} index={index}
               baseCounts={{ hazop: index.nodes.length, lopa: sheets.length, pid: pidData.documents.length, quality: audit ? audit.counts.error + audit.counts.warning : 0 }}
               currentStudyPath={study.path} onUpdate={(build) => updateSection('project', build)}
-              onOpenModule={(mod) => goView(mod === 'bowties' ? 'bowtie' : mod)}
+              onOpenModule={(mod) => goView(mod === 'bowties' ? 'bowtie' : mod === 'governance' ? 'pid' : mod)}
               onOpenStudy={openFile} onCreateStudy={newStudy} onPickLinkedFile={handlePickLinkedFile}
             />
           ) : view === 'pid' ? (
@@ -1796,6 +2072,8 @@ export function App() {
                       entries={study.entries} index={index} node={slotNode} deviation={slotDev} setup={setup}
                       matrix={matrix} restored={restored} edits={edits} tagCatalog={tagCatalog}
                       onOpenBowtieFromScenario={handleOpenBowtieFromScenario}
+                      onSetDeviationStatus={handleSetDeviationStatus}
+                      onAddConsequence={handleAddConsequence}
                     />
                   </div>
                 );
@@ -1813,31 +2091,24 @@ export function App() {
             <LazyMethodologyScreen entries={study.entries} onUpdate={(build) => updateSection('methodologies', build)} />
           ) : view === 'registers' ? (
             <LazyRegistersScreen
-              entries={study.entries} onJump={handleJump}
+              key={registersTab}
+              entries={study.entries}
+              initialTab={registersTab}
+              index={index}
+              pidState={pidData}
+              studyTitle={study.title}
+              onJump={handleJump}
               onEditItem={(link, text, everywhere) => send({ do: 'editItem', link, text, everywhere })}
-              onSend={(action) => send(action)} onOpenBowtieFromScenario={handleOpenBowtieFromScenario}
-              undo={study.undo} onUndo={() => history('undo')}
+              onUpdateTracking={(itemId, key, value) => send({ do: 'setValues', id: itemId, values: { [key]: value } })}
+              onSend={(action) => send(action)}
+              onOpenBowtieFromScenario={handleOpenBowtieFromScenario}
             />
-          ) : view === 'sce' ? (
-            <LazySceScreen entries={study.entries} index={index} pidState={pidData} studyTitle={study.title} onJump={handleJump} />
           ) : view === 'revalidation' ? (
             <LazyRevalidationScreen entries={study.entries} studyTitle={study.title} onSaveSection={saveSection} onLoadBaseline={handleLoadBaseline} onJumpToNode={goNode} />
           ) : view === 'cmms' ? (
             <LazyCmmsScreen entries={study.entries} studyTitle={study.title} transport={(req) => api.aiRequest(req)} onMarkSynced={(id, values) => send({ do: 'setValues', id, values })} onJump={handleJump} />
-          ) : view === 'quality' ? (
-            <LazyQualityScreen entries={study.entries} index={index} audit={audit ?? undefined} onJump={handleJump} onSetDeviationStatus={(id: string, status: DeviationStatus) => send({ do: 'setValues', id, values: { [DEVIATION_STATUS_KEY]: status } })} />
           ) : (
-            <LazyGovernanceScreen
-              entries={study.entries} onEdit={(edit) => send({ do: 'governance', edit })}
-              onPromoteToRecommendation={promoteToRecommendation}
-              onJumpToNode={(nId, dId) => (dId ? goDeviation(dId, nId) : goNode(nId))}
-              onNavigate={(target) => {
-                if (target === 'checklists') goView('checklists');
-                else if (target === 'psi') setPsiDrawerOpen(true);
-                else if (target === 'sessions') setWrapUpOpen(true);
-              }}
-              undo={study.undo} onUndo={() => history('undo')}
-            />
+            <LazyQualityScreen entries={study.entries} index={index} audit={audit ?? undefined} onJump={handleJump} onSetDeviationStatus={handleSetDeviationStatus} />
           )}
         </Suspense>
       )}
@@ -1869,7 +2140,8 @@ export function App() {
                   }),
                 ),
               );
-              setNote('Added item to Parking Lot & PSI drawer.');
+              setNote('Added item to Parking lot.');
+              setNoteUndo(false);
             }}
             onClose={() => setQuickParkingOpen(false)}
           />
@@ -1896,11 +2168,19 @@ export function App() {
         save={unsaved.length ? 'unsaved' : error ? 'error' : 'saved'} encrypted={study.encrypted}
         progress={progress} lopa={lopaTally} quality={qualityBadge} density={density} onDensity={switchDensity}
         roomOpen={roomOpen} frozen={roomFrozen} onFreeze={() => room.toggleFreeze()}
+        sessionActive={Boolean(activeSession)}
+        sessionCount={sessionsData.sessions.length}
+        parkingCount={parkingCount}
+        psiCount={psiCount}
+        onStartSession={() => setSessionStartReq((n) => n + 1)}
+        onOpenWrapUp={() => setWrapUpOpen(true)}
+        onOpenPsi={() => setPsiDrawerOpen((o) => !o)}
       />
       {newStudyDialog}
       {unlockDialog}
       {encryptCopyDialog}
       {promoteDialog}
+      {deleteConfirmDialog}
       {dragging && <DropHint />}
     </div>
   );

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { summarize } from './lopa';
 import type { Entries, Index } from './model';
 import * as P from './projects';
 import { fileName, health } from './recent';
@@ -65,7 +66,28 @@ export function ProjectsScreen(p: ProjectsScreenProps) {
   const live = Boolean(p.config && (!sel || !p.config.projectId || p.config.projectId === sel.id));
   const cfg = useMemo(() => P.normalizeProjectConfig(live && p.config ? p.config : sel ? { ...sel, projectId: sel.id } : p.config), [live, p.config, sel]);
   const counts = useMemo(() => ({ ...(p.entries && p.index ? P.studyCountsFromEntries(p.entries, p.index) : {}), ...p.moduleCounts }), [p.entries, p.index, p.moduleCounts]);
-  const r = useMemo(() => P.projectProgressRollup({ studies: sel?.studies ?? [], linkedFiles: cfg.linkedFiles }), [sel, cfg.linkedFiles]);
+  const effectiveStudies = useMemo<P.ProjectStudyRef[]>(() => {
+    const base = sel?.studies ?? [];
+    if (!live || !p.entries || !p.index) return base;
+    const lopaSheets = summarize(p.entries, p.index);
+    const met = lopaSheets.filter((s) => s.verdict.state === 'met').length;
+    const short = lopaSheets.filter((s) => s.verdict.state === 'short').length;
+    const livePath = p.currentStudyPath || '__current__';
+    const liveRef: P.ProjectStudyRef = {
+      path: livePath,
+      title: cfg.projectName || (p.currentStudyPath ? fileName(p.currentStudyPath) : 'Current study'),
+      studyMode: cfg.studyMode,
+      updatedAt: new Date().toISOString(),
+      nodes: p.index.nodes.length,
+      sheets: lopaSheets.length,
+      met,
+      short,
+      openActions: p.index.items.recommendation.length,
+    };
+    const rest = p.currentStudyPath ? base.filter((s) => s.path !== p.currentStudyPath) : base;
+    return [liveRef, ...rest];
+  }, [sel?.studies, live, p.entries, p.index, p.currentStudyPath, cfg.projectName, cfg.studyMode]);
+  const r = useMemo(() => P.projectProgressRollup({ studies: effectiveStudies, linkedFiles: cfg.linkedFiles }), [effectiveStudies, cfg.linkedFiles]);
 
   const commit = (edit: P.ProjectEdit) => {
     const next = P.applyProjectEdit(cfg, edit);
@@ -92,7 +114,8 @@ export function ProjectsScreen(p: ProjectsScreenProps) {
 
   const activeMods = P.MODULE_CATALOG.filter((m) => cfg.enabledModules[m.key]), [bLbl, bTone] = badgeOf(r.status, r.totalShort);
   const stats = [
-    [r.studyCount, 'Studies', ''], [r.totalNodes, 'HAZOP Nodes', ''], [r.totalSheets, 'LOPA Sheets', ''],
+    [r.studyCount, r.studyCount === 1 ? 'Study' : 'Studies', ''], [r.totalNodes, 'HAZOP Nodes', ''], [r.totalSheets, 'LOPA Sheets', ''],
+    [r.totalOpenActions, 'Recommendations', ''],
     [r.totalShort > 0 ? `${r.totalShort} gaps` : `${r.completionPct}%`, r.totalShort > 0 ? 'LOPA Gaps' : 'Targets Met', r.totalShort > 0 ? ' is-warn' : r.totalMet > 0 ? ' is-success' : ''],
     [r.linkedFileCount, 'Linked Files', ''],
   ] as const;

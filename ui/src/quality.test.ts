@@ -13,6 +13,7 @@ import {
   isOperatorOrAlarmLayer,
   mentionsBpcs,
   qualitySummaryText,
+  ruleSummaryCounts,
 } from './quality';
 import { likelihoodKey, severityKey, type Matrix } from './risk';
 
@@ -862,7 +863,30 @@ describe('sorting, summary text, and filtering', () => {
 
     expect(filterFindings(result.findings, { severity: 'warning' })).toHaveLength(1);
     expect(filterFindings(result.findings, { category: 'risk' })).toHaveLength(1);
+    expect(filterFindings(result.findings, { rule: 'empty-deviation' })).toHaveLength(1);
     expect(filterFindings(result.findings, { query: 'discharge' })).toHaveLength(2);
     expect(filterFindings(result.findings, { severity: 'error', query: 'nonexistent' })).toEqual([]);
+
+    expect(ruleSummaryCounts(result.findings)).toEqual([
+      { rule: 'high-risk-unmitigated', severity: 'error', count: 1, label: '1 high-risk cause needing action' },
+      { rule: 'missing-consequence', severity: 'warning', count: 1, label: '1 missing consequence' },
+      { rule: 'empty-deviation', severity: 'info', count: 1, label: '1 untouched deviation' },
+    ]);
+  });
+
+  it('ignores untouched blank causes in auditStudy and deviationOverviews (#5)', () => {
+    const records = [
+      ...setups(),
+      entry('n1', 'node', { text: 'Separator' }),
+      entry('d1', 'deviation', { parent: 'n1', text: 'High level' }),
+      entry('c-blank', 'scenario', { parent: 'd1', text: '   ', detail: '' }),
+    ];
+    const entries = toEntries(records);
+    const index = buildIndex(entries);
+    const result = auditStudy(entries, index);
+    expect(result.health.causes).toBe(0);
+    expect(result.health.deviationsEmpty).toBe(1);
+    expect(result.findings.map((f) => f.rule)).toEqual(['empty-deviation']);
+    expect(deviationOverviews(index, entries)[0]?.causeCount).toBe(0);
   });
 });

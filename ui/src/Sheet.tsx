@@ -21,6 +21,12 @@ import { ContextMenu, Menu, type MenuItem } from './Menu';
 import { causesUsing, suggest, type Draft, type Entries, type Entry, type Index, type ItemKind } from './model';
 import { NodeBanner } from './NodeBanner';
 import { isMultiCellPaste, planCausePaste, type CausePastePlan } from './paste';
+import {
+  DEVIATION_STATUS_KEY,
+  DEVIATION_STATUS_LABELS,
+  deviationStatusOf,
+  type DeviationStatus,
+} from './quality';
 import type { Matrix } from './risk';
 import { RiskCell } from './RiskCell';
 import { lopaPills, NO_LOPA, type Pill } from './row';
@@ -59,14 +65,26 @@ type Props = {
   edits: Edits;
   tagCatalog?: TagCatalogEntry[];
   onOpenBowtieFromScenario?: (causeId: string) => void;
+  onSetDeviationStatus?: (deviationId: string, status: DeviationStatus) => void;
+  onAddConsequence?: (causeId: string) => void;
 };
 
 const NARROWEST: Record<Width, number> = { narrow: 104, normal: 136, wide: 184 };
-const RATING_WIDTHS: Record<Width, number> = { narrow: 148, normal: 168, wide: 200 };
+const RATING_WIDTHS: Record<Width, number> = { narrow: 108, normal: 124, wide: 152 };
 const HEAD_WIDTH = 44;
 const STRIP_WIDTH = 344;
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const underStrip = (i: number) => (i < 2 ? 'under-strip' : '');
+
+function isRealCause(entry: Entry, index: Index): boolean {
+  if (entry.kind !== 'scenario') return false;
+  if (entry.text.trim() || entry.detail.trim()) return true;
+  if (index.childrenOf(entry.id).length > 0) return true;
+  for (const [k, v] of Object.entries(entry.values)) {
+    if (k !== 'cause.group' && v.trim()) return true;
+  }
+  return false;
+}
 
 type LinkedRowItem = { link: Entry; item: Entry; uses: number };
 type LiveCtx = {
@@ -75,6 +93,7 @@ type LiveCtx = {
   edits: Edits;
   deviationId: string;
   onOpenBowtie?: (causeId: string) => void;
+  onAddConsequence?: (causeId: string) => void;
 };
 
 const placeItems = (id: string, at: number, count: number, what: string, edits: Edits) =>
@@ -84,10 +103,18 @@ const placeItems = (id: string, at: number, count: number, what: string, edits: 
     { name: `Delete ${what}`, run: () => edits.remove(id) },
   ] as const;
 
-function causeMenu(id: string, at: number, count: number, ctxRef: MutableRefObject<LiveCtx>, hasBowtie: boolean): MenuItem[] {
+function causeMenu(
+  id: string,
+  at: number,
+  count: number,
+  ctxRef: MutableRefObject<LiveCtx>,
+  hasBowtie: boolean,
+  hasAddConsequence: boolean,
+): MenuItem[] {
   const [up, down, remove] = placeItems(id, at, count, 'cause', ctxRef.current.edits);
   return [
     { name: 'Add cause below', run: () => ctxRef.current.edits.addCause(ctxRef.current.deviationId, id, '', (s) => `${s}:text`) },
+    ...(hasAddConsequence ? [{ name: '+ Consequence', run: () => ctxRef.current.onAddConsequence?.(id) }] : []),
     ...(hasBowtie ? [{ name: 'Open BowTie view', run: () => ctxRef.current.onOpenBowtie?.(id) }] : []),
     { name: 'Copy cause', keys: 'Ctrl+D', run: () => ctxRef.current.edits.copy(id) },
     { ...up, keys: 'Alt+Up' },
@@ -103,6 +130,7 @@ type RowProps = {
   isFirst: boolean;
   isLast: boolean;
   isSelected: boolean;
+  sameCauseAsAbove: boolean;
   pill: Pill;
   safeguards: LinkedRowItem[];
   recommendations: LinkedRowItem[];
@@ -114,6 +142,7 @@ type RowProps = {
   nodeId: string;
   tagCatalog?: TagCatalogEntry[];
   hasBowtie: boolean;
+  hasAddConsequence: boolean;
   liveUsage: Pick<Map<string, number>, 'get'>;
   ctxRef: MutableRefObject<LiveCtx>;
   onToggleRow: (id: string, shiftKey: boolean) => void;
@@ -132,7 +161,29 @@ function sameLinked(a: LinkedRowItem[], b: LinkedRowItem[]) {
 
 const ScenarioRow = memo(
   function ScenarioRow(p: RowProps) {
-    const { scenario: s, row, totalRows, isSelected, pill, safeguards, recommendations, restored, columns, stageByCol, matrix, lopaTarget, nodeId, tagCatalog, hasBowtie, liveUsage, ctxRef, onToggleRow, onContextMenu } = p;
+    const {
+      scenario: s,
+      row,
+      totalRows,
+      isSelected,
+      sameCauseAsAbove,
+      pill,
+      safeguards,
+      recommendations,
+      restored,
+      columns,
+      stageByCol,
+      matrix,
+      lopaTarget,
+      nodeId,
+      tagCatalog,
+      hasBowtie,
+      hasAddConsequence,
+      liveUsage,
+      ctxRef,
+      onToggleRow,
+      onContextMenu,
+    } = p;
     const saved = (cell: string) => (restored?.cell === cell ? restored.text : undefined);
     const onDraft = useCallback((c: string, t: string | null) => ctxRef.current.edits.draft(c, t), [ctxRef]);
     const onFocusScenario = useCallback((t: string) => ctxRef.current.edits.typing(s.id, t), [ctxRef, s.id]);
@@ -199,7 +250,16 @@ const ScenarioRow = memo(
     };
 
     const renderBox = (column: Column) => {
-      if (column.id === 'cause') return renderCell(`${s.id}:text`, column.name, s.text, (t) => ctxRef.current.edits.setText(s.id, 'text', t));
+      if (column.id === 'cause') {
+        if (sameCauseAsAbove) {
+          return (
+            <div className="same-cause-indicator" title={s.text ? `Same cause: ${s.text}` : 'Same cause as row above'}>
+              ↳ Same cause
+            </div>
+          );
+        }
+        return renderCell(`${s.id}:text`, column.name, s.text, (t) => ctxRef.current.edits.setText(s.id, 'text', t));
+      }
       if (column.id === 'consequence') return renderCell(`${s.id}:detail`, column.name, s.detail, (t) => ctxRef.current.edits.setText(s.id, 'detail', t));
       if (column.id === 'safeguards') return renderItems('safeguard', safeguards);
       if (column.id === 'recommendations') return renderItems('recommendation', recommendations);
@@ -210,6 +270,7 @@ const ScenarioRow = memo(
             matrix={matrix}
             entry={s}
             stage={stage}
+            cell={`${s.id}:risk:${stage.id}`}
             onRate={(values) => ctxRef.current.edits.setValues(s.id, values)}
             lopa={{ target: lopaTarget, open: () => ctxRef.current.edits.lopa(s.id) }}
           />
@@ -234,8 +295,9 @@ const ScenarioRow = memo(
     };
 
     const [up, down, remove] = placeItems(s.id, row, totalRows, 'cause', ctxRef.current.edits);
+    const rowClass = [isSelected ? 'is-selected' : '', sameCauseAsAbove ? 'same-cause-row' : ''].filter(Boolean).join(' ') || undefined;
     return (
-      <tr data-scenario={s.id} className={isSelected ? 'is-selected' : undefined} onContextMenu={(e) => onContextMenu(e, s.id)}>
+      <tr data-scenario={s.id} className={rowClass} onContextMenu={(e) => onContextMenu(e, s.id)}>
         <td className="row-select">
           <input
             type="checkbox"
@@ -249,7 +311,7 @@ const ScenarioRow = memo(
           pill={pill}
           onLopa={() => ctxRef.current.edits.lopa(s.id)}
           onBowtie={hasBowtie ? () => ctxRef.current.onOpenBowtie?.(s.id) : undefined}
-          menu={causeMenu(s.id, row, totalRows, ctxRef, hasBowtie)}
+          menu={causeMenu(s.id, row, totalRows, ctxRef, hasBowtie, hasAddConsequence)}
           onAddBelow={() => ctxRef.current.edits.addCause(ctxRef.current.deviationId, s.id, '', (id) => `${id}:text`)}
           quick={[
             { label: 'Copy', name: 'Copy cause', keys: 'Ctrl+D', run: () => ctxRef.current.edits.copy(s.id) },
@@ -272,6 +334,7 @@ const ScenarioRow = memo(
     a.isFirst === b.isFirst &&
     a.isLast === b.isLast &&
     a.isSelected === b.isSelected &&
+    a.sameCauseAsAbove === b.sameCauseAsAbove &&
     a.pill.state === b.pill.state &&
     a.pill.text === b.pill.text &&
     a.pill.sheet === b.pill.sheet &&
@@ -282,6 +345,7 @@ const ScenarioRow = memo(
     a.nodeId === b.nodeId &&
     a.tagCatalog === b.tagCatalog &&
     a.hasBowtie === b.hasBowtie &&
+    a.hasAddConsequence === b.hasAddConsequence &&
     sameLinked(a.safeguards, b.safeguards) &&
     sameLinked(a.recommendations, b.recommendations),
 );
@@ -292,8 +356,22 @@ export function Sheet(props: Props) {
   const causes = index.childrenOf(deviation.id);
   const saved = (cell: string) => (restored?.cell === cell ? restored.text : undefined);
 
-  const ctxRef = useRef<LiveCtx>({ entries, index, edits, deviationId: deviation.id, onOpenBowtie: props.onOpenBowtieFromScenario });
-  ctxRef.current = { entries, index, edits, deviationId: deviation.id, onOpenBowtie: props.onOpenBowtieFromScenario };
+  const ctxRef = useRef<LiveCtx>({
+    entries,
+    index,
+    edits,
+    deviationId: deviation.id,
+    onOpenBowtie: props.onOpenBowtieFromScenario,
+    onAddConsequence: props.onAddConsequence,
+  });
+  ctxRef.current = {
+    entries,
+    index,
+    edits,
+    deviationId: deviation.id,
+    onOpenBowtie: props.onOpenBowtieFromScenario,
+    onAddConsequence: props.onAddConsequence,
+  };
   const liveUsage = useMemo(() => ({ get: (id: string) => ctxRef.current.index.usage.get(id) }), []);
 
   const all = useMemo(() => layout(setup, matrix.stages), [setup, matrix.stages]);
@@ -419,9 +497,10 @@ export function Sheet(props: Props) {
       }
       return { safeguards, recommendations };
     });
+    const realCount = causes.filter((c) => isRealCause(c, index)).length;
     return {
       rowLinked: perRow,
-      tallyText: `${plural(causes.length, 'cause')}, ${plural(sgIds.size, 'safeguard')}, ${plural(recIds.size, 'recommendation')}`,
+      tallyText: `${plural(realCount, 'cause')}, ${plural(sgIds.size, 'safeguard')}, ${plural(recIds.size, 'recommendation')}`,
     };
   }, [causes, entries, index]);
 
@@ -461,12 +540,22 @@ export function Sheet(props: Props) {
   const addBox = `add:cause:${deviation.id}`;
   const addCause = () => {
     const typed = document.querySelector<HTMLTextAreaElement>(`[data-cell="${CSS.escape(addBox)}"]`);
-    if (typed?.dataset.dirty) {
+    if (typed?.dataset.dirty && typed.value.trim()) {
       if (document.activeElement === typed) typed.blur();
-      else edits.addCause(deviation.id, null, typed.value.trim());
-    } else edits.addCause(deviation.id, null, '');
+      else edits.addCause(deviation.id, null, typed.value.trim(), (id) => boxAfterCause(all, id));
+    } else if (typed) {
+      typed.focus();
+      typed.scrollIntoView({ block: 'nearest' });
+    }
   };
 
+  const setDeviationStatus = (status: DeviationStatus) => {
+    if (props.onSetDeviationStatus) props.onSetDeviationStatus(deviation.id, status);
+    else edits.setValue(deviation.id, DEVIATION_STATUS_KEY, status);
+  };
+
+  const devStatus = deviationStatusOf(deviation);
+  const realCauses = causes.filter((c) => isRealCause(c, index)).length;
   const nodeFields = setup.nodeFields.filter((f) => !f.hidden);
   const preview = [node.detail && `Design intent: ${node.detail}`, ...nodeFields.map((f) => ownText(f, node) && `${f.name}: ${ownText(f, node)}`)]
     .filter(Boolean)
@@ -475,7 +564,15 @@ export function Sheet(props: Props) {
   const nodeAt = index.nodes.findIndex((n) => n.id === node.id);
   const devAt = deviations.findIndex((d) => d.id === deviation.id);
   const hasBowtie = Boolean(props.onOpenBowtieFromScenario);
+  const hasAddConsequence = Boolean(props.onAddConsequence);
   const rightClickAt = rightClick ? causeIndexById.get(rightClick.cause) : undefined;
+
+  const deviationMenuItems: MenuItem[] = [
+    { name: 'No causes', disabled: devStatus === 'reviewed-none', run: () => setDeviationStatus('reviewed-none') },
+    { name: 'Not applicable', disabled: devStatus === 'not-applicable', run: () => setDeviationStatus('not-applicable') },
+    ...(devStatus !== '' ? [{ name: 'Reopen deviation', run: () => setDeviationStatus('') }] : []),
+    ...placeItems(deviation.id, devAt, deviations.length, 'deviation', edits),
+  ];
 
   const runBulk = (label: string, actions: Action[], clear = false) => {
     if (actions.length) edits.batch(label, actions);
@@ -493,7 +590,7 @@ export function Sheet(props: Props) {
         deviation={headerCell(`${deviation.id}:text`, 'Deviation', deviation.text, (t) => ctxRef.current.edits.setText(deviation.id, 'text', t))}
         tally={tallyText}
         nodeMenu={<Menu label="Node" items={[...placeItems(node.id, nodeAt, index.nodes.length, 'node', edits)]} />}
-        deviationMenu={<Menu label="This deviation" items={[...placeItems(deviation.id, devAt, deviations.length, 'deviation', edits)]} />}
+        deviationMenu={<Menu label="This deviation" items={deviationMenuItems} />}
         preview={preview}
         mustOpen={folds.includes(restored?.cell ?? '')}
       />
@@ -542,6 +639,9 @@ export function Sheet(props: Props) {
           <tbody>
             {causes.map((s, row) => {
               const { safeguards, recommendations } = rowLinked[row]!;
+              const prev = row > 0 ? causes[row - 1] : undefined;
+              const group = s.values['cause.group']?.trim() ?? '';
+              const sameCauseAsAbove = Boolean(group && prev && prev.values['cause.group']?.trim() === group);
               const rowRestored =
                 restored &&
                 (restored.cell.startsWith(`${s.id}:`) ||
@@ -559,6 +659,7 @@ export function Sheet(props: Props) {
                   isFirst={row === 0}
                   isLast={row === causes.length - 1}
                   isSelected={selected.has(s.id)}
+                  sameCauseAsAbove={sameCauseAsAbove}
                   pill={pills.get(s.id) ?? NO_LOPA}
                   safeguards={safeguards}
                   recommendations={recommendations}
@@ -570,6 +671,7 @@ export function Sheet(props: Props) {
                   nodeId={node.id}
                   tagCatalog={props.tagCatalog}
                   hasBowtie={hasBowtie}
+                  hasAddConsequence={hasAddConsequence}
                   liveUsage={liveUsage}
                   ctxRef={ctxRef}
                   onToggleRow={toggleRow}
@@ -607,9 +709,38 @@ export function Sheet(props: Props) {
             </tr>
           </tbody>
         </table>
+        {realCauses === 0 && (
+          <div className={devStatus ? 'empty-deviation-bar resolved' : 'empty-deviation-bar'} role="region" aria-label="Deviation status">
+            {devStatus ? (
+              <>
+                <span>
+                  Marked as <strong>{DEVIATION_STATUS_LABELS[devStatus]}</strong>.
+                </span>
+                {devStatus !== 'reviewed-none' && (
+                  <Button kind="subtle" onClick={() => setDeviationStatus('reviewed-none')}>No causes</Button>
+                )}
+                {devStatus !== 'not-applicable' && (
+                  <Button kind="subtle" onClick={() => setDeviationStatus('not-applicable')}>Not applicable</Button>
+                )}
+                <Button kind="subtle" onClick={() => setDeviationStatus('')}>Reopen</Button>
+              </>
+            ) : (
+              <>
+                <span>No causes recorded for this deviation.</span>
+                <Button kind="subtle" onClick={() => setDeviationStatus('reviewed-none')}>No causes</Button>
+                <Button kind="subtle" onClick={() => setDeviationStatus('not-applicable')}>Not applicable</Button>
+              </>
+            )}
+          </div>
+        )}
       </div>
       {rightClick && rightClickAt !== undefined && (
-        <ContextMenu x={rightClick.x} y={rightClick.y} items={causeMenu(rightClick.cause, rightClickAt, causes.length, ctxRef, hasBowtie)} onClose={() => setRightClick(null)} />
+        <ContextMenu
+          x={rightClick.x}
+          y={rightClick.y}
+          items={causeMenu(rightClick.cause, rightClickAt, causes.length, ctxRef, hasBowtie, hasAddConsequence)}
+          onClose={() => setRightClick(null)}
+        />
       )}
       {pastePlan && (
         <Dialog

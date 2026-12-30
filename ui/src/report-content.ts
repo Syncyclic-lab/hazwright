@@ -6,6 +6,7 @@ import { layout, ownText, setupOf as hazopOf, stageOf } from './hazop';
 import { asChance, causeOf, formatNumber, KEY, layerInput, notCounted, rowsOf, scientific, setupOf as lopaOf, shortAnswer, silFor, sumOf, summarize, times } from './lopa';
 import { METHOD_CODE_LABELS, cellDisplayText, computeRpn, methodologiesOf, resolveRiskStage, rpnBand, type MethodColumn, type RiskAssessment } from './methodologies';
 import { buildIndex, linkedItems, type Entries, type Entry, type Index, type ItemKind } from './model';
+import { isBlankCause } from './quality';
 import { detailsOf, fill, nodeKey, reportOf, wordsFor, type ReportSetup, type Section } from './report';
 import { attachmentsOf, formatAttachmentsForReport, revalidationOf } from './revalidation';
 import { chipText, matrixOf, rankAt, ratingOf, textOn, type Level, type Matrix, type RiskLevel } from './risk';
@@ -45,7 +46,7 @@ export function read(entries: Entries, studyTitle: string, today: string): Study
   for (const { node, number } of nodes) {
     const devs = index.childrenOf(node.id);
     for (let d = 0; d < devs.length; d++) {
-      const causes = index.childrenOf(devs[d]!.id);
+      const causes = index.childrenOf(devs[d]!.id).filter((c) => !isBlankCause(index, c, entries));
       for (let c = 0; c < causes.length; c++) {
         const cause = causes[c]!;
         refs.set(cause.id, `${number}.${d + 1}.${c + 1}`);
@@ -120,9 +121,9 @@ function hazopBlocks(study: Study): Block[] {
   sheets.forEach(({ sheet, verdict }, i) => { const f = sheet.values[KEY.from] ?? ''; let l = notes.get(f); if (!l) notes.set(f, (l = [])); l.push(`LOPA ${i + 1}: ${shortAnswer(verdict)}`); });
   const widths = [0.05, ...shares(cols).map((s) => (s / 100) * 0.95)];
   const itemRuns = (c: Entry, k: ItemKind): Run[] => linkedItems(entries, index, c.id, k).map(({ item }) => ({ text: `${items.get(item.id)!.ref}  ${item.text}` }));
-  const box = (col: Column, c: Entry): Cell =>
+  const box = (col: Column, c: Entry, sameCause: boolean): Cell =>
     col.type === 'risk' ? ratingCell(study, c, stageOf(col)) :
-    col.id === 'cause' ? { runs: [...cell(c.text).runs, ...(notes.get(c.id) ?? []).map((text) => ({ text, muted: true }))] } :
+    col.id === 'cause' ? { runs: [...(sameCause ? [] : cell(c.text).runs), ...(notes.get(c.id) ?? []).map((text) => ({ text, muted: true }))] } :
     col.id === 'consequence' ? cell(c.detail) :
     col.id === 'safeguards' ? { runs: itemRuns(c, 'safeguard') } :
     col.id === 'recommendations' ? { runs: itemRuns(c, 'recommendation') } :
@@ -133,11 +134,17 @@ function hazopBlocks(study: Study): Block[] {
     const facts = [node.detail && `Design intent: ${node.detail}`, ...nodeFields.map((f) => { const v = ownText(f, node); return v && `${f.name}: ${v}`; })].filter(Boolean);
     const rows: Row[] = [], devs = index.childrenOf(node.id);
     for (let d = 0; d < devs.length; d++) {
-      const causes = index.childrenOf(devs[d]!.id);
+      const causes = index.childrenOf(devs[d]!.id).filter((c) => !isBlankCause(index, c, entries));
       if (!causes.length && !report.emptyDeviations) continue;
       const nm = `${number}.${d + 1}  ${devs[d]!.text}`;
       rows.push({ band: true, cells: [cell(causes.length ? nm : `${nm} (no causes recorded)`, { bold: true })] });
-      for (const c of causes) rows.push({ cells: [cell(refs.get(c.id)!, { muted: true }), ...cols.map((col) => box(col, c))] });
+      let prevGroup = '';
+      for (const c of causes) {
+        const grp = (c.values['cause.group'] ?? '').trim();
+        const sameCause = Boolean(grp && grp === prevGroup);
+        prevGroup = grp;
+        rows.push({ cells: [cell(refs.get(c.id)!, { muted: true }), ...cols.map((col) => box(col, c, sameCause))] });
+      }
     }
     out.push(hdg(2, `Node ${number}: ${node.text}`));
     if (facts.length) out.push(txt(facts.join('\n')));

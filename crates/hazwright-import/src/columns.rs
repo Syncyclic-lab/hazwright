@@ -171,6 +171,9 @@ fn bare(text: &str) -> String {
 fn base(heading: &str) -> Option<Base> {
     let find = |name: &str| HEADINGS.iter().find(|(_, names)| names.contains(&name)).map(|(base, _)| *base);
     let name = bare(heading);
+    if name.is_empty() && when(heading).is_some() {
+        return Some(Base::Risk);
+    }
     // A rating heading may carry words such as "initial" or "residual".
     find(&name).or_else(|| {
         let mut plain = String::with_capacity(name.len());

@@ -449,3 +449,233 @@ fn failed_report_write_does_not_claim_report_exists() {
     assert!(!notice.contains("lists what to look at"), "misleading notice: {notice}");
     assert!(notice.contains("could not be written"), "expected failure notice: {notice}");
 }
+
+fn build_test_xlsx(sheets: &[(&str, Vec<Vec<&str>>)], include_hazwright_props: bool) -> Vec<u8> {
+    use std::io::{Cursor, Write};
+    use zip::write::SimpleFileOptions;
+
+    let xml_esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut w = zip::ZipWriter::new(&mut cursor);
+        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        let mut write_file = |name: &str, body: &str| {
+            w.start_file(name, opts).unwrap();
+            w.write_all(body.as_bytes()).unwrap();
+        };
+
+        let sheet_overrides: String = (1..=sheets.len())
+            .map(|i| {
+                format!(
+                    r#"<Override PartName="/xl/worksheets/sheet{i}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>"#
+                )
+            })
+            .collect();
+        write_file(
+            "[Content_Types].xml",
+            &format!(
+                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="xml" ContentType="application/xml"/>
+<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+{sheet_overrides}
+</Types>"#
+            ),
+        );
+        write_file(
+            "_rels/.rels",
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>"#,
+        );
+        if include_hazwright_props {
+            write_file(
+                "docProps/app.xml",
+                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Hazwright</Application></Properties>"#,
+            );
+            write_file(
+                "docProps/core.xml",
+                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>Hazwright</dc:creator></cp:coreProperties>"#,
+            );
+        }
+        let sheet_elems: String = sheets
+            .iter()
+            .enumerate()
+            .map(|(i, (name, _))| {
+                format!(r#"<sheet name="{}" sheetId="{}" r:id="rId{}"/>"#, xml_esc(name), i + 1, i + 1)
+            })
+            .collect();
+        write_file(
+            "xl/workbook.xml",
+            &format!(
+                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+<sheets>{sheet_elems}</sheets></workbook>"#
+            ),
+        );
+        let rel_elems: String = (1..=sheets.len())
+            .map(|i| {
+                format!(
+                    r#"<Relationship Id="rId{i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet{i}.xml"/>"#
+                )
+            })
+            .collect();
+        write_file(
+            "xl/_rels/workbook.xml.rels",
+            &format!(
+                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{rel_elems}</Relationships>"#
+            ),
+        );
+        for (idx, (_, rows)) in sheets.iter().enumerate() {
+            let mut body = String::from(
+                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#,
+            );
+            for (r_idx, row) in rows.iter().enumerate() {
+                let rn = r_idx + 1;
+                body.push_str(&format!(r#"<row r="{rn}">"#));
+                for (c_idx, val) in row.iter().enumerate() {
+                    if val.is_empty() {
+                        continue;
+                    }
+                    let col = char::from(b'A' + c_idx as u8);
+                    body.push_str(&format!(r#"<c r="{col}{rn}" t="inlineStr"><is><t>{}</t></is></c>"#, xml_esc(val)));
+                }
+                body.push_str("</row>");
+            }
+            body.push_str("</sheetData></worksheet>");
+            write_file(&format!("xl/worksheets/sheet{}.xml", idx + 1), &body);
+        }
+        w.finish().unwrap();
+    }
+    cursor.into_inner()
+}
+
+#[test]
+fn hazwright_excel_export_reimports_cleanly_with_exact_nodes_names_and_ratings() {
+    let sheets = vec![
+        (
+            "Summary",
+            vec![
+                vec!["Feed Unit HAZOP"],
+                vec!["Study details", "Value"],
+                vec!["Exported by", "Hazwright"],
+                vec!["Nodes", "2"],
+            ],
+        ),
+        (
+            "Action Register",
+            vec![
+                vec!["Ref", "Recommendation", "Linked Cause Refs", "Cause Count", "Nodes"],
+                vec!["R1", "Install high-pressure trip", "1.1.1", "1", "Feed pump P-101"],
+            ],
+        ),
+        (
+            "HAZOP",
+            vec![
+                vec![
+                    "Node",
+                    "Deviation",
+                    "Cause Ref",
+                    "Cause",
+                    "Consequence",
+                    "Before safeguards",
+                    "Safeguards",
+                    "After safeguards",
+                    "Recommendations",
+                    "LOPA Notes",
+                ],
+                vec![
+                    "1. Feed pump P-101",
+                    "1.1 No flow",
+                    "1.1.1",
+                    "Discharge valve fails closed",
+                    "Pump deadhead and seal failure",
+                    "4D High",
+                    "S1  Low flow alarm FAL-101\nS2  Operator rounds",
+                    "4B Medium",
+                    "R1  Install high-pressure trip",
+                    "LOPA 1: Target met",
+                ],
+                vec![
+                    "2. Reactor R-201",
+                    "2.1 High pressure",
+                    "2.1.1",
+                    "Cooling water loss",
+                    "Runaway exotherm",
+                    "5D Extreme",
+                    "S3  Relief valve PSV-201",
+                    "5A Medium",
+                    "",
+                    "",
+                ],
+            ],
+        ),
+        (
+            "LOPA",
+            vec![
+                vec!["Sheet #", "Title", "Linked Cause Ref", "Consequence", "Severity", "Initiating Event"],
+                vec!["1", "Pump deadhead", "1.1.1", "Seal failure", "4 Major", "Valve fails closed"],
+            ],
+        ),
+        (
+            "Safeguards",
+            vec![
+                vec!["Ref", "Safeguard", "Cause Count", "Linked Cause Refs", "Nodes"],
+                vec!["S1", "Low flow alarm FAL-101", "1", "1.1.1", "Feed pump P-101"],
+            ],
+        ),
+    ];
+
+    let dir = tempfile::tempdir().unwrap();
+    // Test both with OOXML Hazwright props AND without them (simulating Excel re-save keeping Summary marker).
+    for (label, with_props) in [("with-props", true), ("resaved-excel", false)] {
+        let xlsx_path = dir.path().join(format!("hazwright-{label}.xlsx"));
+        std::fs::write(&xlsx_path, build_test_xlsx(&sheets, with_props)).unwrap();
+
+        let p = preview(&xlsx_path, None, None).unwrap();
+        // Only the HAZOP sheet (index 2) is included; LOPA, Action Register, Safeguards, Summary are skipped.
+        assert_eq!(p.plan.tables.iter().map(|t| t.include).collect::<Vec<_>>(), [false, false, true, false, false]);
+        assert_eq!(p.report.counts.nodes, 2, "{label}: 2-node study must stay 2 nodes");
+        assert_eq!(p.report.counts.deviations, 2, "{label}");
+        assert_eq!(p.report.counts.causes, 2, "{label}");
+
+        // List numbers ("1. ", "1.1 ") and item refs ("S1  ", "R1  ") are stripped cleanly.
+        assert_eq!(p.rows[0].node, "Feed pump P-101", "{label}");
+        assert_eq!(p.rows[0].deviation, "No flow", "{label}");
+        assert_eq!(p.rows[0].safeguards, ["Low flow alarm FAL-101", "Operator rounds"], "{label}");
+        assert_eq!(p.rows[0].recommendations, ["Install high-pressure trip"], "{label}");
+        assert_eq!(p.rows[1].node, "Reactor R-201", "{label}");
+        assert_eq!(p.rows[1].deviation, "High pressure", "{label}");
+
+        // Note explains LOPA sheets are not imported from Excel and "Export study file" is the full copy.
+        assert!(
+            p.report.notes.iter().any(|n| n.contains("LOPA") && n.contains("Export study file")),
+            "{label}: missing LOPA / Export study file note: {:?}",
+            p.report.notes
+        );
+        assert!(
+            p.report.warnings.iter().any(|w| w.contains("LOPA") && w.contains("Export study file")),
+            "{label}: missing LOPA / Export study file warning: {:?}",
+            p.report.warnings
+        );
+
+        // Full study creation preserves matched matrix ratings (not plain words).
+        let target = dir.path().join(format!("roundtrip-{label}.hazw"));
+        let done = create(&xlsx_path, None, None, &target, "Roundtrip").unwrap();
+        let scenarios: Vec<_> = done.opened.records.iter().filter(|r| r.kind == Kind::Scenario).collect();
+        assert_eq!(scenarios.len(), 2, "{label}");
+        assert_eq!(scenarios[0].values.get("risk.before.s.people").map(String::as_str), Some("s4"));
+        assert_eq!(scenarios[0].values.get("risk.before.l").map(String::as_str), Some("l4"));
+        assert_eq!(scenarios[0].values.get("risk.after.s.people").map(String::as_str), Some("s4"));
+        assert_eq!(scenarios[0].values.get("risk.after.l").map(String::as_str), Some("l2"));
+        assert_eq!(scenarios[1].values.get("risk.before.s.people").map(String::as_str), Some("s5"));
+        assert_eq!(scenarios[1].values.get("risk.before.l").map(String::as_str), Some("l4"));
+        assert_eq!(scenarios[1].values.get("risk.after.s.people").map(String::as_str), Some("s5"));
+        assert_eq!(scenarios[1].values.get("risk.after.l").map(String::as_str), Some("l1"));
+    }
+}

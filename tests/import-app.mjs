@@ -91,6 +91,7 @@ try {
   await click('//summary[normalize-space()="File"] | //button[starts-with(normalize-space(), "File")]');
   await click('//*[normalize-space(text())="Import an existing PHA"]');
   await choose(sample('made-up.opha'));
+  await driver.wait(async () => /1 LOPA sheet/.test(await words()), 10000);
   assert.match(await words(), /1 LOPA sheet/);
   await shot('5-open-pha');
   await click(button('Create study'));

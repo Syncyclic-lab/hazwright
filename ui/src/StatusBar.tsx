@@ -1,5 +1,7 @@
 // The strip along the bottom of the window, as in other Windows programs: is my work
 // saved, how far have we got, and is the projector window open.
+import { loadAiConfig, providerMeta } from './ai';
+import { CMMS_STORAGE_KEY, loadCmmsConfig } from './cmms';
 import type { Density } from './density';
 
 type Props = {
@@ -19,6 +21,14 @@ type Props = {
   /** The projector is holding one picture, whatever the scribe does. */
   frozen: boolean;
   onFreeze: () => void;
+  /** True while a workshop session is actively running (so SessionStampBar is visible). */
+  sessionActive?: boolean;
+  sessionCount?: number;
+  parkingCount?: number;
+  psiCount?: number;
+  onStartSession?: () => void;
+  onOpenWrapUp?: () => void;
+  onOpenPsi?: () => void;
 };
 
 const SAVE_WORDS = {
@@ -26,6 +36,25 @@ const SAVE_WORDS = {
   unsaved: 'Not saved',
   error: 'Check the message above',
 };
+
+function hasRemoteIntegration(): boolean {
+  const ai = loadAiConfig();
+  const aiRemote = Boolean(ai.enabled && providerMeta(ai.provider).kind === 'api');
+  let cmmsRemote = false;
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(CMMS_STORAGE_KEY) : null;
+    if (raw) {
+      const cmms = loadCmmsConfig();
+      const ep = cmms.endpoint.trim();
+      const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::|\/|$)/i.test(ep);
+      const isPlaceholder = /(example\.com|your-domain\.atlassian\.net)/i.test(ep);
+      cmmsRemote = Boolean(ep && !isLocal && (!isPlaceholder || cmms.username.trim() || cmms.secret.trim()));
+    }
+  } catch {
+    /* ignore */
+  }
+  return aiRemote || cmmsRemote;
+}
 
 export function StatusBar({
   save,
@@ -38,12 +67,28 @@ export function StatusBar({
   roomOpen,
   frozen,
   onFreeze,
+  sessionActive,
+  sessionCount = 0,
+  parkingCount = 0,
+  psiCount = 0,
+  onStartSession,
+  onOpenWrapUp,
+  onOpenPsi,
 }: Props) {
+  const remoteConfigured = hasRemoteIntegration();
   return (
     <footer className="statusbar">
       <span className={save === 'saved' ? 'saved' : 'saved bad'} role="status">
         {SAVE_WORDS[save]}
       </span>
+      {remoteConfigured && (
+        <span
+          className="remote-note"
+          title="Study files remain on your drive; configured cloud AI or CMMS connectors send data only when you explicitly run them."
+        >
+          Local study · Cloud AI/CMMS sends data only when you run it
+        </span>
+      )}
       {encrypted && (
         <span className="encrypted-badge" title="Encrypted at rest with SQLCipher">
           Encrypted
@@ -59,6 +104,35 @@ export function StatusBar({
           onClick={quality.onOpen}
         >
           {quality.label}
+        </button>
+      )}
+      {!sessionActive && onStartSession && (
+        <button
+          type="button"
+          className="session-start-btn"
+          title="Start a workshop session to stamp attendance on reviewed nodes"
+          onClick={onStartSession}
+        >
+          Start Session{sessionCount > 0 ? ` (${sessionCount})` : ''}
+        </button>
+      )}
+      {!sessionActive && onOpenWrapUp && (
+        <button
+          type="button"
+          title="Generate daily workshop summary brief for plant management"
+          onClick={onOpenWrapUp}
+        >
+          Daily summary
+        </button>
+      )}
+      {!sessionActive && onOpenPsi && (
+        <button
+          type="button"
+          className={psiCount > 0 ? 'has-psi' : undefined}
+          title="Parking lot (Ctrl+Shift+Q)"
+          onClick={onOpenPsi}
+        >
+          Parking lot{parkingCount > 0 ? ` (${parkingCount})` : ''}
         </button>
       )}
       <span className={`room-state${roomOpen ? ' on' : ''}${frozen ? ' frozen' : ''}`}>

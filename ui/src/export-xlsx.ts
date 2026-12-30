@@ -6,6 +6,7 @@ import { asChance, causeOf, frequencyWords, KEY, layerInput, notCounted, rowsOf,
 import { METHOD_CODE_LABELS, cellDisplayText, computeRpn, methodologiesOf, resolveRiskStage, type RiskAssessment } from './methodologies';
 import { linkedItems, type Entries, type Entry, type ItemKind } from './model';
 import { buildXlsx, cellRef, computeColWidths, normHex, sanitizeSheetName, SS_NS, XML_DECL, type XlsxCell, type XlsxCellValue, type XlsxSheet } from './ooxml';
+import { isBlankCause } from './quality';
 import { read, reportColumns } from './report-content';
 import { rankAt, ratingOf, textOn, type Matrix, type RiskLevel } from './risk';
 
@@ -69,7 +70,7 @@ function buildSummarySheet(name: string, study: Study, entries: Entries, styles:
   if (words.subtitle) { rows.push([xc(words.subtitle, S.muted)]); merges.push(`A2:${cellRef(lastCol, 2)}`); }
   rows.push([]);
 
-  const details = ([['Client', words.client], ['Site or unit', words.site], ['Project number', words.project], ['Revision', words.revision], ['Date', words.date], ['Facilitator', words.facilitator], ['Scribe', words.scribe], ['Team', words.team]] as [string, string | undefined][]).filter((d): d is [string, string] => Boolean(d[1]));
+  const details = ([['Client', words.client], ['Site or unit', words.site], ['Project number', words.project], ['Revision', words.revision], ['Date', words.date], ['Facilitator', words.facilitator], ['Scribe', words.scribe], ['Team', words.team], ['Exported by', 'Hazwright']] as [string, string | undefined][]).filter((d): d is [string, string] => Boolean(d[1]));
   if (details.length) rows.push(headRow(['Study details', 'Value']), ...details.map(([k, v]) => [xc(k, S.label), xc(v, S.text)]), []);
 
   const counts: [string, number][] = [['Nodes', nodes.length], ['Deviations', devs], ['Causes', causes.length], ['Safeguards', sg], ['Recommendations', rec], ['LOPA sheets', sheets.length]];
@@ -138,16 +139,20 @@ function buildHazopSheet(name: string, study: Study, entries: Entries, hazop: Ha
   for (const { node, number } of nodes) {
     const nLbl = `${number}. ${node.text}`, nfVals = nodeFields.map((f) => ownText(f, node)), devs = index.childrenOf(node.id);
     for (let d = 0; d < devs.length; d++) {
-      const devLbl = `${number}.${d + 1} ${devs[d]!.text}`, causes = index.childrenOf(devs[d]!.id);
+      const devLbl = `${number}.${d + 1} ${devs[d]!.text}`, causes = index.childrenOf(devs[d]!.id).filter((c) => !isBlankCause(index, c, entries));
       if (!causes.length) {
         if (!report.emptyDeviations) continue;
         const b = rIdx++ % 2 === 1 ? S.zebraText : S.muted;
         rows.push([xc(nLbl, b), ...nfVals.map((v) => xc(v, b)), xc(devLbl, b), xc('', b), ...cols.map((c) => xc(c.id === 'cause' ? '(no causes recorded)' : '', b)), xc('', b)]);
         continue;
       }
+      let prevGroup = '';
       for (const cause of causes) {
         const b = rIdx++ % 2 === 1 ? S.zebraText : S.text;
-        const cCells = cols.map((col) => col.type === 'risk' ? riskCell(matrix, cause, stageOf(col), styles, b) : xc(col.id === 'cause' ? cause.text : col.id === 'consequence' ? cause.detail : col.id === 'safeguards' ? itemLines(cause.id, 'safeguard') : col.id === 'recommendations' ? itemLines(cause.id, 'recommendation') : ownText(col, cause), b));
+        const grp = (cause.values['cause.group'] ?? '').trim();
+        const sameCause = Boolean(grp && grp === prevGroup);
+        prevGroup = grp;
+        const cCells = cols.map((col) => col.type === 'risk' ? riskCell(matrix, cause, stageOf(col), styles, b) : xc(col.id === 'cause' ? (sameCause ? '' : cause.text) : col.id === 'consequence' ? cause.detail : col.id === 'safeguards' ? itemLines(cause.id, 'safeguard') : col.id === 'recommendations' ? itemLines(cause.id, 'recommendation') : ownText(col, cause), b));
         const ln = (lopaByCause.get(cause.id) ?? []).join('\n');
         rows.push([xc(nLbl, b), ...nfVals.map((v) => xc(v, b)), xc(devLbl, b), xc(refs.get(cause.id) ?? '', b), ...cCells, xc(ln, ln.includes('Short by') ? S.short : ln.includes('Meets target') ? S.met : b)]);
       }

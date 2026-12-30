@@ -1,12 +1,17 @@
 // The list on the left of the HAZOP sheet: every node, with its deviations under it.
 // A node can be opened or closed, the box at the top filters both, and the arrow
 // keys move through it.
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { AddDeviation } from './AddDeviation';
 import type { HazopSetup } from './hazop';
-import { Menu } from './Menu';
+import { ContextMenu, Menu, type MenuItem } from './Menu';
 import type { Entry, Index } from './model';
-import { deviationStatusOf, isDeviationResolved, DEVIATION_STATUS_LABELS } from './quality';
+import {
+  deviationStatusOf,
+  isDeviationResolved,
+  DEVIATION_STATUS_LABELS,
+  type DeviationStatus,
+} from './quality';
 import { studyTree } from './tree';
 import './hazop-nav.scss';
 
@@ -22,6 +27,7 @@ type Props = {
   onDeviation: (deviation: string, node: string) => void;
   onAddNode: (nodeType: string) => void;
   onAddDeviation: (node: string, name: string) => void;
+  onSetDeviationStatus?: (deviationId: string, status: DeviationStatus) => void;
 };
 
 /** Which nodes are open, scoped per study so IDs do not leak across closed studies. */
@@ -29,9 +35,21 @@ let openStudyKey = '';
 const stillOpen = new Set<string>();
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
+const LEADING_NUM_RE = /^\d+[.)]\s/;
+
+/** An untouched blank cause row does not count as work or mark a deviation done. */
+function isRealCause(entry: Entry, index: Index): boolean {
+  if (entry.kind !== 'scenario') return false;
+  if (entry.text.trim() || entry.detail.trim()) return true;
+  if (index.childrenOf(entry.id).length > 0) return true;
+  for (const [k, v] of Object.entries(entry.values)) {
+    if (k !== 'cause.group' && v.trim()) return true;
+  }
+  return false;
+}
 
 export function StudyTree(props: Props) {
-  const { index, setup, studyKey = '', node, deviationId, onNode, onDeviation } = props;
+  const { index, setup, studyKey = '', node, deviationId, onNode, onDeviation, onSetDeviationStatus } = props;
   if (openStudyKey !== studyKey) {
     openStudyKey = studyKey;
     stillOpen.clear();
@@ -39,12 +57,34 @@ export function StudyTree(props: Props) {
   const [filter, setFilter] = useState('');
   const [open, setOpen] = useState(() => new Set(stillOpen).add(node.id));
   const [adding, setAdding] = useState(false);
+  const [devContext, setDevContext] = useState<{ x: number; y: number; deviation: Entry } | null>(null);
   const list = useRef<HTMLUListElement>(null);
   const filtering = filter.trim() !== '';
   const branches = studyTree(index, filter);
-  const isDone = (d: Entry) => index.childrenOf(d.id).length > 0 || isDeviationResolved(d);
+  const realCauseCount = (d: Entry) => index.childrenOf(d.id).filter((c) => isRealCause(c, index)).length;
+  const isDone = (d: Entry) => realCauseCount(d) > 0 || isDeviationResolved(d);
   const allDeviations = index.nodes.flatMap((n) => index.childrenOf(n.id));
   const progress = { started: allDeviations.filter(isDone).length, total: allDeviations.length };
+
+  const deviationStatusItems = (d: Entry): MenuItem[] => {
+    if (!onSetDeviationStatus) return [];
+    const status = deviationStatusOf(d);
+    return [
+      {
+        name: 'No causes',
+        disabled: status === 'reviewed-none',
+        run: () => onSetDeviationStatus(d.id, 'reviewed-none'),
+      },
+      {
+        name: 'Not applicable',
+        disabled: status === 'not-applicable',
+        run: () => onSetDeviationStatus(d.id, 'not-applicable'),
+      },
+      ...(status !== ''
+        ? [{ name: 'Reopen', run: () => onSetDeviationStatus(d.id, '') }]
+        : []),
+    ];
+  };
 
   const setNode = (id: string, shown: boolean) =>
     setOpen((before) => {
@@ -101,6 +141,12 @@ export function StudyTree(props: Props) {
     event.preventDefault();
   };
 
+  const onDeviationContext = (event: MouseEvent, d: Entry) => {
+    if (!onSetDeviationStatus) return;
+    event.preventDefault();
+    setDevContext({ x: event.clientX, y: event.clientY, deviation: d });
+  };
+
   return (
     <nav className="tree" aria-label="Nodes and deviations">
       <div className="tree-head">
@@ -126,7 +172,8 @@ export function StudyTree(props: Props) {
           const { number, total } = branch;
           const id = branch.node.id;
           const started = index.childrenOf(id).filter(isDone).length;
-          const name = branch.node.text || '(unnamed node)';
+          const rawName = (branch.node.text || '(unnamed node)').trim();
+          const displayName = LEADING_NUM_RE.test(rawName) ? rawName : `${number}. ${rawName}`;
           const shown = filtering || open.has(id);
           return (
             <li key={id} data-node={id}>
@@ -143,29 +190,28 @@ export function StudyTree(props: Props) {
                   type="button"
                   className="tree-name"
                   aria-current={id === node.id || undefined}
-                  title={`${started} of ${plural(total, 'deviation')} started or resolved`}
+                  title={`${displayName} — ${started} of ${plural(total, 'deviation')} started or resolved`}
                   onClick={() => {
                     setNode(id, true);
                     onNode(id);
                   }}
                 >
-                  <span>
-                    {number}. {name}
-                  </span>
+                  <span className="tree-node-label">{displayName}</span>
                   <span className={total > 0 && started === total ? 'tree-count done' : 'tree-count'}>
                     {started}/{total}
                   </span>
-                  <progress value={started} max={total || 1} aria-hidden="true" />
                 </button>
+                <progress value={started} max={total || 1} aria-hidden="true" />
               </div>
               {shown && (
                 <ul>
                   {branch.deviations.map((d) => {
-                    const causes = index.childrenOf(d.id).length;
+                    const causes = realCauseCount(d);
                     const resolved = !causes && isDeviationResolved(d);
                     const statusLabel = DEVIATION_STATUS_LABELS[deviationStatusOf(d)];
+                    const items = deviationStatusItems(d);
                     return (
-                      <li key={d.id}>
+                      <li key={d.id} className="tree-deviation-row" data-current={d.id === deviationId || undefined}>
                         <button
                           type="button"
                           className={
@@ -178,10 +224,19 @@ export function StudyTree(props: Props) {
                           aria-current={d.id === deviationId || undefined}
                           title={resolved ? statusLabel : plural(causes, 'cause')}
                           onClick={() => onDeviation(d.id, id)}
+                          onContextMenu={(e) => onDeviationContext(e, d)}
                         >
                           <span>{d.text || '(unnamed)'}</span>
                           <span className="tree-count">{causes || (resolved ? '✓' : '')}</span>
                         </button>
+                        {items.length > 0 && (
+                          <Menu
+                            label="⋯"
+                            caret={false}
+                            name={`Deviation menu for ${d.text || 'unnamed deviation'}`}
+                            items={items}
+                          />
+                        )}
                       </li>
                     );
                   })}
@@ -207,6 +262,14 @@ export function StudyTree(props: Props) {
           taken={index.childrenOf(node.id).map((d) => d.text)}
           onAdd={(name) => props.onAddDeviation(node.id, name)}
           onClose={() => setAdding(false)}
+        />
+      )}
+      {devContext && (
+        <ContextMenu
+          x={devContext.x}
+          y={devContext.y}
+          items={deviationStatusItems(devContext.deviation)}
+          onClose={() => setDevContext(null)}
         />
       )}
     </nav>

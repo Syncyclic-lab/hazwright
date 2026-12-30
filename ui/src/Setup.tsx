@@ -7,7 +7,6 @@ import { lopaTab } from './LopaSetup';
 import { MatrixEditor } from './MatrixEditor';
 import type { Entries } from './model';
 import { SetupFileTab } from './SetupFileTab';
-import { Button } from './ui';
 import './setup.scss';
 
 /** What every tab is given. It reads settings from `entries` and changes them with `send`. */
@@ -33,12 +32,12 @@ export const TABS: Tab[] = [
 
 type Props = SetupProps & {
   first?: string;
-  /** What Undo would take back, or null when there is nothing. */
-  undo: string | null;
-  onUndo: () => void;
+  /** Kept optional for compatibility; Undo lives in the top header bar. */
+  undo?: string | null;
+  onUndo?: () => void;
 };
 
-export function Setup({ first = TABS[0]!.id, undo, onUndo, ...props }: Props) {
+export function Setup({ first = TABS[0]!.id, undo: _undo, onUndo: _onUndo, ...props }: Props) {
   const [open, setOpen] = useState(first);
   useEffect(() => {
     if (first) setOpen(first);
@@ -60,9 +59,6 @@ export function Setup({ first = TABS[0]!.id, undo, onUndo, ...props }: Props) {
             <h1>{name}</h1>
             <p>{about} Changes are saved as you make them.</p>
           </div>
-          <Button disabled={!undo} onClick={onUndo}>
-            {undo ? `Undo: ${undo}` : 'Nothing to undo'}
-          </Button>
         </header>
         {/* The key gives each tab its own cards, so one tab's open card does not open another's. */}
         <Tab key={id} {...props} />

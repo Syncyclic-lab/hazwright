@@ -33,60 +33,54 @@ type Props = {
   matrix: Matrix;
   entry: Entry;
   stage: Named;
+  cell?: string;
   onRate: (values: Record<string, string>) => void;
   lopa?: LopaLink;
 };
 
 export function RiskCell(props: Props) {
-  const { matrix, entry, stage, onRate } = props;
+  const { matrix, entry, stage, cell } = props;
   const [open, setOpen] = useState(false);
   const chip = useRef<HTMLButtonElement>(null);
   const rating = ratingOf(matrix, entry, stage.id);
   const risk = rating.worst?.risk;
-  const several = matrix.categories.length > 1;
-
-  const choice = (caption: string, label: string, key: string, levels: Level[], chosen: Level | undefined) => (
-    <label key={key}>
-      <span title={caption}>{caption}</span>
-      <select
-        className="choice-box"
-        aria-label={`${stage.name}: ${label}`}
-        value={chosen?.id ?? ''}
-        onChange={(event) => onRate({ [key]: event.target.value })}
-      >
-        <option value="">—</option>
-        {levels.map((level) => (
-          <option key={level.id} value={level.id}>
-            {levelLabel(level)}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
+  const hasAny = Boolean(rating.worst || rating.likelihood || Object.keys(rating.severities).length > 0);
+  const buttonText = hasAny ? chipText(rating) : 'Rate…';
+  const categorySummary =
+    matrix.categories.length > 1
+      ? matrix.categories
+          .map((c) => `${c.name}: ${rating.severities[c.id] ? levelLabel(rating.severities[c.id]!) : '—'}`)
+          .join(' · ')
+      : '';
+  const tooltip = [risk?.action, categorySummary].filter(Boolean).join('\n') || 'Open the risk matrix';
 
   return (
-    <div className={several ? 'rating-set several' : 'rating-set'}>
-      {matrix.categories.map((category) =>
-        choice(
-          several ? category.name : 'Sev',
-          several ? `severity for ${category.name}` : 'severity',
-          severityKey(stage.id, category.id),
-          matrix.severities,
-          rating.severities[category.id],
-        ),
-      )}
-      {choice('Freq', 'frequency', likelihoodKey(stage.id), matrix.likelihoods, rating.likelihood)}
+    <div className="rating-set">
       <button
         ref={chip}
         type="button"
+        data-cell={cell ?? `${entry.id}:risk:${stage.id}`}
         className={risk ? 'rating' : 'rating empty'}
         style={risk && { background: risk.color, color: textOn(risk.color) }}
         aria-label={`${stage.name}: ${risk ? chipText(rating) : 'not rated'}. Open the risk matrix`}
         aria-haspopup="dialog"
-        title={risk?.action || 'Open the risk matrix'}
+        aria-expanded={open}
+        title={tooltip}
         onClick={() => setOpen(true)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === 'ArrowDown') {
+            event.preventDefault();
+            setOpen(true);
+            return;
+          }
+          // #1: Prevent stray printable keys (including Space) from opening the flyout
+          // or changing a rating if the user starts typing a sentence while focused here.
+          if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.length === 1) {
+            event.preventDefault();
+          }
+        }}
       >
-        {chipText(rating)}
+        {buttonText}
       </button>
       {open && <Flyout {...props} anchor={chip.current!} onClose={() => setOpen(false)} />}
     </div>
@@ -113,6 +107,11 @@ function Flyout({ matrix, entry, stage, onRate, lopa, anchor, onClose }: FlyoutP
   const chosenLikelihood = rating.likelihood;
   const lastKey = useRef<'severity' | 'likelihood'>('likelihood');
   const codeBuffer = useRef<{ text: string; timer?: ReturnType<typeof setTimeout> }>({ text: '' });
+  const picked = useRef<{ severity: boolean; likelihood: boolean; hadBoth: boolean }>({
+    severity: false,
+    likelihood: false,
+    hadBoth: Boolean(chosenSeverity && chosenLikelihood),
+  });
   const box = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
@@ -130,15 +129,45 @@ function Flyout({ matrix, entry, stage, onRate, lopa, anchor, onClose }: FlyoutP
     };
   }, [anchor]);
 
-  const choose = (values: { severity?: Level; likelihood?: Level }) =>
+  const switchCategory = (nextId: string) => {
+    setCategoryId(nextId);
+    picked.current = {
+      severity: false,
+      likelihood: false,
+      hadBoth: Boolean(rating.severities[nextId] && rating.likelihood),
+    };
+  };
+
+  const choose = (values: { severity?: Level; likelihood?: Level }, fromClick = false) => {
     onRate({
       ...(values.severity && { [severityKey(stage.id, category.id)]: values.severity.id }),
       ...(values.likelihood && { [likelihoodKey(stage.id)]: values.likelihood.id }),
     });
+    if (values.severity) picked.current.severity = true;
+    if (values.likelihood) picked.current.likelihood = true;
+
+    const hasSev = Boolean(values.severity || chosenSeverity || picked.current.severity);
+    const hasLik = Boolean(values.likelihood || chosenLikelihood || picked.current.likelihood);
+    const bothChosenNow = fromClick
+      ? hasSev && hasLik
+      : picked.current.hadBoth
+        ? picked.current.severity && picked.current.likelihood
+        : hasSev && hasLik;
+
+    if (bothChosenNow) {
+      if (matrix.categories.length <= 1) {
+        onClose();
+      } else {
+        const allRated = matrix.categories.every((c) => c.id === category.id ? hasSev : Boolean(rating.severities[c.id]));
+        if (allRated) onClose();
+      }
+    }
+  };
 
   const clear = () => {
     const keys = [likelihoodKey(stage.id), ...matrix.categories.map((c) => severityKey(stage.id, c.id))];
     onRate(Object.fromEntries(keys.map((key) => [key, ''])));
+    picked.current = { severity: false, likelihood: false, hadBoth: false };
   };
 
   const onKeyDown = (event: React.KeyboardEvent) => {
@@ -221,7 +250,7 @@ function Flyout({ matrix, entry, stage, onRate, lopa, anchor, onClose }: FlyoutP
         {matrix.categories.length > 1 && (
           <div className="tabs" role="group" aria-label="Consequence category">
             {matrix.categories.map((c) => (
-              <button type="button" key={c.id} aria-pressed={c.id === category.id} onClick={() => setCategoryId(c.id)}>
+              <button type="button" key={c.id} aria-pressed={c.id === category.id} onClick={() => switchCategory(c.id)}>
                 {c.name} <small>{rating.severities[c.id]?.code ?? '–'}</small>
               </button>
             ))}
@@ -242,18 +271,19 @@ function Flyout({ matrix, entry, stage, onRate, lopa, anchor, onClose }: FlyoutP
                       <td key={column.id}>
                         <button
                           type="button"
+                          className="pick-cell"
                           style={{ background: here.color, color: textOn(here.color) }}
                           aria-pressed={square.severity === chosenSeverity && square.likelihood === chosenLikelihood}
                           aria-label={`${square.severity.name}, ${square.likelihood.name}: ${here.name}`}
                           onMouseEnter={() => setPointed(square)}
                           onFocus={() => setPointed(square)}
-                          onClick={() => {
-                            choose(square);
-                            if (matrix.categories.length === 1) onClose();
-                          }}
+                          onClick={() => choose(square, true)}
                         >
-                          {square.severity.code}
-                          {square.likelihood.code}
+                          <span className="pick-code">
+                            {square.severity.code}
+                            {square.likelihood.code}
+                          </span>
+                          <span className="pick-rank">{here.name}</span>
                         </button>
                       </td>
                     );

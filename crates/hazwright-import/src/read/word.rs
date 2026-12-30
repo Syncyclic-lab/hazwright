@@ -36,7 +36,7 @@ pub fn read(bytes: Vec<u8>) -> Result<Source, String> {
         );
     }
     let tables = tables(&xml).map_err(|_| damaged())?;
-    Ok(Source::Tables { format: "Word document", tables, document: true, notes })
+    Ok(Source::Tables { format: "Word document", tables, document: true, notes, hazwright: false })
 }
 
 #[derive(Default)]

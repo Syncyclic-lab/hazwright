@@ -14,9 +14,11 @@ import './session-log.scss';
 export type SessionStampBarProps = {
   data: SessionLogData; entries: Entries; activeNodeId?: string | null;
   onChange: (next: SessionLogData) => void; onOpenWrapUp: () => void; onOpenPsiDrawer: () => void;
+  /** Incrementing counter to open the "Start Workshop Session" popover from StatusBar when the bar is collapsed. */
+  startRequest?: number;
 };
 
-export function SessionStampBar({ data, entries, activeNodeId, onChange, onOpenWrapUp, onOpenPsiDrawer }: SessionStampBarProps) {
+export function SessionStampBar({ data, entries, activeNodeId, onChange, onOpenWrapUp, onOpenPsiDrawer, startRequest }: SessionStampBarProps) {
   const [pop, setPop] = useState(false);
   const [creating, setCreating] = useState(false);
   const [editingReq, setEditingReq] = useState(false);
@@ -27,6 +29,7 @@ export function SessionStampBar({ data, entries, activeNodeId, onChange, onOpenW
 
   const barRef = useRef<HTMLDivElement>(null);
   const nodesRef = useRef<Entry[]>([]);
+  const lastStartReq = useRef(startRequest ?? 0);
 
   const nodeRecs = useMemo(() => {
     const next: Entry[] = [];
@@ -80,6 +83,19 @@ export function SessionStampBar({ data, entries, activeNodeId, onChange, onOpenW
   }, [pop]);
 
   const openNew = () => { setLbl(suggestSessionLabel(data.sessions)); setDt(formatLocalDate()); setTm(formatLocalTime()); setCreating(true); setPop(true); };
+
+  useEffect(() => {
+    const req = startRequest ?? 0;
+    if (req > lastStartReq.current) {
+      lastStartReq.current = req;
+      setLbl(suggestSessionLabel(data.sessions));
+      setDt(formatLocalDate());
+      setTm(formatLocalTime());
+      setCreating(true);
+      setPop(true);
+    }
+  }, [startRequest, data.sessions]);
+
   const quickSeed = () => {
     if (!active || !seeded.length) return;
     const have = new Set(active.attendees.map((a) => a.name.trim().toLowerCase()));
@@ -87,6 +103,9 @@ export function SessionStampBar({ data, entries, activeNodeId, onChange, onOpenW
     for (const p of seeded) if (!have.has(p.name.trim().toLowerCase())) next = addAttendeeToSession(next, active.id, { ...p, id: undefined });
     onChange(next);
   };
+
+  // Hide the full-width bar when no session is active (StatusBar exposes compact triggers instead).
+  if (!active && !pop) return null;
 
   return (
     <div className="session-stamp-bar" ref={barRef} role="region" aria-label="Workshop session bar">
@@ -114,9 +133,9 @@ export function SessionStampBar({ data, entries, activeNodeId, onChange, onOpenW
       </div>
 
       <div className="session-stamp-actions">
-        <Button kind="subtle" className="session-action-btn" onClick={onOpenWrapUp} title="Generate 4:30 PM Daily Workshop Wrap-Up brief for plant management">4:30 PM Wrap-Up</Button>
-        <Button kind="subtle" className={`session-action-btn${psi > 0 ? ' has-psi' : ''}`} onClick={onOpenPsiDrawer} title="Open Global Parking Lot & PSI Gap Drawer (Ctrl+Shift+Q)">
-          PSI / Parking Lot (Ctrl+Shift+Q){park > 0 && <span className={`session-count-badge${psi > 0 ? ' warn' : ''}`}>{park}</span>}
+        <Button kind="subtle" className="session-action-btn" onClick={onOpenWrapUp} title="Generate daily workshop summary brief for plant management">Daily summary</Button>
+        <Button kind="subtle" className={`session-action-btn${psi > 0 ? ' has-psi' : ''}`} onClick={onOpenPsiDrawer} title="Parking lot (Ctrl+Shift+Q)">
+          Parking lot{park > 0 && <span className={`session-count-badge${psi > 0 ? ' warn' : ''}`}>{park}</span>}
         </Button>
       </div>
 
@@ -136,7 +155,7 @@ export function SessionStampBar({ data, entries, activeNodeId, onChange, onOpenW
               </div>
               <p className="session-hint">{!data.sessions.length ? 'Attendees will auto-seed from study team details if present.' : 'Attendees will carry forward from your last session.'}</p>
               <div className="session-form-actions">
-                <Button onClick={() => setCreating(false)}>Cancel</Button>
+                <Button onClick={() => { setCreating(false); if (!active) setPop(false); }}>Cancel</Button>
                 <Button kind="primary" onClick={() => {
                   const init = !data.sessions.length && seeded.length ? seeded.map((a) => ({ ...a })) : undefined;
                   let next = startSession(data, { label: lbl.trim() || undefined, date: dt, startTime: tm, ...(init ? { attendees: init } : {}) });

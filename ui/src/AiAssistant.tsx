@@ -71,7 +71,8 @@ export function AiAssistant(props: AiAssistantProps) {
 
   const meta = providerMeta(cfg.provider), task = AI_TASKS.find((t) => t.id === taskId) ?? AI_TASKS[0];
   const cfgErr = validateAiConfig(cfg), tr = props.transport ?? fetchAiTransport;
-  const [pCls, pLbl] = !cfg.enabled || cfgErr ? ['off', 'Offline'] : meta.kind === 'local' ? ['loc', `Local · ${meta.label.replace(' (Local)', '')}`] : ['api', `API · ${meta.label}`];
+  const ready = Boolean(cfg.enabled && !cfgErr);
+  const [pCls, pLbl] = !ready ? ['off', 'Offline'] : meta.kind === 'local' ? ['loc', `Local · ${meta.label.replace(' (Local)', '')}`] : ['api', `API · ${meta.label}`];
   const put = (k: keyof typeof inp) => (v: string) => setInp((p) => ({ ...p, [k]: v }));
   const patch = <K extends keyof AiConfig>(k: K, v: AiConfig[K]) => setCfg((p) => ({ ...p, [k]: v }));
   const saveOn = () => { const n = { ...cfg, enabled: true }; void saveAiConfigWithSecret(n); setCfg(n); return n; };
@@ -82,7 +83,13 @@ export function AiAssistant(props: AiAssistantProps) {
   };
 
   const tasksView = <>
-    <div className="ai-box note"><strong>Offline by default.</strong> Sent only on <strong>Run</strong>; applied only on <strong>Apply to Study</strong>.</div>
+    <div className="ai-box note">
+      {ready ? (
+        <><strong>Offline by default.</strong> Sent only on <strong>Run</strong>; applied only on <strong>Apply to Study</strong>.</>
+      ) : (
+        <><strong>No AI provider configured.</strong> Install <strong>Ollama</strong> or <strong>LM Studio</strong> for local models, or add an API key in <strong>Provider Setup</strong>.</>
+      )}
+    </div>
     <div className="ai-box ai-col">
       <span className="cap">Study Context</span>
       {([['Node', base.nodeName || '(none)'], ['Deviation', base.deviationName], ['Cause', base.causeText]] as const).map(([k, v]) => v && <div key={k} className="cut"><strong>{k}:</strong> {v}</div>)}
@@ -94,7 +101,9 @@ export function AiAssistant(props: AiAssistantProps) {
     {task.isCustom && <F id="ai-custom-prompt" label="Prompt"><textarea id="ai-custom-prompt" value={inp.customPrompt} onChange={(e) => put('customPrompt')(e.target.value)} placeholder="Ask about this node or LOPA..." /></F>}
     <div className="ai-bar">
       <Button kind="subtle" onClick={() => setPrev((v) => !v)}>{prev ? 'Hide Prompt Preview' : 'Preview Exact Prompt'}</Button>
-      {busy === 'run' ? <Button kind="danger" onClick={() => { abort.current?.abort(); setBusy(null); }}>Cancel</Button> : (
+      {busy === 'run' ? <Button kind="danger" onClick={() => { abort.current?.abort(); setBusy(null); }}>Cancel</Button> : !ready ? (
+        <Button kind="primary" onClick={() => setTab('setup')}>Configure AI provider</Button>
+      ) : (
         <Button kind="primary" disabled={Boolean(cfgErr)} onClick={() => void exec('run', async (sig) => {
           setErr(null); setDone({});
           try { setRes(await runAiTask(saveOn(), taskId, ctx, tr, sig)); }

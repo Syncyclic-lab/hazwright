@@ -20,19 +20,27 @@ $page-edge: $spacing-05;
 // ---- The command bar across the top ----
 header.bar {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   flex-wrap: wrap; // a narrow window gets a second line, so no button is cut off
-  gap: $spacing-03;
+  gap: $spacing-02;
   min-height: $spacing-09;
-  padding: $spacing-02 $spacing-03 $spacing-02 $page-edge;
+  padding: $spacing-02 $spacing-03;
   white-space: nowrap;
+
+  @media (min-width: 1180px) {
+    flex-wrap: nowrap;
+  }
 
   > strong {
     font-weight: 600;
+    flex-shrink: 0;
   }
   // The study's name gives way first when the window is narrow.
   > span[title] {
-    max-width: 320px;
+    min-width: 0;
+    max-width: 180px;
+    flex: 0 1 auto;
     overflow: hidden;
     text-overflow: ellipsis;
     color: var(--hw-ink-2);
@@ -54,6 +62,12 @@ header.bar {
   .menu > button:hover {
     background: var(--hw-hover);
   }
+  .tools-menu.is-active > button {
+    border-color: var(--hw-stroke);
+    background: var(--hw-surface);
+    color: var(--hw-accent);
+    font-weight: 600;
+  }
   // Which screen is showing: one segmented control.
   .views {
     padding: $spacing-01;
@@ -61,7 +75,7 @@ header.bar {
     background: var(--hw-hover);
 
     .btn {
-      padding-inline: $spacing-03;
+      padding-inline: $spacing-02;
       border-color: transparent;
       background: transparent;
     }
@@ -647,4 +661,24 @@ table.sheet tbody tr.is-selected td {
   color: var(--hw-danger);
   font-size: 12px;
   font-weight: 600;
+}
+
+.delete-confirm-lopa {
+  padding: $spacing-03;
+  border: 1px solid var(--hw-warn);
+  border-radius: var(--hw-radius);
+  background: var(--hw-warn-tint);
+  color: var(--hw-ink);
+  font-size: 13px;
+
+  strong {
+    display: block;
+    margin-bottom: $spacing-01;
+    color: var(--hw-warn);
+  }
+  ul {
+    margin: 0;
+    padding-left: $spacing-05;
+    list-style: disc;
+  }
 }

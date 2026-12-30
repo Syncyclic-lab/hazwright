@@ -1,6 +1,8 @@
 // The start screen: carry on with a recent study, or start a new one.
 import { useEffect, useState } from 'react';
+import { loadAiConfig, providerMeta } from './ai';
 import { api } from './api';
+import { CMMS_STORAGE_KEY, loadCmmsConfig } from './cmms';
 import {
   addTemplate,
   CHANGED,
@@ -29,6 +31,25 @@ type Props = {
 };
 
 const read = () => ({ studies: recentStudies(), setups: templates() });
+
+function hasRemoteIntegration(): boolean {
+  const ai = loadAiConfig();
+  const aiRemote = Boolean(ai.enabled && providerMeta(ai.provider).kind === 'api');
+  let cmmsRemote = false;
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(CMMS_STORAGE_KEY) : null;
+    if (raw) {
+      const cmms = loadCmmsConfig();
+      const ep = cmms.endpoint.trim();
+      const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::|\/|$)/i.test(ep);
+      const isPlaceholder = /(example\.com|your-domain\.atlassian\.net)/i.test(ep);
+      cmmsRemote = Boolean(ep && !isLocal && (!isPlaceholder || cmms.username.trim() || cmms.secret.trim()));
+    }
+  } catch {
+    /* ignore */
+  }
+  return aiRemote || cmmsRemote;
+}
 
 export function Welcome({ onNew, onUseTemplate, onOpen, onImport, onOpenFile, error, onCloseError }: Props) {
   const [{ studies, setups }, setLists] = useState(read);
@@ -72,6 +93,9 @@ export function Welcome({ onNew, onUseTemplate, onOpen, onImport, onOpenFile, er
     }
   };
 
+  const missingStudies = studies.filter((s) => missing.includes(s.path));
+  const remoteConfigured = hasRemoteIntegration();
+
   return (
     <div className="start">
       <header>
@@ -82,11 +106,23 @@ export function Welcome({ onNew, onUseTemplate, onOpen, onImport, onOpenFile, er
       {failed && <Message kind="error" text={failed} onClose={() => setFailed('')} />}
       <main>
         <section className="card" aria-labelledby="recent-title">
-          <h2 id="recent-title">Recent studies</h2>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
+            <h2 id="recent-title" style={{ marginBottom: 0 }}>Recent studies</h2>
+            {missingStudies.length > 0 && (
+              <Button
+                kind="subtle"
+                title={`Remove ${missingStudies.length} missing ${missingStudies.length === 1 ? 'study' : 'studies'} from this list. Files are not deleted.`}
+                onClick={() => missingStudies.forEach((s) => forget(s.path))}
+              >
+                Clear missing
+              </Button>
+            )}
+          </div>
           {studies.length === 0 && <p className="empty">Studies you open on this computer are listed here.</p>}
           <ul>
             {studies.map((study, i) => {
               const badge = health(study);
+              const isMissing = missing.includes(study.path);
               return (
                 <li key={study.path}>
                   {/* The last study has the cursor, so Enter carries on where you left off. */}
@@ -97,8 +133,8 @@ export function Welcome({ onNew, onUseTemplate, onOpen, onImport, onOpenFile, er
                         {size(study)} · {folderOf(study.path)}
                       </small>
                     </span>
-                    {study.typing && <span className="badge info">Unfinished typing</span>}
-                    {missing.includes(study.path) ? (
+                    {!isMissing && study.typing && <span className="badge info">Unfinished typing</span>}
+                    {isMissing ? (
                       <span className="badge quiet">Not found</span>
                     ) : (
                       <span className={`badge ${badge.tone}`}>{badge.label}</span>
@@ -128,11 +164,10 @@ export function Welcome({ onNew, onUseTemplate, onOpen, onImport, onOpenFile, er
             <Button title="Ctrl+O" onClick={onOpen}>
               Open a study
             </Button>
+            <Button onClick={onImport}>
+              Import an existing PHA…
+            </Button>
           </div>
-
-          <Button className="add" onClick={onImport}>
-            Import an existing PHA…
-          </Button>
           <p className="hint">
             Start a full HAZOP + LOPA suite, P&amp;ID-based PHA, standalone LOPA, Checklists, Bowtie, or Risk Assessment
             (TRA / What-If / FMEA / SWIFT) — or import directly from Open-PHA, PHA-Pro, Excel, or Word.
@@ -176,7 +211,11 @@ export function Welcome({ onNew, onUseTemplate, onOpen, onImport, onOpenFile, er
         </section>
       </main>
       <footer className="statusbar">
-        <span className="saved">Works offline. Studies stay on your own drives.</span>
+        <span className="saved">
+          {remoteConfigured
+            ? 'Local study · Cloud AI/CMMS sends data only when you run it'
+            : 'Works offline. Studies stay on your own drives.'}
+        </span>
         {version && <span className="version">Hazwright {version}</span>}
       </footer>
     </div>

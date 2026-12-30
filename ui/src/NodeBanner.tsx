@@ -25,7 +25,12 @@ type Props = {
 const KEY = 'hazwright.nodeHeader';
 
 export function NodeBanner(props: Props) {
-  const [chosen, setFolded] = useState(() => localStorage.getItem(KEY) === 'folded');
+  const [chosen, setFolded] = useState(() => {
+    const saved = localStorage.getItem(KEY);
+    if (saved === 'folded') return true;
+    if (saved === 'open') return false;
+    return typeof window !== 'undefined' && window.innerHeight < 820;
+  });
   const folded = chosen && !props.mustOpen;
 
   const fold = (next: boolean) => {
@@ -50,7 +55,6 @@ export function NodeBanner(props: Props) {
           </span>
           {props.name}
         </label>
-        {props.nodeMenu}
       </div>
       {/* Folded boxes are not drawn at all, so that Enter never moves to a box nobody can see. */}
       {!folded && (
@@ -67,6 +71,8 @@ export function NodeBanner(props: Props) {
           ))}
         </div>
       )}
+      {/* Placed after node fields in DOM order so Tab moves from Node name directly to Design intent. */}
+      <div className="banner-node-menu">{props.nodeMenu}</div>
       <div className="banner-deviation">
         <label>
           <span>Deviation</span>

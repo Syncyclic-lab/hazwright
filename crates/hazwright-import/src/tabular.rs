@@ -59,15 +59,49 @@ pub struct TableView {
     pub rows: usize,
 }
 
+fn is_hazwright_hazop_sheet(name: &str) -> bool {
+    let key = match_key(name);
+    key == "hazop" || key == "hazop worksheet"
+}
+
+/// Returns `true` when the workbook was exported by Hazwright (either from OOXML
+/// container metadata or from an `"Exported by" = "Hazwright"` row on the Summary sheet)
+/// and contains a HAZOP worksheet.
+pub fn is_hazwright_workbook(tables: &[Table], metadata_flag: bool) -> bool {
+    if !tables.iter().any(|t| is_hazwright_hazop_sheet(&t.name)) {
+        return false;
+    }
+    if metadata_flag {
+        return true;
+    }
+    tables.iter().any(|t| {
+        let name = match_key(&t.name);
+        (name == "summary" || name == "study summary")
+            && t.rows.iter().any(|row| {
+                row.len() >= 2 && match_key(&row[0]) == "exported by" && match_key(&row[1]).contains("hazwright")
+            })
+    })
+}
+
 /// The first guess at which tables are worksheets and where their headings are.
 pub fn plan(tables: &[Table], document: bool) -> Vec<TablePlan> {
+    plan_for(tables, document, false, None)
+}
+
+/// Like `plan`, but when `hazwright` is `true` selects only the HAZOP worksheet
+/// and matches matrix stage headings cleanly.
+pub fn plan_for(tables: &[Table], document: bool, hazwright: bool, matrix: Option<&Matrix>) -> Vec<TablePlan> {
     let mut plans: Vec<TablePlan> = Vec::new();
     let mut last: Option<(usize, Vec<Role>)> = None;
     for table in tables {
+        if hazwright && !is_hazwright_hazop_sheet(&table.name) {
+            plans.push(TablePlan { include: false, header_row: None, roles: Vec::new() });
+            continue;
+        }
         let found = heading_row(table);
         let plan = match found {
             Some(at) => {
-                let roles = guess_roles(table, Some(at));
+                let roles = guess_roles_for(table, Some(at), matrix);
                 last = Some((table.rows[at].len(), roles.clone()));
                 TablePlan { include: true, header_row: Some(at), roles }
             }
@@ -109,7 +143,7 @@ fn filled(row: &[String]) -> usize {
     row.iter().filter(|cell| !cell.trim().is_empty()).count()
 }
 
-fn guess_roles(table: &Table, header_row: Option<usize>) -> Vec<Role> {
+fn guess_roles_for(table: &Table, header_row: Option<usize>, matrix: Option<&Matrix>) -> Vec<Role> {
     let headings = headings(table, header_row);
     // The row above can hold group headings spread over several columns.
     let mut above = vec![String::new(); headings.len()];
@@ -122,7 +156,28 @@ fn guess_roles(table: &Table, header_row: Option<usize>) -> Vec<Role> {
             cell.clone_from(&group);
         }
     }
-    columns::guess(&headings, &above)
+    let mut roles = columns::guess(&headings, &above);
+    if let Some(matrix) = matrix {
+        for (i, heading) in headings.iter().enumerate() {
+            if roles[i] != Role::Keep {
+                continue;
+            }
+            let key = match_key(heading);
+            if key.is_empty() {
+                continue;
+            }
+            if matrix.stages.len() > 1 && match_key(&matrix.stages[0].name) == key && !roles.contains(&Role::RiskBefore)
+            {
+                roles[i] = Role::RiskBefore;
+            } else if let Some(after) = matrix.stages.get(1).or(matrix.stages.first())
+                && match_key(&after.name) == key
+                && !roles.contains(&Role::Risk)
+            {
+                roles[i] = Role::Risk;
+            }
+        }
+    }
+    roles
 }
 
 /// Excel's name for a column: A, B, ... Z, AA.
@@ -148,14 +203,25 @@ fn headings(table: &Table, header_row: Option<usize>) -> Vec<String> {
 }
 
 /// Makes a plan from the screen fit the tables as they were read.
-pub fn settle(tables: &[Table], document: bool, mut plans: Vec<TablePlan>) -> Vec<TablePlan> {
+pub fn settle(tables: &[Table], document: bool, plans: Vec<TablePlan>) -> Vec<TablePlan> {
+    settle_for(tables, document, plans, false, None)
+}
+
+/// Like `settle`, with Hazwright workbook awareness and matrix stage matching.
+pub fn settle_for(
+    tables: &[Table],
+    document: bool,
+    mut plans: Vec<TablePlan>,
+    hazwright: bool,
+    matrix: Option<&Matrix>,
+) -> Vec<TablePlan> {
     if plans.len() != tables.len() {
-        plans = plan(tables, document);
+        plans = plan_for(tables, document, hazwright, matrix);
     }
     for (table, plan) in tables.iter().zip(&mut plans) {
         plan.header_row = plan.header_row.filter(|&at| at < table.rows.len());
         if plan.roles.len() != width(table) {
-            let mut roles = guess_roles(table, plan.header_row);
+            let mut roles = guess_roles_for(table, plan.header_row, matrix);
             // A table that carries on keeps the columns it was given.
             if plan.header_row.is_none() && !plan.roles.is_empty() {
                 roles = plan.roles.clone();
@@ -436,6 +502,46 @@ fn is_numbered(table: &Table, roles: &[Role], start: usize) -> bool {
     !causes.is_empty() && causes.iter().filter(|c| unnumbered(c).is_some()).count() * 5 >= causes.len() * 4
 }
 
+/// Strips a leading list number such as `"1. "` or `"12. "` from a Hazwright node name.
+fn strip_node_number(text: &str) -> &str {
+    unnumbered(text).unwrap_or(text)
+}
+
+/// Strips a leading hierarchical number such as `"1.1 "` or `"1.1. "` or `"1. "` from a Hazwright deviation name.
+fn strip_deviation_number(text: &str) -> &str {
+    let s = text.trim_start();
+    let d1 = s.len() - s.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    if !(1..=3).contains(&d1) {
+        return text;
+    }
+    let Some(after_dot) = s[d1..].strip_prefix('.') else {
+        return text;
+    };
+    let d2 = after_dot.len() - after_dot.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    if (1..=3).contains(&d2) {
+        let rest = after_dot[d2..].strip_prefix('.').unwrap_or(&after_dot[d2..]);
+        if rest.starts_with(char::is_whitespace) {
+            return rest.trim_start();
+        }
+    }
+    if after_dot.starts_with(char::is_whitespace) {
+        return after_dot.trim_start();
+    }
+    text
+}
+
+/// Strips a leading Hazwright safeguard/recommendation reference such as `"S1  "` or `"R12  "`.
+fn strip_item_ref(text: &str, prefix: char) -> String {
+    let s = text.trim_start();
+    if let Some(rest) = s.strip_prefix(prefix) {
+        let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        if (1..=5).contains(&digits) && rest[digits..].starts_with(char::is_whitespace) {
+            return clean(rest[digits..].trim_start());
+        }
+    }
+    clean(text)
+}
+
 /// The level a written rating plainly means, or nothing. No guessing by position.
 pub(crate) fn matching_level(value: &str, levels: &[hazwright_core::Level]) -> Option<String> {
     let find = |word: &str| {
@@ -450,14 +556,85 @@ pub(crate) fn matching_level(value: &str, levels: &[hazwright_core::Level]) -> O
     }
     // "4 - Major" or "Major (4)": every part has to agree.
     let parts: Vec<&str> = value.split(['-', '–', '(', ')', ':', '=']).filter(|p| !p.trim().is_empty()).collect();
-    let first = find(parts.first()?)?;
-    (parts.len() > 1 && parts.iter().all(|p| find(p).is_some_and(|l| l.id == first.id))).then(|| first.id.clone())
+    if parts.len() > 1
+        && let Some(first) = find(parts[0])
+        && parts.iter().all(|p| find(p).is_some_and(|l| l.id == first.id))
+    {
+        return Some(first.id.clone());
+    }
+    // "4 Major" or "D Likely" (code + name or name + code separated by whitespace).
+    let lower = clean(value).to_lowercase();
+    for level in levels {
+        let code = level.code.trim().to_lowercase();
+        let name = level.name.trim().to_lowercase();
+        if !code.is_empty()
+            && !name.is_empty()
+            && (lower == format!("{code} {name}") || lower == format!("{name} {code}"))
+        {
+            return Some(level.id.clone());
+        }
+    }
+    None
+}
+
+/// Parses a combined Hazwright risk cell such as `"4D High"`, `"4D"`, or
+/// `"People: 4D High\nEnvironment: 3D Medium"` into `(record_value_key, level_id)` pairs.
+fn parse_combined_rating(matrix: &Matrix, text: &str, stage_id: &str) -> Option<Vec<(String, String)>> {
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    if lines.is_empty() {
+        return None;
+    }
+    let mut ratings: Vec<(String, String)> = Vec::new();
+    for line in lines {
+        let (cat_id, body) = match line.split_once(':') {
+            Some((prefix, rest)) => {
+                let prefix_key = match_key(prefix);
+                let found = matrix.categories.iter().find(|c| {
+                    let name = match_key(&c.name);
+                    !prefix_key.is_empty()
+                        && (name == prefix_key
+                            || name.strip_prefix(&prefix_key).is_some_and(|r| r.is_empty() || r.starts_with(':')))
+                });
+                (found?.id.clone(), rest.trim())
+            }
+            None => (matrix.categories.first()?.id.clone(), line),
+        };
+        let mut parts = body.split_whitespace();
+        let code_token = parts.next()?;
+        let rank_tail = parts.collect::<Vec<_>>().join(" ");
+        let code_lower = code_token.to_lowercase();
+        let rank_key = match_key(&rank_tail);
+
+        let mut matched: Option<(&str, &str)> = None;
+        let known_rank = rank_key.is_empty() || matrix.risks.iter().any(|r| match_key(&r.name) == rank_key);
+        if !known_rank {
+            return None;
+        }
+        for lik in &matrix.likelihoods {
+            for sev in &matrix.severities {
+                let combined = format!("{}{}", sev.code.trim(), lik.code.trim()).to_lowercase();
+                if combined != code_lower {
+                    continue;
+                }
+                if matched.is_some() {
+                    return None; // ambiguous
+                }
+                matched = Some((sev.id.as_str(), lik.id.as_str()));
+            }
+        }
+        let (sev_id, lik_id) = matched?;
+        ratings.push((format!("risk.{stage_id}.s.{cat_id}"), sev_id.to_owned()));
+        ratings.push((format!("risk.{stage_id}.l"), lik_id.to_owned()));
+    }
+    (!ratings.is_empty()).then_some(ratings)
 }
 
 struct Reader<'a> {
     matrix: &'a Matrix,
     choices: &'a RatingChoices,
     split: bool,
+    /// True when reading a Hazwright-exported workbook.
+    hazwright: bool,
     /// The table being read numbers its entries.
     numbered: bool,
     build: Builder,
@@ -555,13 +732,22 @@ impl Reader<'_> {
                 }
             };
             match role {
-                Role::Node => row.node = words.into(),
+                Role::Node => {
+                    let name = if self.hazwright { strip_node_number(words) } else { words };
+                    row.node = name.into();
+                }
                 Role::NodeIntent => row.intent = words.into(),
-                Role::Deviation => row.deviation = one(words),
+                Role::Deviation => {
+                    let text = one(words);
+                    row.deviation = if self.hazwright { strip_deviation_number(&text).into() } else { text };
+                }
                 Role::Guideword if !has_deviation => row.guideword = words.into(),
                 Role::Parameter if !has_deviation => row.parameter = words.into(),
                 Role::Guideword | Role::Parameter | Role::Keep => row.own.push((heading.into(), words.into())),
                 Role::Cause => {
+                    if self.hazwright && words.eq_ignore_ascii_case("(no causes recorded)") {
+                        continue;
+                    }
                     if words.contains('\n') {
                         self.long_causes += 1;
                     }
@@ -569,11 +755,25 @@ impl Reader<'_> {
                 }
                 Role::Consequence => row.consequence = one(words),
                 Role::Safeguards if numbered && self.split => row.safeguards.extend(numbered_entries(words)),
-                Role::Safeguards => row.safeguards.extend(entries(words, self.split)),
+                Role::Safeguards => {
+                    let list = entries(words, self.split);
+                    if self.hazwright {
+                        row.safeguards.extend(list.into_iter().map(|s| strip_item_ref(&s, 'S')));
+                    } else {
+                        row.safeguards.extend(list);
+                    }
+                }
                 Role::Recommendations if numbered && self.split => {
                     row.recommendations.extend(numbered_entries(words));
                 }
-                Role::Recommendations => row.recommendations.extend(entries(words, self.split)),
+                Role::Recommendations => {
+                    let list = entries(words, self.split);
+                    if self.hazwright {
+                        row.recommendations.extend(list.into_iter().map(|r| strip_item_ref(&r, 'R')));
+                    } else {
+                        row.recommendations.extend(list);
+                    }
+                }
                 Role::Category => {
                     if row.category.is_none() {
                         row.own.push((heading.into(), words.into()));
@@ -608,8 +808,17 @@ impl Reader<'_> {
                 }
                 Role::RiskBefore | Role::Risk => {
                     let before = role == Role::RiskBefore;
-                    let name = if before { "Risk rank before, as written" } else { "Risk rank, as written" };
-                    row.rank.push((name.into(), words.into(), before));
+                    if let Some(stage_id) = stage(before)
+                        && let Some(parsed) = parse_combined_rating(self.matrix, words, &stage_id)
+                    {
+                        row.rating.extend(parsed);
+                        let stage_name =
+                            self.matrix.stages.iter().find(|s| s.id == stage_id).map_or(heading, |s| s.name.as_str());
+                        self.layout.builtin(&format!("risk:{stage_id}"), stage_name);
+                    } else {
+                        let name = if before { "Risk rank before, as written" } else { "Risk rank, as written" };
+                        row.rank.push((name.into(), words.into(), before));
+                    }
                 }
             }
         }
@@ -748,6 +957,8 @@ pub struct Input<'a> {
     pub tables: &'a [Table],
     pub plans: &'a [TablePlan],
     pub document: bool,
+    /// True when the workbook is a Hazwright Excel export.
+    pub hazwright: bool,
     /// The file's name, for a node that has no other.
     pub stem: &'a str,
     pub matrix: &'a Matrix,
@@ -762,6 +973,7 @@ pub fn convert(input: Input) -> (Outcome, Vec<RatingValue>) {
         matrix: input.matrix,
         choices: input.choices,
         split: input.split_lines,
+        hazwright: input.hazwright,
         numbered: false,
         build: Builder::default(),
         layout: Layout::default(),
@@ -773,6 +985,12 @@ pub fn convert(input: Input) -> (Outcome, Vec<RatingValue>) {
         ranks_differ: Vec::new(),
         ranks: Vec::new(),
     };
+    if input.hazwright {
+        let note = "Hazwright Excel export detected: only the HAZOP worksheet is imported. \
+                    LOPA sheets are not imported from Excel — use “Export study file” for a full copy.";
+        reader.report.notes.push(note.to_owned());
+        reader.report.warn(note);
+    }
     let mut context = Context::default();
     for (table, plan) in input.tables.iter().zip(input.plans) {
         if !input.document {
@@ -1072,6 +1290,7 @@ mod tests {
             tables: &tables,
             plans: &plans,
             document: true,
+            hazwright: false,
             stem: "test",
             matrix: &matrix,
             setup: &HazopSetup::default(),
@@ -1111,6 +1330,7 @@ mod tests {
             tables: &tables,
             plans: &plans,
             document: false,
+            hazwright: false,
             stem: "test",
             matrix: &matrix,
             setup: &HazopSetup::default(),
@@ -1124,5 +1344,23 @@ mod tests {
         let after_col = cols.iter().find(|c| c.name == "Risk rank, as written").unwrap();
         assert_eq!(scenario.values.get(&format!("col.{}", before_col.id)).map(String::as_str), Some("TEST-B"));
         assert_eq!(scenario.values.get(&format!("col.{}", after_col.id)).map(String::as_str), Some("TEST-A"));
+    }
+
+    #[test]
+    fn matches_word_and_combined_hazwright_ratings() {
+        let mut matrix = Matrix::default();
+        assert_eq!(matching_level("4 Major", &matrix.severities).as_deref(), Some("s4"));
+        assert_eq!(matching_level("D Likely", &matrix.likelihoods).as_deref(), Some("l4"));
+        assert_eq!(matching_level("Major 4", &matrix.severities).as_deref(), Some("s4"));
+
+        let single = parse_combined_rating(&matrix, "4D High", "before").unwrap();
+        assert!(single.contains(&("risk.before.s.people".into(), "s4".into())));
+        assert!(single.contains(&("risk.before.l".into(), "l4".into())));
+
+        matrix.categories.push(hazwright_core::Named { id: "env".into(), name: "Environment".into() });
+        let multi = parse_combined_rating(&matrix, "People: 4D High\nEnvironment: 2B Low", "after").unwrap();
+        assert!(multi.contains(&("risk.after.s.people".into(), "s4".into())));
+        assert!(multi.contains(&("risk.after.s.env".into(), "s2".into())));
+        assert!(multi.contains(&("risk.after.l".into(), "l2".into())));
     }
 }

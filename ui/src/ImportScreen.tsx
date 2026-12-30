@@ -14,9 +14,10 @@ import {
   type Preview,
   type Role,
 } from './import';
+import type { Numbers } from './lopa';
 import type { Opened } from './model';
 import { NewStudy } from './NewStudy';
-import { withNumbers, type StartFrom } from './standard';
+import { HAZOP_METHODS, LOPA_METHODS, NUMBER_STYLES, withNumbers, type StartFrom } from './standard';
 import { Button, Message } from './ui';
 import './import.scss';
 
@@ -28,6 +29,9 @@ const SHOWN = 50;
 export function Import({ onDone, onCancel }: Props) {
   const [source, setSource] = useState('');
   const [setup, setSetup] = useState('');
+  const [hazopTpl, setHazopTpl] = useState('equipment');
+  const [lopaTpl, setLopaTpl] = useState('harm');
+  const [numStyle, setNumStyle] = useState<Numbers>('probability');
   const [asking, setAsking] = useState(false);
   const [preview, setPreview] = useState<Preview>();
   const [at, setAt] = useState(0);
@@ -58,6 +62,20 @@ export function Import({ onDone, onCancel }: Props) {
     void read(source, plan, setup);
   };
 
+  const loadTemplateAndRead = async (file: string, from: StartFrom) => {
+    setBusy(true);
+    try {
+      const chosen = 'file' in from ? await api.readSetup(from.file) : await api.standardSetup(from.hazop, from.lopa);
+      const text = withNumbers(chosen, from.numbers);
+      setSetup(text);
+      // Ratings are chosen against a matrix, so a new setup starts the guessing again.
+      await read(file, null, text);
+    } catch (reason) {
+      setBusy(false);
+      setError(String(reason));
+    }
+  };
+
   const pick = async () => {
     try {
       const file = await api.pickImportFile();
@@ -66,7 +84,8 @@ export function Import({ onDone, onCancel }: Props) {
       setPreview(undefined);
       setError('');
       setAt(0);
-      setAsking(true);
+      // Preview the file immediately using the default starting template instead of blocking on a template modal first.
+      await loadTemplateAndRead(file, { hazop: hazopTpl, lopa: lopaTpl, numbers: numStyle });
     } catch (reason) {
       setError(String(reason));
     }
@@ -74,15 +93,12 @@ export function Import({ onDone, onCancel }: Props) {
 
   const startWith = async (from: StartFrom) => {
     setAsking(false);
-    try {
-      const chosen = 'file' in from ? await api.readSetup(from.file) : await api.standardSetup(from.hazop, from.lopa);
-      const text = withNumbers(chosen, from.numbers);
-      setSetup(text);
-      // Ratings are chosen against a matrix, so a new setup starts the guessing again.
-      await read(source, null, text);
-    } catch (reason) {
-      setError(String(reason));
+    if (!('file' in from)) {
+      setHazopTpl(from.hazop);
+      setLopaTpl(from.lopa);
+      setNumStyle(from.numbers);
     }
+    await loadTemplateAndRead(source, from);
   };
 
   const create = async () => {
@@ -396,6 +412,71 @@ export function Import({ onDone, onCancel }: Props) {
                     ))}
                   </tbody>
                 </table>
+              </div>
+            </section>
+
+            <section className="card" aria-labelledby="template-title">
+              <h2 id="template-title">Starting template (optional)</h2>
+              <p>
+                Previewed using the standard template below. Change any option and click <strong>Continue</strong> to
+                re-check ratings against a different matrix, or use <strong>Change the template</strong> above to load
+                one of your own <code>.hazsetup</code> files.
+              </p>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16, marginTop: 8 }}>
+                <fieldset style={{ border: 0, display: 'grid', gap: 6 }}>
+                  <legend style={{ fontWeight: 600, fontSize: 12, color: 'var(--hw-ink-2)', marginBottom: 4 }}>HAZOP</legend>
+                  {HAZOP_METHODS.filter((m) => m.id !== 'whatif-checklist' && m.id !== 'dha').map((m) => (
+                    <label key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 13 }}>
+                      <input
+                        type="radio"
+                        name="import-hazop"
+                        value={m.id}
+                        checked={hazopTpl === m.id}
+                        onChange={() => setHazopTpl(m.id)}
+                      />
+                      <span>{m.name}</span>
+                    </label>
+                  ))}
+                </fieldset>
+                <fieldset style={{ border: 0, display: 'grid', gap: 6 }}>
+                  <legend style={{ fontWeight: 600, fontSize: 12, color: 'var(--hw-ink-2)', marginBottom: 4 }}>LOPA</legend>
+                  {LOPA_METHODS.map((m) => (
+                    <label key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 13 }}>
+                      <input
+                        type="radio"
+                        name="import-lopa"
+                        value={m.id}
+                        checked={lopaTpl === m.id}
+                        onChange={() => setLopaTpl(m.id)}
+                      />
+                      <span>{m.name}</span>
+                    </label>
+                  ))}
+                </fieldset>
+                <fieldset style={{ border: 0, display: 'grid', gap: 6 }}>
+                  <legend style={{ fontWeight: 600, fontSize: 12, color: 'var(--hw-ink-2)', marginBottom: 4 }}>LOPA numbers</legend>
+                  {NUMBER_STYLES.map((n) => (
+                    <label key={n.id} style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 13 }}>
+                      <input
+                        type="radio"
+                        name="import-numbers"
+                        value={n.id}
+                        checked={numStyle === n.id}
+                        onChange={() => setNumStyle(n.id)}
+                      />
+                      <span>{n.name}</span>
+                    </label>
+                  ))}
+                </fieldset>
+              </div>
+              <div style={{ marginTop: 12 }}>
+                <Button
+                  kind="secondary"
+                  disabled={busy}
+                  onClick={() => void startWith({ hazop: hazopTpl, lopa: lopaTpl, numbers: numStyle })}
+                >
+                  Continue
+                </Button>
               </div>
             </section>
           </>

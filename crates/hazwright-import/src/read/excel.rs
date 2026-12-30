@@ -27,6 +27,7 @@ pub fn read(bytes: Vec<u8>, format: Format) -> Result<Source, String> {
     if !matches!(format, Format::Xls) {
         check_zip(&bytes)?;
     }
+    let hazwright = is_hazwright_archive(&bytes);
     let mut notes = extras(&bytes);
     let data = Cursor::new(bytes);
     let tables = match format {
@@ -51,7 +52,7 @@ pub fn read(bytes: Vec<u8>, format: Format) -> Result<Source, String> {
         Format::Xlsb => sheets(&mut Xlsb::new(data).map_err(|e| damaged(&e))?, &[], &mut notes)?,
         Format::Ods => sheets(&mut Ods::new(data).map_err(|e| damaged(&e))?, &[], &mut notes)?,
     };
-    Ok(Source::Tables { format: "Excel workbook", tables, document: false, notes })
+    Ok(Source::Tables { format: "Excel workbook", tables, document: false, notes, hazwright })
 }
 
 /// Checks actual decompressed bytes (not spoofable zip header sizes) before handing
@@ -83,6 +84,23 @@ fn check_zip_within(bytes: &[u8], max_bytes: u64, max_entries: usize) -> Result<
         }
     }
     Ok(())
+}
+
+/// Returns `true` when OOXML metadata identifies this archive as a Hazwright export.
+fn is_hazwright_archive(bytes: &[u8]) -> bool {
+    use std::io::Read;
+    let Ok(mut archive) = zip::ZipArchive::new(Cursor::new(bytes)) else { return false };
+    for (entry_name, needle) in
+        [("docProps/app.xml", "<application>hazwright</application>"), ("docProps/core.xml", "creator>hazwright</")]
+    {
+        if let Ok(file) = archive.by_name(entry_name) {
+            let mut text = String::new();
+            if file.take(64 * 1024).read_to_string(&mut text).is_ok() && text.to_ascii_lowercase().contains(needle) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// What a workbook can hold besides cells. It is not imported, so say so.

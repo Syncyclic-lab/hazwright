@@ -2,8 +2,8 @@ import {useMemo,useState} from 'react';
 import type {Entries,Index} from './model';
 import {
 auditStudy,CATEGORY_LABELS,CATEGORY_ORDER,DEVIATION_STATUS_LABELS,DEVIATION_STATUS_OPTIONS,
-deviationOverviews,deviationStatusOf,filterFindings,healthLabel,SEVERITY_LABELS,SEVERITY_ORDER,
-type DeviationStatus,type FindingCategory,type FindingSeverity,type JumpTarget,type QualityAudit,
+deviationOverviews,deviationStatusOf,filterFindings,ruleSummaryCounts,SEVERITY_LABELS,SEVERITY_ORDER,
+type DeviationStatus,type FindingCategory,type FindingRule,type FindingSeverity,type JumpTarget,type QualityAudit,
 } from './quality';
 import {Button} from './ui';
 import './quality.scss';
@@ -24,14 +24,15 @@ const StatusSel=(p:{id?:string;label:string;v:DeviationStatus;set:(s:DeviationSt
 );
 const card=(l:string,v:string|number,m:string)=><><span className="label">{l}</span><span className="value">{v}</span><span className="meta">{m}</span></>;
 export function QualityScreen({entries,index,audit:auditProp,onJump,onSetDeviationStatus:setDev}:QualityScreenProps){
-const [flt,setFlt]=useState<{sev:FindingSeverity|'all';cat:FindingCategory|'all';q:string}>({sev:'all',cat:'all',q:''});
+const [flt,setFlt]=useState<{sev:FindingSeverity|'all';cat:FindingCategory|'all';rule:FindingRule|'all';q:string}>({sev:'all',cat:'all',rule:'all',q:''});
 const audit=useMemo(()=>auditProp??auditStudy(entries,index),[auditProp,entries,index]);
-const devs=useMemo(()=>deviationOverviews(index),[index]);
-const vis=useMemo(()=>filterFindings(audit.findings,{severity:flt.sev,category:flt.cat,query:flt.q}),[audit.findings,flt]);
-const hasF=flt.sev!=='all'||flt.cat!=='all'||flt.q.trim().length>0;
-const reset=()=>setFlt({sev:'all',cat:'all',q:''});
+const devs=useMemo(()=>deviationOverviews(index,entries),[index,entries]);
+const ruleCounts=useMemo(()=>ruleSummaryCounts(audit.findings),[audit.findings]);
+const vis=useMemo(()=>filterFindings(audit.findings,{severity:flt.sev,category:flt.cat,rule:flt.rule,query:flt.q}),[audit.findings,flt]);
+const hasF=flt.sev!=='all'||flt.cat!=='all'||flt.rule!=='all'||flt.q.trim().length>0;
+const reset=()=>setFlt({sev:'all',cat:'all',rule:'all',q:''});
 const {counts:c,health:h}=audit;
-const tone=c.error>0?'is-error':c.warning>0||h.score<95?'is-warn':'is-healthy';
+const tone=c.error>0?'is-error':c.warning>0?'is-warn':'is-healthy';
 const done=h.deviationsWithCauses+h.deviationsResolved,empty=devs.filter((d)=>!d.causeCount);
 const stats:[string,string,string,boolean][]=[
 ['Deviations',`${done}/${h.deviations}`,h.deviationsResolved>0?`${h.deviationsResolved} marked`:`${h.deviationsEmpty} empty`,h.deviations>0&&!h.deviationsEmpty],
@@ -43,8 +44,19 @@ return (
 <div className="quality-inner">
 <header className="quality-head">
 <div><h1>Study quality</h1><p>Checks unrated causes, missing safeguards, orphan recommendations, revalidation review status, and HAZOP↔LOPA / IPL rules.</p></div>
-<div className={`quality-health ${tone}`} role="status" aria-live="polite"><span className="quality-score">{h.score}</span><span>{healthLabel(h.score,c)}</span></div>
+<div className={`quality-health ${tone}`} role="status" aria-live="polite"><span>{c.total===0?'No issues found':`${c.total} open ${c.total===1?'check':'checks'}`}</span></div>
 </header>
+{ruleCounts.length>0&&(
+<section className="quality-filters" aria-label="Counts by rule">
+<div className="quality-filter-group" role="group" aria-label="Filter by rule">
+{ruleCounts.map((rc)=>(
+<button key={rc.rule} type="button" className="quality-filter-pill" aria-pressed={flt.rule===rc.rule} onClick={()=>setFlt((p)=>({...p,rule:p.rule===rc.rule?'all':rc.rule}))}>
+<span className={`quality-badge sev-${rc.severity}`}>{SEVERITY_LABELS[rc.severity]}</span>{' '}{rc.label}
+</button>
+))}
+</div>
+</section>
+)}
 <section className="quality-summary" aria-label="Quality summary">
 {SEVS.map(([s,l,m,cls])=><button key={s} type="button" className={`quality-stat${c[s]>0?` ${cls}`:''}`} aria-pressed={flt.sev===s} onClick={()=>setFlt((p)=>({...p,sev:p.sev===s?'all':s}))}>{card(l,c[s],m)}</button>)}
 {stats.map(([l,v,m,ok])=><div key={l} className={`quality-stat${ok?' is-healthy':''}`}>{card(l,v,m)}</div>)}

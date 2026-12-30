@@ -19,6 +19,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "charset", "system-proxy"] }
 
-# Already part of Tauri on Windows. Named here to ask for the Mica backdrop.
+# Already part of Tauri on Windows. Named here for the Mica backdrop and WebView2 settings.
 [target.'cfg(windows)'.dependencies]
 window-vibrancy = "0.8"
+webview2-com = "0.39"
+windows-core = "0.62"

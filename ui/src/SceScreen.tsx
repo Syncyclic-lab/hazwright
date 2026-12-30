@@ -9,7 +9,7 @@ import { buildSceRegister, exportSceCsv, exportSceXlsx, TAG_CATEGORIES, type Sce
 import { Button } from './ui';
 import './tags.scss';
 
-export type SceScreenProps = { entries: Entries; index?: Index; pidState?: PidStudioData; studyTitle?: string; onJump?: (target: JumpTarget) => void };
+export type SceScreenProps = { entries: Entries; index?: Index; pidState?: PidStudioData; studyTitle?: string; onJump?: (target: JumpTarget) => void; embedded?: boolean };
 type Key = 'tag' | 'category' | 'loopFamily' | 'safeguards' | 'lopa' | 'pfd' | 'warnings';
 type Dir = 'asc' | 'desc';
 
@@ -29,7 +29,7 @@ async function save(name: string, label: string, ext: string, bytes: Uint8Array,
   return name;
 }
 
-export function SceScreen({ entries, index: idxProp, pidState, studyTitle, onJump }: SceScreenProps) {
+export function SceScreen({ entries, index: idxProp, pidState, studyTitle, onJump, embedded = false }: SceScreenProps) {
   const [q, setQ] = useState('');
   const [cat, setCat] = useState<TagCategory | ''>('');
   const [warnOnly, setWarnOnly] = useState(false);
@@ -79,8 +79,8 @@ export function SceScreen({ entries, index: idxProp, pidState, studyTitle, onJum
     finally { setBusy(false); }
   };
 
-  const th = (l: string, k: Key, def: Dir = 'asc') => (
-    <th aria-sort={sort.k === k ? (sort.d === 'asc' ? 'ascending' : 'descending') : 'none'}>
+  const th = (l: string, k: Key, def: Dir = 'asc', className?: string) => (
+    <th className={className} aria-sort={sort.k === k ? (sort.d === 'asc' ? 'ascending' : 'descending') : 'none'}>
       <button type="button" className="sce-sort-btn" onClick={() => setSort((p) => (p.k === k ? { k, d: p.d === 'asc' ? 'desc' : 'asc' } : { k, d: def }))}>
         {l}<span className="sce-sort-arrow" aria-hidden="true">{sort.k === k ? (sort.d === 'asc' ? ' ▲' : ' ▼') : ''}</span>
       </button>
@@ -146,9 +146,9 @@ export function SceScreen({ entries, index: idxProp, pidState, studyTitle, onJum
   );
 
   return (
-    <div className="sce-screen">
+    <div className={`sce-screen${embedded ? ' embedded' : ''}`}>
       <header className="sce-header">
-        <div><h1>Safety-Critical Equipment (SCE) Register</h1><p>Deduplicated equipment &amp; instrument tags credited in HAZOP safeguards or LOPA IPLs, with ISA-5.1 loop independence checks.</p></div>
+        {!embedded && <div><h1>Safety-Critical Equipment (SCE) Register</h1><p>Deduplicated equipment &amp; instrument tags credited in HAZOP safeguards or LOPA IPLs, with ISA-5.1 loop independence checks.</p></div>}
         <div className="sce-actions">
           <Button disabled={busy || !rows.length} onClick={() => void doExport('csv')}>Export CSV</Button>
           <Button kind="primary" disabled={busy || !rows.length} onClick={() => void doExport('xlsx')}>Export XLSX</Button>
@@ -180,7 +180,7 @@ export function SceScreen({ entries, index: idxProp, pidState, studyTitle, onJum
             <tr>
               <th className="sce-expand-cell" aria-label="Expand details" />
               {th('Tag', 'tag')}{th('Category', 'category')}{th('ISA Loop', 'loopFamily')}<th>HAZOP Nodes</th>
-              {th('Safeguards', 'safeguards', 'desc')}{th('LOPA IPLs', 'lopa', 'desc')}{th('Lowest PFD / Max RRF', 'pfd', 'asc')}{th('Independence', 'warnings', 'desc')}
+              {th('Safeguards', 'safeguards', 'desc', 'sce-num')}{th('LOPA IPLs', 'lopa', 'desc', 'sce-num')}{th('Lowest PFD / Max RRF', 'pfd', 'asc', 'sce-num')}{th('Independence', 'warnings', 'desc')}
               <th>Performance / Testing Standard</th>
             </tr>
           </thead>

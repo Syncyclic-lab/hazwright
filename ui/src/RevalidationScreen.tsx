@@ -35,6 +35,17 @@ const META_FIELDS: [string, string, keyof RevalidationMetadata, 'text' | 'date',
   ['rev-basis', 'Regulatory Basis', 'regulatoryBasis', 'text', 'OSHA 29 CFR 1910.119(e)(6)'],
 ];
 
+function addFiveYears(isoDate: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  if (!m) return '';
+  const year = Number(m[1]) + 5;
+  const month = m[2]!;
+  let day = m[3]!;
+  const isLeap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  if (month === '02' && day === '29' && !isLeap) day = '28';
+  return `${String(year).padStart(4, '0')}-${month}-${day}`;
+}
+
 function downloadMd(filename: string, content: string) {
   const url = URL.createObjectURL(new Blob([content], { type: 'text/markdown;charset=utf-8' }));
   Object.assign(document.createElement('a'), { href: url, download: filename }).click();
@@ -96,6 +107,7 @@ export function RevalidationScreen({
   const [appDraft, setAppDraft] = useState<AppendixDraft | null>(null);
 
   const snapRef = useRef<HTMLInputElement>(null), mocRef = useRef<HTMLInputElement>(null), appRef = useRef<HTMLInputElement>(null);
+  const autoNextDueRef = useRef<string | null>(null);
 
   const diff = useMemo(() => (base ? diffStudies(base.records, curRecs) : null), [base, curRecs]);
   const log = useMemo(() => diff ? formatRevalidationChangeLog(diff, {
@@ -139,6 +151,25 @@ export function RevalidationScreen({
   }, [diff, dFilter, overdueOnly, dQuery]);
   const totalVis = vis.nodes.length + vis.causes.length + vis.sgs.length + vis.risks.length + vis.recs.length;
 
+  const handleMetaChange = (key: keyof RevalidationMetadata, value: string) => {
+    if (key === 'revalidationDate') {
+      const suggested = addFiveYears(value);
+      const prevSuggested = addFiveYears(rev.meta.revalidationDate);
+      const canAutoFill =
+        !rev.meta.nextDueDate ||
+        rev.meta.nextDueDate === autoNextDueRef.current ||
+        (prevSuggested !== '' && rev.meta.nextDueDate === prevSuggested);
+      if (suggested && canAutoFill) {
+        autoNextDueRef.current = suggested;
+        saveRev(updateRevalidationMeta(rev, { revalidationDate: value, nextDueDate: suggested }));
+        return;
+      }
+    } else if (key === 'nextDueDate') {
+      autoNextDueRef.current = null;
+    }
+    saveRev(updateRevalidationMeta(rev, { [key]: value }));
+  };
+
   return (
     <section className="rev-screen" aria-label="Revalidation and Management of Change">
       <header className="rev-header">
@@ -171,7 +202,7 @@ export function RevalidationScreen({
             >
               <div className="rev-meta-grid">
                 {META_FIELDS.map(([id, lbl, key, type, ph]) => (
-                  <InputField key={id} id={id} label={lbl} type={type === 'date' ? 'date' : undefined} buffered rk="rev-meta" value={rev.meta[key]} placeholder={ph} onChange={(v) => saveRev(updateRevalidationMeta(rev, { [key]: v }))} />
+                  <InputField key={id} id={id} label={lbl} type={type === 'date' ? 'date' : undefined} buffered={type !== 'date'} rk="rev-meta" value={rev.meta[key]} placeholder={ph} onChange={(v) => handleMetaChange(key, v)} />
                 ))}
               </div>
             </Panel>

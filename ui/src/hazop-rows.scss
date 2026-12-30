@@ -159,3 +159,36 @@ table.sheet td:last-child .scope {
     position: static;
   }
 }
+
+// Multi-consequence grouping (#8): consecutive rows sharing cause.group.
+table.sheet tr.same-cause-row td {
+  border-top-style: dashed;
+}
+.same-cause-indicator {
+  padding: 4px 6px;
+  font-size: 12px;
+  font-style: italic;
+  color: var(--hw-ink-2);
+  user-select: none;
+}
+
+// Empty deviation quick status actions (#7).
+.empty-deviation-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 16px;
+  padding: 8px 12px;
+  border: 1px solid var(--hw-stroke);
+  border-radius: var(--hw-radius);
+  background: var(--hw-surface-2);
+  font-size: 13px;
+  color: var(--hw-ink-2);
+
+  &.resolved {
+    border-color: var(--hw-success);
+    background: var(--hw-success-tint);
+    color: var(--hw-ink);
+  }
+}

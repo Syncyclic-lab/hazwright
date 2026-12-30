@@ -131,16 +131,17 @@ try {
   const barText = await driver.executeScript(() => document.querySelector('.session-stamp-bar')?.innerText ?? '');
   assert.doesNotMatch(barText, /\bcompliant\b/i, 'L1: session stamp bar must not claim OSHA "Compliant"');
 
-  // L1: Verify 4:30 PM Daily Wrap-Up dialog does NOT label nodes "Compliant"
-  await clickXpath('//div[contains(@class, "session-stamp-bar")]//button[contains(normalize-space(), "4:30 PM Wrap-Up")]');
+  // L1: Verify Daily summary dialog does NOT label nodes "Compliant"
+  await clickXpath('//div[contains(@class, "session-stamp-bar")]//button[contains(normalize-space(), "Daily summary")]');
   await findCss('dialog.daily-wrapup-dialog');
   const wrapUpText = await driver.executeScript(() => document.querySelector('dialog.daily-wrapup-dialog')?.innerText ?? '');
-  assert.doesNotMatch(wrapUpText, /\bcompliant\b/i, 'L1: daily wrap-up must not claim OSHA "Compliant"');
+  assert.doesNotMatch(wrapUpText, /\bcompliant\b/i, 'L1: daily summary must not claim OSHA "Compliant"');
   await (await findCss('button[aria-label="Close Daily Wrap-Up"]')).click();
   await pause(250);
 
   // B4: Add a new node during active session, then press Ctrl+Z ONCE
-  await clickXpath('//header//button[normalize-space()="New node"]');
+  await clickXpath('//nav//button[contains(., "Add node")]');
+  await clickXpath('//button[@role="menuitem"][1]');
   await driver.wait(async () => (await nodeCount()) === initialNodes + 1, 10000);
   await pause(300);
   const undoTitle = await driver.executeScript(
@@ -217,16 +218,17 @@ try {
   await midWordInsertAndVerify('input[id^="notes-"]', 'Checklist notes');
   await shot('b1-checklists');
 
-  // 3d. Projects screen (via header button)
-  await clickXpath('//header//button[normalize-space()="Project"]');
+  // 3d. Projects screen (via Tools menu)
+  await clickXpath('//header//button[starts-with(normalize-space(), "Tools")]');
+  await clickXpath('//button[@role="menuitem"][normalize-space()="Project"]');
   await findCss('.projects-screen #proj-name');
   await rapidTypeAndVerify('#proj-name', 'Boiler start up', 'Project name');
   await midWordInsertAndVerify('#proj-client', 'Project client');
   await shot('b1-projects');
 
-  // 3e. Revalidation screen (via More menu)
-  await clickXpath('//header//summary[normalize-space()="More"] | //header//button[starts-with(normalize-space(), "More")]');
-  await clickXpath('//*[normalize-space(text())="Revalidation & MOC"]');
+  // 3e. Revalidation screen (via Tools menu)
+  await clickXpath('//header//button[starts-with(normalize-space(), "Tools")]');
+  await clickXpath('//button[@role="menuitem"][normalize-space()="Revalidation & MOC"]');
   await findCss('.rev-screen #rev-facilitator');
   await rapidTypeAndVerify('#rev-facilitator', 'Priya Rao', 'Revalidation facilitator');
   await midWordInsertAndVerify('#rev-baseline-label', 'Revalidation baseline label');

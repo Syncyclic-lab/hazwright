@@ -126,6 +126,7 @@ fn convert(path: &Path, plan: Option<Plan>, setup: Option<&str>) -> Result<Conve
                     tables,
                     plans: &plan.tables,
                     document: *document,
+                    hazwright: false,
                     stem: &stem,
                     matrix: &matrix,
                     setup: &hazop,
@@ -144,12 +145,14 @@ fn convert(path: &Path, plan: Option<Plan>, setup: Option<&str>) -> Result<Conve
                 Converted { format: data.format, plan, tables: views, ratings, outcome, matrix }
             }
         },
-        Source::Tables { format, tables, document, notes } => {
-            plan.tables = tabular::settle(&tables, document, plan.tables);
+        Source::Tables { format, tables, document, notes, hazwright } => {
+            let hazwright = tabular::is_hazwright_workbook(&tables, hazwright);
+            plan.tables = tabular::settle_for(&tables, document, plan.tables, hazwright, Some(&matrix));
             let (mut outcome, ratings) = tabular::convert(tabular::Input {
                 tables: &tables,
                 plans: &plan.tables,
                 document,
+                hazwright,
                 stem: &stem,
                 matrix: &matrix,
                 setup: &hazop,

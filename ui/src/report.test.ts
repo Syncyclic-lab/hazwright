@@ -317,4 +317,36 @@ describe('the PDF', () => {
     expect(Math.round(read.getPage(0).getWidth())).toBe(842); // landscape A4
     expect(read.getTitle()).toBe('Study');
   });
+
+  test('ignores untouched blank causes and avoids repeating consecutive cause.group text (#5, #8)', () => {
+    const entries = study({}, {}, 0);
+    const dev = [...entries.values()].find((e) => e.kind === 'deviation' && e.text === 'High level')!;
+    const blank = entry('scenario', { parent: dev.id, text: '  ', detail: '', position: 1 });
+    const g1 = entry('scenario', {
+      parent: dev.id,
+      text: 'Pump seal fails',
+      detail: 'Flammable release',
+      position: 2,
+      values: { 'cause.group': 'cg-1' },
+    });
+    const g2 = entry('scenario', {
+      parent: dev.id,
+      text: 'Pump seal fails',
+      detail: 'Pool fire on deck',
+      position: 3,
+      values: { 'cause.group': 'cg-1' },
+    });
+    entries.set(blank.id, blank).set(g1.id, g1).set(g2.id, g2);
+
+    const blocks = blocksOf(entries, 'Study', 'today');
+    const hazopTable = blocks.find((b) => b.type === 'table')!;
+    if (hazopTable.type !== 'table') throw new Error('Expected table');
+    const dataRows = hazopTable.rows.filter((r) => !r.band);
+    expect(dataRows).toHaveLength(2); // blank row ignored
+    expect(dataRows[0]!.cells[0]!.runs[0]?.text).toBe('1.1.1');
+    expect(dataRows[0]!.cells[1]!.runs[0]?.text).toBe('Pump seal fails');
+    expect(dataRows[1]!.cells[0]!.runs[0]?.text).toBe('1.1.2');
+    expect(dataRows[1]!.cells[1]!.runs).toEqual([]); // cause not repeated on continuation row
+    expect(dataRows[1]!.cells[2]!.runs[0]?.text).toBe('Pool fire on deck');
+  });
 });

@@ -422,27 +422,33 @@ function Grid({ matrix, change, remove }: PartProps) {
                   const s = matrix.severities.indexOf(severity);
                   const risk = matrix.risks.find((r) => r.id === matrix.cells[l]?.[s]);
                   return (
-                    <td key={column.id} style={risk && { background: risk.color }}>
-                      <select
-                        style={risk && { color: textOn(risk.color) }}
-                        aria-label={`Rank for ${severity.name} and ${likelihood.name}`}
-                        disabled={off}
-                        value={risk?.id ?? ''}
-                        onChange={(e) =>
-                          change({
-                            change: 'setCell',
-                            likelihood: likelihood.id,
-                            severity: severity.id,
-                            risk: e.target.value,
-                          })
-                        }
-                      >
-                        {matrix.risks.map((r) => (
-                          <option key={r.id} value={r.id}>
-                            {r.name}
-                          </option>
-                        ))}
-                      </select>
+                    <td key={column.id} style={risk && { background: risk.color, color: textOn(risk.color) }}>
+                      <div className="grid-cell">
+                        <span className="cell-code" aria-hidden="true">
+                          {severity.code}
+                          {likelihood.code}
+                        </span>
+                        <select
+                          style={risk && { color: textOn(risk.color) }}
+                          aria-label={`Rank for ${severity.name} and ${likelihood.name}`}
+                          disabled={off}
+                          value={risk?.id ?? ''}
+                          onChange={(e) =>
+                            change({
+                              change: 'setCell',
+                              likelihood: likelihood.id,
+                              severity: severity.id,
+                              risk: e.target.value,
+                            })
+                          }
+                        >
+                          {matrix.risks.map((r) => (
+                            <option key={r.id} value={r.id}>
+                              {r.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
                     </td>
                   );
                 })}

@@ -610,4 +610,48 @@ describe('makeWorkbook (.xlsx)', () => {
     expect(dhaText).toContain('Bucket Elevator');
     expect(dhaText).toContain('Verify NFPA 652 housekeeping log');
   });
+
+  test('marks workbook as Hazwright export, omits untouched blank causes, and groups cause.group rows (#4, #5, #8)', () => {
+    const entries = realisticStudy('probability');
+    const dev1 = [...entries.values()].find((e) => e.kind === 'deviation' && e.text === 'High level')!;
+    const devEmpty = [...entries.values()].find((e) => e.kind === 'deviation' && e.text === 'Low level')!;
+    // Add an untouched blank cause under devEmpty — must NOT print or prevent "(no causes recorded)".
+    const blank = entry('scenario', { parent: devEmpty.id, text: '   ', detail: '', position: 99 });
+    entries.set(blank.id, blank);
+    // Add two consecutive multi-consequence scenarios sharing values['cause.group'].
+    const cGrp1 = entry('scenario', {
+      parent: dev1.id,
+      text: 'Control valve fails open',
+      detail: 'Consequence A: overfill',
+      position: 100,
+      values: { 'cause.group': 'grp-1' },
+    });
+    const cGrp2 = entry('scenario', {
+      parent: dev1.id,
+      text: 'Control valve fails open',
+      detail: 'Consequence B: flare knockout carryover',
+      position: 101,
+      values: { 'cause.group': 'grp-1' },
+    });
+    entries.set(cGrp1.id, cGrp1).set(cGrp2.id, cGrp2);
+
+    const bytes = makeWorkbook(entries, 'Marker Study', '2026-12-29');
+    const files = unzipSync(bytes);
+    expect(strFromU8(files['docProps/core.xml']!)).toContain('<dc:creator>Hazwright</dc:creator>');
+    expect(strFromU8(files['docProps/app.xml']!)).toContain('<Application>Hazwright</Application>');
+
+    const shared = readSharedStrings(parseXmlStrict('xl/sharedStrings.xml', files['xl/sharedStrings.xml']!));
+    const summaryRows = readSheetRows(parseXmlStrict('xl/worksheets/sheet1.xml', files['xl/worksheets/sheet1.xml']!), shared);
+    expect(summaryRows.some((r) => r[0] === 'Exported by' && r[1] === 'Hazwright')).toBe(true);
+
+    const hazopRows = readSheetRows(parseXmlStrict('xl/worksheets/sheet3.xml', files['xl/worksheets/sheet3.xml']!), shared);
+    const causeColIdx = hazopRows[0]!.indexOf('Cause');
+    const consColIdx = hazopRows[0]!.indexOf('Consequence');
+    const grpRow1 = hazopRows.find((r) => r[consColIdx] === 'Consequence A: overfill')!;
+    const grpRow2 = hazopRows.find((r) => r[consColIdx] === 'Consequence B: flare knockout carryover')!;
+    expect(grpRow1[causeColIdx]).toBe('Control valve fails open');
+    expect(grpRow2[causeColIdx]).toBe('');
+    // Low level deviation still shows (no causes recorded) because the blank cause was ignored.
+    expect(hazopRows.some((r) => r[2]?.includes('Low level') && r[causeColIdx] === '(no causes recorded)')).toBe(true);
+  });
 });

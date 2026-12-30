@@ -266,15 +266,27 @@ $page-edge: $spacing-05;
       color: var(--hw-ink-2);
     }
     td {
-      min-width: $spacing-10;
+      min-width: 108px;
       border: 2px solid var(--hw-surface);
       vertical-align: middle;
+    }
+    .grid-cell {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .cell-code {
+      padding: 2px $spacing-03 0;
+      font-size: 11px;
+      font-weight: 700;
+      line-height: 1.1;
+      opacity: 0.85;
     }
     // Our own arrow: the system's would paint a grey box over the rank colour.
     select {
       appearance: none;
       width: 100%;
-      min-height: $spacing-09;
+      min-height: 30px;
       border: 0;
       border-radius: 0;
       padding: 0 $spacing-06 0 $spacing-03;
@@ -297,11 +309,16 @@ $page-edge: $spacing-05;
     }
   }
   .level {
-    width: 128px;
+    width: 172px;
+    min-width: 172px;
 
     > div {
       display: flex;
       gap: 2px;
+    }
+    input:not(.code) {
+      flex: 1;
+      min-width: 124px;
     }
     .code {
       flex: none;

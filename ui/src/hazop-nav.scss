@@ -105,33 +105,46 @@
 }
 
 .tree-node {
+  position: relative;
   display: flex;
   align-items: stretch;
   margin-top: $spacing-02;
+  padding-bottom: 2px;
   border-radius: var(--hw-radius);
+  overflow: hidden;
 
   &[data-current] {
     background: var(--hw-selected);
   }
   .tree-toggle {
     flex: none;
-    align-self: flex-start; // level with the node's name, not with the line under it
+    align-self: flex-start; // level with the node's name
     width: 24px;
     padding: 0;
   }
-  // How far the node has got, as a thin line under its name.
   .tree-name {
-    flex-wrap: wrap;
-    row-gap: $spacing-02;
     padding-left: $spacing-02;
   }
-  progress {
-    appearance: none;
-    flex-basis: 100%;
+  .tree-node-label {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  // Progress bar anchored flush along the bottom edge of the node card.
+  > progress {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
     height: 2px;
+    margin: 0;
+    appearance: none;
     border: 0;
-    border-radius: 2px;
+    border-radius: 0;
     background: var(--hw-stroke);
+    pointer-events: none;
 
     &::-webkit-progress-bar {
       background: var(--hw-stroke);
@@ -142,6 +155,34 @@
     &::-moz-progress-bar {
       background: var(--hw-accent);
     }
+  }
+}
+
+.tree-deviation-row {
+  display: flex;
+  align-items: center;
+
+  > .menu {
+    flex: none;
+    opacity: 0;
+    transition: opacity 0.1s ease;
+
+    > button {
+      min-width: 22px;
+      min-height: 22px;
+      padding: 0 4px;
+      font-weight: 700;
+      color: var(--hw-ink-2);
+    }
+    ul {
+      left: auto;
+      right: 0;
+    }
+  }
+  &:hover > .menu,
+  &:focus-within > .menu,
+  &[data-current] > .menu {
+    opacity: 1;
   }
 }
 
@@ -214,8 +255,8 @@
 .node-banner {
   flex: none;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  column-gap: $spacing-05;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: $spacing-03;
   row-gap: $spacing-02;
   padding: $spacing-03 $spacing-05 $spacing-03 $spacing-03;
   border-bottom: 1px solid var(--hw-stroke);
@@ -250,7 +291,6 @@
   align-items: center;
   gap: $spacing-03;
   min-width: 0;
-  grid-column: 1 / -1;
 
   label {
     display: flex;
@@ -258,6 +298,19 @@
     align-items: center;
     gap: $spacing-03;
   }
+}
+.banner-node {
+  grid-column: 1;
+  grid-row: 1;
+}
+.banner-node-menu {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+}
+.banner-deviation {
+  grid-column: 1 / -1;
 }
 .banner-node .cell textarea {
   font-size: 15px;
@@ -287,6 +340,7 @@
 
 .banner-details {
   grid-column: 1 / -1;
+  grid-row: 2;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -308,11 +362,21 @@
 
 // Folded: node and deviation side by side, with the details in one line under them.
 .node-banner.folded {
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  column-gap: $spacing-03;
+
   .banner-node {
     grid-column: 1;
+    grid-row: 1;
+  }
+  .banner-node-menu {
+    grid-column: 2;
+    grid-row: 1;
+    margin-right: $spacing-03;
   }
   .banner-deviation {
-    grid-column: 2;
+    grid-column: 3;
+    grid-row: 1;
     padding-left: 0;
   }
   // Half a line has no room for the tally; the status bar still counts.
@@ -322,6 +386,7 @@
 }
 .banner-preview {
   grid-column: 1 / -1;
+  grid-row: 2;
   min-height: 0;
   border: 0;
   background: transparent;

@@ -38,6 +38,8 @@ pub enum Source {
         document: bool,
         /// Things the person should know about what was not read.
         notes: Vec<String>,
+        /// True when container metadata identifies this file as a Hazwright export.
+        hazwright: bool,
     },
 }
 

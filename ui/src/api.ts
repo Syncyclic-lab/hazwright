@@ -92,6 +92,7 @@ export const api = {
     }),
   undo: () => invoke<Patch>('undo'),
   redo: () => invoke<Patch>('redo'),
+  clearHistory: () => invoke<Opened>('clear_history').then(opened),
   saveDraft: (draft: string | null) => invoke<void>('save_draft', { draft }).then(() => noteTyping(hasWords(draft))),
   saveCopy: (path: string) => invoke<void>('save_copy', { path }),
   encryptCopy: (path: string, passphrase: string) => invoke<void>('encrypt_copy', { path, passphrase }),

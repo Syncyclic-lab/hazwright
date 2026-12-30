@@ -1376,7 +1376,9 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
+ "webview2-com",
  "window-vibrancy",
+ "windows-core",
 ]
 
 [[package]]

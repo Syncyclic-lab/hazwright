@@ -1,8 +1,9 @@
 import {asChance,causeOf,KEY,notCounted,rowsOf,setupOf as lopaOf,shortAnswer,silFor,summarize} from './lopa';
 import {buildIndex,type Entries,type Entry,type ItemKind} from './model';
+import {isBlankCause} from './quality';
 import {detailsOf,nodeKey} from './report';
 import {matrixOf,ratingOf,ratingText,type Matrix,type Named,type RiskLevel} from './risk';
-export type RegisterTab='recommendations'|'safeguards'|'scenarios';
+export type RegisterTab='recommendations'|'safeguards'|'scenarios'|'sce';
 export type SortDirection='asc'|'desc';
 export type RiskSummary={
 stageId:string;stageName:string;riskId:string;riskName:string;riskColor:string;riskIndex:number;
@@ -95,7 +96,7 @@ const items=new Map<string,Acc>(),cnt={safeguard:0,recommendation:0},scenarios:S
 for(const nm of [...nodes.filter((n)=>n.inReport),...nodes.filter((n)=>!n.inReport)]){
 index.childrenOf(nm.id).forEach((dev,d)=>{
 const loc:NodeLoc={nodeId:nm.id,nodeNumber:nm.number,nodeName:nm.name,deviationId:dev.id,deviationName:dev.text,inReport:nm.inReport};
-index.childrenOf(dev.id).forEach((sc,c)=>{
+index.childrenOf(dev.id).filter((sc)=>!isBlankCause(index,sc,entries)).forEach((sc,c)=>{
 const ref=`${nm.number}.${d+1}.${c+1}`;
 causeRefs.set(sc.id,ref);
 const ratings:Record<string,RiskSummary|null>={},stArr=m.stages.map((st)=>(ratings[st.id]=rate(sc,st)));

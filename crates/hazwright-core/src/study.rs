@@ -713,6 +713,14 @@ impl Study {
         })
     }
 
+    /// Clears all undo/redo history rows without altering records, drafts, or CRCs.
+    pub fn clear_history(&mut self) -> Result<()> {
+        self.write(|| {
+            self.db.execute("DELETE FROM history", [])?;
+            Ok(())
+        })
+    }
+
     /// Keeps half-typed text safe. The text is opaque here: only the screen reads it.
     pub fn save_draft(&self, draft: Option<&str>) -> Result<()> {
         self.write(|| match draft {
@@ -809,7 +817,7 @@ impl Study {
             let _ = std::fs::remove_file(&working);
             let _ = std::fs::remove_file(leftover::side_file(&working));
         }
-        made
+        made.map_err(map_export_error)
     }
 
     fn info(&self, key: &str) -> Result<Option<String>> {
@@ -905,4 +913,36 @@ pub(crate) fn read_record(row: &Row) -> rusqlite::Result<Record> {
         detail: row.get(6)?,
         values,
     })
+}
+
+const FILE_IN_USE_HINT: &str = "Could not overwrite the file because it is open in another program (such as Word, Excel, or Acrobat). Close it and try again.";
+
+fn is_file_in_use(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::PermissionDenied || matches!(error.raw_os_error(), Some(5 | 32))
+}
+
+fn map_export_error(error: Error) -> Error {
+    match error {
+        Error::File(ref io_err) if is_file_in_use(io_err) => Error::Rule(FILE_IN_USE_HINT),
+        other => other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_permission_denied_and_windows_sharing_errors_to_clear_hint() {
+        for err in [
+            std::io::Error::new(std::io::ErrorKind::PermissionDenied, "access denied"),
+            std::io::Error::from_raw_os_error(5),
+            std::io::Error::from_raw_os_error(32),
+        ] {
+            let mapped = map_export_error(Error::File(err));
+            assert_eq!(mapped.to_string(), FILE_IN_USE_HINT);
+        }
+        let other = map_export_error(Error::File(std::io::Error::new(std::io::ErrorKind::NotFound, "missing")));
+        assert!(matches!(other, Error::File(_)));
+    }
 }

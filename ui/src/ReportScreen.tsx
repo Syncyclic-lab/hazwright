@@ -347,11 +347,12 @@ export function ReportScreen({ entries, title, send, onExportStudy, onOpenQualit
           <Button onClick={exportHtml}>Export Interactive HTML</Button>
           <Button onClick={() => setActionSyncOpen(true)}>Sync Action Tracker (.xlsx)</Button>
           <Button onClick={onExportStudy} title="One file holding the whole study, to open in Hazwright on any PC">Export study file</Button>
+          <p className="hint">Excel re-import brings back the HAZOP worksheet only. Use “Export study file” for a full copy with LOPA.</p>
           <p role="status">{said}</p>
           {problem && <p role="alert" className="report-problem">{problem}</p>}
           {issueCount > 0 && (
             <div className="report-notes" role="status">
-              <p><strong>Quality check:</strong> {qualitySummaryText(quality.counts)}</p>
+              <p><strong>Quality check:</strong> {qualitySummaryText(quality.counts).replace(/^Quality:\s*/i, '')}</p>
               {onOpenQuality && <Button kind="subtle" onClick={onOpenQuality}>Review quality checks</Button>}
             </div>
           )}
@@ -465,9 +466,11 @@ export function ReportScreen({ entries, title, send, onExportStudy, onOpenQualit
         <p className="report-count" role="status">
           {drawing ? 'Building the pages…' : made ? `${made.pages} ${made.pages === 1 ? 'page' : 'pages'}` : ''}
         </p>
-        <Suspense fallback={<p className="hint">Drawing the pages…</p>}>
-          <LazyPreview bytes={made?.bytes} ratio={size.width / size.height} />
-        </Suspense>
+        {made && (
+          <Suspense fallback={null}>
+            <LazyPreview bytes={made.bytes} ratio={size.width / size.height} />
+          </Suspense>
+        )}
       </main>
       {actionSyncOpen && (
         <Suspense fallback={null}>

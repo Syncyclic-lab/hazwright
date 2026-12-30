@@ -20,7 +20,8 @@ export type Finding={id:string;rule:FindingRule;severity:FindingSeverity;categor
 export type QualityCounts={total:number;error:number;warning:number;info:number;byCategory:Record<FindingCategory,number>};
 export type HealthBreakdown={nodes:number;deviations:number;deviationsWithCauses:number;deviationsResolved:number;deviationsEmpty:number;causes:number;causesWithConsequence:number;causesFullyRated:number;lopaSheets:number;lopaMet:number;lopaShort:number;lopaIncomplete:number;score:number};
 export type QualityAudit={findings:Finding[];counts:QualityCounts;health:HealthBreakdown};
-export type QualityFilter={severity?:FindingSeverity|'all';category?:FindingCategory|'all';query?:string};
+export type QualityFilter={severity?:FindingSeverity|'all';category?:FindingCategory|'all';rule?:FindingRule|'all';query?:string};
+export type RuleCount={rule:FindingRule;severity:FindingSeverity;count:number;label:string};
 export type DeviationOverview={nodeId:string;nodeName:string;deviationId:string;deviationName:string;causeCount:number;status:DeviationStatus};
 const RANK:Record<FindingSeverity,number>={error:0,warning:1,info:2};
 const HIGH_RE=/\b(high|critical|extreme|intolerable|unacceptable|catastrophic)\b/i;
@@ -30,6 +31,13 @@ const ALARM_RE=/\b(operator|alarm|human|manual (?:response|action|intervention|s
 const un=(s:string)=>`(unnamed ${s})`,UN_N=un('node'),UN_D=un('deviation'),UN_C='(no cause written)',RECS='Recommendations',qt=(s:string)=>`“${s}”`;
 export const mentionsBpcs=(t:string):boolean=>Boolean(t.trim())&&(BPCS_RE.test(t)||(PLC_RE.test(t)&&!SIS_RE.test(t)));
 export const isOperatorOrAlarmLayer=(t:string):boolean=>ALARM_RE.test(t);
+/** Returns true for an untouched blank scenario row (no cause text, no consequence, no linked items, no ratings/values). */
+export function isBlankCause(index:Index,sc:Entry,entries?:Entries):boolean{
+if(sc.text.trim()||sc.detail.trim())return false;
+if(index.childrenOf(sc.id).some((lk)=>Boolean(lk.item&&(!entries||entries.has(lk.item)))))return false;
+for(const [k,v] of Object.entries(sc.values))if(k!=='cause.group'&&v.trim())return false;
+return true;
+}
 const lbl=(e:Entry|undefined,fb:string)=>e?.text.trim()||fb;
 const hz=(nodeId?:string,deviationId?:string,scenarioId?:string,cell?:string,sheetId?:string):JumpTarget=>({view:'hazop',...(nodeId&&{nodeId}),...(deviationId&&{deviationId}),...(scenarioId&&{scenarioId}),...(sheetId&&{sheetId}),...(cell&&{cell})});
 export const healthLabel=(s:number,c:QualityCounts):string=>(c.error>0?'Action required':c.warning>0||s<95?'Needs attention':'Healthy');
@@ -41,14 +49,42 @@ if(c.warning)p.push(`${c.warning} ${c.warning===1?'warning':'warnings'}`);
 if(c.info)p.push(`${c.info} info`);
 return `Quality: ${p.join(', ')}`;
 }
-export function deviationOverviews(index:Index):DeviationOverview[]{
+const RULE_LABELS:Record<FindingRule,[string,string]>={
+'empty-deviation':['untouched deviation','untouched deviations'],
+'missing-consequence':['missing consequence','missing consequences'],
+'missing-safeguard':['missing safeguard','missing safeguards'],
+'orphan-recommendation':['orphan recommendation','orphan recommendations'],
+'missing-risk':['unrated cause','unrated causes'],
+'risk-increased':['risk increase after safeguards','risk increases after safeguards'],
+'high-risk-unmitigated':['high-risk cause needing action','high-risk causes needing action'],
+'unreviewed-row':['unreviewed revalidation row','unreviewed revalidation rows'],
+'lopa-unlisted-safeguard':['LOPA sheet missing safeguards','LOPA sheets missing safeguards'],
+'lopa-unchecked-ipl':['excluded LOPA layer','excluded LOPA layers'],
+'lopa-severity-mismatch':['HAZOP/LOPA severity mismatch','HAZOP/LOPA severity mismatches'],
+'lopa-no-recommendation':['LOPA gap without recommendation','LOPA gaps without recommendation'],
+'lopa-bpcs-double-count':['BPCS independence issue','BPCS independence issues'],
+'lopa-aggressive-alarm-pfd':['aggressive alarm PFD','aggressive alarm PFDs'],
+};
+export function ruleSummaryCounts(findings:Finding[]):RuleCount[]{
+const map=new Map<FindingRule,{severity:FindingSeverity;count:number}>();
+for(const f of findings){
+const cur=map.get(f.rule);
+if(cur){cur.count++;if(RANK[f.severity]<RANK[cur.severity])cur.severity=f.severity;}
+else map.set(f.rule,{severity:f.severity,count:1});
+}
+return [...map.entries()].map(([rule,{severity,count:n}])=>{
+const [sing,plur]=RULE_LABELS[rule];
+return {rule,severity,count:n,label:`${n} ${n===1?sing:plur}`};
+}).sort((a,b)=>RANK[a.severity]-RANK[b.severity]||b.count-a.count);
+}
+export function deviationOverviews(index:Index,entries?:Entries):DeviationOverview[]{
 const out:DeviationOverview[]=[];
 for(const n of index.nodes){
 const nodeName=lbl(n,UN_N);
 for(const d of index.childrenOf(n.id)){
 if(d.kind!=='deviation')continue;
 let causeCount=0;
-for(const c of index.childrenOf(d.id))if(c.kind==='scenario')causeCount++;
+for(const c of index.childrenOf(d.id))if(c.kind==='scenario'&&!isBlankCause(index,c,entries))causeCount++;
 out.push({nodeId:n.id,nodeName,deviationId:d.id,deviationName:lbl(d,UN_D),causeCount,status:deviationStatusOf(d)});
 }
 }
@@ -85,15 +121,14 @@ const nName=lbl(n,UN_N);
 for(const d of index.childrenOf(n.id)){
 if(d.kind!=='deviation')continue;
 devs++;
-const dName=lbl(d,UN_D),loc=`${nName} · ${dName}`,kids=index.childrenOf(d.id);
-if(!kids.some((k)=>k.kind==='scenario')){
+const dName=lbl(d,UN_D),loc=`${nName} · ${dName}`,scenarios=index.childrenOf(d.id).filter((k)=>k.kind==='scenario'&&!isBlankCause(index,k,entries));
+if(!scenarios.length){
 if(isDeviationResolved(d))devsR++;
 else{devsE++;add('info','hazop','empty-deviation',d.id,'Untouched empty deviation',`${qt(dName)} has no causes and is not marked as reviewed or not applicable.`,loc,hz(n.id,d.id));}
 continue;
 }
 devsC++;
-for(const sc of kids){
-if(sc.kind!=='scenario')continue;
+for(const sc of scenarios){
 causes++;
 const ct=lbl(sc,UN_C),qCt=qt(ct),hasCons=sc.detail.trim().length>0;
 if(hasCons)cCons++;
@@ -187,6 +222,6 @@ slot.byI.set(index,res);
 return res;
 }
 export function filterFindings(fs:Finding[],f:QualityFilter):Finding[]{
-const sev=f.severity??'all',cat=f.category??'all',q=(f.query??'').trim().toLowerCase();
-return fs.filter((x)=>(sev==='all'||x.severity===sev)&&(cat==='all'||x.category===cat)&&(!q||[x.title,x.detail,x.location,x.rule,CATEGORY_LABELS[x.category]].some((s)=>s.toLowerCase().includes(q))));
+const sev=f.severity??'all',cat=f.category??'all',rule=f.rule??'all',q=(f.query??'').trim().toLowerCase();
+return fs.filter((x)=>(sev==='all'||x.severity===sev)&&(cat==='all'||x.category===cat)&&(rule==='all'||x.rule===rule)&&(!q||[x.title,x.detail,x.location,x.rule,CATEGORY_LABELS[x.category]].some((s)=>s.toLowerCase().includes(q))));
 }

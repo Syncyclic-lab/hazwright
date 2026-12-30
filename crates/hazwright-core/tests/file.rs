@@ -433,3 +433,34 @@ fn recover_damaged_copy_salvages_crc_damaged_study_without_touching_original() {
     assert_eq!(opened.records.iter().find(|r| r.kind == Kind::Node).unwrap().text, "Compressor K-301 (edited in v2)");
     assert_eq!(recovered.load_pid_asset("pid-1").unwrap(), Some(("P&ID-301.pdf".into(), pdf)));
 }
+
+#[test]
+fn clear_history_removes_undo_redo_without_touching_records_or_crcs() {
+    let (_folder, path) = place("fresh-study.hazw");
+    let mut study = Study::create(&path, "Fresh Plant").unwrap();
+    add_node(&mut study, "Node 1");
+    add_node(&mut study, "Node 2");
+    study.undo().unwrap();
+    let before = study.load().unwrap();
+    assert_eq!(before.undo.as_deref(), Some("add node"));
+    assert_eq!(before.redo.as_deref(), Some("add node"));
+
+    study.clear_history().unwrap();
+    let after = study.load().unwrap();
+    assert_eq!(after.undo, None);
+    assert_eq!(after.redo, None);
+    assert_eq!(after.records.iter().filter(|r| r.kind == Kind::Node).count(), 1);
+    assert_eq!(after.records.iter().find(|r| r.kind == Kind::Node).unwrap().text, "Node 1");
+    drop(study);
+
+    // Reopening verifies per-record CRCs and persists empty undo/redo history.
+    let mut reopened = Study::open(&path).unwrap();
+    let loaded = reopened.load().unwrap();
+    assert_eq!(loaded.undo, None);
+    assert_eq!(loaded.redo, None);
+    assert_eq!(loaded.records.iter().find(|r| r.kind == Kind::Node).unwrap().text, "Node 1");
+
+    // Subsequent edits still record undo history normally.
+    add_node(&mut reopened, "Node 2");
+    assert_eq!(reopened.load().unwrap().undo.as_deref(), Some("add node"));
+}
