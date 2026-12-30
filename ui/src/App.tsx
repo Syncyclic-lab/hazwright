@@ -1,7 +1,7 @@
 // Holds the screen's copy of the study, sends each action to Rust,
 // and applies the small patch that comes back.
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
-import { api, room, type Action, type ScenarioItemInput } from './api';
+import { api, lanRoom, room, type Action, type LanStatus, type ScenarioItemInput } from './api';
 import { APPEARANCE_ID, appearanceOf, applyAppearanceToDocument } from './appearance';
 import { evaluateAutoLopa } from './auto-lopa';
 import type { AiSuggestion, AiTaskId } from './ai';
@@ -15,6 +15,7 @@ import { DropHint, useFileDrop } from './drop';
 import { fit } from './fit';
 import { governanceOf, type ParkingCategory } from './governance';
 import { setupOf } from './hazop';
+import { LanShareDialog } from './LanShareDialog';
 import { NOTHING, recorded } from './lookback';
 import { formatNumber, KEY as LOPA_KEY, summarize } from './lopa';
 import { Lopa } from './LopaScreen';
@@ -590,6 +591,11 @@ export function App() {
   const [density, switchDensity] = useDensity();
   const [roomOpen, setRoomOpen] = useState(false);
   const [roomFrozen, setRoomFrozen] = useState(false);
+  const [lanShareOpen, setLanShareOpen] = useState(false);
+  const [lanStatus, setLanStatus] = useState<LanStatus | null>(null);
+  const [lanBusy, setLanBusy] = useState(false);
+  const [lanError, setLanError] = useState<string | null>(null);
+  const lanRunning = Boolean(lanStatus?.running);
   const [activeScenarioId, setActiveScenarioId] = useState<string | null>(null);
   const [allDeviationsView, setAllDeviationsView] = useState(false);
   const [copiedConsequence, setCopiedConsequence] = useState<CopiedConsequence | null>(null);
@@ -885,18 +891,22 @@ export function App() {
     return () => clearTimeout(timer);
   }, [study?.path, study?.entries, index]);
 
-  // ---- projector window (computed only when Room view is open) ----
+  // ---- projector window & LAN Shared Room View ----
   const [roomTick, setRoomTick] = useState(0);
   const publishRoom = useCallback(() => {
-    if (roomOpen && roomData.current) {
+    if ((roomOpen || lanRunning) && roomData.current) {
       const liveEdit = parseLiveEdit(typing.current.cell, typing.current.text, entriesRef.current);
-      room.show({ ...roomData.current, typing: typing.current.text, liveEdit });
+      const payload = { ...roomData.current, typing: typing.current.text, liveEdit };
+      if (roomOpen) void room.show(payload);
+      if (lanRunning) void lanRoom.pushData(payload);
     }
-  }, [roomOpen]);
+  }, [roomOpen, lanRunning]);
 
   useEffect(() => {
-    if (!roomOpen) return;
-    void room.showHistory(study ? recorded(study.entries, index) : NOTHING);
+    if (!roomOpen && !lanRunning) return;
+    const historySnapshot = study ? recorded(study.entries, index) : NOTHING;
+    if (roomOpen) void room.showHistory(historySnapshot);
+    if (lanRunning) void lanRoom.pushHistory(historySnapshot);
     if (study && node && deviation) {
       const targetScenario = activeScenarioId ?? typing.current.scenario;
       let targetDev = deviation;
@@ -931,9 +941,11 @@ export function App() {
         activeSheetId: sheetId,
       });
       const liveEdit = parseLiveEdit(typing.current.cell, typing.current.text, study.entries);
-      room.show({ ...roomData.current, typing: typing.current.text, liveEdit });
+      const payload = { ...roomData.current, typing: typing.current.text, liveEdit };
+      if (roomOpen) void room.show(payload);
+      if (lanRunning) void lanRoom.pushData(payload);
     }
-  }, [roomOpen, roomTick, study, index, node, deviation, activeScenarioId, view, sheetId]);
+  }, [roomOpen, lanRunning, roomTick, study, index, node, deviation, activeScenarioId, view, sheetId]);
 
   useEffect(() => {
     const listening = Promise.all([
@@ -942,6 +954,73 @@ export function App() {
       room.onClosed(() => { setRoomOpen(false); setRoomFrozen(false); }),
     ]);
     return () => void listening.then((stops) => stops.forEach((stop) => stop()));
+  }, []);
+
+  useEffect(() => {
+    void lanRoom.status().then(setLanStatus).catch(() => {});
+    const listening = Promise.all([
+      lanRoom.onStatus(setLanStatus),
+      lanRoom.onStudyPatch((patch) => {
+        receive(patch);
+        setNote('Updated by remote facilitator over LAN.');
+        setNoteUndo(true);
+      }),
+      lanRoom.onCommand((cmd) => {
+        if (cmd.type === 'selectScenario' && cmd.scenarioId) {
+          const map = entriesRef.current;
+          const sc = map.get(cmd.scenarioId);
+          if (!sc) return;
+          const parent = sc.parent ? map.get(sc.parent) : undefined;
+          const dev = parent?.kind === 'cause' && parent.parent ? map.get(parent.parent) : parent;
+          const nd = dev?.parent ? map.get(dev.parent) : undefined;
+          if (nd?.kind === 'node') setNodeId(nd.id);
+          if (dev?.kind === 'deviation') setDeviationId(dev.id);
+          setActiveScenarioId(sc.id);
+          setView('hazop');
+        }
+      }),
+    ]);
+    return () => void listening.then((stops) => stops.forEach((stop) => stop()));
+  }, [receive]);
+
+  const startLanShare = useCallback(async () => {
+    setLanBusy(true);
+    setLanError(null);
+    try {
+      const next = await lanRoom.start();
+      setLanStatus(next);
+      setRoomTick((t) => t + 1);
+    } catch (err) {
+      setLanError(String(err));
+    } finally {
+      setLanBusy(false);
+    }
+  }, []);
+
+  const stopLanShare = useCallback(async () => {
+    setLanBusy(true);
+    setLanError(null);
+    try {
+      const next = await lanRoom.stop();
+      setLanStatus(next);
+    } catch (err) {
+      setLanError(String(err));
+    } finally {
+      setLanBusy(false);
+    }
+  }, []);
+
+  const setLanControl = useCallback(async (granted: boolean) => {
+    setLanBusy(true);
+    setLanError(null);
+    try {
+      const next = await lanRoom.setControl(granted);
+      setLanStatus(next);
+    } catch (err) {
+      setLanError(String(err));
+    } finally {
+      setLanBusy(false);
+    }
   }, []);
 
   // ---- actions ----
@@ -1887,6 +1966,13 @@ export function App() {
         cmd('Workshop and projector', 'Toggle Parking lot drawer', openPanel(() => setPsiDrawerOpen((o) => !o)), 'Ctrl+Shift+Q', 'psi gap parking lot assumption redline drawer'),
         cmd('Workshop and projector', 'Daily summary', openPanel(() => setWrapUpOpen(true)), undefined, '4:30 pm wrap up daily summary brief plant manager email attendance'),
         cmd('Workshop and projector', roomOpen ? 'Close Room view' : 'Open Room view', toggleRoom, undefined, 'projector'),
+        cmd(
+          'Workshop and projector',
+          lanRunning ? 'Manage LAN Shared Room View…' : 'Share Room View on LAN…',
+          openPanel(() => { setLanError(null); setLanShareOpen(true); }),
+          undefined,
+          'remote facilitator network lan pin control handoff',
+        ),
         cmd('Workshop and projector', 'Freeze or unfreeze the Room view', () => room.toggleFreeze(), 'Ctrl+Shift+P'),
         cmd('Workshop and projector', 'Switch row spacing: compact or comfortable', switchDensity, 'Ctrl+Shift+D', 'density'),
         ...TABS.map((tab) => cmd('Study setup', `Study setup: ${tab.name}`, () => openSetup(tab.id))),
@@ -2283,13 +2369,22 @@ export function App() {
           <Menu
             label={activeTool ? `Tools: ${activeTool.shortLabel}` : 'Tools'}
             name="Tools"
-            items={TOOL_ITEMS.map((item) => ({
-              name: item.label,
-              run: () => {
-                if (item.registersTab) setRegistersTab(item.registersTab);
-                goView(item.view);
+            items={[
+              ...TOOL_ITEMS.map((item) => ({
+                name: item.label,
+                run: () => {
+                  if (item.registersTab) setRegistersTab(item.registersTab);
+                  goView(item.view);
+                },
+              })),
+              {
+                name: lanRunning ? 'Share Room View (LAN · Live)' : 'Share Room View (LAN)',
+                run: () => {
+                  setLanError(null);
+                  setLanShareOpen(true);
+                },
               },
-            }))}
+            ]}
           />
         </span>
         <Button kind="subtle" aria-pressed={aiOpen} title="AI Assistant (Ctrl+Shift+A)" onClick={() => setAiOpen((o) => !o)}>AI</Button>
@@ -2590,6 +2685,8 @@ export function App() {
         save={unsaved.length ? 'unsaved' : error ? 'error' : 'saved'} encrypted={study.encrypted}
         progress={progress} lopa={lopaTally} quality={qualityBadge} density={density} onDensity={switchDensity}
         roomOpen={roomOpen} frozen={roomFrozen} onFreeze={() => room.toggleFreeze()}
+        lanStatus={lanStatus}
+        onOpenLanShare={() => { setLanError(null); setLanShareOpen(true); }}
         sessionActive={Boolean(activeSession)}
         sessionCount={sessionsData.sessions.length}
         parkingCount={parkingCount}
@@ -2598,6 +2695,17 @@ export function App() {
         onOpenWrapUp={() => setWrapUpOpen(true)}
         onOpenPsi={() => setPsiDrawerOpen((o) => !o)}
       />
+      {lanShareOpen && (
+        <LanShareDialog
+          status={lanStatus}
+          busy={lanBusy}
+          error={lanError}
+          onStart={() => void startLanShare()}
+          onStop={() => void stopLanShare()}
+          onSetControl={(granted) => void setLanControl(granted)}
+          onClose={() => setLanShareOpen(false)}
+        />
+      )}
       {newStudyDialog}
       {unlockDialog}
       {encryptCopyDialog}

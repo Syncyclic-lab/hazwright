@@ -1268,7 +1268,160 @@ try {
   assert.ok(treeText.includes('Compressor K-101 Discharge'), 'A23: Node created in Prep Work must appear live in the HAZOP study tree');
   console.log('PASS A23: Pre-PHA Prep Work manages scope, bulk nodes/design intent/P&IDs, PSI readiness, and Ready-to-Meet checklist');
 
-  console.log('ALL GATE 0 + GATE 1 + GATE 2 + GATE 3 + GATE 4 + GATE 5 ACCEPTANCE CHECKS PASSED');
+  // ========================================================================
+  // GATE 6 — LAN Shared Room View & Facilitator Control Handoff (A18)
+  // ========================================================================
+  await driver.wait(until.elementLocated(By.css('footer.statusbar button.lan-share-btn')), 10000);
+  await driver.findElement(By.css('footer.statusbar button.lan-share-btn')).click();
+  await driver.wait(until.elementLocated(By.css('[data-testid="lan-share-dialog"]')), 10000);
+  await driver.findElement(By.xpath('//dialog[@open]//button[normalize-space()="Start hosting on LAN"]')).click();
+  await driver.wait(until.elementLocated(By.css('[data-testid="lan-pin"]')), 10000);
+
+  const localUrl = (await driver.findElement(By.css('[data-testid="lan-local-url"]')).getText()).trim();
+  const pin = (await driver.findElement(By.css('[data-testid="lan-pin"]')).getText()).trim();
+  assert.ok(localUrl.startsWith('http://127.0.0.1:'), `A18: expected local LAN URL (got "${localUrl}")`);
+  assert.match(pin, /^\d{6}$/, `A18: expected 6-digit join PIN (got "${pin}")`);
+
+  // Verify standalone zero-CDN HTML client is served offline
+  const htmlResp = await fetch(`${localUrl}/`);
+  assert.equal(htmlResp.status, 200, 'A18: GET / must return 200 OK');
+  const htmlText = await htmlResp.text();
+  assert.ok(htmlText.includes('Hazwright Shared Room View'), 'A18: LAN client HTML must render Shared Room View');
+
+  // Verify wrong PIN is rejected
+  const wrongPin = pin === '000000' ? '111111' : '000000';
+  const badJoin = await fetch(`${localUrl}/api/join`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'Intruder', pin: wrongPin }),
+  });
+  assert.equal(badJoin.status, 401, 'A18: Wrong PIN must be rejected with 401');
+
+  // Join two legitimate remote participants with the real PIN
+  const join1 = await fetch(`${localUrl}/api/join`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'Remote Facilitator', pin }),
+  });
+  assert.equal(join1.status, 200, 'A18: Correct PIN must allow remote facilitator join');
+  const session1 = await join1.json();
+  const tok1 = session1.token;
+  assert.ok(tok1, 'A18: Join response must return a session token');
+
+  const join2 = await fetch(`${localUrl}/api/join`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'Co-Facilitator', pin }),
+  });
+  assert.equal(join2.status, 200, 'A18: Second participant must join cleanly');
+  const tok2 = (await join2.json()).token;
+
+  // Wait until Scribe's UI has pushed live RoomData with active scenario ID into the LAN hub
+  let scenarioId = '';
+  for (let i = 0; i < 25; i++) {
+    const stResp = await fetch(`${localUrl}/api/state`, { headers: { Authorization: `Bearer ${tok1}` } });
+    const snap = await stResp.json();
+    if (snap?.roomData?.causeId) {
+      scenarioId = snap.roomData.causeId;
+      break;
+    }
+    await pause(200);
+  }
+  assert.ok(scenarioId, 'A18: LAN state snapshot must include live active scenario ID');
+
+  // Verify connected participant shows in Scribe's dialog
+  await driver.wait(
+    () =>
+      js(() => (document.querySelector('[data-testid="lan-clients"]')?.textContent ?? '').includes('Remote Facilitator')),
+    10000,
+    'A18: Connected participant must appear in Scribe LAN Share dialog',
+  );
+
+  // Verify remote edit is rejected (403) BEFORE scribe grants facilitator control
+  const remoteEditPayload = {
+    cellKey: `${scenarioId}:recommendations`,
+    action: {
+      do: 'addItem',
+      scenario: scenarioId,
+      kind: 'recommendation',
+      text: 'Verify remote facilitator control edit',
+    },
+  };
+  const preGrantEdit = await fetch(`${localUrl}/api/edit`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok1}` },
+    body: JSON.stringify(remoteEditPayload),
+  });
+  assert.equal(preGrantEdit.status, 403, 'A18: Remote edit must be rejected with 403 before facilitator control is granted');
+
+  // Scribe grants equal facilitator control -> capture Windows visual screenshot 26
+  await driver.findElement(By.xpath('//dialog[@open]//button[normalize-space()="Grant facilitator control"]')).click();
+  await driver.wait(
+    () =>
+      js(() => (document.querySelector('[data-testid="lan-control-badge"]')?.textContent ?? '').includes('Equal control active')),
+    10000,
+    'A18: Control badge must switch to Equal control active',
+  );
+  await pause(250);
+  await shot('26-lan-share-control-granted');
+
+  // Per-cell locking: Client 1 locks -> Client 2 gets 409 Conflict -> Client 1 commits live edit (200)
+  const lock1 = await fetch(`${localUrl}/api/lock`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok1}` },
+    body: JSON.stringify({ cellKey: `${scenarioId}:recommendations` }),
+  });
+  assert.equal(lock1.status, 200, 'A18: Facilitator must acquire per-cell lock when control is granted');
+
+  const lock2 = await fetch(`${localUrl}/api/lock`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok2}` },
+    body: JSON.stringify({ cellKey: `${scenarioId}:recommendations` }),
+  });
+  assert.equal(lock2.status, 409, 'A18: Concurrent lock on same cell by another participant must return 409 Conflict');
+
+  const liveEditResp = await fetch(`${localUrl}/api/edit`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok1}` },
+    body: JSON.stringify(remoteEditPayload),
+  });
+  assert.equal(liveEditResp.status, 200, 'A18: Remote facilitator edit must succeed once control is granted');
+
+  // Scribe revokes control -> subsequent edit returns 403 again
+  await driver.findElement(By.xpath('//dialog[@open]//button[normalize-space()="Revoke facilitator control"]')).click();
+  await driver.wait(
+    () =>
+      js(() => (document.querySelector('[data-testid="lan-control-badge"]')?.textContent ?? '').includes('Scribe only')),
+    10000,
+    'A18: Control badge must return to Scribe only after revoke',
+  );
+  const postRevokeEdit = await fetch(`${localUrl}/api/edit`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok1}` },
+    body: JSON.stringify(remoteEditPayload),
+  });
+  assert.equal(postRevokeEdit.status, 403, 'A18: Remote edit must be rejected with 403 after control is revoked');
+
+  // Stop LAN hosting and close dialog
+  await driver.findElement(By.xpath('//dialog[@open]//button[normalize-space()="Stop hosting"]')).click();
+  await pause(250);
+  await driver.findElement(By.xpath('//dialog[@open]//button[normalize-space()="Close"]')).click();
+  await pause(300);
+
+  // Confirm the remote facilitator's edit is rendered live on the Scribe's HAZOP worksheet without reload!
+  await driver.wait(
+    () =>
+      js(() =>
+        [...document.querySelectorAll('tbody.cause-group td[data-col="recommendations"]')].some((td) =>
+          (td.textContent ?? '').includes('Verify remote facilitator control edit'),
+        ),
+      ),
+    10000,
+    'A18: Remote facilitator edit must sync live onto the Scribe HAZOP worksheet',
+  );
+  console.log('PASS A18: Offline LAN Shared Room View supports PIN join, equal facilitator control handoff, per-cell locks, and live study sync');
+
+  console.log('ALL GATE 0 + GATE 1 + GATE 2 + GATE 3 + GATE 4 + GATE 5 + GATE 6 ACCEPTANCE CHECKS PASSED');
 } finally {
   kill();
   await driver?.quit().catch(() => {});
