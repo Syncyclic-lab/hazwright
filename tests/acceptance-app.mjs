@@ -1347,8 +1347,9 @@ try {
   );
 
   // Verify remote edit is rejected (403) BEFORE scribe grants facilitator control
+  const remoteCellKey = `add:recommendation:${scenarioId}`;
   const remoteEditPayload = {
-    cellKey: `${scenarioId}:recommendations`,
+    cellKey: remoteCellKey,
     action: {
       do: 'addItem',
       scenario: scenarioId,
@@ -1363,31 +1364,35 @@ try {
   });
   assert.equal(preGrantEdit.status, 403, 'A18: Remote edit must be rejected with 403 before facilitator control is granted');
 
-  // Scribe grants equal facilitator control -> capture Windows visual screenshot 26
-  await driver.findElement(By.xpath('//dialog[@open]//button[normalize-space()="Grant facilitator control"]')).click();
+  // Scribe gives control specifically to Remote Facilitator -> capture Windows visual screenshot 26
+  await driver
+    .findElement(
+      By.xpath('//div[@data-testid="lan-clients"]//li[.//strong[normalize-space()="Remote Facilitator"]]//button[normalize-space()="Give control"]'),
+    )
+    .click();
   await driver.wait(
     () =>
-      js(() => (document.querySelector('[data-testid="lan-control-badge"]')?.textContent ?? '').includes('Equal control active')),
+      js(() => (document.querySelector('[data-testid="lan-control-badge"]')?.textContent ?? '').includes('Control: Remote Facilitator')),
     10000,
-    'A18: Control badge must switch to Equal control active',
+    'A18: Control badge must show Control: Remote Facilitator',
   );
   await pause(250);
   await shot('26-lan-share-control-granted');
 
-  // Per-cell locking: Client 1 locks -> Client 2 gets 409 Conflict -> Client 1 commits live edit (200)
+  // Single-facilitator control & per-cell locking: Client 1 locks (200) -> Client 2 gets 403 (not controller) -> Client 1 commits live edit (200)
   const lock1 = await fetch(`${localUrl}/api/lock`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok1}` },
-    body: JSON.stringify({ cellKey: `${scenarioId}:recommendations` }),
+    body: JSON.stringify({ cellKey: remoteCellKey }),
   });
   assert.equal(lock1.status, 200, 'A18: Facilitator must acquire per-cell lock when control is granted');
 
   const lock2 = await fetch(`${localUrl}/api/lock`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok2}` },
-    body: JSON.stringify({ cellKey: `${scenarioId}:recommendations` }),
+    body: JSON.stringify({ cellKey: remoteCellKey }),
   });
-  assert.equal(lock2.status, 409, 'A18: Concurrent lock on same cell by another participant must return 409 Conflict');
+  assert.equal(lock2.status, 403, 'A18: Non-controller participant must be rejected with 403 Forbidden');
 
   const liveEditResp = await fetch(`${localUrl}/api/edit`, {
     method: 'POST',
@@ -1397,7 +1402,7 @@ try {
   assert.equal(liveEditResp.status, 200, 'A18: Remote facilitator edit must succeed once control is granted');
 
   // Scribe revokes control -> subsequent edit returns 403 again
-  await driver.findElement(By.xpath('//dialog[@open]//button[normalize-space()="Revoke facilitator control"]')).click();
+  await driver.findElement(By.xpath('//dialog[@open]//button[normalize-space()="Revoke control"]')).click();
   await driver.wait(
     () =>
       js(() => (document.querySelector('[data-testid="lan-control-badge"]')?.textContent ?? '').includes('Scribe only')),

@@ -152,19 +152,26 @@ fn start(current: State<Current>) -> Answer<Option<Opened>> {
 
 #[tauri::command]
 fn create_study(
+    app: AppHandle,
     current: State<Current>,
+    hub: State<LanRoomHub>,
     path: PathBuf,
     title: String,
     setup: Option<String>,
     passphrase: Option<String>,
 ) -> Answer<Opened> {
+    let switching = !current.lock().as_ref().is_some_and(|study| same_path(study.path(), &path));
     let key = passphrase.as_deref().filter(|secret| !secret.is_empty());
-    current.switch(|| match (&setup, key) {
+    let opened = current.switch(|| match (&setup, key) {
         (Some(setup), Some(key)) => Study::create_encrypted_with_setup(&path, &title, setup, key),
         (Some(setup), None) => Study::create_with_setup(&path, &title, setup),
         (None, Some(key)) => Study::create_encrypted(&path, &title, key),
         (None, None) => Study::create(&path, &title),
-    })
+    })?;
+    if switching {
+        hub.stop(Some(&app));
+    }
+    Ok(opened)
 }
 
 #[tauri::command]
@@ -178,11 +185,19 @@ async fn missing_files(paths: Vec<String>) -> Vec<String> {
 }
 
 #[tauri::command]
-fn open_study(current: State<Current>, path: PathBuf, passphrase: Option<String>) -> Answer<Opened> {
+fn open_study(
+    app: AppHandle,
+    current: State<Current>,
+    hub: State<LanRoomHub>,
+    path: PathBuf,
+    passphrase: Option<String>,
+) -> Answer<Opened> {
     if current.lock().as_ref().is_some_and(|study| same_path(study.path(), &path)) {
         return current.with(|study| study.load());
     }
-    current.switch(|| Study::open_with_key(&path, passphrase.as_deref()))
+    let opened = current.switch(|| Study::open_with_key(&path, passphrase.as_deref()))?;
+    hub.stop(Some(&app));
+    Ok(opened)
 }
 
 #[tauri::command]
@@ -389,6 +404,7 @@ async fn import_create(
         }
         let made = hazwright_import::create(&source, plan, setup.as_deref(), &path, &title)?;
         *current.lock() = Some(made.study);
+        app.state::<LanRoomHub>().stop(Some(&app));
         Ok(made.opened)
     })
     .await
@@ -664,8 +680,18 @@ fn lan_room_status(hub: State<LanRoomHub>) -> LanStatus {
 }
 
 #[tauri::command]
-fn lan_room_set_control(app: AppHandle, hub: State<LanRoomHub>, granted: bool) -> LanStatus {
-    hub.set_control_granted(granted, Some(&app))
+fn lan_room_set_control(app: AppHandle, hub: State<LanRoomHub>, client_id: Option<String>) -> LanStatus {
+    hub.set_control_client(client_id, Some(&app))
+}
+
+#[tauri::command]
+fn lan_room_kick_client(app: AppHandle, hub: State<LanRoomHub>, client_id: String) -> LanStatus {
+    hub.kick_client(&client_id, Some(&app))
+}
+
+#[tauri::command]
+fn lan_room_set_scribe_cell(app: AppHandle, hub: State<LanRoomHub>, cell: Option<String>) -> LanStatus {
+    hub.set_scribe_cell(cell, Some(&app))
 }
 
 #[tauri::command]
@@ -676,6 +702,11 @@ fn lan_room_push_data(hub: State<LanRoomHub>, data: serde_json::Value) {
 #[tauri::command]
 fn lan_room_push_history(hub: State<LanRoomHub>, history: serde_json::Value) {
     hub.push_room_history(history);
+}
+
+#[tauri::command]
+fn lan_room_push_pid_image(hub: State<LanRoomHub>, name: Option<String>, data_url: Option<String>) {
+    hub.push_pid_image(name, data_url);
 }
 
 fn main() {
@@ -731,8 +762,11 @@ fn main() {
             lan_room_stop,
             lan_room_status,
             lan_room_set_control,
+            lan_room_kick_client,
+            lan_room_set_scribe_cell,
             lan_room_push_data,
             lan_room_push_history,
+            lan_room_push_pid_image,
             backdrop,
             missing_files,
             standard_setup,

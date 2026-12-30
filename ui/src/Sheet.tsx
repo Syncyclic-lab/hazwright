@@ -15,7 +15,7 @@ import {
   type MouseEvent,
   type MutableRefObject,
 } from 'react';
-import type { Action } from './api';
+import type { Action, LanCellLock } from './api';
 import { planBulkCopy, planBulkMove, planBulkReview, selectRange, toggleSelect } from './bulk';
 import { Cell } from './Cell';
 import { shares, type Column, type Width } from './columns';
@@ -119,6 +119,9 @@ type Props = {
   onOpenBowtieFromScenario?: (scenarioId: string) => void;
   onSetDeviationStatus?: (deviationId: string, status: DeviationStatus) => void;
   onOpenMergeDuplicates?: () => void;
+  lanLocks?: LanCellLock[];
+  onEditingCellChange?: (cell: string | null) => void;
+  onBlockedEdit?: (message: string) => void;
 };
 
 const NARROWEST: Record<Width, number> = { narrow: 96, normal: 124, wide: 164 };
@@ -290,6 +293,7 @@ type CauseGroupProps = {
   pillsByScenario: Map<string, Pill>;
   linkedByScenario: Map<string, SubRowLinked>;
   parkedByCell: Map<string, ParkingLotItem[]>;
+  lanLockByCell: Map<string, LanCellLock>;
   restored: Draft | null;
   columns: Column[];
   mergedColIds: Set<string>;
@@ -304,7 +308,7 @@ type CauseGroupProps = {
   consequenceUsage: Pick<Map<string, number>, 'get'>;
   ctxRef: MutableRefObject<LiveCtx>;
   onSelectCell: (sel: SelectedSheetCell) => void;
-  onStartEdit: (cell: string) => void;
+  onStartEdit: (cell: string) => boolean | void;
   onExitEdit: () => void;
   onNavigateGrid: (fromCell: string, dir: 'up' | 'down' | 'left' | 'right') => void;
   onDragStartScenario: (scenarioId: string) => void;
@@ -353,6 +357,7 @@ function sameCauseGroupProps(a: CauseGroupProps, b: CauseGroupProps): boolean {
     cellInGroup(a.editingCellId, a.group, a.linkedByScenario) !== cellInGroup(b.editingCellId, b.group, b.linkedByScenario) ||
     a.restored !== b.restored ||
     a.parkedByCell !== b.parkedByCell ||
+    a.lanLockByCell !== b.lanLockByCell ||
     a.columns !== b.columns ||
     a.mergedColIds !== b.mergedColIds ||
     a.stripColIndex !== b.stripColIndex ||
@@ -394,6 +399,7 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
     pillsByScenario,
     linkedByScenario,
     parkedByCell,
+    lanLockByCell,
     restored,
     columns,
     mergedColIds,
@@ -910,18 +916,33 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
                   </button>
                 ) : null;
 
+              const renderLockBadge = (lock: LanCellLock | undefined) =>
+                lock ? (
+                  <span className="cell-lan-lock" title={`Being edited by ${lock.name}`}>
+                    🔒 {lock.name}
+                  </span>
+                ) : null;
+
               if (mergedColIds.has(col.id)) {
                 if (k > 0) return null;
                 const cellKey = cellKeyForColumn(cause.id, s.id, col, true);
                 const parked = parkedByCell.get(cellKey);
+                const lock = lanLockByCell.get(cellKey);
                 return (
                   <td
                     key={col.id}
                     rowSpan={span > 1 ? span : undefined}
                     data-col={col.id}
                     data-label={col.name}
-                    className={[col.id === 'cause' ? 'cause-cell' : 'cause-side-cell', parked?.length ? 'has-parked' : ''].filter(Boolean).join(' ')}
+                    className={[
+                      col.id === 'cause' ? 'cause-cell' : 'cause-side-cell',
+                      parked?.length ? 'has-parked' : '',
+                      lock ? 'is-lan-locked' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
                   >
+                    {renderLockBadge(lock)}
                     {renderParkBadge(parked)}
                     {renderMergedBox(col)}
                   </td>
@@ -931,12 +952,16 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
               const isUnderStrip = colIdx === stripColIndex || colIdx === stripColIndex + 1;
               const cellKey = cellKeyForColumn(cause.id, s.id, col, false);
               let parked = parkedByCell.get(cellKey);
+              let lock = lanLockByCell.get(cellKey);
               if (col.id === 'safeguards' || col.id === 'recommendations') {
+                const kindPrefix = col.id === 'safeguards' ? 'add:safeguard:' : 'add:recommendation:';
+                if (!lock) lock = lanLockByCell.get(`${kindPrefix}${s.id}`) ?? lanLockByCell.get(`${s.id}:${col.id}`);
                 const extra: ParkingLotItem[] = parked ? [...parked] : [];
                 const itemList = col.id === 'safeguards' ? linked.safeguards : linked.recommendations;
                 for (const { link, item } of itemList) {
                   const hit = parkedByCell.get(`${link.id}:${item.id}`);
                   if (hit) extra.push(...hit);
+                  if (!lock) lock = lanLockByCell.get(`${link.id}:${item.id}`);
                 }
                 parked = extra.length ? extra : undefined;
               }
@@ -946,11 +971,13 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
                   isStripCol ? 'sub-strip-cell' : '',
                   isUnderStrip ? 'under-strip' : '',
                   parked?.length ? 'has-parked' : '',
+                  lock ? 'is-lan-locked' : '',
                 ]
                   .filter(Boolean)
                   .join(' ') || undefined;
               return (
                 <td key={col.id} data-col={col.id} data-label={col.name} className={tdClass}>
+                  {renderLockBadge(lock)}
                   {renderParkBadge(parked)}
                   {renderSubBox(col)}
                   {isStripCol && (
@@ -1261,14 +1288,40 @@ export function Sheet(props: Props) {
   const causeIdsRef = useRef(causeIds);
   causeIdsRef.current = causeIds;
 
+  const lanLockByCell = useMemo(() => {
+    const map = new Map<string, LanCellLock>();
+    if (!props.lanLocks?.length) return map;
+    for (const lock of props.lanLocks) {
+      map.set(lock.cellKey, lock);
+    }
+    return map;
+  }, [props.lanLocks]);
+
+  const lanLockByCellRef = useRef(lanLockByCell);
+  lanLockByCellRef.current = lanLockByCell;
+  const onBlockedEditRef = useRef(props.onBlockedEdit);
+  onBlockedEditRef.current = props.onBlockedEdit;
+  const onEditingCellChangeRef = useRef(props.onEditingCellChange);
+  onEditingCellChangeRef.current = props.onEditingCellChange;
+
+  useEffect(() => {
+    onEditingCellChangeRef.current?.(editingCell);
+  }, [editingCell]);
+
   const selectCell = useCallback((sel: SelectedSheetCell) => {
     setSelectedCell(sel);
     setEditingCell((prev) => (prev === sel.cell ? prev : null));
     ctxRef.current.edits.selectScenario?.(sel.scenarioId, sel.deviationId);
   }, []);
 
-  const startEdit = useCallback((cell: string) => {
+  const startEdit = useCallback((cell: string): boolean => {
+    const lock = lanLockByCellRef.current.get(cell);
+    if (lock) {
+      onBlockedEditRef.current?.(`Being edited by ${lock.name}`);
+      return false;
+    }
     setEditingCell(cell);
+    return true;
   }, []);
 
   const exitEdit = useCallback(() => {
@@ -1819,6 +1872,7 @@ export function Sheet(props: Props) {
                     pillsByScenario={pills}
                     linkedByScenario={linkedByScenario}
                     parkedByCell={parkedByCell}
+                    lanLockByCell={lanLockByCell}
                     restored={groupRestored}
                     columns={columns}
                     mergedColIds={mergedColIds}

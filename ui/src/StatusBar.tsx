@@ -84,10 +84,13 @@ export function StatusBar({
   const remoteConfigured = hasRemoteIntegration();
   const lanRunning = Boolean(lanStatus?.running);
   const lanClients = lanStatus?.clients.length ?? 0;
+  const lanController = lanStatus?.clients.find((c) => c.hasControl);
   const lanLabel = lanRunning
-    ? lanStatus?.controlGranted
-      ? `LAN Live · Equal control (${lanClients})`
-      : `LAN Live (${lanClients})`
+    ? lanController
+      ? `LAN Live · ${lanController.name} (${lanClients})`
+      : lanStatus?.controlGranted
+        ? `LAN Live · Control (${lanClients})`
+        : `LAN Live (${lanClients})`
     : 'LAN Share';
   return (
     <footer className="statusbar">

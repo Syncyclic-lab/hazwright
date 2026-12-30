@@ -1,20 +1,20 @@
-//! Offline LAN Shared Room View server with PIN join, live SSE broadcast,
-//! facilitator control handoff, and per-cell edit locking (Gate 6 A18).
+//! Offline LAN Shared Room View server with CSPRNG PIN join, rate limiting,
+//! live personalized SSE broadcast, single-facilitator control handoff,
+//! per-cell & scribe edit locking, and strict bounds (Tasks 4, 5, 6, 7).
 //!
-//! Uses only Rust's standard library (`std::net`) so it stays 100% offline,
-//! adds zero external crate dependencies, and keeps the scribe's PC as the
-//! sole authority writing to the `.hazw` study file.
+//! Uses Rust's standard library (`std::net`) plus `getrandom` so it stays
+//! 100% offline and keeps the scribe's PC as the sole authority writing `.hazw`.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream, UdpSocket};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use hazwright_core::{Action, Patch};
+use hazwright_core::{Action, Field, Kind, Patch};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager};
@@ -23,7 +23,14 @@ use crate::Current;
 
 const CLIENT_HTML: &str = include_str!("lan_room_client.html");
 const LOCK_TTL: Duration = Duration::from_secs(30);
+const CLIENT_IDLE_TTL: Duration = Duration::from_secs(60);
+const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
+const MAX_FAILS_BEFORE_BLOCK: usize = 6;
+const GLOBAL_FAILS_BEFORE_PIN_ROTATE: u32 = 50;
 const MAX_HTTP_BODY: usize = 512 * 1024;
+const MAX_HEADER_LINE: usize = 8192;
+const MAX_HEADERS: usize = 64;
+const MAX_CONNECTIONS: usize = 32;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,6 +38,7 @@ pub struct LanClientInfo {
     pub client_id: String,
     pub name: String,
     pub connected_at_ms: u64,
+    pub has_control: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -50,6 +58,8 @@ pub struct LanStatus {
     pub local_url: Option<String>,
     pub pin: Option<String>,
     pub control_granted: bool,
+    pub control_client_id: Option<String>,
+    pub scribe_cell: Option<String>,
     pub clients: Vec<LanClientInfo>,
     pub locks: Vec<LanCellLock>,
 }
@@ -64,6 +74,13 @@ struct ClientSession {
     client_id: String,
     name: String,
     connected_at_ms: u64,
+    sse_count: usize,
+    last_seen: Instant,
+}
+
+struct Subscriber {
+    client_id: String,
+    tx: Sender<String>,
 }
 
 struct HubInner {
@@ -71,7 +88,10 @@ struct HubInner {
     port: Option<u16>,
     lan_ip: Option<String>,
     pin: Option<String>,
-    control_granted: bool,
+    /// At most one connected participant holds control at any time.
+    control_client_id: Option<String>,
+    /// Cell currently open for editing by the scribe (blocked from remote locks/edits).
+    scribe_cell: Option<String>,
     /// Map from bearer token -> ClientSession
     tokens: HashMap<String, ClientSession>,
     /// Active per-cell exclusive locks (auto-expire after LOCK_TTL)
@@ -80,8 +100,16 @@ struct HubInner {
     room_data: Value,
     /// Latest Room history JSON pushed by the scribe's UI
     room_history: Value,
-    /// Active SSE subscriber channels
-    subscribers: Vec<Sender<String>>,
+    /// Latest rendered highlighted P&ID PNG data URL for the active node
+    pid_image_name: Option<String>,
+    pid_image_data_url: Option<String>,
+    /// Active SSE subscriber channels tagged with their client_id
+    subscribers: Vec<Subscriber>,
+    /// Per-IP failed join timestamps and lockout deadlines (C5)
+    failed_by_ip: HashMap<IpAddr, Vec<Instant>>,
+    blocked_until_by_ip: HashMap<IpAddr, Instant>,
+    /// Total failed/refused join attempts since last PIN generation (rotates PIN at 50)
+    total_failed_pins: u32,
     /// Stop flag shared with the accept loop
     stop_flag: Option<Arc<AtomicBool>>,
 }
@@ -93,12 +121,18 @@ impl Default for HubInner {
             port: None,
             lan_ip: None,
             pin: None,
-            control_granted: false,
+            control_client_id: None,
+            scribe_cell: None,
             tokens: HashMap::new(),
             locks: HashMap::new(),
             room_data: Value::Null,
             room_history: Value::Null,
+            pid_image_name: None,
+            pid_image_data_url: None,
             subscribers: Vec::new(),
+            failed_by_ip: HashMap::new(),
+            blocked_until_by_ip: HashMap::new(),
+            total_failed_pins: 0,
             stop_flag: None,
         }
     }
@@ -110,17 +144,43 @@ impl HubInner {
         self.locks.retain(|_, lock| lock.expires_at > now);
     }
 
+    fn prune_clients(&mut self) -> bool {
+        let now = Instant::now();
+        let before = self.tokens.len();
+        self.tokens.retain(|_, sess| sess.sse_count > 0 || now.duration_since(sess.last_seen) <= CLIENT_IDLE_TTL);
+        if self.tokens.len() == before {
+            return false;
+        }
+        let active_ids: std::collections::HashSet<&str> = self.tokens.values().map(|c| c.client_id.as_str()).collect();
+        if let Some(ref ctrl) = self.control_client_id
+            && !active_ids.contains(ctrl.as_str())
+        {
+            self.control_client_id = None;
+        }
+        self.locks.retain(|_, lock| active_ids.contains(lock.client_id.as_str()));
+        true
+    }
+
+    fn controller_name(&self) -> Option<String> {
+        let cid = self.control_client_id.as_deref()?;
+        self.tokens.values().find(|c| c.client_id == cid).map(|c| c.name.clone())
+    }
+
     fn status(&mut self) -> LanStatus {
+        self.prune_clients();
         self.prune_locks();
-        let clients = self
+        let ctrl_id = self.control_client_id.clone();
+        let mut clients: Vec<LanClientInfo> = self
             .tokens
             .values()
             .map(|c| LanClientInfo {
                 client_id: c.client_id.clone(),
                 name: c.name.clone(),
                 connected_at_ms: c.connected_at_ms,
+                has_control: ctrl_id.as_deref() == Some(c.client_id.as_str()),
             })
             .collect();
+        clients.sort_by_key(|c| c.connected_at_ms);
         let locks = self
             .locks
             .iter()
@@ -144,13 +204,16 @@ impl HubInner {
             lan_url,
             local_url,
             pin: self.pin.clone(),
-            control_granted: self.control_granted,
+            control_granted: ctrl_id.is_some(),
+            control_client_id: ctrl_id,
+            scribe_cell: self.scribe_cell.clone(),
             clients,
             locks,
         }
     }
 
-    fn snapshot_json(&mut self) -> Value {
+    fn snapshot_for(&mut self, client_id: Option<&str>) -> Value {
+        self.prune_clients();
         self.prune_locks();
         let locks: Vec<LanCellLock> = self
             .locks
@@ -161,23 +224,91 @@ impl HubInner {
                 name: l.name.clone(),
             })
             .collect();
+        let is_controller = match (client_id, self.control_client_id.as_deref()) {
+            (Some(cid), Some(ctrl)) => cid == ctrl,
+            _ => false,
+        };
         json!({
-            "controlGranted": self.control_granted,
+            "controlGranted": is_controller,
+            "controllerName": self.controller_name(),
+            "scribeCell": self.scribe_cell,
             "roomData": self.room_data,
             "history": self.room_history,
+            "pidImageName": self.pid_image_name,
+            "pidImageDataUrl": self.pid_image_data_url,
             "locks": locks,
         })
     }
 
     fn broadcast_state(&mut self) {
-        let payload = self.snapshot_json().to_string();
-        self.subscribers.retain(|tx| tx.send(payload.clone()).is_ok());
+        self.prune_clients();
+        self.prune_locks();
+        let locks: Vec<LanCellLock> = self
+            .locks
+            .iter()
+            .map(|(cell_key, l)| LanCellLock {
+                cell_key: cell_key.clone(),
+                client_id: l.client_id.clone(),
+                name: l.name.clone(),
+            })
+            .collect();
+        let controller_name = self.controller_name();
+        let ctrl_id = self.control_client_id.clone();
+        let scribe_cell = self.scribe_cell.clone();
+        let room_data = self.room_data.clone();
+        let room_history = self.room_history.clone();
+        let pid_name = self.pid_image_name.clone();
+        let pid_url = self.pid_image_data_url.clone();
+
+        self.subscribers.retain(|sub| {
+            let is_controller = ctrl_id.as_deref() == Some(sub.client_id.as_str());
+            let payload = json!({
+                "controlGranted": is_controller,
+                "controllerName": controller_name,
+                "scribeCell": scribe_cell,
+                "roomData": room_data,
+                "history": room_history,
+                "pidImageName": pid_name,
+                "pidImageDataUrl": pid_url,
+                "locks": locks,
+            })
+            .to_string();
+            sub.tx.send(payload).is_ok()
+        });
     }
 }
 
 #[derive(Clone, Default)]
 pub struct LanRoomHub {
     inner: Arc<Mutex<HubInner>>,
+    active_connections: Arc<AtomicUsize>,
+}
+
+struct ConnGuard(Arc<AtomicUsize>);
+impl Drop for ConnGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+struct SseGuard {
+    hub: LanRoomHub,
+    token: String,
+    bridge: RuntimeBridge,
+}
+
+impl Drop for SseGuard {
+    fn drop(&mut self) {
+        let status = {
+            let mut guard = self.hub.inner.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(sess) = guard.tokens.get_mut(&self.token) {
+                sess.sse_count = sess.sse_count.saturating_sub(1);
+                sess.last_seen = Instant::now();
+            }
+            guard.status()
+        };
+        self.bridge.emit_status(&status);
+    }
 }
 
 #[derive(Clone)]
@@ -226,39 +357,45 @@ fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64
 }
 
-fn next_entropy() -> u64 {
-    static SEQ: AtomicU64 = AtomicU64::new(1);
-    let t = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos() as u64;
-    let s = SEQ.fetch_add(1, Ordering::Relaxed);
-    let pid = std::process::id() as u64;
-    // SplitMix64 avalanche for unpredictable PIN/token bits without extra crates
-    let mut x = t ^ (s.wrapping_mul(0x9E37_79B9_7F4A_7C15)) ^ (pid << 17);
-    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    x ^ (x >> 31)
+fn random_bytes<const N: usize>() -> Result<[u8; N], String> {
+    let mut buf = [0u8; N];
+    getrandom::fill(&mut buf).map_err(|e| format!("Could not read OS random source: {e}"))?;
+    Ok(buf)
 }
 
-fn generate_pin() -> String {
-    format!("{:06}", next_entropy() % 1_000_000)
+/// Generates an unbiased cryptographically secure 6-digit PIN via OS CSPRNG.
+fn generate_pin() -> Result<String, String> {
+    const LIMIT: u32 = (u32::MAX / 1_000_000) * 1_000_000;
+    loop {
+        let raw = u32::from_be_bytes(random_bytes::<4>()?);
+        if raw < LIMIT {
+            return Ok(format!("{:06}", raw % 1_000_000));
+        }
+    }
 }
 
-fn generate_token() -> String {
-    format!("{:016x}{:016x}", next_entropy(), next_entropy())
+/// Generates a 128-bit cryptographically secure session token via OS CSPRNG.
+fn generate_token() -> Result<String, String> {
+    let bytes = random_bytes::<16>()?;
+    let mut hex = String::with_capacity(32);
+    for b in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    Ok(hex)
 }
 
 /// Discovers the machine's primary non-loopback LAN IPv4 address offline.
-fn detect_lan_ipv4() -> String {
-    if let Ok(sock) = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)) {
-        // Non-routed RFC 5737 documentation address: OS selects outbound LAN interface without sending packets.
-        if sock.connect("192.0.2.1:80").is_ok()
-            && let Ok(addr) = sock.local_addr()
-            && let IpAddr::V4(ip) = addr.ip()
-            && !ip.is_loopback()
-        {
-            return ip.to_string();
-        }
+/// Returns `None` when no network route is available (never falls back to `127.0.0.1`).
+fn detect_lan_ipv4() -> Option<String> {
+    let sock = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    // Non-routed RFC 5737 documentation address: OS selects outbound LAN interface without sending packets.
+    sock.connect("192.0.2.1:80").ok()?;
+    let addr = sock.local_addr().ok()?;
+    match addr.ip() {
+        IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_unspecified() => Some(ip.to_string()),
+        _ => None,
     }
-    "127.0.0.1".to_owned()
 }
 
 fn is_allowed_remote_action(action: &Action) -> bool {
@@ -273,6 +410,50 @@ fn is_allowed_remote_action(action: &Action) -> bool {
     )
 }
 
+/// Verifies that the submitted `cellKey` accurately names the target record and field
+/// modified by `action` (C6), preventing a client from editing a locked cell under a bogus key.
+fn cell_key_matches_action(cell_key: &str, action: &Action) -> bool {
+    let key = cell_key.trim();
+    if key.is_empty() {
+        return false;
+    }
+    match action {
+        Action::SetText { id, field, .. } => match field {
+            Field::Text => key == format!("{id}:text"),
+            Field::Detail => key == format!("{id}:detail"),
+        },
+        Action::SetValues { id, values } => {
+            if values.is_empty() {
+                return false;
+            }
+            if let Some(rest) = key.strip_prefix(&format!("{id}:col:")) {
+                let expected = format!("col.{rest}");
+                values.keys().all(|k| k == &expected)
+            } else if let Some(rest) = key.strip_prefix(&format!("{id}:risk:")) {
+                let stage = rest.split(':').next().unwrap_or("");
+                if stage.is_empty() {
+                    return false;
+                }
+                let prefix = format!("risk.{stage}.");
+                values.keys().all(|k| k.starts_with(&prefix))
+            } else {
+                false
+            }
+        }
+        Action::AddItem { scenario, kind, .. } => match kind {
+            Kind::Safeguard => key == format!("add:safeguard:{scenario}") || key == format!("{scenario}:safeguards"),
+            Kind::Recommendation => {
+                key == format!("add:recommendation:{scenario}") || key == format!("{scenario}:recommendations")
+            }
+            _ => false,
+        },
+        Action::EditItem { link, .. } => key.starts_with(&format!("{link}:")),
+        Action::AddScenario { deviation, .. } => key == format!("add:cause:{deviation}"),
+        Action::AddConsequence { cause, .. } => key == format!("add:consequence:{cause}"),
+        _ => false,
+    }
+}
+
 impl LanRoomHub {
     pub fn start(&self, app: AppHandle) -> Result<LanStatus, String> {
         self.start_with_bridge(RuntimeBridge::Tauri(app))
@@ -285,6 +466,7 @@ impl LanRoomHub {
                 return Ok(guard.status());
             }
         }
+        let pin = generate_pin()?;
         let listener = TcpListener::bind("0.0.0.0:0").map_err(|e| format!("Could not start LAN server: {e}"))?;
         let port = listener.local_addr().map_err(|e| format!("Could not read LAN server port: {e}"))?.port();
         listener.set_nonblocking(false).map_err(|e| format!("Could not configure LAN listener: {e}"))?;
@@ -294,12 +476,16 @@ impl LanRoomHub {
             let mut guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
             guard.running = true;
             guard.port = Some(port);
-            guard.lan_ip = Some(detect_lan_ipv4());
-            guard.pin = Some(generate_pin());
-            guard.control_granted = false;
+            guard.lan_ip = detect_lan_ipv4();
+            guard.pin = Some(pin);
+            guard.control_client_id = None;
+            guard.scribe_cell = None;
             guard.tokens.clear();
             guard.locks.clear();
             guard.subscribers.clear();
+            guard.failed_by_ip.clear();
+            guard.blocked_until_by_ip.clear();
+            guard.total_failed_pins = 0;
             guard.stop_flag = Some(Arc::clone(&stop));
             guard.status()
         };
@@ -312,10 +498,20 @@ impl LanRoomHub {
                 if stop.load(Ordering::Relaxed) {
                     break;
                 }
-                if let Ok(stream) = incoming {
+                if let Ok(mut stream) = incoming {
+                    let prev = hub.active_connections.fetch_add(1, Ordering::Relaxed);
+                    if prev >= MAX_CONNECTIONS {
+                        hub.active_connections.fetch_sub(1, Ordering::Relaxed);
+                        write_json(&mut stream, "503 Service Unavailable", &json!({ "error": "Too many connections" }));
+                        continue;
+                    }
+                    let guard = ConnGuard(Arc::clone(&hub.active_connections));
                     let hub_req = hub.clone();
                     let bridge_req = bridge_clone.clone();
-                    thread::spawn(move || handle_connection(stream, hub_req, bridge_req));
+                    thread::spawn(move || {
+                        let _conn_guard = guard;
+                        handle_connection(stream, hub_req, bridge_req);
+                    });
                 }
             }
         });
@@ -333,11 +529,20 @@ impl LanRoomHub {
             }
             guard.running = false;
             guard.port = None;
+            guard.lan_ip = None;
             guard.pin = None;
-            guard.control_granted = false;
+            guard.control_client_id = None;
+            guard.scribe_cell = None;
             guard.tokens.clear();
             guard.locks.clear();
             guard.subscribers.clear();
+            guard.room_data = Value::Null;
+            guard.room_history = Value::Null;
+            guard.pid_image_name = None;
+            guard.pid_image_data_url = None;
+            guard.failed_by_ip.clear();
+            guard.blocked_until_by_ip.clear();
+            guard.total_failed_pins = 0;
             (port, stop_flag, guard.status())
         };
         if let (Some(p), Some(_)) = (port, stop_flag) {
@@ -355,14 +560,50 @@ impl LanRoomHub {
         guard.status()
     }
 
-    pub fn set_control_granted(&self, granted: bool, app: Option<&AppHandle>) -> LanStatus {
+    pub fn set_control_client(&self, client_id: Option<String>, app: Option<&AppHandle>) -> LanStatus {
         let status = {
             let mut guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-            guard.control_granted = granted;
-            if !granted {
-                guard.locks.clear();
+            guard.prune_clients();
+            let valid = client_id.filter(|cid| guard.tokens.values().any(|s| &s.client_id == cid));
+            guard.control_client_id = valid.clone();
+            match valid {
+                Some(ref cid) => guard.locks.retain(|_, lock| &lock.client_id == cid),
+                None => guard.locks.clear(),
             }
             guard.broadcast_state();
+            guard.status()
+        };
+        if let Some(handle) = app {
+            let _ = handle.emit("lan-room-status", &status);
+        }
+        status
+    }
+
+    pub fn kick_client(&self, client_id: &str, app: Option<&AppHandle>) -> LanStatus {
+        let status = {
+            let mut guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+            guard.tokens.retain(|_, sess| sess.client_id != client_id);
+            guard.subscribers.retain(|sub| sub.client_id != client_id);
+            guard.locks.retain(|_, lock| lock.client_id != client_id);
+            if guard.control_client_id.as_deref() == Some(client_id) {
+                guard.control_client_id = None;
+            }
+            guard.broadcast_state();
+            guard.status()
+        };
+        if let Some(handle) = app {
+            let _ = handle.emit("lan-room-status", &status);
+        }
+        status
+    }
+
+    pub fn set_scribe_cell(&self, cell: Option<String>, app: Option<&AppHandle>) -> LanStatus {
+        let status = {
+            let mut guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+            guard.scribe_cell = cell.filter(|c| !c.trim().is_empty());
+            if guard.running {
+                guard.broadcast_state();
+            }
             guard.status()
         };
         if let Some(handle) = app {
@@ -382,6 +623,15 @@ impl LanRoomHub {
     pub fn push_room_history(&self, history: Value) {
         let mut guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         guard.room_history = history;
+        if guard.running {
+            guard.broadcast_state();
+        }
+    }
+
+    pub fn push_pid_image(&self, name: Option<String>, data_url: Option<String>) {
+        let mut guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        guard.pid_image_name = name;
+        guard.pid_image_data_url = data_url;
         if guard.running {
             guard.broadcast_state();
         }
@@ -434,15 +684,41 @@ fn parse_query_token(path_and_query: &str) -> Option<String> {
     None
 }
 
+/// Reads a single HTTP header line capped strictly at `MAX_HEADER_LINE` bytes.
+/// Returns `Ok(None)` on EOF, `Err(())` if the line exceeds the cap or I/O fails.
+fn read_bounded_line<R: BufRead>(reader: &mut R) -> Result<Option<String>, ()> {
+    let mut buf = Vec::new();
+    let n = reader.by_ref().take((MAX_HEADER_LINE + 1) as u64).read_until(b'\n', &mut buf).map_err(|_| ())?;
+    if n == 0 {
+        return Ok(None);
+    }
+    if buf.len() > MAX_HEADER_LINE || !buf.ends_with(b"\n") {
+        return Err(());
+    }
+    String::from_utf8(buf).map(Some).map_err(|_| ())
+}
+
+fn record_global_pin_failure(guard: &mut HubInner) -> bool {
+    guard.total_failed_pins = guard.total_failed_pins.saturating_add(1);
+    if guard.total_failed_pins >= GLOBAL_FAILS_BEFORE_PIN_ROTATE {
+        if let Ok(new_pin) = generate_pin() {
+            guard.pin = Some(new_pin);
+        }
+        guard.total_failed_pins = 0;
+        return true;
+    }
+    false
+}
+
 fn handle_connection(mut stream: TcpStream, hub: LanRoomHub, bridge: RuntimeBridge) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let peer_ip = stream.peer_addr().map(|a| a.ip()).unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
     let Ok(reader_stream) = stream.try_clone() else { return };
     let mut reader = BufReader::new(reader_stream);
 
-    let mut request_line = String::new();
-    if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
+    let Ok(Some(request_line)) = read_bounded_line(&mut reader) else {
         return;
-    }
+    };
     let parts: Vec<&str> = request_line.split_whitespace().collect();
     if parts.len() < 2 {
         return;
@@ -453,14 +729,21 @@ fn handle_connection(mut stream: TcpStream, hub: LanRoomHub, bridge: RuntimeBrid
 
     let mut content_length: usize = 0;
     let mut auth_token: Option<String> = None;
+    let mut header_count: usize = 0;
     loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line).unwrap_or(0) == 0 {
+        let Ok(line_opt) = read_bounded_line(&mut reader) else {
+            return;
+        };
+        let Some(line) = line_opt else {
             break;
-        }
+        };
         let trimmed = line.trim();
         if trimmed.is_empty() {
             break;
+        }
+        header_count += 1;
+        if header_count > MAX_HEADERS {
+            return;
         }
         if let Some((name, value)) = trimmed.split_once(':') {
             let lower = name.trim().to_ascii_lowercase();
@@ -497,40 +780,88 @@ fn handle_connection(mut stream: TcpStream, hub: LanRoomHub, bridge: RuntimeBrid
                 write_json(&mut stream, "400 Bad Request", &json!({ "error": "Invalid join payload" }));
                 return;
             };
-            let (resp, status_opt) = {
+            let (status_line, payload, emit_st) = {
                 let mut guard = hub.inner.lock().unwrap_or_else(|p| p.into_inner());
-                if !guard.running || guard.pin.as_deref() != Some(req.pin.trim()) {
-                    (None, None)
+                let now = Instant::now();
+                if !guard.running {
+                    ("401 Unauthorized", json!({ "error": "LAN Room View is not active." }), None)
+                } else if guard.blocked_until_by_ip.get(&peer_ip).is_some_and(|until| *until > now) {
+                    let rotated = record_global_pin_failure(&mut guard);
+                    let st = if rotated { Some(guard.status()) } else { None };
+                    (
+                        "429 Too Many Requests",
+                        json!({ "error": "Too many wrong PIN attempts. Wait 60 seconds and try again." }),
+                        st,
+                    )
+                } else if guard.pin.as_deref() != Some(req.pin.trim()) {
+                    let rotated = record_global_pin_failure(&mut guard);
+                    let blocked = {
+                        let list = guard.failed_by_ip.entry(peer_ip).or_default();
+                        list.retain(|t| now.duration_since(*t) <= RATE_LIMIT_WINDOW);
+                        list.push(now);
+                        if list.len() >= MAX_FAILS_BEFORE_BLOCK {
+                            list.clear();
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    if blocked {
+                        guard.blocked_until_by_ip.insert(peer_ip, now + RATE_LIMIT_WINDOW);
+                    }
+                    let st = if rotated { Some(guard.status()) } else { None };
+                    if blocked {
+                        (
+                            "429 Too Many Requests",
+                            json!({ "error": "Too many wrong PIN attempts. Wait 60 seconds and try again." }),
+                            st,
+                        )
+                    } else {
+                        ("401 Unauthorized", json!({ "error": "Invalid Join PIN." }), st)
+                    }
                 } else {
-                    let token = generate_token();
+                    guard.failed_by_ip.remove(&peer_ip);
+                    guard.blocked_until_by_ip.remove(&peer_ip);
+                    let Ok(token) = generate_token() else {
+                        write_json(
+                            &mut stream,
+                            "500 Internal Server Error",
+                            &json!({ "error": "Random generator failed" }),
+                        );
+                        return;
+                    };
                     let client_id = format!("c-{}", &token[..10]);
                     let clean_name =
                         req.name.unwrap_or_else(|| "Facilitator".into()).trim().chars().take(40).collect::<String>();
                     let name = if clean_name.is_empty() { "Facilitator".into() } else { clean_name };
                     guard.tokens.insert(
                         token.clone(),
-                        ClientSession { client_id: client_id.clone(), name: name.clone(), connected_at_ms: now_ms() },
+                        ClientSession {
+                            client_id: client_id.clone(),
+                            name: name.clone(),
+                            connected_at_ms: now_ms(),
+                            sse_count: 0,
+                            last_seen: now,
+                        },
                     );
-                    let snap = guard.snapshot_json();
+                    let snap = guard.snapshot_for(Some(&client_id));
                     let st = guard.status();
                     (
-                        Some(json!({
+                        "200 OK",
+                        json!({
                             "token": token,
                             "clientId": client_id,
                             "name": name,
                             "snapshot": snap,
-                        })),
+                        }),
                         Some(st),
                     )
                 }
             };
-            if let Some(st) = status_opt {
+            if let Some(st) = emit_st {
                 bridge.emit_status(&st);
             }
-            match resp {
-                Some(payload) => write_json(&mut stream, "200 OK", &payload),
-                None => write_json(&mut stream, "401 Unauthorized", &json!({ "error": "Invalid Join PIN." })),
-            }
+            write_json(&mut stream, status_line, &payload);
         }
         ("GET", "/api/state") => {
             let Some(tok) = auth_token else {
@@ -539,7 +870,12 @@ fn handle_connection(mut stream: TcpStream, hub: LanRoomHub, bridge: RuntimeBrid
             };
             let snap = {
                 let mut guard = hub.inner.lock().unwrap_or_else(|p| p.into_inner());
-                if !guard.tokens.contains_key(&tok) { None } else { Some(guard.snapshot_json()) }
+                guard.prune_clients();
+                let cid = guard.tokens.get_mut(&tok).map(|s| {
+                    s.last_seen = Instant::now();
+                    s.client_id.clone()
+                });
+                cid.map(|id| guard.snapshot_for(Some(&id)))
             };
             match snap {
                 Some(s) => write_json(&mut stream, "200 OK", &s),
@@ -554,18 +890,23 @@ fn handle_connection(mut stream: TcpStream, hub: LanRoomHub, bridge: RuntimeBrid
             let (tx, rx) = mpsc::channel::<String>();
             let initial = {
                 let mut guard = hub.inner.lock().unwrap_or_else(|p| p.into_inner());
-                if !guard.tokens.contains_key(&tok) {
-                    None
-                } else {
-                    let snap = guard.snapshot_json().to_string();
-                    guard.subscribers.push(tx);
+                guard.prune_clients();
+                if let Some(sess) = guard.tokens.get_mut(&tok) {
+                    sess.sse_count += 1;
+                    sess.last_seen = Instant::now();
+                    let cid = sess.client_id.clone();
+                    let snap = guard.snapshot_for(Some(&cid)).to_string();
+                    guard.subscribers.push(Subscriber { client_id: cid, tx });
                     Some(snap)
+                } else {
+                    None
                 }
             };
             let Some(initial_payload) = initial else {
                 write_json(&mut stream, "401 Unauthorized", &json!({ "error": "Invalid session token" }));
                 return;
             };
+            let _sse_guard = SseGuard { hub: hub.clone(), token: tok, bridge: bridge.clone() };
             let _ = stream.set_read_timeout(None);
             let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
             let hdr = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\n";
@@ -603,30 +944,37 @@ fn handle_connection(mut stream: TcpStream, hub: LanRoomHub, bridge: RuntimeBrid
                 write_json(&mut stream, "400 Bad Request", &json!({ "error": "Invalid lock request" }));
                 return;
             };
+            let cell_key = req.cell_key.trim().to_owned();
+            if cell_key.is_empty() {
+                write_json(&mut stream, "400 Bad Request", &json!({ "error": "Missing cellKey" }));
+                return;
+            }
             let result: Result<LanStatus, (&str, String)> = {
                 let mut guard = hub.inner.lock().unwrap_or_else(|p| p.into_inner());
+                guard.prune_clients();
                 guard.prune_locks();
-                let Some(sess) = guard.tokens.get(&tok) else {
+                let Some(sess) = guard.tokens.get_mut(&tok) else {
                     write_json(&mut stream, "401 Unauthorized", &json!({ "error": "Invalid session token" }));
                     return;
                 };
-                if !guard.control_granted {
-                    Err(("403 Forbidden", "Facilitator control has not been granted by the scribe.".into()))
+                sess.last_seen = Instant::now();
+                let cid = sess.client_id.clone();
+                let cname = sess.name.clone();
+                if guard.control_client_id.as_deref() != Some(cid.as_str()) {
+                    Err(("403 Forbidden", "Facilitator control has not been granted to you by the scribe.".into()))
+                } else if guard.scribe_cell.as_deref() == Some(cell_key.as_str()) {
+                    Err(("409 Conflict", "Cell is currently being edited by the scribe.".into()))
+                } else if let Some(existing) = guard.locks.get(&cell_key)
+                    && existing.client_id != cid
+                {
+                    Err(("409 Conflict", format!("Cell is currently locked by {}.", existing.name)))
                 } else {
-                    let cid = sess.client_id.clone();
-                    let cname = sess.name.clone();
-                    if let Some(existing) = guard.locks.get(&req.cell_key)
-                        && existing.client_id != cid
-                    {
-                        Err(("409 Conflict", format!("Cell is currently locked by {}.", existing.name)))
-                    } else {
-                        guard.locks.insert(
-                            req.cell_key,
-                            LockRecord { client_id: cid, name: cname, expires_at: Instant::now() + LOCK_TTL },
-                        );
-                        guard.broadcast_state();
-                        Ok(guard.status())
-                    }
+                    guard.locks.insert(
+                        cell_key,
+                        LockRecord { client_id: cid, name: cname, expires_at: Instant::now() + LOCK_TTL },
+                    );
+                    guard.broadcast_state();
+                    Ok(guard.status())
                 }
             };
             match result {
@@ -648,7 +996,9 @@ fn handle_connection(mut stream: TcpStream, hub: LanRoomHub, bridge: RuntimeBrid
             };
             let status_opt = {
                 let mut guard = hub.inner.lock().unwrap_or_else(|p| p.into_inner());
-                if let Some(sess) = guard.tokens.get(&tok) {
+                guard.prune_clients();
+                if let Some(sess) = guard.tokens.get_mut(&tok) {
+                    sess.last_seen = Instant::now();
                     let cid = sess.client_id.clone();
                     if guard.locks.get(&req.cell_key).is_some_and(|l| l.client_id == cid) {
                         guard.locks.remove(&req.cell_key);
@@ -676,13 +1026,18 @@ fn handle_connection(mut stream: TcpStream, hub: LanRoomHub, bridge: RuntimeBrid
                 return;
             };
             let allowed = {
-                let guard = hub.inner.lock().unwrap_or_else(|p| p.into_inner());
-                if !guard.tokens.contains_key(&tok) {
-                    Err(("401 Unauthorized", "Invalid session token"))
-                } else if !guard.control_granted {
-                    Err(("403 Forbidden", "Facilitator control has not been granted by the scribe."))
-                } else {
-                    Ok(())
+                let mut guard = hub.inner.lock().unwrap_or_else(|p| p.into_inner());
+                guard.prune_clients();
+                let cid = guard.tokens.get_mut(&tok).map(|s| {
+                    s.last_seen = Instant::now();
+                    s.client_id.clone()
+                });
+                match cid {
+                    None => Err(("401 Unauthorized", "Invalid session token")),
+                    Some(id) if guard.control_client_id.as_deref() != Some(id.as_str()) => {
+                        Err(("403 Forbidden", "Facilitator control has not been granted to you by the scribe."))
+                    }
+                    Some(_) => Ok(()),
                 }
             };
             match allowed {
@@ -702,24 +1057,45 @@ fn handle_connection(mut stream: TcpStream, hub: LanRoomHub, bridge: RuntimeBrid
                 write_json(&mut stream, "400 Bad Request", &json!({ "error": "Invalid edit payload" }));
                 return;
             };
+            let Some(cell_key) = req.cell_key.as_deref().map(str::trim).filter(|k| !k.is_empty()).map(str::to_owned)
+            else {
+                write_json(
+                    &mut stream,
+                    "400 Bad Request",
+                    &json!({ "error": "cellKey is required for remote edits." }),
+                );
+                return;
+            };
+            if !cell_key_matches_action(&cell_key, &req.action) {
+                write_json(
+                    &mut stream,
+                    "400 Bad Request",
+                    &json!({ "error": "cellKey does not match the target record and field." }),
+                );
+                return;
+            }
             let check: Result<String, (&str, String)> = {
                 let mut guard = hub.inner.lock().unwrap_or_else(|p| p.into_inner());
+                guard.prune_clients();
                 guard.prune_locks();
-                let Some(sess) = guard.tokens.get(&tok) else {
+                let Some(sess) = guard.tokens.get_mut(&tok) else {
                     write_json(&mut stream, "401 Unauthorized", &json!({ "error": "Invalid session token" }));
                     return;
                 };
-                if !guard.control_granted {
-                    Err(("403 Forbidden", "Facilitator control has not been granted by the scribe.".into()))
+                sess.last_seen = Instant::now();
+                let cid = sess.client_id.clone();
+                if guard.control_client_id.as_deref() != Some(cid.as_str()) {
+                    Err(("403 Forbidden", "Facilitator control has not been granted to you by the scribe.".into()))
                 } else if !is_allowed_remote_action(&req.action) {
                     Err(("403 Forbidden", "Action not permitted from remote Room View.".into()))
-                } else if let Some(ref key) = req.cell_key
-                    && let Some(lock) = guard.locks.get(key)
-                    && lock.client_id != sess.client_id
+                } else if guard.scribe_cell.as_deref() == Some(cell_key.as_str()) {
+                    Err(("409 Conflict", "Cell is currently being edited by the scribe.".into()))
+                } else if let Some(lock) = guard.locks.get(&cell_key)
+                    && lock.client_id != cid
                 {
                     Err(("409 Conflict", format!("Cell is locked by {}.", lock.name)))
                 } else {
-                    Ok(sess.client_id.clone())
+                    Ok(cid)
                 }
             };
             let client_id = match check {
@@ -733,10 +1109,8 @@ fn handle_connection(mut stream: TcpStream, hub: LanRoomHub, bridge: RuntimeBrid
                 Ok(patch) => {
                     let st = {
                         let mut guard = hub.inner.lock().unwrap_or_else(|p| p.into_inner());
-                        if let Some(ref key) = req.cell_key
-                            && guard.locks.get(key).is_some_and(|l| l.client_id == client_id)
-                        {
-                            guard.locks.remove(key);
+                        if guard.locks.get(&cell_key).is_some_and(|l| l.client_id == client_id) {
+                            guard.locks.remove(&cell_key);
                         }
                         guard.broadcast_state();
                         guard.status()
@@ -773,70 +1147,195 @@ mod tests {
             stream.write_all(body_bytes).unwrap();
         }
         let mut raw = String::new();
-        stream.read_to_string(&mut raw).unwrap();
+        let _ = stream.read_to_string(&mut raw);
         let (head, payload) = raw.split_once("\r\n\r\n").unwrap_or((&raw, ""));
         let code: u16 = head.lines().next().unwrap_or("").split_whitespace().nth(1).unwrap_or("0").parse().unwrap_or(0);
         (code, payload.to_owned())
     }
 
     #[test]
-    fn lan_room_pin_auth_control_handoff_and_cell_locks_work() {
+    fn lan_room_stop_clears_cached_study_data() {
         let hub = LanRoomHub::default();
-        hub.push_room_data(json!({ "title": "Unit 100 HAZOP", "cause": "LV-101 fails closed" }));
+        hub.push_room_data(json!({ "title": "Secret Client Study A" }));
+        hub.push_room_history(json!({ "deviations": [{ "id": "d1" }] }));
+        let st1 = hub.start_with_bridge(RuntimeBridge::TestOnly).unwrap();
+        assert!(st1.running);
+
+        hub.stop(None);
+
+        let st2 = hub.start_with_bridge(RuntimeBridge::TestOnly).unwrap();
+        let port = st2.port.unwrap();
+        let pin = st2.pin.unwrap();
+        let (code, body) =
+            http_call(port, "POST", "/api/join", None, Some(&format!(r#"{{"name":"Viewer","pin":"{pin}"}}"#)));
+        assert_eq!(code, 200);
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert!(v["snapshot"]["roomData"].is_null(), "stop() must clear roomData");
+        assert!(v["snapshot"]["history"].is_null(), "stop() must clear history");
+        hub.stop(None);
+    }
+
+    #[test]
+    fn lan_room_rate_limits_rotates_pin_and_bounds_headers() {
+        let hub = LanRoomHub::default();
+        let st = hub.start_with_bridge(RuntimeBridge::TestOnly).unwrap();
+        let port = st.port.unwrap();
+        let initial_pin = st.pin.clone().unwrap();
+        let wrong_pin = if initial_pin == "000000" { "111111" } else { "000000" };
+
+        // First 5 wrong PINs return 401; 6th wrong PIN returns 429 for 60 seconds.
+        for i in 1..=5 {
+            let (code, _) = http_call(
+                port,
+                "POST",
+                "/api/join",
+                None,
+                Some(&format!(r#"{{"name":"Guesser","pin":"{wrong_pin}"}}"#)),
+            );
+            assert_eq!(code, 401, "attempt {i} should return 401");
+        }
+        let (code6, _) =
+            http_call(port, "POST", "/api/join", None, Some(&format!(r#"{{"name":"Guesser","pin":"{wrong_pin}"}}"#)));
+        assert_eq!(code6, 429, "6th wrong PIN must return 429");
+
+        // Remaining 44 refused attempts reach 50 total failures -> PIN rotates automatically!
+        for _ in 7..=50 {
+            let (code, _) = http_call(
+                port,
+                "POST",
+                "/api/join",
+                None,
+                Some(&format!(r#"{{"name":"Guesser","pin":"{wrong_pin}"}}"#)),
+            );
+            assert_eq!(code, 429);
+        }
+        let rotated_pin = hub.status().pin.unwrap();
+        assert_eq!(rotated_pin.len(), 6);
+        assert_ne!(rotated_pin, initial_pin, "PIN must rotate after 50 failed/refused attempts");
+
+        // Oversized header line (> 8 KB) closes the connection cleanly without hanging or crashing.
+        let mut big_stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let huge_val = "A".repeat(9000);
+        let req = format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Huge: {huge_val}\r\n\r\n");
+        let _ = big_stream.write_all(req.as_bytes());
+        let mut resp = String::new();
+        let _ = big_stream.read_to_string(&mut resp);
+        assert!(resp.is_empty(), "oversized header must close connection without response");
+
+        hub.stop(None);
+
+        // Fresh hub accepts the valid PIN cleanly.
+        let fresh = LanRoomHub::default();
+        let st_fresh = fresh.start_with_bridge(RuntimeBridge::TestOnly).unwrap();
+        let (ok_code, _) = http_call(
+            st_fresh.port.unwrap(),
+            "POST",
+            "/api/join",
+            None,
+            Some(&format!(r#"{{"name":"Valid","pin":"{}"}}"#, st_fresh.pin.unwrap())),
+        );
+        assert_eq!(ok_code, 200);
+        fresh.stop(None);
+    }
+
+    #[test]
+    fn lan_room_single_controller_scribe_lock_and_cell_key_validation() {
+        let hub = LanRoomHub::default();
+        hub.push_room_data(json!({ "title": "Unit 100 HAZOP" }));
 
         let st = hub.start_with_bridge(RuntimeBridge::TestOnly).unwrap();
-        assert!(st.running);
         let port = st.port.unwrap();
         let pin = st.pin.unwrap();
-        assert_eq!(pin.len(), 6);
 
-        // Standalone HTML client served at /
         let (code, html) = http_call(port, "GET", "/", None, None);
         assert_eq!(code, 200);
         assert!(html.contains("Hazwright Shared Room View"));
 
-        // Wrong PIN rejected
-        let (code, _) = http_call(port, "POST", "/api/join", None, Some(r#"{"name":"Bob","pin":"999999"}"#));
-        assert_eq!(code, 401);
-
-        // Correct PIN joins two clients
-        let (code, body) =
-            http_call(port, "POST", "/api/join", None, Some(&format!(r#"{{"name":"Facilitator","pin":"{pin}"}}"#)));
-        assert_eq!(code, 200);
-        let v1: Value = serde_json::from_str(&body).unwrap();
+        let (c1, b1) =
+            http_call(port, "POST", "/api/join", None, Some(&format!(r#"{{"name":"Alice","pin":"{pin}"}}"#)));
+        assert_eq!(c1, 200);
+        let v1: Value = serde_json::from_str(&b1).unwrap();
         let tok1 = v1["token"].as_str().unwrap().to_owned();
-        assert_eq!(v1["snapshot"]["roomData"]["title"], "Unit 100 HAZOP");
+        let cid1 = v1["clientId"].as_str().unwrap().to_owned();
 
-        let (code2, body2) =
-            http_call(port, "POST", "/api/join", None, Some(&format!(r#"{{"name":"Co-Lead","pin":"{pin}"}}"#)));
-        assert_eq!(code2, 200);
-        let tok2 = serde_json::from_str::<Value>(&body2).unwrap()["token"].as_str().unwrap().to_owned();
+        let (c2, b2) = http_call(port, "POST", "/api/join", None, Some(&format!(r#"{{"name":"Bob","pin":"{pin}"}}"#)));
+        assert_eq!(c2, 200);
+        let v2: Value = serde_json::from_str(&b2).unwrap();
+        let tok2 = v2["token"].as_str().unwrap().to_owned();
 
-        // Commands & locks rejected before scribe grants facilitator control
-        let (code, _) = http_call(port, "POST", "/api/lock", Some(&tok1), Some(r#"{"cellKey":"s1:detail"}"#));
-        assert_eq!(code, 403);
-        let (code, _) =
-            http_call(port, "POST", "/api/command", Some(&tok1), Some(r#"{"type":"layout","layout":"matrix"}"#));
-        assert_eq!(code, 403);
+        // Neither client has control initially -> 403
+        assert_eq!(http_call(port, "POST", "/api/lock", Some(&tok1), Some(r#"{"cellKey":"s1:detail"}"#)).0, 403);
+        assert_eq!(
+            http_call(port, "POST", "/api/command", Some(&tok1), Some(r#"{"type":"layout","layout":"matrix"}"#)).0,
+            403
+        );
 
-        // Scribe grants control -> client 1 locks s1:detail -> client 2 gets 409 Conflict!
-        let granted = hub.set_control_granted(true, None);
-        assert!(granted.control_granted);
-        let (code, _) = http_call(port, "POST", "/api/lock", Some(&tok1), Some(r#"{"cellKey":"s1:detail"}"#));
-        assert_eq!(code, 200);
-        let (code, _) = http_call(port, "POST", "/api/lock", Some(&tok2), Some(r#"{"cellKey":"s1:detail"}"#));
-        assert_eq!(code, 409);
+        // Give control ONLY to Alice (cid1): Alice can lock; Bob still gets 403!
+        let granted = hub.set_control_client(Some(cid1.clone()), None);
+        assert_eq!(granted.control_client_id.as_deref(), Some(cid1.as_str()));
+        assert_eq!(http_call(port, "POST", "/api/lock", Some(&tok1), Some(r#"{"cellKey":"s1:detail"}"#)).0, 200);
+        assert_eq!(http_call(port, "POST", "/api/lock", Some(&tok2), Some(r#"{"cellKey":"s2:detail"}"#)).0, 403);
+        assert_eq!(
+            http_call(port, "POST", "/api/command", Some(&tok2), Some(r#"{"type":"layout","layout":"matrix"}"#)).0,
+            403
+        );
 
-        // Scribe revokes control -> locks cleared and commands rejected again
-        let revoked = hub.set_control_granted(false, None);
-        assert!(!revoked.control_granted);
-        assert!(revoked.locks.is_empty());
-        let (code, _) =
-            http_call(port, "POST", "/api/command", Some(&tok1), Some(r#"{"type":"layout","layout":"sheet"}"#));
-        assert_eq!(code, 403);
+        // Scribe editing s3:detail -> Alice attempting to lock or edit s3:detail gets 409 Conflict!
+        hub.set_scribe_cell(Some("s3:detail".into()), None);
+        assert_eq!(http_call(port, "POST", "/api/lock", Some(&tok1), Some(r#"{"cellKey":"s3:detail"}"#)).0, 409);
+        assert_eq!(
+            http_call(
+                port,
+                "POST",
+                "/api/edit",
+                Some(&tok1),
+                Some(r#"{"cellKey":"s3:detail","action":{"do":"setText","id":"s3","field":"detail","value":"Hi"}}"#),
+            )
+            .0,
+            409
+        );
 
-        // Clean shutdown
-        let stopped = hub.stop(None);
-        assert!(!stopped.running);
+        // /api/edit without cellKey -> 400 Bad Request
+        assert_eq!(
+            http_call(
+                port,
+                "POST",
+                "/api/edit",
+                Some(&tok1),
+                Some(r#"{"action":{"do":"setText","id":"s1","field":"detail","value":"Hi"}}"#),
+            )
+            .0,
+            400
+        );
+
+        // /api/edit with mismatched cellKey -> 400 Bad Request
+        assert_eq!(
+            http_call(
+                port,
+                "POST",
+                "/api/edit",
+                Some(&tok1),
+                Some(r#"{"cellKey":"other:detail","action":{"do":"setText","id":"s1","field":"detail","value":"Hi"}}"#),
+            )
+            .0,
+            400
+        );
+
+        // Kick Alice -> her token is rejected (401), control & locks cleared
+        let after_kick = hub.kick_client(&cid1, None);
+        assert!(!after_kick.control_granted);
+        assert!(after_kick.locks.is_empty());
+        assert_eq!(http_call(port, "GET", "/api/state", Some(&tok1), None).0, 401);
+
+        // Idle expiry: backdate Bob's last_seen > 60s with sse_count == 0 -> pruned!
+        {
+            let mut guard = hub.inner.lock().unwrap();
+            if let Some(bob) = guard.tokens.get_mut(&tok2) {
+                bob.last_seen = Instant::now() - Duration::from_secs(65);
+            }
+        }
+        assert!(hub.status().clients.is_empty(), "idle disconnected client must expire after 60s");
+
+        hub.stop(None);
     }
 }

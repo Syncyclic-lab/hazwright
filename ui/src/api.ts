@@ -281,6 +281,7 @@ export type LanClientInfo = {
   clientId: string;
   name: string;
   connectedAtMs: number;
+  hasControl: boolean;
 };
 
 export type LanCellLock = {
@@ -296,6 +297,8 @@ export type LanStatus = {
   localUrl: string | null;
   pin: string | null;
   controlGranted: boolean;
+  controlClientId: string | null;
+  scribeCell: string | null;
   clients: LanClientInfo[];
   locks: LanCellLock[];
 };
@@ -311,6 +314,8 @@ const EMPTY_LAN_STATUS: LanStatus = {
   localUrl: null,
   pin: null,
   controlGranted: false,
+  controlClientId: null,
+  scribeCell: null,
   clients: [],
   locks: [],
 };
@@ -322,8 +327,12 @@ export const lanRoom = {
     isTauriRuntime() ? invoke<LanStatus>('lan_room_stop') : Promise.resolve(EMPTY_LAN_STATUS),
   status: (): Promise<LanStatus> =>
     isTauriRuntime() ? invoke<LanStatus>('lan_room_status') : Promise.resolve(EMPTY_LAN_STATUS),
-  setControl: (granted: boolean): Promise<LanStatus> =>
-    isTauriRuntime() ? invoke<LanStatus>('lan_room_set_control', { granted }) : Promise.resolve(EMPTY_LAN_STATUS),
+  setControl: (clientId: string | null): Promise<LanStatus> =>
+    isTauriRuntime() ? invoke<LanStatus>('lan_room_set_control', { clientId }) : Promise.resolve(EMPTY_LAN_STATUS),
+  kickClient: (clientId: string): Promise<LanStatus> =>
+    isTauriRuntime() ? invoke<LanStatus>('lan_room_kick_client', { clientId }) : Promise.resolve(EMPTY_LAN_STATUS),
+  setScribeCell: (cell: string | null): Promise<LanStatus> =>
+    isTauriRuntime() ? invoke<LanStatus>('lan_room_set_scribe_cell', { cell }) : Promise.resolve(EMPTY_LAN_STATUS),
   pushData: (data: RoomData): Promise<void> => {
     if (!isTauriRuntime()) return Promise.resolve();
     // Strip heavy embedded PDF bytes before broadcasting over LAN SSE.
@@ -340,6 +349,8 @@ export const lanRoom = {
   },
   pushHistory: (history: History): Promise<void> =>
     isTauriRuntime() ? invoke<void>('lan_room_push_history', { history }) : Promise.resolve(),
+  pushPidImage: (name: string | null, dataUrl: string | null): Promise<void> =>
+    isTauriRuntime() ? invoke<void>('lan_room_push_pid_image', { name, dataUrl }) : Promise.resolve(),
   onStatus: (handle: (status: LanStatus) => void) =>
     isTauriRuntime() ? listen<LanStatus>('lan-room-status', (event) => handle(event.payload)) : Promise.resolve(() => {}),
   onStudyPatch: (handle: (patch: Patch) => void) =>

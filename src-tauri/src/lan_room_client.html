@@ -141,13 +141,18 @@
       clientId: '',
       name: '',
       controlGranted: false,
+      controllerName: null,
+      scribeCell: null,
       layout: 'sheet',
       scale: 1,
       theme: 'light',
       roomData: null,
       history: null,
+      pidImageName: null,
+      pidImageDataUrl: null,
       locks: [],
       editing: null, // { cellKey, recordId, field, value }
+      addDrafts: {}, // { [scenarioId + ':' + kind]: string }
     };
     const LAYOUTS = [
       ['sheet', 'Sheet'],
@@ -181,11 +186,52 @@
     function applySnapshot(snap) {
       if (!snap) return;
       state.controlGranted = Boolean(snap.controlGranted);
+      state.controllerName = snap.controllerName || null;
+      state.scribeCell = snap.scribeCell || null;
       state.locks = Array.isArray(snap.locks) ? snap.locks : [];
-      if (snap.roomData) state.roomData = snap.roomData;
-      if (snap.history) state.history = snap.history;
+      if (snap.roomData !== undefined) state.roomData = snap.roomData;
+      if (snap.history !== undefined) state.history = snap.history;
+      if (snap.pidImageName !== undefined) state.pidImageName = snap.pidImageName;
+      if (snap.pidImageDataUrl !== undefined) state.pidImageDataUrl = snap.pidImageDataUrl;
       if (!state.controlGranted && state.editing) state.editing = null;
       render();
+    }
+
+    // Mirrors ui/src/projector.ts applyLiveEdit so guests see every keystroke live in place (H3).
+    function applyLiveEdit(rd) {
+      if (!rd || !rd.liveEdit) return rd;
+      const edit = rd.liveEdit;
+      if (edit.fieldId === 'node' && (!edit.ownerId || edit.ownerId === rd.nodeId)) {
+        return { ...rd, node: edit.text };
+      }
+      if (edit.fieldId === 'intent' && (!edit.ownerId || edit.ownerId === rd.nodeId)) {
+        return { ...rd, intent: edit.text };
+      }
+      if (edit.fieldId === 'deviation' && (!edit.ownerId || edit.ownerId === rd.deviationId)) {
+        return { ...rd, deviation: edit.text };
+      }
+      if (edit.fieldId === 'add-cause') return rd;
+      const matchesScenario = !edit.ownerId || edit.ownerId === rd.causeId || edit.ownerId === rd.causeEntryId;
+      if (!matchesScenario) return rd;
+      const fields = (Array.isArray(rd.fields) ? rd.fields : []).map((f) => {
+        if (f.id !== edit.fieldId) return f;
+        if (f.id === 'safeguards' || f.id === 'recommendations') {
+          const base = Array.isArray(f.lines) ? [...f.lines] : [];
+          if (edit.isAdd) {
+            return { ...f, lines: edit.text ? [...base, edit.text] : base, live: true };
+          }
+          if (edit.itemId && Array.isArray(f.itemIds)) {
+            const idx = f.itemIds.indexOf(edit.itemId);
+            if (idx >= 0) {
+              base[idx] = edit.text;
+              return { ...f, lines: base, live: true };
+            }
+          }
+          return { ...f, lines: edit.text ? [...base, edit.text] : base, live: true };
+        }
+        return { ...f, lines: edit.text ? [edit.text] : [], live: true };
+      });
+      return { ...rd, fields };
     }
 
     function renderLayouts() {
@@ -215,6 +261,8 @@
         await apiPost('/api/lock', { cellKey });
         state.editing = { cellKey, recordId, field, value: currentVal || '' };
         render();
+        const ta = document.querySelector('textarea[data-editing-cell="' + CSS.escape(cellKey) + '"]');
+        if (ta) ta.focus();
       } catch (e) {
         alert(e.message);
       }
@@ -244,28 +292,39 @@
       }
     }
 
-    async function addItem(scenarioId, kind, text) {
-      if (!state.controlGranted || !text.trim()) return;
+    async function addItem(scenarioId, kind, draftKey) {
+      const text = (state.addDrafts[draftKey] || '').trim();
+      if (!state.controlGranted || !text) return;
       try {
         await apiPost('/api/edit', {
           cellKey: 'add:' + kind + ':' + scenarioId,
-          action: { do: 'addItem', scenario: scenarioId, kind, text: text.trim() },
+          action: { do: 'addItem', scenario: scenarioId, kind, text },
         });
+        // Clear draft ONLY after the server accepts the edit (H2).
+        delete state.addDrafts[draftKey];
+        render();
       } catch (e) {
         alert(e.message);
       }
     }
 
-    function renderEditableCard(title, value, cellKey, recordId, field) {
+    function renderEditableCard(title, value, cellKey, recordId, field, isLive) {
       const lock = lockFor(cellKey);
       const lockedByOther = lock && lock.clientId !== state.clientId;
+      const lockedByScribe = Boolean(cellKey && state.scribeCell && state.scribeCell === cellKey);
       const isEditing = state.editing && state.editing.cellKey === cellKey;
       const card = document.createElement('section');
       card.className = 'card';
+      if (isLive) card.style.borderColor = 'var(--accent)';
       const head = document.createElement('div');
       head.className = 'card-head';
-      head.innerHTML = '<span class="card-label">' + esc(title) + '</span>';
-      if (lockedByOther) {
+      head.innerHTML = '<span class="card-label">' + esc(title) + (isLive ? ' · Live' : '') + '</span>';
+      if (lockedByScribe) {
+        const b = document.createElement('span');
+        b.className = 'pill warn';
+        b.textContent = 'Being edited by Scribe';
+        head.appendChild(b);
+      } else if (lockedByOther) {
         const b = document.createElement('span');
         b.className = 'pill warn';
         b.textContent = 'Locked by ' + lock.name;
@@ -284,6 +343,7 @@
         box.className = 'edit-box';
         const ta = document.createElement('textarea');
         ta.rows = 3;
+        ta.dataset.editingCell = cellKey;
         ta.value = state.editing.value;
         ta.oninput = () => { state.editing.value = ta.value; };
         const acts = document.createElement('div');
@@ -301,10 +361,10 @@
         acts.append(cancel, save);
         box.append(ta, acts);
         card.appendChild(box);
-        setTimeout(() => ta.focus(), 0);
       } else {
         const body = document.createElement('div');
         body.className = 'field-val';
+        body.dataset.liveField = isLive ? 'true' : 'false';
         body.textContent = value || '—';
         card.appendChild(body);
       }
@@ -359,14 +419,22 @@
       const card = document.createElement('section');
       card.className = 'card';
       const ctx = rd && rd.pidContext;
-      const title = ctx && ctx.activeNodeName ? ('P&ID Context — ' + ctx.activeNodeName) : 'Highlighted P&ID';
-      card.innerHTML = '<div class="card-head"><span class="card-label">' + esc(title) + '</span></div>';
+      const docTitle = state.pidImageName || (ctx && ctx.activeNodeName) || 'Highlighted P&ID';
+      card.innerHTML = '<div class="card-head"><span class="card-label">Highlighted P&ID — ' + esc(docTitle) + '</span></div>';
+      if (state.pidImageDataUrl) {
+        const img = document.createElement('img');
+        img.className = 'pid-img';
+        img.src = state.pidImageDataUrl;
+        img.alt = 'Highlighted P&ID ' + docTitle;
+        card.appendChild(img);
+      }
       const docs = ctx && Array.isArray(ctx.documents) ? ctx.documents : [];
       const drawings = ctx && Array.isArray(ctx.drawings) ? ctx.drawings : [];
       const pins = ctx && Array.isArray(ctx.pins) ? ctx.pins : [];
       if (docs.length || drawings.length) {
         const ul = document.createElement('ul');
         ul.className = 'item-list';
+        ul.style.marginTop = state.pidImageDataUrl ? '10px' : '0';
         docs.forEach((d) => {
           const li = document.createElement('li');
           const pinCount = pins.filter((p) => p.docId === d.id).length;
@@ -379,7 +447,7 @@
           ul.appendChild(li);
         });
         card.appendChild(ul);
-      } else {
+      } else if (!state.pidImageDataUrl) {
         const p = document.createElement('p');
         p.className = 'field-val';
         p.textContent = 'No P&ID drawings attached to this node yet.';
@@ -388,15 +456,106 @@
       return card;
     }
 
+    function renderLopaCard(screen) {
+      const wrap = document.createElement('div');
+      wrap.style.display = 'flex';
+      wrap.style.flexDirection = 'column';
+      wrap.style.gap = '12px';
+
+      const head = document.createElement('section');
+      head.className = 'card node-head';
+      head.innerHTML = '<h2>LOPA — ' + esc(screen.title || 'Active sheet') + '</h2>'
+        + '<p><strong>Initiating event:</strong> ' + esc(screen.initiatingEvent || '—')
+        + (screen.initiatingFrequency ? ' (' + esc(screen.initiatingFrequency) + ')' : '') + '</p>'
+        + '<p><strong>Target:</strong> ' + esc(screen.targetFrequency || '—')
+        + ' · <strong>Mitigated:</strong> ' + esc(screen.mitigatedFrequency || '—')
+        + ' · <strong>Verdict:</strong> ' + esc(screen.verdictText || '—') + '</p>';
+      wrap.appendChild(head);
+
+      const layersCard = document.createElement('section');
+      layersCard.className = 'card';
+      layersCard.innerHTML = '<div class="card-head"><span class="card-label">Independent Protection Layers</span></div>';
+      const layers = Array.isArray(screen.layers) ? screen.layers : [];
+      if (layers.length) {
+        const ul = document.createElement('ul');
+        ul.className = 'item-list';
+        layers.forEach((l) => {
+          const li = document.createElement('li');
+          li.textContent = l.name + (l.pfd ? ' — ' + l.pfd : '') + (l.counted === false ? ' (not counted)' : '');
+          ul.appendChild(li);
+        });
+        layersCard.appendChild(ul);
+      } else {
+        layersCard.innerHTML += '<p class="field-val">No protection layers recorded.</p>';
+      }
+      wrap.appendChild(layersCard);
+
+      const mods = Array.isArray(screen.modifiers) ? screen.modifiers : [];
+      if (mods.length) {
+        const modCard = document.createElement('section');
+        modCard.className = 'card';
+        modCard.innerHTML = '<div class="card-head"><span class="card-label">Conditional Modifiers</span></div>';
+        const ul = document.createElement('ul');
+        ul.className = 'item-list';
+        mods.forEach((m) => {
+          const li = document.createElement('li');
+          li.textContent = m.name + (m.pfd ? ' — ' + m.pfd : '');
+          ul.appendChild(li);
+        });
+        modCard.appendChild(ul);
+        wrap.appendChild(modCard);
+      }
+      return wrap;
+    }
+
+    function renderChecklistCard(screen) {
+      const wrap = document.createElement('div');
+      wrap.style.display = 'flex';
+      wrap.style.flexDirection = 'column';
+      wrap.style.gap = '12px';
+
+      const head = document.createElement('section');
+      head.className = 'card node-head';
+      head.innerHTML = '<h2>Checklist — ' + esc(screen.title || 'Compliance Checklist') + '</h2>'
+        + '<p><strong>Progress:</strong> ' + esc(String(screen.done ?? 0)) + ' / ' + esc(String(screen.total ?? 0)) + ' completed</p>';
+      wrap.appendChild(head);
+
+      const listCard = document.createElement('section');
+      listCard.className = 'card';
+      listCard.innerHTML = '<div class="card-head"><span class="card-label">Checklist Items</span></div>';
+      const items = Array.isArray(screen.items) ? screen.items : [];
+      if (items.length) {
+        const ul = document.createElement('ul');
+        ul.className = 'item-list';
+        items.forEach((item) => {
+          const li = document.createElement('li');
+          li.innerHTML = '<strong>[' + esc(item.status || 'Open') + ']</strong> '
+            + (item.section ? '<em>' + esc(item.section) + ':</em> ' : '')
+            + esc(item.prompt || '')
+            + (item.notes ? ' — ' + esc(item.notes) : '');
+          ul.appendChild(li);
+        });
+        listCard.appendChild(ul);
+      } else {
+        listCard.innerHTML += '<p class="field-val">No checklist items loaded.</p>';
+      }
+      wrap.appendChild(listCard);
+      return wrap;
+    }
+
+    function fieldObj(fields, id) {
+      return fields.find((x) => x.id === id);
+    }
+
     function fieldText(fields, id) {
-      const f = fields.find((x) => x.id === id);
+      const f = fieldObj(fields, id);
       if (!f) return '';
       if (Array.isArray(f.lines)) return f.lines.join('\n');
       return f.text || '';
     }
 
     function fieldLines(fields, id) {
-      const f = fields.find((x) => x.id === id);
+      const f = fieldObj(fields, id);
       if (!f) return [];
       if (Array.isArray(f.lines)) return f.lines.filter(Boolean);
       return f.text ? f.text.split('\n').filter(Boolean) : [];
@@ -417,11 +576,13 @@
       const fields = Array.isArray(rd.fields) ? rd.fields : [];
       const causeRecordId = rd.causeEntryId || rd.causeId || '';
       const scenarioId = rd.causeId || '';
-      const causeVal = fieldText(fields, 'cause') || rd.cause || '';
+      const causeField = fieldObj(fields, 'cause');
+      const consField = fieldObj(fields, 'consequence');
+      const causeVal = causeField ? fieldText(fields, 'cause') : (rd.cause || '');
       const consVal = fieldText(fields, 'consequence');
 
-      wrap.appendChild(renderEditableCard('Cause', causeVal, causeRecordId ? causeRecordId + ':text' : '', causeRecordId, 'text'));
-      wrap.appendChild(renderEditableCard('Consequence', consVal, scenarioId ? scenarioId + ':detail' : '', scenarioId, 'detail'));
+      wrap.appendChild(renderEditableCard('Cause', causeVal, causeRecordId ? causeRecordId + ':text' : '', causeRecordId, 'text', Boolean(causeField && causeField.live)));
+      wrap.appendChild(renderEditableCard('Consequence', consVal, scenarioId ? scenarioId + ':detail' : '', scenarioId, 'detail', Boolean(consField && consField.live)));
 
       const riskFields = fields.filter((f) => f.type === 'risk' && Array.isArray(f.lines) && f.lines.length);
       if (riskFields.length) {
@@ -445,10 +606,12 @@
       }
 
       const renderListCard = (title, fieldId, kind) => {
+        const f = fieldObj(fields, fieldId);
         const lines = fieldLines(fields, fieldId);
         const card = document.createElement('section');
         card.className = 'card';
-        card.innerHTML = '<div class="card-head"><span class="card-label">' + esc(title) + '</span></div>';
+        if (f && f.live) card.style.borderColor = 'var(--accent)';
+        card.innerHTML = '<div class="card-head"><span class="card-label">' + esc(title) + (f && f.live ? ' · Live' : '') + '</span></div>';
         if (lines.length) {
           const ul = document.createElement('ul');
           ul.className = 'item-list';
@@ -461,19 +624,21 @@
           card.appendChild(p);
         }
         if (state.controlGranted && scenarioId) {
+          const draftKey = scenarioId + ':' + kind;
           const row = document.createElement('form');
           row.className = 'add-row';
           const inp = document.createElement('input');
+          inp.dataset.draftKey = draftKey;
           inp.placeholder = 'Add ' + kind + '…';
+          inp.value = state.addDrafts[draftKey] || '';
+          inp.oninput = () => { state.addDrafts[draftKey] = inp.value; };
           const btn = document.createElement('button');
           btn.type = 'submit';
           btn.className = 'btn primary';
           btn.textContent = '+ Add';
           row.onsubmit = (e) => {
             e.preventDefault();
-            if (!inp.value.trim()) return;
-            addItem(scenarioId, kind, inp.value);
-            inp.value = '';
+            addItem(scenarioId, kind, draftKey);
           };
           row.append(inp, btn);
           card.appendChild(row);
@@ -484,6 +649,13 @@
       wrap.appendChild(renderListCard('Safeguards', 'safeguards', 'safeguard'));
       wrap.appendChild(renderListCard('Recommendations', 'recommendations', 'recommendation'));
       return wrap;
+    }
+
+    function renderPrimaryColumn(rd) {
+      if (rd.activeView === 'lopa' && rd.lopaScreen) return renderLopaCard(rd.lopaScreen);
+      if (rd.activeView === 'checklists' && rd.checklistScreen) return renderChecklistCard(rd.checklistScreen);
+      if (rd.activeView === 'setup') return renderMatrixCard(rd);
+      return renderSheetColumn(rd);
     }
 
     function renderHistory() {
@@ -520,20 +692,61 @@
       });
     }
 
+    function captureFocus() {
+      const active = document.activeElement;
+      if (!active) return null;
+      if (active.dataset && active.dataset.draftKey) {
+        return {
+          kind: 'draft',
+          key: active.dataset.draftKey,
+          start: active.selectionStart,
+          end: active.selectionEnd,
+        };
+      }
+      if (active.dataset && active.dataset.editingCell) {
+        return {
+          kind: 'edit',
+          key: active.dataset.editingCell,
+          start: active.selectionStart,
+          end: active.selectionEnd,
+        };
+      }
+      return null;
+    }
+
+    function restoreFocus(saved) {
+      if (!saved) return;
+      const selector = saved.kind === 'draft'
+        ? 'input[data-draft-key="' + CSS.escape(saved.key) + '"]'
+        : 'textarea[data-editing-cell="' + CSS.escape(saved.key) + '"]';
+      const el = document.querySelector(selector);
+      if (el) {
+        el.focus();
+        if (typeof saved.start === 'number' && typeof saved.end === 'number') {
+          try { el.setSelectionRange(saved.start, saved.end); } catch {}
+        }
+      }
+    }
+
     function render() {
+      const savedFocus = captureFocus();
       document.documentElement.dataset.theme = state.theme;
       document.documentElement.style.setProperty('--scale', String(state.scale));
       $('zoom-val').textContent = Math.round(state.scale * 100) + '%';
       $('theme-btn').textContent = state.theme === 'dark' ? 'Light' : 'Dark';
 
       const role = $('role-pill');
-      role.textContent = state.controlGranted ? 'Equal control active' : 'View only';
+      role.textContent = state.controlGranted
+        ? 'Control active'
+        : state.controllerName
+          ? 'View only (' + state.controllerName + ' controlling)'
+          : 'View only';
       role.className = 'pill' + (state.controlGranted ? ' control' : '');
 
       renderLayouts();
       renderHistory();
 
-      const rd = state.roomData;
+      const rd = state.roomData ? applyLiveEdit(state.roomData) : null;
       if (rd && rd.title) $('study-title').textContent = rd.title;
       const stage = $('stage');
       stage.innerHTML = '';
@@ -548,16 +761,17 @@
       } else if (state.layout === 'split-pid') {
         const sp = document.createElement('div');
         sp.className = 'split';
-        sp.append(renderSheetColumn(rd), renderPidCard(rd));
+        sp.append(renderPrimaryColumn(rd), renderPidCard(rd));
         stage.appendChild(sp);
       } else if (state.layout === 'split-matrix') {
         const sp = document.createElement('div');
         sp.className = 'split';
-        sp.append(renderSheetColumn(rd), renderMatrixCard(rd));
+        sp.append(renderPrimaryColumn(rd), renderMatrixCard(rd));
         stage.appendChild(sp);
       } else {
-        stage.appendChild(renderSheetColumn(rd));
+        stage.appendChild(renderPrimaryColumn(rd));
       }
+      restoreFocus(savedFocus);
     }
 
     function connectStream() {
