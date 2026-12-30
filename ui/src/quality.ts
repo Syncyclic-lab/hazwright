@@ -28,7 +28,7 @@ export type QualityCounts={total:number;error:number;warning:number;info:number;
  */
 export type HealthBreakdown={nodes:number;deviations:number;deviationsWithCauses:number;deviationsResolved:number;deviationsEmpty:number;causes:number;causesWithConsequence:number;causesFullyRated:number;consequences:number;consequencesWithText:number;consequencesFullyRated:number;lopaSheets:number;lopaMet:number;lopaShort:number;lopaIncomplete:number;score:number};
 export type QualityAudit={findings:Finding[];counts:QualityCounts;health:HealthBreakdown};
-export type QualityFilter={severity?:FindingSeverity|'all';category?:FindingCategory|'all';rule?:FindingRule|'all';query?:string};
+export type QualityFilter={severity?:FindingSeverity|'all';category?:FindingCategory|'all';rule?:FindingRule|'all';query?:string;hideBulkNoise?:boolean};
 export type RuleCount={rule:FindingRule;severity:FindingSeverity;count:number;label:string};
 export type DeviationOverview={nodeId:string;nodeName:string;deviationId:string;deviationName:string;causeCount:number;consequenceCount:number;status:DeviationStatus};
 const RANK:Record<FindingSeverity,number>={error:0,warning:1,info:2};
@@ -325,7 +325,12 @@ if(!byAllow){byAllow=new Map();slot.byI.set(index,byAllow);}
 byAllow.set(allowFormulas,res);
 return res;
 }
+export const BULK_NOISE_RULES: ReadonlySet<FindingRule> = new Set<FindingRule>([
+  'missing-risk',
+  'empty-deviation',
+  'unreviewed-row',
+]);
 export function filterFindings(fs:Finding[],f:QualityFilter):Finding[]{
-const sev=f.severity??'all',cat=f.category??'all',rule=f.rule??'all',q=(f.query??'').trim().toLowerCase();
-return fs.filter((x)=>(sev==='all'||x.severity===sev)&&(cat==='all'||x.category===cat)&&(rule==='all'||x.rule===rule)&&(!q||[x.title,x.detail,x.location,x.rule,CATEGORY_LABELS[x.category]].some((s)=>s.toLowerCase().includes(q))));
+const sev=f.severity??'all',cat=f.category??'all',rule=f.rule??'all',q=(f.query??'').trim().toLowerCase(),hideNoise=Boolean(f.hideBulkNoise);
+return fs.filter((x)=>(!hideNoise||rule!=='all'||!BULK_NOISE_RULES.has(x.rule))&&(sev==='all'||x.severity===sev)&&(cat==='all'||x.category===cat)&&(rule==='all'||x.rule===rule)&&(!q||[x.title,x.detail,x.location,x.rule,CATEGORY_LABELS[x.category]].some((s)=>s.toLowerCase().includes(q))));
 }

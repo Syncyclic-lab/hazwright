@@ -242,7 +242,12 @@ export function Room() {
       data-theme={theme}
       data-layout={layout}
       data-view={data.activeView ?? 'hazop'}
-      style={{ ['--room-scale' as string]: String(fontScale) }}
+      data-badge-style={data.appearance?.badgeStyle}
+      style={{
+        ['--room-scale' as string]: String(fontScale),
+        ...(data.appearance?.fontStack ? { fontFamily: data.appearance.fontStack } : {}),
+        ...(theme === 'light' && data.appearance?.accentColor ? { ['--hw-accent' as string]: data.appearance.accentColor } : {}),
+      }}
     >
       <header>
         <div className="where" title={`${data.title} — ${data.node} · ${data.deviation}`}>

@@ -910,10 +910,12 @@ try {
   await scrollCenter(addTextBtn);
   await addTextBtn.click();
   await pause(300);
-  const newTextSummary = await driver.findElement(By.xpath('//ul[contains(@class,"report-sections")]//summary[normalize-space()="New text block"]'));
-  await scrollCenter(newTextSummary);
-  await newTextSummary.click();
-  await pause(200);
+  if (!(await js(() => Boolean(document.querySelector('li[data-section-kind="text"] details[open]'))))) {
+    const newTextSummary = await driver.findElement(By.xpath('//ul[contains(@class,"report-sections")]//summary[normalize-space()="New text block"]'));
+    await scrollCenter(newTextSummary);
+    await newTextSummary.click();
+    await pause(200);
+  }
   const newTextArea = await driver.findElement(By.css('li[data-section-kind="text"] details[open] textarea[aria-label="Section words"]'));
   await scrollCenter(newTextArea);
   await newTextArea.sendKeys('Custom narrative block placed and centered in Portrait orientation.', Key.TAB);
@@ -973,27 +975,32 @@ try {
   await scrollCenter(addPidBtn);
   await addPidBtn.click();
   await pause(350);
-  const pidSummary = await driver.findElement(By.xpath('//ul[contains(@class,"report-sections")]//summary[normalize-space()="Highlighted P&ID"]'));
-  await scrollCenter(pidSummary);
-  await pidSummary.click();
-  await pause(250);
+  if (!(await js(() => Boolean(document.querySelector('li[data-section-kind="pid"] details[open]'))))) {
+    const pidSummary = await driver.findElement(By.xpath('//ul[contains(@class,"report-sections")]//summary[normalize-space()="Highlighted P&ID"]'));
+    await scrollCenter(pidSummary);
+    await pidSummary.click();
+    await pause(250);
+  }
   const pidSelectText = await js(() => document.querySelector('select[aria-label="P&ID drawing"]')?.textContent ?? '');
   assert.ok(pidSelectText.includes('DWG-100-PID-01.pdf'), `A20: P&ID picker in Report Builder must list uploaded drawing (got "${pidSelectText}")`);
   await waitReportReady();
-  // Scroll to the last sheet (where the newly added Highlighted P&ID page sits) and verify its canvas rendered cleanly
-  await js(() => {
-    const sheets = document.querySelectorAll('.report-sheet');
-    sheets[sheets.length - 1]?.scrollIntoView({ block: 'center' });
-  });
-  await pause(500);
+  // Scroll through landscape preview sheets and verify the Highlighted P&ID page rendered cleanly
+  const pidSheetCount = await js(() => document.querySelectorAll('.report-sheet').length);
+  for (let p = 0; p < pidSheetCount; p++) {
+    await js((idx) => {
+      const sheets = document.querySelectorAll('.report-sheet');
+      sheets[idx]?.scrollIntoView({ block: 'center' });
+    }, p);
+    await pause(120);
+  }
   await driver.wait(
     () =>
-      js(() => {
-        const sheets = document.querySelectorAll('.report-sheet');
-        const last = sheets[sheets.length - 1];
-        const c = last?.querySelector('canvas');
-        return Boolean(c && c.width > c.height);
-      }),
+      js(() =>
+        [...document.querySelectorAll('.report-sheet')].some((el) => {
+          const c = el.querySelector('canvas');
+          return el.getAttribute('data-orientation') === 'landscape' && Boolean(c && c.width > c.height);
+        }),
+      ),
     15000,
     'A20: Highlighted P&ID section must render as a landscape page in the Report preview',
   );

@@ -116,6 +116,65 @@ export const setQualityConfigAction = (config: QualityConfig) => ({
   json: JSON.stringify(config),
 });
 
+export const APPROVED_FORMULAS_STORAGE_KEY = 'hazwright:approved-formulas';
+
+/**
+ * Deterministic fingerprint over all enabled custom formula expressions (Audit-3 Task 14 / M5).
+ * Identical formula sets yield the same string; any changed or added expression yields a new one.
+ * Returns `''` when there are no enabled formula rules.
+ */
+export function formulaFingerprint(config: QualityConfig): string {
+  const exprs = config.rules
+    .filter((r) => r.enabled && r.mode === 'formula')
+    .map((r) => (r.expression ?? '').trim())
+    .sort();
+  if (!exprs.length) return '';
+  const canonical = JSON.stringify(exprs);
+  // Deterministic 64-bit FNV-1a (two 32-bit halves) + length for compact, collision-resistant storage.
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < canonical.length; i++) {
+    const c = canonical.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b) >>> 0;
+  }
+  return `f1:${canonical.length}:${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+}
+
+function readApprovedSet(storage?: Pick<Storage, 'getItem'>): Set<string> {
+  try {
+    const s = storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
+    const raw = s?.getItem(APPROVED_FORMULAS_STORAGE_KEY);
+    if (!raw) return new Set();
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? new Set(arr.filter((x): x is string => typeof x === 'string' && x.length > 0)) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+export function isFormulaApproved(config: QualityConfig, storage?: Pick<Storage, 'getItem'>): boolean {
+  const fp = formulaFingerprint(config);
+  if (!fp) return true;
+  return readApprovedSet(storage).has(fp);
+}
+
+export function rememberApprovedFormulas(config: QualityConfig, storage?: Pick<Storage, 'getItem' | 'setItem'>): void {
+  const fp = formulaFingerprint(config);
+  if (!fp) return;
+  try {
+    const s = storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
+    if (!s) return;
+    const set = readApprovedSet(s);
+    set.add(fp);
+    // Keep most recent 64 approved formula fingerprints.
+    const list = [...set].slice(-64);
+    s.setItem(APPROVED_FORMULAS_STORAGE_KEY, JSON.stringify(list));
+  } catch {
+    // storage may be unavailable
+  }
+}
+
 export type ScenarioRuleContext = {
   node: string;
   deviation: string;

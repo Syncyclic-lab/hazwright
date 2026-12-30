@@ -2,6 +2,7 @@
 // Enter saves & steps on; Down+Enter picks earlier wording; Escape restores; Ctrl+E toggles shared scope.
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { fit } from './fit';
+import { useSyncedText } from './hooks/useSyncedText';
 import type { Entry } from './model';
 import { suggestTags, type TagCatalogEntry } from './tags';
 
@@ -49,7 +50,7 @@ export function step(from: HTMLElement, by: number) {
 
 export const Cell = memo(
   function Cell(props: Props) {
-    const [text, setText] = useState(props.restored ?? props.value);
+    const [text, setText] = useSyncedText(props.value, props.restored);
     const [choice, setChoice] = useState(-1);
     const [tagChoice, setTagChoice] = useState(-1);
     const [tagDismissed, setTagDismissed] = useState(false);
@@ -59,7 +60,6 @@ export const Cell = memo(
     const [sharedTitle, setSharedTitle] = useState<string>();
     const wrap = useRef<HTMLDivElement>(null);
     const box = useRef<HTMLTextAreaElement>(null);
-    const saved = useRef(props.value);
     const skipBlur = useRef(false);
     const isEditing = !props.managedSelection || Boolean(props.editing);
     const dirty = text !== props.value;
@@ -82,14 +82,6 @@ export const Cell = memo(
     const loadSharedTitle = () => {
       if (props.shared && sharedTitle === undefined) setSharedTitle(`Used by: ${props.shared.causes().join('; ')}`);
     };
-
-    useEffect(() => {
-      const previous = saved.current;
-      if (previous !== props.value) {
-        saved.current = props.value;
-        setText((cur) => (cur === previous ? props.value : cur));
-      }
-    }, [props.value]);
 
     useLayoutEffect(() => {
       if (box.current) fit(box.current);

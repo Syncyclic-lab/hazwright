@@ -479,4 +479,5 @@ export type RoomData = {
   pidContext?: RoomPidContext;
   lopaScreen?: RoomLopaScreen | null;
   checklistScreen?: RoomChecklistScreen | null;
+  appearance?: { fontStack: string; accentColor: string; badgeStyle: string };
 };
