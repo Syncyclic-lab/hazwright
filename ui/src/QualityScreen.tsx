@@ -31,7 +31,14 @@ import {
   type SimpleWhenField,
   type SimpleWhenOp,
 } from './quality-rules';
-import { matrixOf, rankRequiresLopa, rankRequiresOwnerDueDate, rankRequiresRecommendation } from './risk';
+import {
+  matrixOf,
+  rankRequiresLopa,
+  rankRequiresOwnerDueDate,
+  rankRequiresRecommendation,
+  textOn,
+  unsetRankRequirements,
+} from './risk';
 import { Button } from './ui';
 import './quality.scss';
 
@@ -42,6 +49,7 @@ export type QualityScreenProps = {
   allowFormulas?: boolean;
   onApproveFormulas?: () => void;
   onChangeConfig?: (next: QualityConfig) => void;
+  onSaveRankRequirements?: (updates: { id: string; requires: boolean }[]) => void;
   onJump: (target: JumpTarget) => void;
   onSetDeviationStatus: (deviationId: string, status: DeviationStatus) => void;
 };
@@ -113,6 +121,7 @@ export function QualityScreen({
   allowFormulas = true,
   onApproveFormulas,
   onChangeConfig,
+  onSaveRankRequirements,
   onJump,
   onSetDeviationStatus: setDev,
 }: QualityScreenProps) {
@@ -124,6 +133,7 @@ export function QualityScreen({
   });
   const [studioOpen, setStudioOpen] = useState(false);
   const [studioTab, setStudioTab] = useState<'builtins' | 'simple' | 'formula'>('builtins');
+  const [rankDraft, setRankDraft] = useState<Record<string, boolean>>({});
 
   // Simple rule draft
   const [sName, setSName] = useState('');
@@ -145,6 +155,12 @@ export function QualityScreen({
 
   const config = useMemo(() => qualityConfigOf(entries), [entries]);
   const matrix = useMemo(() => matrixOf(entries), [entries]);
+  const unsetRanks = useMemo(() => unsetRankRequirements(matrix), [matrix]);
+  const rankChecked = (riskId: string): boolean => {
+    if (typeof rankDraft[riskId] === 'boolean') return rankDraft[riskId];
+    const r = matrix.risks.find((x) => x.id === riskId);
+    return r ? rankRequiresRecommendation(matrix, r) : false;
+  };
   const customCols = useMemo(() => {
     const hz = hazopOf(entries);
     return layout(hz, matrix.stages).filter((c) => !c.builtin && c.type !== 'risk');
@@ -276,6 +292,52 @@ export function QualityScreen({
               Approve formula checks
             </Button>
           </div>
+        )}
+
+        {unsetRanks.length > 0 && onSaveRankRequirements && (
+          <section
+            className="quality-rank-banner"
+            data-testid="quality-rank-banner"
+            aria-label="Tell Hazwright which ranks need a recommendation"
+          >
+            <div className="quality-rank-banner-head">
+              <div>
+                <strong>Tell Hazwright which ranks need a recommendation</strong>
+                <p>
+                  This matrix does not say which risk ranks require a recommendation yet. Until you save your choices,
+                  Hazwright uses its default rule (the highest rank or ranks named High/Critical).
+                </p>
+              </div>
+              <Button
+                kind="primary"
+                disabled={matrix.locked}
+                title={matrix.locked ? 'Unlock the Risk Matrix in Study setup to change rank rules' : undefined}
+                onClick={() => {
+                  onSaveRankRequirements(matrix.risks.map((r) => ({ id: r.id, requires: rankChecked(r.id) })));
+                  setRankDraft({});
+                }}
+              >
+                Save rank requirements
+              </Button>
+            </div>
+            <div className="quality-rank-banner-list">
+              {matrix.risks.map((r) => (
+                <label key={r.id} className="quality-rank-choice">
+                  <input
+                    type="checkbox"
+                    aria-label={`Rank ${r.name} needs a recommendation`}
+                    checked={rankChecked(r.id)}
+                    disabled={matrix.locked}
+                    onChange={(e) => setRankDraft((prev) => ({ ...prev, [r.id]: e.target.checked }))}
+                  />
+                  <span className="quality-rank-swatch" style={{ background: r.color, color: textOn(r.color) }}>
+                    {r.name}
+                  </span>
+                  {r.action && <span className="quality-rank-action">{r.action}</span>}
+                </label>
+              ))}
+            </div>
+          </section>
         )}
 
         {studioOpen && onChangeConfig && (

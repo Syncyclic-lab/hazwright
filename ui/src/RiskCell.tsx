@@ -62,14 +62,115 @@ type Props = {
 export function RiskCell(props: Props) {
   const { matrix, entry, stage, cell, onRate, onSelectCell, onNavigate } = props;
   const [open, setOpen] = useState(false);
+  const [catOpen, setCatOpen] = useState(false);
   const chip = useRef<HTMLButtonElement>(null);
   const rating = ratingOf(matrix, entry, stage.id);
   const risk = rating.worst?.risk;
   const several = matrix.categories.length > 1;
+  const compactMulti = matrix.categories.length > 3;
   const hasAny = Boolean(rating.worst || rating.likelihood || Object.keys(rating.severities).length > 0);
   const buttonText = hasAny ? chipText(rating) : 'Rate…';
   const name = cell ?? `${entry.id}:risk:${stage.id}`;
   const tooltip = risk?.action || 'Open the risk matrix';
+
+  if (compactMulti) {
+    const ratedCats = matrix.categories.filter((c) => Boolean(rating.severities[c.id]));
+    const summaryParts: string[] = [];
+    if (ratedCats.length > 0) summaryParts.push(`${ratedCats.length}/${matrix.categories.length} cat`);
+    if (rating.likelihood) summaryParts.push(`Freq ${rating.likelihood.code}`);
+    const ratedSummary = summaryParts.join(' · ');
+    const fullTipLines = [
+      ...ratedCats.map((c) => `${c.name}: ${levelLabel(rating.severities[c.id]!)}`),
+      ...(rating.likelihood ? [`Frequency: ${levelLabel(rating.likelihood)}`] : []),
+      ...(risk?.action ? [risk.action] : []),
+    ];
+    const compactTip = fullTipLines.length > 0 ? fullTipLines.join(' · ') : `${stage.name}: Click or press Enter to rate all ${matrix.categories.length} categories`;
+
+    return (
+      <div className="rating-set is-compact-multi">
+        <button
+          ref={chip}
+          type="button"
+          data-cell={name}
+          data-compact-risk="true"
+          className={risk ? 'rating compact-risk-chip' : 'rating empty compact-risk-chip'}
+          style={risk && { background: risk.color, color: textOn(risk.color) }}
+          aria-label={`${stage.name}: ${hasAny ? chipText(rating) : 'not rated'}. Open categories`}
+          aria-haspopup="dialog"
+          aria-expanded={catOpen || open}
+          title={compactTip}
+          onFocus={() => onSelectCell?.(name)}
+          onClick={() => {
+            onSelectCell?.(name);
+            setCatOpen((v) => !v);
+          }}
+          onKeyDown={(event) => {
+            const plain = !event.ctrlKey && !event.metaKey;
+            if (
+              onNavigate &&
+              plain &&
+              !event.altKey &&
+              (event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === 'ArrowLeft' || event.key === 'ArrowRight')
+            ) {
+              event.preventDefault();
+              onNavigate(
+                name,
+                event.key === 'ArrowUp'
+                  ? 'up'
+                  : event.key === 'ArrowDown'
+                    ? 'down'
+                    : event.key === 'ArrowLeft'
+                      ? 'left'
+                      : 'right',
+              );
+              return;
+            }
+            if (plain && !event.altKey && event.key === 'Tab') {
+              event.preventDefault();
+              step(event.currentTarget, event.shiftKey ? -1 : 1);
+              return;
+            }
+            if (
+              plain &&
+              ((event.key === 'Enter' && !event.shiftKey) ||
+                event.key === ' ' ||
+                (event.altKey && event.key === 'ArrowDown'))
+            ) {
+              event.preventDefault();
+              event.stopPropagation();
+              setCatOpen(true);
+              return;
+            }
+            if (plain && !event.altKey && event.key.length === 1) {
+              event.preventDefault();
+            }
+          }}
+        >
+          <span className="compact-risk-main">{buttonText}</span>
+          {ratedSummary && <span className="compact-risk-sub">{ratedSummary}</span>}
+        </button>
+        {catOpen && chip.current && (
+          <CategoryPopover
+            matrix={matrix}
+            stage={stage}
+            rating={rating}
+            name={name}
+            anchor={chip.current}
+            onRate={onRate}
+            onOpenMatrix={() => {
+              setCatOpen(false);
+              setOpen(true);
+            }}
+            onClose={() => {
+              setCatOpen(false);
+              requestAnimationFrame(() => chip.current?.focus());
+            }}
+          />
+        )}
+        {open && <Flyout {...props} anchor={chip.current!} onClose={() => setOpen(false)} />}
+      </div>
+    );
+  }
 
   return (
     <div className={several ? 'rating-set several' : 'rating-set'}>
@@ -131,6 +232,113 @@ export function RiskCell(props: Props) {
       </button>
       {open && <Flyout {...props} anchor={chip.current!} onClose={() => setOpen(false)} />}
     </div>
+  );
+}
+
+function CategoryPopover({
+  matrix,
+  stage,
+  rating,
+  name,
+  anchor,
+  onRate,
+  onOpenMatrix,
+  onClose,
+}: {
+  matrix: Matrix;
+  stage: Named;
+  rating: ReturnType<typeof ratingOf>;
+  name: string;
+  anchor: HTMLElement;
+  onRate: (values: Record<string, string>) => void;
+  onOpenMatrix: () => void;
+  onClose: () => void;
+}) {
+  const popRef = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState<{ left: number; top: number; maxHeight?: number }>({ left: 8, top: 8 });
+  const risk = rating.worst?.risk;
+
+  useLayoutEffect(() => {
+    const el = popRef.current;
+    if (!el) return;
+    const fit = () => {
+      setPlace(
+        placeBeside(
+          anchor.getBoundingClientRect(),
+          { width: Math.max(el.offsetWidth, 320), height: Math.max(el.scrollHeight, el.offsetHeight) },
+          { width: window.innerWidth, height: window.innerHeight },
+        ),
+      );
+    };
+    fit();
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, [anchor]);
+
+  useEffect(() => {
+    const firstInput = popRef.current?.querySelector<HTMLInputElement>('input.level-entry');
+    firstInput?.focus();
+  }, []);
+
+  return createPortal(
+    <div className="flyout-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div
+        ref={popRef}
+        className="risk-categories-popover"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`${stage.name} categories`}
+        style={place}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            onClose();
+          }
+        }}
+      >
+        <div className="risk-cat-head">
+          <strong>{stage.name}</strong>
+          {risk && (
+            <span className="risk-cat-rank" style={{ background: risk.color, color: textOn(risk.color) }}>
+              {chipText(rating)}
+            </span>
+          )}
+          <button type="button" className="close" onClick={onClose}>
+            Done
+          </button>
+        </div>
+        <div className="risk-cat-boxes rating-set">
+          {matrix.categories.map((category, at) => {
+            const boxCell = at === 0 ? `${name}:pop:s:${category.id}` : `${name}:s:${category.id}`;
+            return (
+              <LevelBox
+                key={category.id}
+                cell={boxCell}
+                caption={category.name}
+                label={`${stage.name} severity: ${category.name}`}
+                levels={matrix.severities}
+                chosen={rating.severities[category.id]}
+                onSet={(id) => onRate({ [severityKey(stage.id, category.id)]: id })}
+              />
+            );
+          })}
+          <LevelBox
+            cell={`${name}:l`}
+            caption="Frequency"
+            label={`${stage.name} frequency`}
+            levels={matrix.likelihoods}
+            chosen={rating.likelihood}
+            onSet={(id) => onRate({ [likelihoodKey(stage.id)]: id })}
+          />
+        </div>
+        <div className="risk-cat-foot">
+          <button type="button" className="risk-cat-matrix-btn" onClick={onOpenMatrix}>
+            Open full matrix…
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
   );
 }
 

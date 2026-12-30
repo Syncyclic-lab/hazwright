@@ -10,10 +10,10 @@ import {
   useRef,
   useState,
   type ClipboardEvent,
-  type DragEvent,
   type KeyboardEvent,
   type MouseEvent,
   type MutableRefObject,
+  type PointerEvent as ReactPointerEvent,
 } from 'react';
 import type { Action, LanCellLock } from './api';
 import { planBulkCopy, planBulkMove, planBulkReview, selectRange, toggleSelect } from './bulk';
@@ -311,10 +311,7 @@ type CauseGroupProps = {
   onStartEdit: (cell: string) => boolean | void;
   onExitEdit: () => void;
   onNavigateGrid: (fromCell: string, dir: 'up' | 'down' | 'left' | 'right') => void;
-  onDragStartScenario: (scenarioId: string) => void;
-  onDragOverScenario: (event: DragEvent<HTMLTableRowElement>, causeId: string, scenarioId: string) => void;
-  onDropScenario: (event: DragEvent<HTMLTableRowElement>, targetCauseId: string, targetScenarioId: string, targetIndex: number) => void;
-  onDragEndScenario: () => void;
+  onPointerDownScenario: (event: ReactPointerEvent<HTMLElement>, scenarioId: string) => void;
   onToggleRow: (causeId: string, shiftKey: boolean) => void;
   onContextMenu: (event: MouseEvent, causeId: string, deviationId: string, scenarioId: string, subRef: string, colId: string) => void;
 };
@@ -417,10 +414,7 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
     onStartEdit,
     onExitEdit,
     onNavigateGrid,
-    onDragStartScenario,
-    onDragOverScenario,
-    onDropScenario,
-    onDragEndScenario,
+    onPointerDownScenario,
     onToggleRow,
     onContextMenu,
   } = p;
@@ -753,16 +747,9 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
               <div className="consequence-wrap">
                 <span
                   className="consequence-drag"
-                  draggable
                   aria-label={`Drag consequence ${sub.ref}`}
                   title="Drag to reorder in this cause or move to another cause"
-                  onDragStart={(e) => {
-                    e.dataTransfer.effectAllowed = 'move';
-                    e.dataTransfer.setData('text/hazwright-scenario', s.id);
-                    e.dataTransfer.setData('text/plain', s.detail || sub.ref);
-                    onDragStartScenario(s.id);
-                  }}
-                  onDragEnd={onDragEndScenario}
+                  onPointerDown={(e) => onPointerDownScenario(e, s.id)}
                 >
                   ⋮⋮
                 </span>
@@ -875,8 +862,6 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
             data-deviation={deviationId}
             data-ref={sub.ref}
             className={rowClass}
-            onDragOver={(e) => onDragOverScenario(e, cause.id, s.id)}
-            onDrop={(e) => onDropScenario(e, cause.id, s.id, k)}
             onContextMenu={(e) => {
               const colEl = (e.target as HTMLElement).closest<HTMLElement>('td[data-col]');
               onContextMenu(e, cause.id, deviationId, s.id, sub.ref, colEl?.dataset.col ?? 'consequence');
@@ -1355,7 +1340,9 @@ export function Sheet(props: Props) {
 
       if (dir === 'left' || dir === 'right') {
         const targets = Array.from(
-          table.querySelectorAll<HTMLElement>('tbody tr[data-scenario] [data-cell-box], tbody tr[data-scenario] select[data-cell], tbody tr[data-scenario] input[data-cell]'),
+          table.querySelectorAll<HTMLElement>(
+            'tbody tr[data-scenario] [data-cell-box], tbody tr[data-scenario] select[data-cell], tbody tr[data-scenario] input[data-cell], tbody tr[data-scenario] button[data-cell]',
+          ),
         );
         const idx = targets.indexOf(currentEl);
         if (idx < 0) return;
@@ -1372,7 +1359,7 @@ export function Sheet(props: Props) {
       const nextRow = rows[rowIdx + (dir === 'down' ? 1 : -1)];
       if (!nextRow) return;
       const colId = curTd?.dataset.col;
-      const boxSelector = '[data-cell-box], select[data-cell], input[data-cell]';
+      const boxSelector = '[data-cell-box], select[data-cell], input[data-cell], button[data-cell]';
       let matchInCol: HTMLElement | null = null;
       if (colId && curTd) {
         const curBoxes = Array.from(curTd.querySelectorAll<HTMLElement>(boxSelector));
@@ -1390,57 +1377,165 @@ export function Sheet(props: Props) {
     [focusCellTarget],
   );
 
-  const onDragStartScenario = useCallback((scenarioId: string) => {
-    setDragScenarioId(scenarioId);
-    setDropHint(null);
-  }, []);
+  const pointerDragCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => pointerDragCleanupRef.current?.(), []);
 
-  const onDragOverScenario = useCallback(
-    (event: DragEvent<HTMLTableRowElement>, causeId: string, scenarioId: string) => {
-      if (!dragScenarioId && !event.dataTransfer.types.includes('text/x-hazwright-scenario')) return;
-      event.preventDefault();
-      event.dataTransfer.dropEffect = 'move';
-      const rect = event.currentTarget.getBoundingClientRect();
-      const edge: 'before' | 'after' = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+  const onPointerDownScenario = useCallback((event: ReactPointerEvent<HTMLElement>, scenarioId: string) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    // Leaving an active text box commits any typed wording before rows reorder.
+    if (document.activeElement instanceof HTMLElement && document.activeElement !== event.currentTarget) {
+      document.activeElement.blur();
+    }
+    const handle = event.currentTarget;
+    const pointerId = event.pointerId;
+    try {
+      handle.setPointerCapture(pointerId);
+    } catch {
+      // Synthetic WebDriver pointers may not have an active capture target.
+    }
+
+    const SLACK = 4;
+    const EDGE_ZONE = 48;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    let moving = false;
+    let lastClientY = startY;
+    let scrollRaf: number | null = null;
+    let target: { causeId: string; scenarioId: string; index: number; edge: 'before' | 'after' } | null = null;
+
+    const findScrollHost = (): HTMLElement | null => {
+      const table = tableRef.current;
+      if (!table) return null;
+      let cur: HTMLElement | null = table.parentElement;
+      while (cur) {
+        const style = getComputedStyle(cur);
+        if ((style.overflowY === 'auto' || style.overflowY === 'scroll') && cur.scrollHeight > cur.clientHeight) {
+          return cur;
+        }
+        cur = cur.parentElement;
+      }
+      return table.closest<HTMLElement>('.sheet-scroll');
+    };
+
+    const updateTarget = (clientY: number) => {
+      const table = tableRef.current;
+      if (!table) return;
+      const rows = [...table.querySelectorAll<HTMLTableRowElement>('tr[data-scenario]')];
+      if (!rows.length) return;
+      let picked: HTMLTableRowElement = rows[0]!;
+      let bestDist = Infinity;
+      for (const row of rows) {
+        const rect = row.getBoundingClientRect();
+        if (clientY >= rect.top && clientY <= rect.bottom) {
+          picked = row;
+          bestDist = 0;
+          break;
+        }
+        const dist = clientY < rect.top ? rect.top - clientY : clientY - rect.bottom;
+        if (dist < bestDist) {
+          bestDist = dist;
+          picked = row;
+        }
+      }
+      const rect = picked.getBoundingClientRect();
+      const targetCauseId = picked.dataset.cause ?? '';
+      const targetScenarioId = picked.dataset.scenario ?? '';
+      if (!targetCauseId || !targetScenarioId) return;
+      const edge: 'before' | 'after' = clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+      const causeRows = [...table.querySelectorAll<HTMLTableRowElement>(`tbody[data-cause="${CSS.escape(targetCauseId)}"] tr[data-scenario]`)];
+      const index = Math.max(0, causeRows.indexOf(picked));
+      target = { causeId: targetCauseId, scenarioId: targetScenarioId, index, edge };
       setDropHint((prev) =>
-        prev && prev.causeId === causeId && prev.scenarioId === scenarioId && prev.edge === edge
+        prev && prev.causeId === targetCauseId && prev.scenarioId === targetScenarioId && prev.edge === edge
           ? prev
-          : { causeId, scenarioId, edge },
+          : { causeId: targetCauseId, scenarioId: targetScenarioId, edge },
       );
-    },
-    [dragScenarioId],
-  );
+    };
 
-  const onDropScenario = useCallback(
-    (event: DragEvent<HTMLTableRowElement>, targetCauseId: string, targetScenarioId: string, targetIndex: number) => {
-      event.preventDefault();
-      const sourceId = dragScenarioId || event.dataTransfer.getData('text/x-hazwright-scenario');
-      const rect = event.currentTarget.getBoundingClientRect();
-      const edge: 'before' | 'after' =
-        dropHint && dropHint.scenarioId === targetScenarioId
-          ? dropHint.edge
-          : event.clientY < rect.top + rect.height / 2
-            ? 'before'
-            : 'after';
+    const stopEdgeScroll = () => {
+      if (scrollRaf !== null) {
+        cancelAnimationFrame(scrollRaf);
+        scrollRaf = null;
+      }
+    };
+
+    const tickEdgeScroll = () => {
+      scrollRaf = null;
+      if (!moving) return;
+      const host = findScrollHost();
+      if (!host) return;
+      const rect = host.getBoundingClientRect();
+      let delta = 0;
+      if (lastClientY < rect.top + EDGE_ZONE) {
+        delta = -Math.max(4, Math.round(((rect.top + EDGE_ZONE - lastClientY) / EDGE_ZONE) * 14));
+      } else if (lastClientY > rect.bottom - EDGE_ZONE) {
+        delta = Math.max(4, Math.round(((lastClientY - (rect.bottom - EDGE_ZONE)) / EDGE_ZONE) * 14));
+      }
+      if (delta !== 0) {
+        host.scrollTop += delta;
+        updateTarget(lastClientY);
+        scrollRaf = requestAnimationFrame(tickEdgeScroll);
+      }
+    };
+
+    const cleanup = () => {
+      stopEdgeScroll();
+      window.removeEventListener('pointermove', onMove, true);
+      window.removeEventListener('pointerup', onUp, true);
+      window.removeEventListener('pointercancel', onCancel, true);
+      window.removeEventListener('keydown', onKey, true);
+      try {
+        if (handle.hasPointerCapture?.(pointerId)) handle.releasePointerCapture(pointerId);
+      } catch {
+        // ignore
+      }
+      pointerDragCleanupRef.current = null;
       setDragScenarioId(null);
       setDropHint(null);
-      if (!sourceId || sourceId === targetScenarioId || !ctxRef.current.edits.moveConsequence) return;
-      let pos = edge === 'after' ? targetIndex + 1 : targetIndex;
-      const sourceEntry = ctxRef.current.entries.get(sourceId);
-      if (sourceEntry?.parent === targetCauseId) {
-        const siblings = ctxRef.current.index.childrenOf(targetCauseId);
-        const sourceIndex = siblings.findIndex((x) => x.id === sourceId);
+    };
+
+    const onMove = (ev: globalThis.PointerEvent) => {
+      lastClientY = ev.clientY;
+      if (!moving) {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < SLACK) return;
+        moving = true;
+        setDragScenarioId(scenarioId);
+      }
+      ev.preventDefault();
+      updateTarget(ev.clientY);
+      if (scrollRaf === null) scrollRaf = requestAnimationFrame(tickEdgeScroll);
+    };
+
+    const onUp = () => {
+      const committed = moving ? target : null;
+      cleanup();
+      if (!committed || committed.scenarioId === scenarioId || !ctxRef.current.edits.moveConsequence) return;
+      let pos = committed.edge === 'after' ? committed.index + 1 : committed.index;
+      const sourceEntry = ctxRef.current.entries.get(scenarioId);
+      if (sourceEntry?.parent === committed.causeId) {
+        const siblings = ctxRef.current.index.childrenOf(committed.causeId);
+        const sourceIndex = siblings.findIndex((x) => x.id === scenarioId);
         if (sourceIndex >= 0 && sourceIndex < pos) pos -= 1;
         if (sourceIndex === pos) return;
       }
-      ctxRef.current.edits.moveConsequence(sourceId, targetCauseId, Math.max(0, pos));
-    },
-    [dragScenarioId, dropHint],
-  );
+      ctxRef.current.edits.moveConsequence(scenarioId, committed.causeId, Math.max(0, pos));
+    };
 
-  const onDragEndScenario = useCallback(() => {
-    setDragScenarioId(null);
-    setDropHint(null);
+    const onCancel = () => cleanup();
+    const onKey = (ev: globalThis.KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        cleanup();
+      }
+    };
+
+    pointerDragCleanupRef.current?.();
+    pointerDragCleanupRef.current = cleanup;
+    window.addEventListener('pointermove', onMove, true);
+    window.addEventListener('pointerup', onUp, true);
+    window.addEventListener('pointercancel', onCancel, true);
+    window.addEventListener('keydown', onKey, true);
   }, []);
 
   const toggleRow = useCallback((id: string, shiftKey: boolean) => {
@@ -1890,10 +1985,7 @@ export function Sheet(props: Props) {
                     onStartEdit={startEdit}
                     onExitEdit={exitEdit}
                     onNavigateGrid={navigateGrid}
-                    onDragStartScenario={onDragStartScenario}
-                    onDragOverScenario={onDragOverScenario}
-                    onDropScenario={onDropScenario}
-                    onDragEndScenario={onDragEndScenario}
+                    onPointerDownScenario={onPointerDownScenario}
                     onToggleRow={toggleRow}
                     onContextMenu={openRowMenu}
                   />

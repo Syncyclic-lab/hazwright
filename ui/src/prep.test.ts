@@ -5,8 +5,11 @@ import {
   defaultPrepData,
   parsePrepData,
   PREP_ID,
+  PREP_NODE_CONDITIONS_KEY,
   PREP_NODE_PID_KEY,
+  prepNodeField,
   prepOf,
+  readPrepNodeValue,
   setPrepAction,
 } from './prep';
 
@@ -79,5 +82,54 @@ describe('prep (Gate 5 A23)', () => {
       readyTotal: base.readyChecklist.length,
       percent: 50,
     });
+  });
+
+  it('matches real node fields for drawings and conditions and returns undefined when absent (Task 9 / H5)', () => {
+    const col = (id: string, name: string) => ({
+      id,
+      name,
+      type: 'text' as const,
+      choices: [],
+      width: 'normal' as const,
+      hidden: false,
+      builtin: false,
+    });
+    const baseSetup = { columns: [], nodeFields: [], nodeTypes: [], guidewords: [], parameters: [] };
+
+    expect(prepNodeField(baseSetup, 'drawing')).toBeUndefined();
+    expect(prepNodeField(baseSetup, 'conditions')).toBeUndefined();
+
+    const byId = { ...baseSetup, nodeFields: [col('drawing', 'Ref sheet'), col('cond', 'Operating Conditions')] };
+    expect(prepNodeField(byId, 'drawing')?.id).toBe('drawing');
+    expect(prepNodeField(byId, 'conditions')?.id).toBe('cond');
+
+    const byName = { ...baseSetup, nodeFields: [col('f1', 'P&ID / Reference'), col('f2', 'Design conditions (P/T)')] };
+    expect(prepNodeField(byName, 'drawing')?.id).toBe('f1');
+    expect(prepNodeField(byName, 'conditions')?.id).toBe('f2');
+
+    const byDrawingWord = { ...baseSetup, nodeFields: [col('f3', 'Drawings / References')] };
+    expect(prepNodeField(byDrawingWord, 'drawing')?.id).toBe('f3');
+    expect(prepNodeField(byDrawingWord, 'conditions')).toBeUndefined();
+
+    // readPrepNodeValue prefers col.<field.id> and falls back to legacy prep.* when real field is empty
+    const legacyNode = {
+      id: 'n1',
+      kind: 'node' as const,
+      parent: null,
+      item: null,
+      position: 0,
+      text: 'V-101',
+      detail: '',
+      values: { [PREP_NODE_PID_KEY]: 'LEGACY-PID', [PREP_NODE_CONDITIONS_KEY]: '150 psig' },
+    };
+    expect(readPrepNodeValue(legacyNode, byName, 'drawing')).toBe('LEGACY-PID');
+    expect(readPrepNodeValue(legacyNode, byName, 'conditions')).toBe('150 psig');
+
+    const realNode = {
+      ...legacyNode,
+      values: { ...legacyNode.values, 'col.f1': 'REAL-PID-01', 'col.f2': '250 psig / 180 F' },
+    };
+    expect(readPrepNodeValue(realNode, byName, 'drawing')).toBe('REAL-PID-01');
+    expect(readPrepNodeValue(realNode, byName, 'conditions')).toBe('250 psig / 180 F');
   });
 });

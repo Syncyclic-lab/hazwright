@@ -52,31 +52,54 @@
     padding: var(--edge);
   }
 
-  // ---- The bar across the top (stays single-row & compact even when content is zoomed) ----
+  // ---- The bar across the top (stays strictly single-row < 60px even for long node names, M1) ----
   > header {
+    flex: 0 0 auto;
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     gap: 6px;
-    padding: 7px 16px;
+    min-height: 40px;
+    max-height: 52px;
+    padding: 5px 12px;
     background: var(--room-bar);
     color: var(--room-bar-ink);
-    font-size: 13.5px;
+    font-size: 13px;
+    overflow: hidden;
 
     .where {
-      flex: 1 1 auto;
-      min-width: 140px;
+      flex: 1 1 0;
+      min-width: 0;
       display: flex;
       align-items: center;
-      flex-wrap: wrap;
-      column-gap: 10px;
-      overflow-wrap: anywhere;
+      flex-wrap: nowrap;
+      gap: 8px;
+      overflow: hidden;
+      white-space: nowrap;
+    }
+    .where-title {
+      flex: 0 1 auto;
+      min-width: 0;
+      max-width: 28%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .where-node {
+      flex: 1 1 0;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      opacity: 0.92;
     }
     .btn {
+      flex: 0 0 auto;
       color: var(--hw-ink);
       min-height: 28px;
-      padding: 0 9px;
-      font-size: 13px;
+      padding: 0 8px;
+      font-size: 12.5px;
+      white-space: nowrap;
     }
     .btn:hover:not(:disabled) {
       background: var(--hw-surface-2);
@@ -569,55 +592,68 @@
     overflow: auto;
   }
   .room-panel-head {
+    flex: 0 0 auto;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    flex-wrap: wrap;
-    gap: $spacing-03;
-    padding: $spacing-03 $spacing-04;
+    flex-wrap: nowrap;
+    gap: 8px;
+    padding: 6px 12px;
     border-bottom: 1px solid var(--hw-stroke);
     background: var(--hw-surface);
 
     h2 {
-      font-size: 0.85em;
+      font-size: 14px;
       color: var(--hw-ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
   }
 
-  // ---- Risk Matrix panel (A13) ----
+  // ---- Risk Matrix panel (A13, Task 11 / H7) ----
   .room-matrix-panel {
-    flex: 1;
+    flex: 1 1 0;
     display: flex;
     flex-direction: column;
     min-height: 0;
+    overflow: hidden;
   }
   .room-matrix-pins {
     display: flex;
-    flex-wrap: wrap;
-    gap: $spacing-02;
-    font-size: 0.72em;
+    flex-wrap: nowrap;
+    gap: 6px;
+    font-size: 12px;
+    overflow: hidden;
   }
   .matrix-pin-chip {
-    padding: 0.2em 0.6em;
-    border: 2px solid rgb(0 0 0 / 35%);
+    padding: 2px 7px;
+    border: 1.5px solid rgb(0 0 0 / 35%);
     border-radius: var(--hw-radius);
+    white-space: nowrap;
   }
   .room-matrix-scroll {
-    flex: 1;
+    flex: 1 1 0;
+    min-height: 0;
     overflow: auto;
-    padding: $spacing-04;
+    padding: 6px 10px;
+    display: flex;
+    flex-direction: column;
   }
   .room-matrix-table {
     width: 100%;
+    height: 100%;
+    table-layout: fixed;
     border-collapse: collapse;
-    font-size: 0.78em;
+    font-size: clamp(11px, 1.45vh, 15px);
 
     th,
     td {
-      border: 2px solid var(--hw-surface);
-      padding: 0.55em 0.45em;
+      border: 1.5px solid var(--hw-surface);
+      padding: 2px 4px;
       text-align: center;
       vertical-align: middle;
+      line-height: 1.15;
     }
     th {
       background: var(--hw-surface-2);
@@ -625,86 +661,117 @@
       font-weight: 600;
     }
     th.corner {
-      font-size: 0.85em;
+      font-size: 0.8em;
       color: var(--hw-ink-2);
+      width: 14%;
     }
     .axis-code {
       display: block;
-      font-size: 1.05em;
+      font-size: 1em;
       font-weight: 700;
+      line-height: 1.1;
     }
     .axis-name {
       display: block;
-      font-size: 0.82em;
+      font-size: 0.78em;
       color: var(--hw-ink-2);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
     td.matrix-cell {
       position: relative;
-      font-weight: 600;
-      min-width: 4.5em;
+      font-weight: 700;
     }
     td.matrix-cell.is-active-pin {
-      outline: 4px solid var(--hw-accent);
-      outline-offset: -4px;
-      box-shadow: inset 0 0 0 2px #fff;
+      outline: 3px solid var(--hw-accent);
+      outline-offset: -3px;
+      box-shadow: inset 0 0 0 1.5px #fff;
     }
     .cell-pin-badges {
       display: flex;
       justify-content: center;
-      gap: 4px;
-      margin-top: 0.25em;
+      gap: 3px;
+      margin-top: 2px;
     }
     .pin-tag {
-      padding: 0.08em 0.4em;
+      padding: 0 4px;
       border-radius: 999px;
       background: #111827;
       color: #fff;
-      font-size: 0.76em;
+      font-size: 0.72em;
       font-weight: 700;
+      line-height: 1.3;
     }
     .pin-tag.is-after {
       background: #0f766e;
     }
   }
+  .room-matrix-panel.is-dense .room-matrix-table {
+    font-size: clamp(10.5px, 1.3vh, 13.5px);
+
+    th,
+    td {
+      padding: 1px 3px;
+    }
+    .axis-name {
+      font-size: 0.74em;
+    }
+  }
+  .room-matrix-panel.is-compact.is-dense .room-matrix-table {
+    .axis-name {
+      display: none;
+    }
+  }
   .room-matrix-legend {
+    flex: 0 0 auto;
     display: flex;
     flex-wrap: wrap;
-    gap: $spacing-03 $spacing-05;
+    align-items: center;
+    gap: 4px 10px;
     margin: 0;
-    padding: $spacing-03 $spacing-04;
+    padding: 5px 10px;
     border-top: 1px solid var(--hw-stroke);
     background: var(--hw-surface);
     list-style: none;
-    font-size: 0.7em;
+    font-size: 12px;
+    line-height: 1.25;
 
     li {
       display: inline-flex;
       align-items: center;
-      gap: 0.45em;
+      gap: 5px;
+      min-width: 0;
+    }
+    li.is-current-rank .action {
+      font-weight: 500;
+      color: var(--hw-ink);
     }
     .swatch {
-      padding: 0.12em 0.5em;
+      padding: 1px 7px;
       border-radius: var(--hw-radius);
-      font-weight: 600;
+      font-weight: 700;
+      white-space: nowrap;
     }
   }
 
-  // ---- P&ID panel (A12) ----
+  // ---- P&ID panel (A12, Task 11 / M2) ----
   .room-pid-panel {
-    flex: 1;
+    flex: 1 1 0;
     display: flex;
     flex-direction: column;
     min-height: 0;
+    overflow: hidden;
   }
   .room-pid-controls {
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
-    gap: $spacing-02;
-    font-size: 0.75em;
+    flex-wrap: nowrap;
+    gap: 6px;
+    font-size: 12.5px;
 
     select {
-      padding: 0.2em 0.45em;
+      padding: 2px 6px;
       border: 1px solid var(--hw-stroke);
       border-radius: var(--hw-radius);
       background: var(--hw-surface-2);
@@ -720,11 +787,15 @@
   }
   .room-pid-stage {
     position: relative;
-    flex: 1;
+    flex: 1 1 0;
     min-height: 0;
     overflow: auto;
-    padding: $spacing-04;
+    padding: 8px;
     background: #1e293b;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
   }
   .room-pid-canvas-wrap {
     position: relative;
@@ -742,12 +813,17 @@
     }
   }
   .room-pid-status {
-    margin-bottom: $spacing-03;
-    padding: $spacing-02 $spacing-04;
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 2;
+    padding: 4px 12px;
     border-radius: var(--hw-radius);
     background: var(--hw-surface);
     color: var(--hw-ink);
-    font-size: 0.75em;
+    font-size: 12.5px;
+    box-shadow: 0 2px 8px rgb(0 0 0 / 25%);
 
     &.is-err {
       background: var(--hw-danger-tint, #fee2e2);

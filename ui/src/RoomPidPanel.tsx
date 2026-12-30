@@ -41,11 +41,36 @@ export function RoomPidPanel({ context, compact }: Props) {
   const [docId, setDocId] = useState(defaultTarget.docId);
   const [page, setPage] = useState(defaultTarget.page);
   const [zoom, setZoom] = useState(1);
-  const [pageDims, setPageDims] = useState<{ w: number; h: number }>({ w: 1200, h: 800 });
+  const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+  const [pageDims, setPageDims] = useState<{ w: number; h: number }>({ w: 600, h: 400 });
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const pdfDocRef = useRef<{ id: string; proxy: PDFDocumentProxy } | null>(null);
+
+  const activeDoc = docs.find((d) => d.id === docId) ?? docs[0];
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const measure = () => {
+      const style = getComputedStyle(el);
+      const padX = parseFloat(style.paddingLeft || '0') + parseFloat(style.paddingRight || '0');
+      const padY = parseFloat(style.paddingTop || '0') + parseFloat(style.paddingBottom || '0');
+      const w = Math.max(0, Math.floor(el.clientWidth - padX - 4));
+      const h = Math.max(0, Math.floor(el.clientHeight - padY - 4));
+      setStageSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    window.addEventListener('resize', measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [activeDoc?.id]);
 
   useEffect(() => {
     if (defaultTarget.docId) {
@@ -53,8 +78,6 @@ export function RoomPidPanel({ context, compact }: Props) {
       setPage(defaultTarget.page);
     }
   }, [defaultTarget.docId, defaultTarget.page]);
-
-  const activeDoc = docs.find((d) => d.id === docId) ?? docs[0];
 
   useEffect(() => {
     let cancelled = false;
@@ -93,13 +116,26 @@ export function RoomPidPanel({ context, compact }: Props) {
         const safePage = Math.max(1, Math.min(page, proxy.numPages));
         const pdfPage = await proxy.getPage(safePage);
         if (cancelled) return;
-        const baseScale = compact ? 1.15 : 1.5;
-        const viewport = pdfPage.getViewport({ scale: baseScale * zoom });
+        const unitVp = pdfPage.getViewport({ scale: 1 });
+        // Scale to fit both width and height of the stage at 100% (Task 11 / M2).
+        const fitScale =
+          stageSize.w > 40 && stageSize.h > 40
+            ? Math.max(0.15, Math.min(stageSize.w / unitVp.width, stageSize.h / unitVp.height))
+            : compact
+              ? 0.85
+              : 1.0;
+        const displayScale = fitScale * zoom;
+        const cssW = Math.max(1, Math.floor(unitVp.width * displayScale));
+        const cssH = Math.max(1, Math.floor(unitVp.height * displayScale));
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const viewport = pdfPage.getViewport({ scale: displayScale * dpr });
         const canvas = canvasRef.current;
         if (!canvas) return;
-        canvas.width = Math.ceil(viewport.width);
-        canvas.height = Math.ceil(viewport.height);
-        setPageDims({ w: viewport.width, h: viewport.height });
+        canvas.width = Math.max(1, Math.ceil(viewport.width));
+        canvas.height = Math.max(1, Math.ceil(viewport.height));
+        canvas.style.width = `${cssW}px`;
+        canvas.style.height = `${cssH}px`;
+        setPageDims({ w: cssW, h: cssH });
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
         ctx.fillStyle = '#ffffff';
@@ -115,7 +151,7 @@ export function RoomPidPanel({ context, compact }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [activeDoc, page, zoom, compact]);
+  }, [activeDoc, page, zoom, compact, stageSize.w, stageSize.h]);
 
   useEffect(
     () => () => {
@@ -212,7 +248,7 @@ export function RoomPidPanel({ context, compact }: Props) {
           )}
         </div>
       ) : (
-        <div className="room-pid-stage">
+        <div ref={stageRef} className="room-pid-stage">
           {loading && <div className="room-pid-status">Rendering P&amp;ID…</div>}
           {loadError && <div className="room-pid-status is-err">{loadError}</div>}
           <div className="room-pid-canvas-wrap" style={{ width: pageDims.w, height: pageDims.h }}>

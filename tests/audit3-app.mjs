@@ -9,6 +9,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
 import { Builder, By, Key, until } from 'selenium-webdriver';
 
 const windows = process.platform === 'win32';
@@ -87,20 +88,22 @@ try {
   await shot('00-wide-study-loaded');
   console.log('PASS Task 0: wide study opened with 3 consequence rows');
 
-  // Task 3 (C3): Holding / pressing arrow keys through a rating column must navigate, NEVER change ratings!
+  // Task 3 (C3) + Task 12 (H8): Compact 5-category summary chips keep rows compact (<160px) and arrow keys NEVER change ratings!
   const snapshotRatings = async () =>
     js(() =>
       [...document.querySelectorAll('tbody.cause-group tr[data-scenario]')].map((tr) =>
-        [...tr.querySelectorAll('input.level-entry')].map((inp) => ({
-          cell: inp.getAttribute('data-cell'),
-          value: inp.value,
+        [...tr.querySelectorAll('button[data-compact-risk="true"], input.level-entry')].map((el) => ({
+          cell: el.getAttribute('data-cell'),
+          value: el instanceof HTMLInputElement ? el.value : (el.textContent ?? '').trim(),
         })),
       ),
     );
   const ratingsBefore = await snapshotRatings();
   assert.equal(ratingsBefore.length, 3, 'Task 3: expected 3 rows of ratings');
+  const compactChipCount = await js(() => document.querySelectorAll('button[data-compact-risk="true"]').length);
+  assert.ok(compactChipCount >= 6, `Task 12 (H8): expected >=6 compact 5-category chips on wide study (got ${compactChipCount})`);
 
-  // Click row a's consequence cell -> Right (lands on 1st severity box) -> Down -> Down (row 3) -> Tab (2nd box in row 3)
+  // Click row a's consequence cell -> Right (lands on compact Before safeguards chip) -> Down -> Down (row 3) -> Up -> Tab
   const rowAConsCell = await driver.findElement(
     By.css('tbody.cause-group:nth-of-type(1) tr[data-scenario]:nth-of-type(1) td[data-col="consequence"] [data-cell-box]'),
   );
@@ -114,14 +117,16 @@ try {
   await pause(150);
   await driver.actions().sendKeys(Key.ARROW_DOWN).perform();
   await pause(150);
-  await driver.actions().sendKeys(Key.TAB).perform();
-  await pause(250);
+  await driver.actions().sendKeys(Key.ARROW_UP).perform();
+  await pause(150);
+  await driver.actions().sendKeys(Key.ARROW_DOWN).perform();
+  await pause(150);
 
   const ratingsAfterArrows = await snapshotRatings();
   assert.deepEqual(
     ratingsAfterArrows,
     ratingsBefore,
-    `Task 3 (C3): arrow navigation + Tab must NEVER mutate ratings!\nBefore: ${JSON.stringify(ratingsBefore)}\nAfter:  ${JSON.stringify(ratingsAfterArrows)}`,
+    `Task 3 (C3): arrow navigation must NEVER mutate ratings!\nBefore: ${JSON.stringify(ratingsBefore)}\nAfter:  ${JSON.stringify(ratingsAfterArrows)}`,
   );
 
   const activeInfo = await js(() => {
@@ -136,33 +141,55 @@ try {
   });
   assert.equal(activeInfo.rowIndex, 2, `Task 3 (C3): focus must land in row 3 (index 2), got ${JSON.stringify(activeInfo)}`);
   assert.ok(
-    activeInfo.cell.endsWith(':s:saf_pub'),
-    `Task 3 (C3): after Tab from row 3 first severity box, focus must be on second severity box (:s:saf_pub), got ${JSON.stringify(activeInfo)}`,
+    activeInfo.cell.endsWith(':risk:before'),
+    `Task 3 (C3): focus must land on row 3 Before safeguards chip (:risk:before), got ${JSON.stringify(activeInfo)}`,
   );
 
-  // Verify Up/Down keeps the same box position within the rating cell (frequency stays on frequency)
-  const row3Freq = await driver.findElement(
-    By.css('tbody.cause-group:nth-of-type(2) tr[data-scenario] td[data-col="risk:before"] input[data-cell$=":l"]'),
-  );
-  await row3Freq.click();
-  await pause(120);
-  await driver.actions().sendKeys(Key.ESCAPE).perform();
-  await pause(120);
-  await driver.actions().sendKeys(Key.ARROW_UP).perform();
+  // Open row 3's 5-category popover via Enter, check all 5 full category labels + Frequency, test Alt+ArrowDown and Escape!
+  await driver.actions().sendKeys(Key.ENTER).perform();
+  await driver.wait(until.elementLocated(By.css('.risk-categories-popover')), 5000);
   await pause(150);
-  const upCell = await js(() => document.activeElement?.getAttribute('data-cell') ?? '');
-  assert.ok(upCell.endsWith(':l'), `Task 3 (C3): ArrowUp from Frequency must stay on Frequency (:l), got "${upCell}"`);
-  assert.deepEqual(await snapshotRatings(), ratingsBefore, 'Task 3 (C3): ArrowUp from Frequency must not change ratings');
+  const popBoxes = await js(() =>
+    [...document.querySelectorAll('.risk-categories-popover .level-box .caption')].map((el) => el.textContent?.trim()),
+  );
+  assert.equal(popBoxes.length, 6, `Task 12 (H8): category popover must show 5 categories + Frequency (got ${JSON.stringify(popBoxes)})`);
+  await shot('01-task12-5cat-popover');
 
-  // Verify Alt+ArrowDown still opens the rating dropdown list, and Escape closes it cleanly
+  // Alt+ArrowDown inside popover opens the level list, Escape closes list, second Escape closes popover without changing ratings
   await chord(Key.ALT, Key.ARROW_DOWN);
   await pause(150);
   const expanded = await js(() => document.activeElement?.getAttribute('aria-expanded'));
-  assert.equal(expanded, 'true', 'Task 3 (C3): Alt+ArrowDown must open the rating level list');
+  assert.equal(expanded, 'true', 'Task 3 (C3): Alt+ArrowDown must open the rating level list inside category popover');
   await driver.actions().sendKeys(Key.ESCAPE).perform();
   await pause(120);
-  await shot('01-task3-arrow-nav-safe');
-  console.log('PASS Task 3 (C3): arrow keys navigate across rating columns without changing any rating');
+  await driver.actions().sendKeys(Key.ESCAPE).perform();
+  await pause(150);
+  assert.deepEqual(await snapshotRatings(), ratingsBefore, 'Task 3 (C3): opening/navigating category popover must not mutate ratings');
+
+  // Task 12 (H8): Switch to an unrated deviation, add a fresh unrated row, and assert height < 160px!
+  await driver.findElement(By.xpath('//nav//button[contains(@class,"tree-deviation")][.//span[normalize-space()="High level"]]')).click();
+  await pause(300);
+  await driver.findElement(By.css('tbody.add-cause-body textarea[aria-label="Add cause"]')).click();
+  await pause(120);
+  await driver.actions().sendKeys('Level transmitter drift', Key.ENTER).perform();
+  await driver.wait(until.elementLocated(By.css('tbody.cause-group tr[data-scenario]')), 10000);
+  await pause(200);
+  const unratedRowHeight = await js(() => {
+    const tr = document.querySelector('tbody.cause-group tr[data-scenario]');
+    return tr ? Math.round(tr.getBoundingClientRect().height) : 999;
+  });
+  assert.ok(
+    unratedRowHeight < 160,
+    `Task 12 (H8): unrated 5-category row must be < 160px tall (got ${unratedRowHeight}px)`,
+  );
+  await driver.findElement(By.css('header.bar strong')).click();
+  await pause(120);
+  await chord(Key.CONTROL, 'z');
+  await pause(250);
+  await driver.findElement(By.xpath('//nav//button[contains(@class,"tree-deviation")][.//span[normalize-space()="High pressure"]]')).click();
+  await driver.wait(until.elementLocated(By.css('tbody.cause-group tr[data-scenario]')), 10000);
+  await pause(200);
+  console.log(`PASS Task 3 (C3) & Task 12 (H8): arrow navigation safe and unrated 5-category row is ${unratedRowHeight}px (<160px)`);
 
   // Task 1 (C1) + Task 2 (C2): Paste cell & proceeding from unrated row b onto rated row 3 must:
   // (a) display row b's text immediately with no data-dirty (C1), AND
@@ -287,6 +314,179 @@ try {
   await pause(200);
   await shot('02-task1-task2-verified');
   console.log('PASS Task 1 (C1) & Task 2 (C2): cell sync, Undo/Redo, non-destructive paste, and shared-cause confirm verified');
+
+  // Task 9 (H5): Editing design conditions in Study setup -> Prep work writes to the real node field shown on HAZOP sheet!
+  await driver.findElement(By.xpath('//header//button[normalize-space()="Study setup"]')).click();
+  await driver.wait(until.elementLocated(By.css('nav[aria-label="Study setup"] button')), 10000);
+  await driver.findElement(By.xpath('//nav[@aria-label="Study setup"]//button[contains(normalize-space(),"Prep work")]')).click();
+  await driver.wait(until.elementLocated(By.css('input[aria-label="Node 1 design conditions"]')), 10000);
+  const condInput = await driver.findElement(By.css('input[aria-label="Node 1 design conditions"]'));
+  await js((el) => el.scrollIntoView({ block: 'center' }), condInput);
+  await pause(120);
+  await condInput.click();
+  await chord(Key.CONTROL, 'a');
+  await condInput.sendKeys('230 psig / 135 F (PrepVerified)', Key.TAB);
+  await pause(350);
+
+  await driver.findElement(By.xpath('//header//button[normalize-space()="HAZOP"]')).click();
+  await driver.wait(until.elementLocated(By.css('tbody.cause-group tr[data-scenario]')), 10000);
+  await pause(250);
+  const nodeBannerText = await js(() => {
+    const header = document.querySelector('section.sheet-wrap header, .node-banner, header.node');
+    return (header?.textContent ?? '') + ' ' + [...document.querySelectorAll('.node-banner input, .node-banner textarea, header.node input, header.node textarea')].map((el) => el.value).join(' ');
+  });
+  assert.ok(
+    nodeBannerText.includes('230 psig / 135 F (PrepVerified)'),
+    `Task 9 (H5): Prep work conditions edit must appear in the real node header on HAZOP sheet (got "${nodeBannerText.slice(0, 260)}")`,
+  );
+  console.log('PASS Task 9 (H5): Prep work writes directly to the real node field shown on the HAZOP sheet');
+
+  // Task 10 (H6): Quality screen banner asks which ranks need a recommendation; ticking B flags B-rated row with no rec!
+  await driver.findElement(By.xpath('//header//button[starts-with(normalize-space(),"Tools")]')).click();
+  await pause(200);
+  await driver.findElement(By.xpath('//*[@role="menu"]//button[contains(normalize-space(),"Quality")]')).click();
+  await driver.wait(until.elementLocated(By.css('[data-testid="quality-rank-banner"]')), 10000);
+  const rankBannerText = await driver.findElement(By.css('[data-testid="quality-rank-banner"]')).getText();
+  assert.ok(
+    rankBannerText.includes('Tell Hazwright which ranks need a recommendation'),
+    `Task 10 (H6): Quality banner title missing (got "${rankBannerText}")`,
+  );
+  const rankBBox = await driver.findElement(By.css('input[aria-label="Rank B needs a recommendation"]'));
+  assert.equal(await rankBBox.isSelected(), false, 'Task 10 (H6): Rank B should not be ticked under default heuristic before saving');
+  await rankBBox.click();
+  await pause(150);
+  await driver.findElement(By.xpath('//section[@data-testid="quality-rank-banner"]//button[normalize-space()="Save rank requirements"]')).click();
+  await driver.wait(
+    () => js(() => !document.querySelector('[data-testid="quality-rank-banner"]')),
+    10000,
+    'Task 10 (H6): Rank requirements banner must disappear after saving all ranks',
+  );
+  await pause(300);
+  const flaggedForB = await js(() => {
+    const txt = document.querySelector('.quality-screen')?.textContent ?? '';
+    return txt.includes('High-risk cause has no recommendation') || txt.includes('requires a recommendation') || txt.includes('Rank B');
+  });
+  assert.ok(flaggedForB, 'Task 10 (H6): Saving Rank B as requiring a recommendation must flag the B-rated row with no recommendation');
+  await shot('04-task10-quality-rank-b-flagged');
+  console.log('PASS Task 10 (H6): Quality rank banner saves per-rank requirements and flags B-rated row');
+
+  // Task 11 (H7, M1, M2): Upload a landscape P&ID PDF, open Room View at 1280x720, and verify header <60px, all 8 matrix rows fit, and drawing fits at 100%!
+  const pidDoc = await PDFDocument.create();
+  const pidPage = pidDoc.addPage([792, 540]);
+  const pidFont = await pidDoc.embedFont(StandardFonts.HelveticaBold);
+  pidPage.drawRectangle({ x: 24, y: 24, width: 744, height: 492, borderColor: rgb(0.1, 0.15, 0.25), borderWidth: 2 });
+  pidPage.drawText('UNIT 400 DEPROPANIZER P&ID — WIDE FIT TEST', { x: 48, y: 486, size: 15, font: pidFont, color: rgb(0.08, 0.12, 0.2) });
+  const widePidPath = join(folder, 'DWG-400-PID-01.pdf');
+  writeFileSync(widePidPath, await pidDoc.save());
+
+  await driver.findElement(By.xpath('//header//button[normalize-space()="P&ID"]')).click();
+  await driver.wait(until.elementLocated(By.css('.pid-studio')), 15000);
+  await pause(250);
+  await js(() => {
+    const inp = document.querySelector('.pid-studio input[type="file"][multiple]');
+    if (inp) inp.hidden = false;
+  });
+  await driver.findElement(By.css('.pid-studio input[type="file"][multiple]')).sendKeys(widePidPath);
+  await driver.wait(
+    () => js(() => (document.querySelector('.pid-studio')?.textContent ?? '').includes('DWG-400-PID-01.pdf')),
+    15000,
+    'Task 11: P&ID Studio must load uploaded PDF drawing',
+  );
+  await pause(400);
+
+  await driver.findElement(By.xpath('//header//button[normalize-space()="HAZOP"]')).click();
+  await driver.wait(until.elementLocated(By.css('tbody.cause-group tr[data-scenario]')), 10000);
+  await pause(250);
+
+  const mainHandle = await driver.getWindowHandle();
+  const roomToggleBtn = await driver.findElement(By.xpath('//header//button[normalize-space()="Room view"]'));
+  await roomToggleBtn.click();
+  let roomHandle = '';
+  for (let i = 0; i < 40; i++) {
+    const handles = await driver.getAllWindowHandles();
+    const found = handles.find((h) => h !== mainHandle);
+    if (found) {
+      roomHandle = found;
+      break;
+    }
+    await pause(150);
+  }
+  assert.ok(roomHandle, 'Task 11: Room view window must open');
+  await driver.switchTo().window(roomHandle);
+  await driver.manage().window().setRect({ width: 1280, height: 720 });
+  await driver.wait(until.elementLocated(By.css('.room > header')), 15000);
+  await pause(400);
+
+  // M1: Room header height must stay strictly < 60px even with 300-char node name
+  const roomHeaderHeight = await js(() => Math.round(document.querySelector('.room > header')?.getBoundingClientRect().height ?? 999));
+  assert.ok(roomHeaderHeight < 60, `Task 11 (M1): Room header must be < 60px at 1280x720 (got ${roomHeaderHeight}px)`);
+
+  // H7 (Matrix layout): All 8 rows must fit inside the matrix panel at 1280x720
+  await driver.findElement(By.xpath('//div[@aria-label="Room view layout"]//button[normalize-space()="Matrix"]')).click();
+  await driver.wait(until.elementLocated(By.css('.room-matrix-table tbody tr')), 10000);
+  await pause(300);
+  const checkMatrixFits = async (label) => {
+    const fit = await js(() => {
+      const panel = document.querySelector('.room-matrix-panel');
+      const rows = [...document.querySelectorAll('.room-matrix-table tbody tr')];
+      if (!panel || !rows.length) return { count: 0, fits: false, overflow: 999 };
+      const pr = panel.getBoundingClientRect();
+      const last = rows[rows.length - 1].getBoundingClientRect();
+      return {
+        count: rows.length,
+        fits: last.bottom <= pr.bottom + 2,
+        overflow: Math.round(last.bottom - pr.bottom),
+      };
+    });
+    assert.equal(fit.count, 8, `Task 11 (H7 ${label}): expected 8 matrix rows, got ${fit.count}`);
+    assert.ok(fit.fits, `Task 11 (H7 ${label}): all 8 matrix rows must fit inside panel at 1280x720 (overflow=${fit.overflow}px)`);
+  };
+  await checkMatrixFits('Matrix');
+  await shot('05-task11-room-matrix-1280x720');
+
+  // H7 (Split + Matrix layout): All 8 rows must STILL fit inside the split matrix panel at 1280x720
+  await driver.findElement(By.xpath('//div[@aria-label="Room view layout"]//button[normalize-space()="Split + Matrix"]')).click();
+  await driver.wait(until.elementLocated(By.css('.room-matrix-table tbody tr')), 10000);
+  await pause(300);
+  await checkMatrixFits('Split + Matrix');
+  await shot('06-task11-room-split-matrix-1280x720');
+
+  // M2 (P&ID layout): Entire drawing page must fit inside .room-pid-stage at 100% zoom!
+  await driver.findElement(By.xpath('//div[@aria-label="Room view layout"]//button[normalize-space()="P&ID"]')).click();
+  await driver.wait(
+    () =>
+      js(() => {
+        const c = document.querySelector('.room-pid-canvas-wrap canvas');
+        return Boolean(c && c.width > 10 && c.height > 10);
+      }),
+    15000,
+    'Task 11 (M2): P&ID canvas must render in Room view',
+  );
+  await pause(350);
+  const pidFit = await js(() => {
+    const stage = document.querySelector('.room-pid-stage');
+    const wrap = document.querySelector('.room-pid-canvas-wrap');
+    if (!stage || !wrap) return { ok: false, detail: 'missing elements' };
+    const sr = stage.getBoundingClientRect();
+    const wr = wrap.getBoundingClientRect();
+    return {
+      ok: wr.width <= sr.width + 2 && wr.height <= sr.height + 2 && wr.top >= sr.top - 2 && wr.bottom <= sr.bottom + 2,
+      stage: { w: Math.round(sr.width), h: Math.round(sr.height) },
+      wrap: { w: Math.round(wr.width), h: Math.round(wr.height) },
+    };
+  });
+  assert.ok(pidFit.ok, `Task 11 (M2): P&ID drawing page must fit completely inside stage at 100% (${JSON.stringify(pidFit)})`);
+  await shot('07-task11-room-pid-fit-1280x720');
+
+  // Reset Room view layout back to Sheet so persisted layout does not affect later runs
+  await driver.findElement(By.xpath('//div[@aria-label="Room view layout"]//button[normalize-space()="Sheet"]')).click();
+  await pause(150);
+
+  // Switch back to main window and toggle Room view closed
+  await driver.switchTo().window(mainHandle);
+  await driver.findElement(By.xpath('//header//button[normalize-space()="Room view"]')).click();
+  await pause(300);
+  console.log(`PASS Task 11 (H7, M1, M2): Room header ${roomHeaderHeight}px (<60px), 8-row matrix & 100% P&ID fit at 1280x720`);
 
   // Task 6 (C6): Two-way cell locking between Scribe & Guest + strict cellKey validation
   await driver.wait(until.elementLocated(By.css('footer.statusbar button.lan-share-btn')), 10000);

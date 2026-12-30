@@ -80,6 +80,11 @@ export function rankRequiresRecommendation(matrix: Matrix, risk: RiskLevel): boo
   return idx === matrix.risks.length - 1 || LEGACY_HIGH_RISK_RE.test(risk.name);
 }
 
+/** Returns matrix ranks whose `requiresRecommendation` flag has never been explicitly configured (H6). */
+export function unsetRankRequirements(matrix: Matrix): RiskLevel[] {
+  return matrix.risks.filter((r) => typeof r.requiresRecommendation !== 'boolean');
+}
+
 /** Whether scenarios at this matrix rank explicitly require a LOPA sheet. */
 export function rankRequiresLopa(risk: RiskLevel): boolean {
   return Boolean(risk.requiresLopa);

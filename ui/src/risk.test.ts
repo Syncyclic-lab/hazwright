@@ -17,6 +17,7 @@ import {
   readEntry,
   textOn,
   typeCode,
+  unsetRankRequirements,
   type Level,
   type Matrix,
 } from './risk';
@@ -340,5 +341,26 @@ describe('NodeBanner fold decisions (item 10)', () => {
       { count: 2, nodeKey: 'n1:text', preview: 'Design intent: Remove liquid' },
     );
     expect(afterSwitch).toBe(false);
+  });
+});
+
+describe('unsetRankRequirements (Audit-3 Task 10 / H6)', () => {
+  it('returns all four ranks D, C, B, A when unset and none once all are configured', () => {
+    const wideMatrix: Matrix = {
+      ...matrix,
+      risks: [
+        { id: 'rd', name: 'D', color: '#24a148', action: 'Acceptable' },
+        { id: 'rc', name: 'C', color: '#f1c21b', action: 'Monitor' },
+        { id: 'rb', name: 'B', color: '#ff832b', action: 'Action required within 90 days' },
+        { id: 'ra', name: 'A', color: '#da1e28', action: 'Immediate action required' },
+      ],
+    };
+    expect(unsetRankRequirements(wideMatrix).map((r) => r.name)).toEqual(['D', 'C', 'B', 'A']);
+
+    const configured: Matrix = {
+      ...wideMatrix,
+      risks: wideMatrix.risks.map((r, i) => ({ ...r, requiresRecommendation: i >= 2 })),
+    };
+    expect(unsetRankRequirements(configured)).toEqual([]);
   });
 });

@@ -99,6 +99,7 @@ table.sheet tbody.cause-group:is(:hover, :focus-within) .cause-bar-extra {
   opacity: 0.45;
   cursor: grab;
   user-select: none;
+  touch-action: none;
 
   &:hover,
   tr[data-scenario]:is(:hover, :focus-within) & {

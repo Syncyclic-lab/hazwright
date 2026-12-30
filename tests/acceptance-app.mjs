@@ -513,10 +513,24 @@ try {
   const cause2Cell = await driver.findElement(
     By.css(`tbody[data-cause="${causeIdsBefore[1].id}"] tr[data-scenario] textarea[aria-label="Consequence"]`),
   );
-  await driver.actions().move({ origin: cause2Cell }).click().perform();
-  await pause(200);
-  await driver.findElement(By.xpath('//div[contains(@class,"cell-action-bar")]//button[starts-with(normalize-space(), "Paste consequence into")]')).click();
-  await pause(500);
+  await js((el) => el.scrollIntoView({ block: 'center' }), cause2Cell);
+  await pause(120);
+  await cause2Cell.click();
+  const pasteConsBtn = await driver.wait(
+    until.elementLocated(By.xpath('//div[contains(@class,"cell-action-bar")]//button[contains(normalize-space(), "Paste consequence into 1.1.2")]')),
+    10000,
+  );
+  await pasteConsBtn.click();
+  await driver.wait(
+    () =>
+      js(
+        (cid, expected) => document.querySelectorAll(`tbody[data-cause="${cid}"] tr[data-scenario]`).length === expected,
+        causeIdsBefore[1].id,
+        causeIdsBefore[1].count + 1,
+      ),
+    10000,
+    'A04: copied consequence pasted into Cause 2',
+  );
   const cause2AfterPaste = await js((cid) => {
     const rows = [...document.querySelectorAll(`tbody[data-cause="${cid}"] tr[data-scenario]`)];
     return rows.map((r) => r.querySelector('textarea[aria-label="Consequence"]').value);
@@ -536,21 +550,54 @@ try {
     c1Id,
   );
   assert.ok(c1BeforeTexts.length >= 2, 'Cause 1 has at least 2 consequences');
-  // Drag first consequence of Cause 1 below second consequence of Cause 1
-  await js((cid) => {
-    const rows = [...document.querySelectorAll(`tbody[data-cause="${cid}"] tr[data-scenario]`)];
-    const srcId = rows[0].getAttribute('data-scenario');
-    const handle = rows[0].querySelector('.consequence-drag');
-    const targetRow = rows[1];
-    const rect = targetRow.getBoundingClientRect();
-    const dt = new DataTransfer();
-    dt.setData('text/x-hazwright-scenario', srcId);
-    handle.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
-    targetRow.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, clientY: rect.bottom - 2, dataTransfer: dt }));
-    targetRow.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, clientY: rect.bottom - 2, dataTransfer: dt }));
-    handle.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: dt }));
-  }, c1Id);
-  await pause(500);
+  // Helper: real WebDriver pointer drag from handle element to bottom half of target row
+  const pointerDragRow = async (handleCss, targetRowCss) => {
+    const handle = await driver.findElement(By.css(handleCss));
+    const targetRow = await driver.findElement(By.css(targetRowCss));
+    await js((a, b) => {
+      a.scrollIntoView({ block: 'center' });
+      b.scrollIntoView({ block: 'nearest' });
+    }, handle, targetRow);
+    await pause(120);
+    const coords = await js((a, b) => {
+      const ra = a.getBoundingClientRect();
+      const rb = b.getBoundingClientRect();
+      return {
+        x1: Math.round(ra.left + ra.width / 2),
+        y1: Math.round(ra.top + ra.height / 2),
+        x2: Math.round(rb.left + Math.min(80, rb.width / 2)),
+        y2: Math.round(rb.bottom - Math.max(4, Math.min(12, rb.height * 0.15))),
+      };
+    }, handle, targetRow);
+    const midY = Math.round((coords.y1 + coords.y2) / 2);
+    await driver
+      .actions({ async: true })
+      .move({ x: coords.x1, y: coords.y1 })
+      .press()
+      .move({ x: coords.x1, y: coords.y1 + 8, duration: 80 })
+      .move({ x: coords.x2, y: midY, duration: 120 })
+      .move({ x: coords.x2, y: coords.y2, duration: 120 })
+      .pause(60)
+      .release()
+      .perform();
+  };
+
+  // Drag first consequence of Cause 1 below second consequence of Cause 1 using real pointer input
+  await pointerDragRow(
+    `tbody[data-cause="${c1Id}"] tr[data-scenario]:nth-of-type(1) .consequence-drag`,
+    `tbody[data-cause="${c1Id}"] tr[data-scenario]:nth-of-type(2)`,
+  );
+  await driver.wait(
+    () =>
+      js(
+        (cid, expectedFirst) =>
+          document.querySelector(`tbody[data-cause="${cid}"] tr[data-scenario] textarea[aria-label="Consequence"]`)?.value === expectedFirst,
+        c1Id,
+        c1BeforeTexts[1],
+      ),
+    10000,
+    'A05: dragging reordered consequences within Cause 1',
+  );
   const c1Reordered = await js((cid) =>
     [...document.querySelectorAll(`tbody[data-cause="${cid}"] tr[data-scenario] textarea[aria-label="Consequence"]`)].map((t) => t.value),
     c1Id,
@@ -558,21 +605,21 @@ try {
   assert.equal(c1Reordered[0], c1BeforeTexts[1], 'A05: dragging reordered consequences within Cause 1');
   assert.equal(c1Reordered[1], c1BeforeTexts[0], 'A05: first consequence moved after second');
 
-  // Drag the second consequence from Cause 1 across to Cause 2
-  await js((srcCauseId, dstCauseId) => {
-    const srcRow = [...document.querySelectorAll(`tbody[data-cause="${srcCauseId}"] tr[data-scenario]`)][1];
-    const srcId = srcRow.getAttribute('data-scenario');
-    const handle = srcRow.querySelector('.consequence-drag');
-    const dstRow = document.querySelector(`tbody[data-cause="${dstCauseId}"] tr[data-scenario]`);
-    const rect = dstRow.getBoundingClientRect();
-    const dt = new DataTransfer();
-    dt.setData('text/x-hazwright-scenario', srcId);
-    handle.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
-    dstRow.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, clientY: rect.bottom - 2, dataTransfer: dt }));
-    dstRow.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, clientY: rect.bottom - 2, dataTransfer: dt }));
-    handle.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: dt }));
-  }, c1Id, c2Id);
-  await pause(500);
+  // Drag the second consequence from Cause 1 across to Cause 2 using real pointer input
+  await pointerDragRow(
+    `tbody[data-cause="${c1Id}"] tr[data-scenario]:nth-of-type(2) .consequence-drag`,
+    `tbody[data-cause="${c2Id}"] tr[data-scenario]:nth-of-type(1)`,
+  );
+  await driver.wait(
+    () =>
+      js(
+        (id2, expectedCount) => document.querySelectorAll(`tbody[data-cause="${id2}"] tr[data-scenario]`).length === expectedCount,
+        c2Id,
+        causeIdsBefore[1].count + 1,
+      ),
+    10000,
+    'A05: Cause 2 received the moved consequence',
+  );
   const countsAfterCrossDrag = await js((id1, id2) => ({
     c1: document.querySelectorAll(`tbody[data-cause="${id1}"] tr[data-scenario]`).length,
     c2: document.querySelectorAll(`tbody[data-cause="${id2}"] tr[data-scenario]`).length,
@@ -596,15 +643,22 @@ try {
 
   // Switch to Low level deviation and add a cause
   await driver.findElement(By.xpath('//nav//button[contains(@class,"tree-deviation")][.//span[normalize-space()="Low level"]]')).click();
-  await pause(400);
-  await js(() => document.querySelector('[aria-label="Add cause"]').focus());
+  const addCauseBox = await driver.wait(until.elementLocated(By.css('[aria-label="Add cause"]')), 10000);
+  await addCauseBox.click();
+  await pause(120);
   await driver.actions().sendKeys('Pump P-101 trips', Key.ENTER).perform();
-  await pause(500);
   // Select the new row's Consequence cell and paste proceeding
-  const lowCons = await driver.findElement(By.css('tbody tr[data-scenario] textarea[aria-label="Consequence"]'));
-  await driver.actions().move({ origin: lowCons }).click().perform();
+  const lowCons = await driver.wait(
+    until.elementLocated(By.css('tbody tr[data-scenario] textarea[aria-label="Consequence"]')),
+    10000,
+  );
+  await lowCons.click();
   await pause(200);
-  await driver.findElement(By.xpath('//div[contains(@class,"cell-action-bar")]//button[starts-with(normalize-space(), "Paste proceeding")]')).click();
+  const pasteProcBtn = await driver.wait(
+    until.elementLocated(By.xpath('//div[contains(@class,"cell-action-bar")]//button[starts-with(normalize-space(), "Paste proceeding")]')),
+    10000,
+  );
+  await pasteProcBtn.click();
   await pause(500);
   const pastedCheck = await js(() => {
     const row = document.querySelector('tbody tr[data-scenario]');
