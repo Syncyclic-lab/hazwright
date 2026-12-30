@@ -503,4 +503,23 @@ describe('sub-row pin targets and labels', () => {
     const orphan: PidPhaPin = { ...stalePin, scenarioId: 'gone' };
     expect(livePin(entries, orphan)).toBe(orphan);
   });
+
+  it('computeFitPage fits both width and height of a drawing inside a 1366x768 viewport so the bottom edge is visible', async () => {
+    const { computeFitPage } = await import('./pid-studio');
+    // Typical 1366x768 canvas pane after top bars + drawer (~1090 x 540) with 1100 x 850 landscape drawing
+    const vp = { width: 1090, height: 540 };
+    const page = { width: 1100, height: 850 };
+    const fit = computeFitPage(page, vp);
+    expect(fit.zoom).toBeLessThan(1);
+    expect(fit.pan.x).toBeGreaterThanOrEqual(0);
+    expect(fit.pan.y).toBeGreaterThanOrEqual(0);
+    expect(fit.pan.x + page.width * fit.zoom).toBeLessThanOrEqual(vp.width);
+    expect(fit.pan.y + page.height * fit.zoom).toBeLessThanOrEqual(vp.height);
+
+    // Tall portrait drawing also fits vertically
+    const portrait = { width: 612, height: 792 };
+    const pFit = computeFitPage(portrait, vp);
+    expect(pFit.pan.y + portrait.height * pFit.zoom).toBeLessThanOrEqual(vp.height);
+    expect(pFit.pan.x + portrait.width * pFit.zoom).toBeLessThanOrEqual(vp.width);
+  });
 });

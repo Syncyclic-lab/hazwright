@@ -344,5 +344,15 @@ export function PidTiledCanvas(props: PidTiledCanvasProps) {
   }, [markups, quickLinks, pins, sw, sh, zoom, selection, activeNodeId, dimOtherNodes, tool]);
 
   const cur = panning ? 'is-panning' : tool === 'pan' ? 'tool-pan' : tool !== 'select' ? 'tool-draw' : hoverHit ? 'is-pointer' : '';
-  return <div ref={hostRef} className={`pid-konva-host${cur ? ` ${cur}` : ''}`} data-testid="pid-tiled-canvas" />;
+  return (
+    <div
+      ref={hostRef}
+      className={`pid-konva-host${cur ? ` ${cur}` : ''}`}
+      data-testid="pid-tiled-canvas"
+      data-page-left={Math.round(pan.x)}
+      data-page-top={Math.round(pan.y)}
+      data-page-right={Math.round(pan.x + sw)}
+      data-page-bottom={Math.round(pan.y + sh)}
+    />
+  );
 }

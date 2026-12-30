@@ -315,3 +315,25 @@ export function base64ToBytes(base64: string): Uint8Array {
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
 }
+
+/** Computes zoom and centered pan so the entire P&ID page (width and height) fits inside the viewport. */
+export function computeFitPage(
+  pageSize: { width: number; height: number },
+  vpSize: { width: number; height: number },
+  margin = 32,
+): { zoom: number; pan: { x: number; y: number } } {
+  if (pageSize.width <= 0 || pageSize.height <= 0 || vpSize.width <= 0 || vpSize.height <= 0) {
+    return { zoom: 1, pan: { x: 16, y: 16 } };
+  }
+  const availW = Math.max(120, vpSize.width - margin);
+  const availH = Math.max(120, vpSize.height - margin);
+  const raw = Math.min(availW / pageSize.width, availH / pageSize.height);
+  const zoom = Math.max(0.25, Math.min(6, Math.floor(raw * 100) / 100));
+  return {
+    zoom,
+    pan: {
+      x: Math.round((vpSize.width - pageSize.width * zoom) / 2),
+      y: Math.round((vpSize.height - pageSize.height * zoom) / 2),
+    },
+  };
+}

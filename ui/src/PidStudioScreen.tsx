@@ -99,7 +99,10 @@ export function PidStudioScreen({
   const [zoom, setZoom] = useState(initVp?.zoom ?? 1);
   const [pan, setPan] = useState({ x: 24, y: 24 });
   const [vpSize, setVpSize] = useState({ width: 900, height: 640 });
-  const [focus, setFocus] = useState<{ x: number; y: number; zoom: number } | null>(initVp ? { x: initVp.x, y: initVp.y, zoom: initVp.zoom } : { x: 0.5, y: 0.5, zoom: 1 });
+  const [vpReady, setVpReady] = useState(false);
+  const [pageReady, setPageReady] = useState(false);
+  const [needsFit, setNeedsFit] = useState(!initVp);
+  const [focus, setFocus] = useState<{ x: number; y: number; zoom: number } | null>(initVp ? { x: initVp.x, y: initVp.y, zoom: initVp.zoom } : null);
   const [history, setHistory] = useState<PidNavHistory>(() => PS.emptyNavHistory(initVp ?? (d0 ? { docId: d0, page: 1, x: 0.5, y: 0.5, zoom: 1 } : undefined)));
 
   const [tool, setTool] = useState<MarkupTool>('select');
@@ -281,6 +284,7 @@ export function PidStudioScreen({
 
   const jumpTo = useCallback((t: PidViewport, rec = true) => {
     if (rec && docId) setHistory((h) => PS.pushJump(PS.pushJump(h, curVp()), t));
+    setNeedsFit(false);
     setDocId(t.docId); setPage(t.page); setZoom(t.zoom); setFocus({ x: t.x, y: t.y, zoom: t.zoom });
   }, [curVp, docId]);
 
@@ -289,11 +293,16 @@ export function PidStudioScreen({
     const z = Math.max(0.25, Math.min(6, Math.round(nz * 100) / 100)), cx = vpSize.width / 2, cy = vpSize.height / 2;
     setZoom(z); setPan({ x: Math.round(cx - ((cx - pan.x) / zoom) * z), y: Math.round(cy - ((cy - pan.y) / zoom) * z) });
   };
-  const fitWidth = () => {
-    if (pageSize.width <= 0) return;
-    const z = Math.max(0.25, Math.min(6, Math.round((Math.max(200, vpSize.width - 48) / pageSize.width) * 100) / 100));
-    setZoom(z); setPan({ x: Math.round((vpSize.width - pageSize.width * z) / 2), y: 24 });
-  };
+  const fitPage = useCallback((ps = pageSize, vs = vpSize) => {
+    const next = PS.computeFitPage(ps, vs);
+    setZoom(next.zoom);
+    setPan(next.pan);
+  }, [pageSize, vpSize]);
+  useEffect(() => {
+    if (!needsFit || !vpReady || !activeDoc) return;
+    fitPage(pageSize, vpSize);
+    if (pageReady || !activeBytes) setNeedsFit(false);
+  }, [needsFit, vpReady, pageReady, activeDoc, activeBytes, pageSize, vpSize, fitPage]);
   const stepZoom = (dir: -1 | 1) => zoomCenter(dir > 0 ? ZOOMS.find((z) => z > zoom + 0.01) ?? 6 : [...ZOOMS].reverse().find((z) => z < zoom - 0.01) ?? 0.5);
 
   const nMarkups = useMemo(() => (nodeId ? markupsForNode(data.markups, nodeId).length : 0), [data.markups, nodeId]);
@@ -329,7 +338,10 @@ export function PidStudioScreen({
     onPdfLoaded?.(doc.id, bytes, file ?? new File([bytes.slice()], name, { type: 'application/pdf' }));
     if (mode === 'add') {
       onEdit({ change: 'addDocument', document: doc });
-      jumpTo({ docId: doc.id, page: 1, x: 0.5, y: 0.5, zoom: 1 });
+      setPageReady(false);
+      setNeedsFit(true);
+      setDocId(doc.id);
+      setPage(1);
     } else {
       onEdit({
         change: 'updateDocument',
@@ -532,7 +544,7 @@ export function PidStudioScreen({
           <Button disabled={!activeDoc} onClick={() => stepZoom(-1)} aria-label="Zoom out">−</Button>
           <Button disabled={!activeDoc} className="pid-zoom-readout" onClick={() => zoomCenter(1)} title="Reset zoom to 100%">{Math.round(zoom * 100)}%</Button>
           <Button disabled={!activeDoc} onClick={() => stepZoom(1)} aria-label="Zoom in">+</Button>
-          <Button disabled={!activeDoc} onClick={fitWidth}>Fit</Button>
+          <Button disabled={!activeDoc} onClick={() => fitPage()}>Fit</Button>
         </div>
         <div className="pid-toolbar-group"><Seg label="Markup tools" value={tool} opts={TOOLS} onSelect={(id) => { setTool(id); setPopover(null); }} /></div>
         {index.nodes.length > 0 && (
@@ -545,11 +557,6 @@ export function PidStudioScreen({
             </label>
             <Button disabled={!canZoomNode} onClick={zoomToNode} title={canZoomNode ? `Pan & zoom to this HAZOP node (${nMarkups} markups, ${nPins} pins)` : 'Draw a markup or drop a pin for this HAZOP node first'}>Zoom to node</Button>
             <button type="button" className={`pid-layer-chip${dimOthers ? ' is-focused' : ''}`} aria-pressed={dimOthers} title="Dim markups from other HAZOP nodes" onClick={() => setDimOthers((v) => !v)}>Focus node</button>
-            {tool === 'node-highlight' && (
-              <div className="pid-palette" role="group" aria-label="Node highlight colors">
-                {PS.NODE_COLORS.slice(0, 8).map((c) => <button key={c} type="button" className={`pid-color-swatch${color === c ? ' is-active' : ''}`} style={{ background: c }} aria-label={`Color ${c}`} onClick={() => setColor(c)} />)}
-              </div>
-            )}
           </div>
         )}
         <div className="pid-toolbar-group">
@@ -646,9 +653,10 @@ export function PidStudioScreen({
                   </div>
                 )}
                 <PidTiledCanvas
-                  pdfProxy={pdfProxy} docId={docId} page={page} pageSize={pageSize} onPageSizeChange={setPageSize}
+                  pdfProxy={pdfProxy} docId={docId} page={page} pageSize={pageSize}
+                  onPageSizeChange={(s) => { setPageSize(s); setPageReady(true); }}
                   zoom={zoom} pan={pan} onPanChange={setPan} onZoomAndPanChange={(z, p) => { setZoom(z); setPan(p); }}
-                  onViewportSizeChange={setVpSize} tool={tool} activeNodeId={nodeId || undefined}
+                  onViewportSizeChange={(s) => { setVpSize(s); setVpReady(true); }} tool={tool} activeNodeId={nodeId || undefined}
                   activeColor={color} activeLinetype={linetype} dimOtherNodes={dimOthers}
                   markups={pageMarkups} quickLinks={pageLinks} pins={pagePins} selection={sel}
                   onSelectItem={setSel} onSelectNode={pickNode}
@@ -656,6 +664,20 @@ export function PidStudioScreen({
                   onClickPin={(p) => { const live = PS.livePin(entries, p); setSel({ kind: 'pin', id: p.id }); if (live.nodeId) pickNode(live.nodeId); onSelectPin?.(live); }}
                   onPointToolClick={onPointTool} onCompleteDraft={onCompleteDraft}
                 />
+                {tool === 'node-highlight' && index.nodes.length > 0 && (
+                  <div className="pid-palette pid-palette-floating" role="group" aria-label="Node highlight colors" onPointerDown={(e) => e.stopPropagation()}>
+                    {PS.NODE_COLORS.slice(0, 8).map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        className={`pid-color-swatch${color === c ? ' is-active' : ''}`}
+                        style={{ background: c }}
+                        aria-label={`Color ${c}`}
+                        onClick={() => setColor(c)}
+                      />
+                    ))}
+                  </div>
+                )}
               </>
             )}
 
