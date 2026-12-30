@@ -134,9 +134,11 @@ function buildActionSheet(name: string, study: Study, entries: Entries, hazop: H
 function buildHazopSheet(name: string, study: Study, entries: Entries, hazop: HazopSetup, styles: Styles): XlsxSheet {
   const { index, matrix, nodes, items, report, causeSide } = study;
   const cols = reportColumns(entries).filter((c) => !report.leftOutColumns.includes(c.id)), nodeFields = hazop.nodeFields.filter((f) => !f.hidden);
-  const rows: XlsxCell[][] = [headRow(['Node', ...nodeFields.map((f) => f.name), 'Deviation', 'No.', ...cols.map((c) => c.name)])];
+  const hasIntent = nodes.some(({ node }) => Boolean(node.detail.trim())) && !nodeFields.some((f) => f.name.trim().toLowerCase() === 'design intent');
+  const nodeCols = [...(hasIntent ? ['Design intent'] : []), ...nodeFields.map((f) => f.name)];
+  const rows: XlsxCell[][] = [headRow(['Node', ...nodeCols, 'Deviation', 'No.', ...cols.map((c) => c.name)])];
   const merges: string[] = [];
-  const noColIdx = 1 + nodeFields.length + 1;
+  const noColIdx = 1 + nodeCols.length + 1;
   const mergedColIndices = [noColIdx];
   cols.forEach((col, ci) => {
     if (col.id === 'cause' || causeSide.has(col.id)) mergedColIndices.push(noColIdx + 1 + ci);
@@ -144,7 +146,7 @@ function buildHazopSheet(name: string, study: Study, entries: Entries, hazop: Ha
   const itemLines = (sid: string, k: ItemKind) => linkedItems(entries, index, sid, k).map(({ item }) => `${items.get(item.id)?.ref ?? ''}  ${item.text}`.trim()).join('\n');
   let rIdx = 0;
   for (const { node, number, deviations } of nodes) {
-    const nLbl = `${number}. ${node.text}`, nfVals = nodeFields.map((f) => ownText(f, node));
+    const nLbl = `${number}. ${node.text}`, nfVals = [...(hasIntent ? [node.detail] : []), ...nodeFields.map((f) => ownText(f, node))];
     for (const { deviation, number: devNum, causes } of deviations) {
       const devLbl = `${number}.${devNum} ${deviation.text}`;
       if (!causes.length) {
@@ -177,7 +179,7 @@ function buildHazopSheet(name: string, study: Study, entries: Entries, hazop: Ha
       }
     }
   }
-  return { name, rows, colWidths: computeColWidths(rows, [20, ...nodeFields.map(() => 14), 20, 10, ...cols.map((c) => (c.width === 'wide' ? 32 : c.width === 'narrow' ? 14 : 24))], 56), merges, freezeHeader: true, autoFilter: true, landscape: report.landscape, paper: report.paper };
+  return { name, rows, colWidths: computeColWidths(rows, [20, ...(hasIntent ? [26] : []), ...nodeFields.map(() => 14), 20, 10, ...cols.map((c) => (c.width === 'wide' ? 32 : c.width === 'narrow' ? 14 : 24))], 56), merges, freezeHeader: true, autoFilter: true, landscape: report.landscape, paper: report.paper };
 }
 
 function buildLopaSheet(name: string, study: Study, entries: Entries): XlsxSheet {
