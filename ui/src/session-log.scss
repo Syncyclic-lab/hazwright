@@ -51,7 +51,7 @@
 .psi-quick-add{gap:4px;padding:8px 12px;border-bottom:1px solid var(--hw-stroke);textarea{resize:vertical}}
 .psi-cat-pills,.psi-filter-tabs{display:flex;flex-wrap:wrap;gap:4px}
 .psi-cat-pill{min-height:24px;padding:2px 4px;font-size:11px;border-radius:999px;background:var(--hw-surface-2);color:var(--hw-ink-2);&.selected{border-color:var(--hw-accent);background:var(--hw-selected);color:var(--hw-accent);font-weight:600}&.cat-psi-gap.selected{border-color:var(--hw-danger);background:var(--hw-danger-tint);color:var(--hw-danger)}}
-.psi-add-row{display:grid;grid-template-columns:1fr 110px auto;gap:4px}
+.psi-add-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(92px,118px) auto;gap:6px;select,input{min-width:0;width:100%;overflow:hidden;text-overflow:ellipsis}}
 .psi-filters{gap:6px;padding:8px 12px;border-bottom:1px solid var(--hw-stroke);background:var(--hw-surface-2)}
 .psi-filter-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
 .psi-filter-label{font-size:11px;font-weight:600;color:var(--hw-ink-2);min-width:56px;flex:none}

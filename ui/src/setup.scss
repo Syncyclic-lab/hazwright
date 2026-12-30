@@ -341,6 +341,9 @@ $page-edge: $spacing-05;
       cursor: default;
     }
   }
+  .list-scroll {
+    overflow-x: auto;
+  }
   .list {
     width: 100%;
     margin-bottom: $spacing-03;
@@ -355,6 +358,35 @@ $page-edge: $spacing-05;
     }
     .wide {
       width: 60%;
+    }
+    .rank-name {
+      min-width: 112px;
+      width: 132px;
+    }
+    .rank-name-input {
+      width: 100%;
+      min-width: 100px;
+    }
+    .rank-action {
+      min-width: 210px;
+    }
+    .rank-check {
+      width: 64px;
+      text-align: center;
+      white-space: normal;
+      font-size: 12px;
+      line-height: 1.2;
+    }
+    .rank-days {
+      width: 70px;
+      text-align: center;
+      white-space: normal;
+      font-size: 12px;
+      line-height: 1.2;
+    }
+    .rank-days-input {
+      width: 56px;
+      text-align: center;
     }
     input[type='color'] {
       width: $spacing-08;
