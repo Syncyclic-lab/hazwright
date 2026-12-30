@@ -1,6 +1,6 @@
 // "Study setup": every choice a team can make about a study, in one place,
 // opened from the header. Each part of the program adds one tab.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Action } from './api';
 import { AppearanceTab } from './AppearanceTab';
 import { HazopTab } from './HazopTab';
@@ -54,10 +54,14 @@ type Props = SetupProps & {
 
 export function Setup({ first = TABS[0]!.id, undo: _undo, onUndo: _onUndo, ...props }: Props) {
   const [open, setOpen] = useState(first);
+  const mainRef = useRef<HTMLElement>(null);
   useEffect(() => {
     if (first) setOpen(first);
   }, [first]);
   const { Tab, name, about, id } = TABS.find((t) => t.id === open) ?? TABS[0]!;
+  useEffect(() => {
+    mainRef.current?.scrollTo(0, 0);
+  }, [id]);
   return (
     <div className="body">
       <nav aria-label="Study setup">
@@ -68,7 +72,7 @@ export function Setup({ first = TABS[0]!.id, undo: _undo, onUndo: _onUndo, ...pr
           </button>
         ))}
       </nav>
-      <main className="setup-page">
+      <main ref={mainRef} className="setup-page">
         <header className="setup-head">
           <div>
             <h1>{name}</h1>
