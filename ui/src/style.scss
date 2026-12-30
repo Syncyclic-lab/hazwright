@@ -772,8 +772,10 @@ table.sheet tbody tr.is-selected td {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  min-width: 460px;
+  width: 100%;
+  min-width: 0;
   max-width: 560px;
+  box-sizing: border-box;
   font-size: 13px;
   line-height: 1.45;
 

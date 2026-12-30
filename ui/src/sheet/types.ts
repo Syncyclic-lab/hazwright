@@ -1,0 +1,83 @@
+import type { MouseEvent } from 'react';
+import type { Action } from '../api';
+import type { Column, Width } from '../columns';
+import type { Entries, Entry, Index, ItemKind } from '../model';
+import type { CausePastePlan } from '../paste';
+import type { Matrix } from '../risk';
+import type { ProceedingSlice } from '../scenario-copy';
+import type { ConsequenceCatalog } from '../sheet-model';
+
+export type Stage = Matrix['stages'][number];
+
+export type CopiedConsequence = { id: string; label: string; causeId: string };
+
+export type SelectedSheetCell = {
+  cell: string;
+  causeId: string;
+  scenarioId: string;
+  deviationId: string;
+  columnId: string;
+  ref: string;
+};
+
+export type ParkCellTarget = {
+  nodeId: string;
+  deviationId: string;
+  scenarioId: string;
+  cellKey: string;
+  label: string;
+};
+
+export type Edits = {
+  setText: (id: string, field: 'text' | 'detail', value: string) => void;
+  setValue: (id: string, key: string, value: string) => void;
+  setValues: (id: string, values: Record<string, string>) => void;
+  addCause: (deviation: string, after: string | null, cause: string, then?: (scenario: string, cause?: string) => string) => void;
+  addConsequence: (cause: string, after: string | null) => void;
+  addItem: (scenario: string, kind: ItemKind, text: string) => void;
+  editItem: (link: Entry, item: Entry, text: string, everywhere: boolean) => void;
+  copyCause: (causeId: string) => void;
+  copyScenario: (scenarioId: string) => void;
+  copyScenarioTo?: (scenarioId: string, targetCause: string, after?: string | null) => void;
+  moveConsequence?: (scenarioId: string, targetCause: string, position: number) => void;
+  selectScenario?: (scenarioId: string | null, deviationId?: string) => void;
+  lopa: (scenarioId: string) => void;
+  move: (id: string, by: number) => void;
+  remove: (id: string) => void;
+  bulkDelete: (causeIds: string[], orderedCauseIds: string[], onDone: () => void) => void;
+  batch: (label: string, actions: Action[]) => void;
+  pasteCauses: (plan: CausePastePlan) => void;
+  draft: (cell: string, text: string | null) => void;
+  typing: (scenario: string | null, text: string, cell?: string) => void;
+};
+
+export type LinkedRowItem = { link: Entry; item: Entry; uses: number };
+export type SubRowLinked = { safeguards: LinkedRowItem[]; recommendations: LinkedRowItem[] };
+export type DragDropHint = { causeId: string; scenarioId: string; edge: 'before' | 'after' };
+
+export type LiveCtx = {
+  entries: Entries;
+  index: Index;
+  edits: Edits;
+  nodeId: string;
+  deviationId: string;
+  columns: Column[];
+  consequenceCatalog: ConsequenceCatalog;
+  onOpenBowtie?: (scenarioId: string) => void;
+  onParkCell?: (target: ParkCellTarget) => void;
+  onOpenParkingLot?: () => void;
+  copiedConsequence: CopiedConsequence | null;
+  setCopiedConsequence: (item: CopiedConsequence | null) => void;
+  copiedSlice: ProceedingSlice | null;
+  copyProceeding: (causeId: string, scenarioId: string, columnId: string, ref: string) => void;
+  pasteProceeding: (causeId: string, scenarioId: string) => void;
+  openMoveDialog: (scenarioId: string, sourceCauseId: string, label: string) => void;
+};
+
+export const NARROWEST: Record<Width, number> = { narrow: 96, normal: 124, wide: 164 };
+export const RATING_WIDTHS: Record<Width, number> = { narrow: 120, normal: 134, wide: 158 };
+export const HEAD_WIDTH = 48;
+export const STRIP_WIDTH = 276;
+export const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+export const hold = (event: MouseEvent) => event.preventDefault();
+export const leave = () => (document.activeElement as HTMLElement | null)?.blur();

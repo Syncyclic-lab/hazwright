@@ -1,10 +1,12 @@
 // The report builder: choose what goes in on the left, see the pages on the right, and save as PDF/Word/Excel/HTML.
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import { api, type Action } from './api';
+import { appearanceOf } from './appearance';
 import { DragHandle } from './DragHandle';
 import type { InteractiveHtmlExtras } from './export-html';
 import { Field } from './Field';
 import { layout, setupOf as hazopOf } from './hazop';
+import { useSyncedText } from './hooks/useSyncedText';
 import { scientific } from './lopa';
 import { buildIndex, type Entries } from './model';
 import { renderReportPidImages, type RenderedReportImage } from './pid-render';
@@ -13,7 +15,7 @@ import { auditStudy, qualitySummaryText } from './quality';
 import type { Answer, Ask } from './report-worker';
 import {
   DETAIL_FIELDS, detailsOf, isRepeatableSection, nodeKey, pictureOf, reportOf,
-  type Margins, type Orientation, type Paper, type ReportEdit, type ReportOption, type ReportSetup, type Section, type SectionField, type Slot, type TextAlign,
+  type Margins, type Orientation, type Paper, type ReportEdit, type ReportOption, type ReportSetup, type Section, type SectionField, type SectionKind, type Slot, type TextAlign,
 } from './report';
 import { matrixOf } from './risk';
 import { buildAttendanceMatrix, formatAttendanceMatrixMarkdown, formatParkingLotAppendix, sessionsOf } from './session-log';
@@ -79,15 +81,7 @@ function useBuilder() {
 }
 
 function Lines({ label, value, onCommit, placeholder }: { label: string; value: string; onCommit: (text: string) => void; placeholder?: string }) {
-  const [text, setText] = useState(value);
-  const saved = useRef(value);
-  useEffect(() => {
-    const previous = saved.current;
-    if (previous !== value) {
-      saved.current = value;
-      setText((cur) => (cur === previous ? value : cur));
-    }
-  }, [value]);
+  const [text, setText] = useSyncedText(value);
   return (
     <textarea
       aria-label={label}
@@ -154,6 +148,7 @@ export function ReportScreen({ entries, title, send, onExportStudy, onOpenQualit
 
   const index = useMemo(() => buildIndex(entries), [entries]);
   const quality = useMemo(() => auditStudy(entries, index), [entries, index]);
+  const studyAppearance = useMemo(() => appearanceOf(entries), [entries]);
 
   const latest = useRef(entries);
   latest.current = entries;
@@ -165,6 +160,32 @@ export function ReportScreen({ entries, title, send, onExportStudy, onOpenQualit
   const [problem, setProblem] = useState('');
   const [imported, setImported] = useState<string[]>([]);
   const [actionSyncOpen, setActionSyncOpen] = useState(false);
+  const [openSectionId, setOpenSectionId] = useState<string | null>(null);
+  const prevSectionIdsRef = useRef<Set<string> | null>(null);
+
+  useEffect(() => {
+    const prev = prevSectionIdsRef.current;
+    if (!prev) return;
+    const added = report.sections.find((s) => !prev.has(s.id));
+    if (!added) return;
+    prevSectionIdsRef.current = null;
+    setOpenSectionId(added.id);
+    requestAnimationFrame(() => {
+      const li = document.querySelector<HTMLElement>(`li[data-section-id="${CSS.escape(added.id)}"]`);
+      li?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+  }, [report.sections]);
+
+  const insertBlock = (kind: SectionKind, blockTitle: string, orientation?: Orientation) => {
+    prevSectionIdsRef.current = new Set(report.sections.map((s) => s.id));
+    edit({
+      change: 'addBlock',
+      kind,
+      title: blockTitle,
+      ...(orientation ? { orientation } : {}),
+      ...(openSectionId ? { after: openSectionId } : {}),
+    });
+  };
 
   useEffect(() => {
     let stale = false;
@@ -386,10 +407,10 @@ export function ReportScreen({ entries, title, send, onExportStudy, onOpenQualit
         <section>
           <h2>Sections</h2>
           <div className="report-insert-bar" role="toolbar" aria-label="Insert report block">
-            <Button kind="subtle" onClick={() => edit({ change: 'addBlock', kind: 'text', title: 'New text block' })}>+ Text</Button>
-            <Button kind="subtle" onClick={() => edit({ change: 'addBlock', kind: 'table', title: 'Custom table' })}>+ Table</Button>
-            <Button kind="subtle" onClick={() => edit({ change: 'addBlock', kind: 'pid', title: 'Highlighted P&ID', orientation: 'landscape' })}>+ Highlighted P&ID</Button>
-            <Button kind="subtle" onClick={() => edit({ change: 'addBlock', kind: 'pagebreak', title: 'Page break' })}>+ Page break</Button>
+            <Button kind="subtle" onClick={() => insertBlock('text', 'New text block')}>+ Text</Button>
+            <Button kind="subtle" onClick={() => insertBlock('table', 'Custom table')}>+ Table</Button>
+            <Button kind="subtle" onClick={() => insertBlock('pid', 'Highlighted P&ID', 'landscape')}>+ Highlighted P&ID</Button>
+            <Button kind="subtle" onClick={() => insertBlock('pagebreak', 'Page break')}>+ Page break</Button>
           </div>
           <ul className="report-sections drag-list">
             {report.sections.map((section, i) => {
@@ -422,6 +443,8 @@ export function ReportScreen({ entries, title, send, onExportStudy, onOpenQualit
                     section={section}
                     index={i}
                     count={report.sections.length}
+                    isOpen={openSectionId === section.id}
+                    onToggleOpen={(open) => setOpenSectionId((prev) => (open ? section.id : prev === section.id ? null : prev))}
                     edit={edit}
                   />
                   {(kindBadge || orientBadge) && (
@@ -481,7 +504,14 @@ export function ReportScreen({ entries, title, send, onExportStudy, onOpenQualit
             ))}
             <label>
               Accent colour
-              <Colour value={report.accent} onCommit={(c) => set('accent', c)} />
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <Colour value={report.accent} onCommit={(c) => set('accent', c)} />
+                {report.accent.toLowerCase() !== studyAppearance.accentColor.toLowerCase() && (
+                  <Button kind="subtle" onClick={() => set('accent', studyAppearance.accentColor)}>
+                    Match Study Setup
+                  </Button>
+                )}
+              </span>
             </label>
             <label className="tick">
               <input type="checkbox" checked={report.pageNumbers} onChange={(e) => set('pageNumbers', String(e.target.checked))} />
@@ -539,6 +569,8 @@ function SectionChoices({
   section,
   index,
   count,
+  isOpen,
+  onToggleOpen,
   edit,
 }: {
   entries: Entries;
@@ -546,6 +578,8 @@ function SectionChoices({
   section: Section;
   index: number;
   count: number;
+  isOpen: boolean;
+  onToggleOpen: (open: boolean) => void;
   edit: (c: ReportEdit) => void;
 }) {
   const set = (field: SectionField, value: string) => edit({ change: 'setSection', id: section.id, field, value });
@@ -556,7 +590,13 @@ function SectionChoices({
   const selectedPageCount = selectedDoc ? Math.max(1, selectedDoc.pageCount || 1) : 0;
 
   return (
-    <details>
+    <details
+      open={isOpen}
+      onToggle={(e) => {
+        const nowOpen = e.currentTarget.open;
+        if (nowOpen !== isOpen) onToggleOpen(nowOpen);
+      }}
+    >
       <summary>{section.title || 'No title'}</summary>
       <div className="report-section">
         <div className="report-section-row">

@@ -4,6 +4,7 @@ import { layout, setupOf as hazopOf } from './hazop';
 import { causeCountLabel, type Entries, type Index } from './model';
 import {
   auditStudy,
+  BULK_NOISE_RULES,
   BUILTIN_RULES,
   CATEGORY_LABELS,
   CATEGORY_ORDER,
@@ -169,13 +170,29 @@ export function QualityScreen({
   const audit = useMemo(() => auditProp ?? auditStudy(entries, index, allowFormulas), [auditProp, entries, index, allowFormulas]);
   const devs = useMemo(() => deviationOverviews(index, entries), [index, entries]);
   const ruleCounts = useMemo(() => ruleSummaryCounts(audit.findings), [audit.findings]);
+  const bulkNoiseCount = useMemo(
+    () => audit.findings.filter((f) => BULK_NOISE_RULES.has(f.rule)).length,
+    [audit.findings],
+  );
+  const [hideNoisePref, setHideNoisePref] = useState<boolean | null>(null);
+  const hideBulkNoise = hideNoisePref ?? bulkNoiseCount >= 25;
   const vis = useMemo(
-    () => filterFindings(audit.findings, { severity: flt.sev, category: flt.cat, rule: flt.rule, query: flt.q }),
-    [audit.findings, flt],
+    () =>
+      filterFindings(audit.findings, {
+        severity: flt.sev,
+        category: flt.cat,
+        rule: flt.rule,
+        query: flt.q,
+        hideBulkNoise,
+      }),
+    [audit.findings, flt, hideBulkNoise],
   );
 
-  const hasF = flt.sev !== 'all' || flt.cat !== 'all' || flt.rule !== 'all' || flt.q.trim().length > 0;
-  const reset = () => setFlt({ sev: 'all', cat: 'all', rule: 'all', q: '' });
+  const hasF = flt.sev !== 'all' || flt.cat !== 'all' || flt.rule !== 'all' || flt.q.trim().length > 0 || hideBulkNoise;
+  const reset = () => {
+    setFlt({ sev: 'all', cat: 'all', rule: 'all', q: '' });
+    setHideNoisePref(false);
+  };
   const { counts: c, health: h } = audit;
   const tone = c.error > 0 ? 'is-error' : c.warning > 0 ? 'is-warn' : 'is-healthy';
   const done = h.deviationsWithCauses + h.deviationsResolved;
@@ -621,6 +638,17 @@ export function QualityScreen({
               </option>
             ))}
           </select>
+          {bulkNoiseCount > 0 && (
+            <button
+              type="button"
+              className="quality-filter-pill"
+              data-testid="quality-noise-toggle"
+              aria-pressed={hideBulkNoise}
+              onClick={() => setHideNoisePref(!hideBulkNoise)}
+            >
+              {hideBulkNoise ? `Hiding ${bulkNoiseCount} unrated/empty · Show all` : `Hide unrated/empty (${bulkNoiseCount})`}
+            </button>
+          )}
           <input
             type="search"
             className="quality-search"

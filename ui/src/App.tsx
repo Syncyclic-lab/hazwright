@@ -1,29 +1,27 @@
 // Holds the screen's copy of the study, sends each action to Rust,
 // and applies the small patch that comes back.
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
-import { api, lanRoom, room, type Action, type LanStatus, type ScenarioItemInput } from './api';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { api, room, type Action, type ScenarioItemInput } from './api';
 import { APPEARANCE_ID, appearanceOf, applyAppearanceToDocument } from './appearance';
 import { evaluateAutoLopa } from './auto-lopa';
 import type { AiSuggestion, AiTaskId } from './ai';
 import type { BowtieDiagram } from './bowtie';
 import { planBulkDelete } from './bulk';
-import type { ChecklistQuestion } from './checklists';
 import { newId } from './columns';
 import { Commands, type Command } from './Commands';
 import { useDensity } from './density';
 import { DropHint, useFileDrop } from './drop';
 import { fit } from './fit';
-import { governanceOf, type ParkingCategory } from './governance';
+import { governanceOf } from './governance';
 import { setupOf } from './hazop';
 import { LanShareDialog } from './LanShareDialog';
-import { NOTHING, recorded } from './lookback';
 import { formatNumber, KEY as LOPA_KEY, summarize } from './lopa';
 import { Lopa } from './LopaScreen';
 import { Menu } from './Menu';
 import type { StudyMode } from './methodologies';
 import {
   applyPatch, buildIndex, causeCountLabel, causeText, DEFAULT_DEVIATIONS, scenariosOf, toEntries,
-  type Draft, type Entries, type Entry, type Index, type Opened, type Patch, type RoomData, type RoomViewMode,
+  type Draft, type Entries, type Entry, type Index, type Opened, type Patch,
 } from './model';
 import { NewStudy, type NewStudyChoice } from './NewStudy';
 import type { CausePastePlan } from './paste';
@@ -32,16 +30,15 @@ import {
   type PidEdit, type PidPhaPin, type PidViewport,
 } from './pid-studio';
 import type { CreatePhaFromPinRequest, CreatePhaFromPinResult } from './PidStudioScreen';
-import { discussing, parseLiveEdit } from './projector';
 import {
-  applyProjectEdit, defaultModulesForMode, projectOf, serializeProjectConfig,
+  defaultModulesForMode, projectOf, serializeProjectConfig,
   type LinkedFileKind, type ModuleKey, type ProjectConfig,
 } from './projects';
 import {
   auditStudy, DEVIATION_STATUS_KEY, isDeviationResolved, qualitySummaryText,
   type DeviationStatus, type JumpTarget,
 } from './quality';
-import { qualityConfigOf, setQualityConfigAction } from './quality-rules';
+import { setQualityConfigAction } from './quality-rules';
 import { addTemplate, remember, sortDropped, tally } from './recent';
 import type { RegisterTab } from './registers';
 import { ReportScreen } from './ReportScreen';
@@ -50,9 +47,8 @@ import { matrixOf } from './risk';
 import { lopaPills } from './row';
 import { latestEvery, replaces, typedText } from './saving';
 import {
-  ATTENDEE_DISCIPLINES, addParkingLotItem, formatLocalDate, getActiveSession, inferDiscipline,
-  promoteParkingLotItem, serializeSessionLog, sessionsOf, stampNodeInActiveSession,
-  type AttendeeDiscipline, type ParkingLotCategory, type ParkingLotItem, type SessionAttendee, type SessionLogData, type WorkshopSession,
+  addParkingLotItem, getActiveSession, promoteParkingLotItem, serializeSessionLog, sessionsOf,
+  type ParkingLotItem, type SessionLogData,
 } from './session-log';
 import { SessionStampBar } from './SessionStampBar';
 import { Setup, TABS } from './Setup';
@@ -68,10 +64,30 @@ import { StudyTree } from './StudyTree';
 import { buildTagCatalog, type TagCatalogEntry } from './tags';
 import { Button, Dialog, Message } from './ui';
 import { Welcome } from './Welcome';
+import {
+  KeysPopover, LazyAiAssistant, LazyBowtieScreen, LazyChecklistsScreen, LazyCmmsScreen,
+  LazyDailyWrapUp, LazyFindReplace, LazyImport, LazyMethodologyScreen, LazyPidStudioScreen,
+  LazyProjectsScreen, LazyPsiDrawer, LazyQualityScreen, LazyQuickParkingLot, LazyRegistersScreen,
+  LazyRevalidationScreen, type SectionName,
+} from './app/lazy-screens';
+import {
+  buildLegacyGovernanceMigration, mapGovParkingCategory, resolveNodeIdBeforeAction,
+  undoLabelForAction, withSessionStamp,
+} from './app/study-actions';
+import { useFormulaTrust } from './hooks/useFormulaTrust';
+import { useLanShare } from './hooks/useLanShare';
+import { useRoomSync } from './hooks/useRoomSync';
 import './session-log.scss';
 
+export {
+  buildLegacyGovernanceMigration,
+  mapGovParkingCategory,
+  resolveNodeIdBeforeAction,
+  undoLabelForAction,
+  withSessionStamp,
+};
+
 type AuditResult = ReturnType<typeof auditStudy>;
-type SectionName = Extract<Action, { do: 'setSection' }>['section'];
 type Study = { path: string; title: string; entries: Entries; undo: string | null; redo: string | null; encrypted: boolean };
 type Unsaved = { action: Action; words: string; reason: string };
 type DeleteConfirm = {
@@ -103,133 +119,6 @@ type UnlockState = {
 type View =
   | 'projects' | 'hazop' | 'lopa' | 'pid' | 'checklists' | 'bowtie' | 'methodologies'
   | 'registers' | 'revalidation' | 'cmms' | 'quality' | 'report' | 'setup';
-
-const lazyPick = <M, K extends keyof M>(load: () => Promise<M>, key: K) =>
-  lazy(() => load().then((m) => ({ default: m[key] as unknown as ComponentType<M[K] extends ComponentType<infer P> ? P : never> })));
-
-const LazyImport = lazyPick(() => import('./ImportScreen'), 'Import');
-const LazyPidStudioScreen = lazyPick(() => import('./PidStudioScreen'), 'PidStudioScreen');
-const LazyCmmsScreen = lazyPick(() => import('./CmmsScreen'), 'CmmsScreen');
-const LazyQualityScreen = lazyPick(() => import('./QualityScreen'), 'QualityScreen');
-const LazyRegistersScreen = lazyPick(() => import('./RegistersScreen'), 'RegistersScreen');
-const LazyQuickParkingLot = lazyPick(() => import('./GovernanceScreen'), 'QuickParkingLot');
-const LazyAiAssistant = lazyPick(() => import('./AiAssistant'), 'AiAssistant');
-const LazyDailyWrapUp = lazyPick(() => import('./DailyWrapUp'), 'DailyWrapUp');
-const LazyPsiDrawer = lazyPick(() => import('./PsiDrawer'), 'PsiDrawer');
-const LazyFindReplace = lazyPick(() => import('./FindReplace'), 'FindReplace');
-
-const LazyMethodologyScreen = lazy(async () => {
-  const [{ MethodologyScreen }, { applyMethodologyEdit, methodologiesOf }] = await Promise.all([
-    import('./MethodologyScreen'), import('./methodologies'),
-  ]);
-  return {
-    default: ({ entries, onUpdate }: { entries: Entries; onUpdate: (build: (cur: Entries) => string) => void }) => {
-      const data = useMemo(() => methodologiesOf(entries), [entries]);
-      return (
-        <MethodologyScreen
-          entries={entries} data={data}
-          onEdit={(e) => onUpdate((cur) => JSON.stringify(applyMethodologyEdit(methodologiesOf(cur), e)))}
-        />
-      );
-    },
-  };
-});
-
-const LazyChecklistsScreen = lazy(async () => {
-  const [{ ChecklistsScreen }, cl] = await Promise.all([import('./ChecklistsScreen'), import('./checklists')]);
-  return {
-    default: (p: {
-      entries: Entries; onUpdate: (build: (cur: Entries) => string) => void; onJumpToNode: (id: string) => void; undo: string | null; onUndo: () => void;
-      onPromote: (q: ChecklistQuestion, nodeId: string | undefined, mark: (id: string) => void) => void;
-    }) => {
-      const data = useMemo(() => {
-        const s = cl.checklistsOf(p.entries);
-        return s.checklists.length ? s : cl.migrateFromGovernance(governanceOf(p.entries).checklists);
-      }, [p.entries]);
-      const edit = (e: Parameters<typeof cl.applyChecklistEdit>[1]) =>
-        p.onUpdate((cur) => {
-          const s = cl.checklistsOf(cur);
-          const base = s.checklists.length ? s : cl.migrateFromGovernance(governanceOf(cur).checklists);
-          return JSON.stringify(cl.applyChecklistEdit(base, e));
-        });
-      return (
-        <ChecklistsScreen
-          entries={p.entries} data={data} onEdit={edit} onJumpToNode={p.onJumpToNode} undo={p.undo} onUndo={p.onUndo}
-          onPromoteToRecommendation={(cid, q, nid) =>
-            p.onPromote(q, nid, (promotedItemId) => edit({ change: 'markPromoted', checklistId: cid, questionId: q.id, promotedItemId }))
-          }
-        />
-      );
-    },
-  };
-});
-
-const LazyBowtieScreen = lazy(async () => {
-  const [{ BowtieScreen }, { bowtiesOf }] = await Promise.all([import('./BowtieScreen'), import('./bowtie')]);
-  return {
-    default: (p: { activeId: string; entries: Entries; index: Index; onSave: (json: string) => void; onExportSvg: (d: BowtieDiagram, svg: string) => void }) => {
-      const raw = useMemo(() => bowtiesOf(p.entries), [p.entries]);
-      const data = useMemo(() => {
-        const hit = p.activeId ? raw.diagrams.find((d) => d.id === p.activeId) : undefined;
-        return hit ? { diagrams: [hit, ...raw.diagrams.filter((d) => d.id !== p.activeId)] } : raw;
-      }, [raw, p.activeId]);
-      return <BowtieScreen key={p.activeId || 'bowtie'} entries={p.entries} index={p.index} data={data} onSave={(n) => p.onSave(JSON.stringify(n))} onExportSvg={p.onExportSvg} />;
-    },
-  };
-});
-
-const LazyRevalidationScreen = lazy(async () => {
-  const [{ RevalidationScreen }, rev] = await Promise.all([import('./RevalidationScreen'), import('./revalidation')]);
-  return {
-    default: (p: {
-      entries: Entries; studyTitle: string; onSaveSection: (s: SectionName, json: string) => void;
-      onLoadBaseline: () => Promise<{ label: string; records: StudyRecord[] } | null>; onJumpToNode: (id: string) => void;
-    }) => (
-      <RevalidationScreen
-        entries={p.entries} studyTitle={p.studyTitle} onLoadBaseline={p.onLoadBaseline} onJumpToNode={p.onJumpToNode}
-        onSaveRevalidation={(n) => p.onSaveSection('revalidation', rev.serializeRevalidationData(n))}
-        onSaveAttachments={(n) => p.onSaveSection('attachments', rev.serializeAttachmentsData(n))}
-      />
-    ),
-  };
-});
-
-const LazyProjectsScreen = lazy(async () => {
-  const [{ ProjectsScreen }, bt, cl, meth] = await Promise.all([
-    import('./ProjectsScreen'), import('./bowtie'), import('./checklists'), import('./methodologies'),
-  ]);
-  return {
-    default: (p: {
-      config: ProjectConfig | null; entries: Entries; index: Index; baseCounts: Partial<Record<ModuleKey, number>>;
-      currentStudyPath: string; onUpdate: (build: (cur: Entries) => string) => void; onOpenModule: (mod: ModuleKey) => void;
-      onOpenStudy: (path: string) => void; onCreateStudy: () => void;
-      onPickLinkedFile: (kind: LinkedFileKind) => Promise<{ name: string; path: string } | null>;
-    }) => {
-      const moduleCounts = useMemo<Partial<Record<ModuleKey, number>>>(() => {
-        const s = cl.checklistsOf(p.entries);
-        const c = s.checklists.length ? s : cl.migrateFromGovernance(governanceOf(p.entries).checklists);
-        return {
-          ...p.baseCounts, checklists: c.checklists.length,
-          bowties: bt.bowtiesOf(p.entries).diagrams.length, methodologies: meth.methodologiesOf(p.entries).assessments.length,
-        };
-      }, [p.entries, p.baseCounts]);
-      return (
-        <ProjectsScreen
-          config={p.config} entries={p.entries} index={p.index} moduleCounts={moduleCounts} currentStudyPath={p.currentStudyPath}
-          onEditProject={(e) => p.onUpdate((cur) => serializeProjectConfig(applyProjectEdit(projectOf(cur), e)))} onOpenModule={p.onOpenModule}
-          onOpenStudy={p.onOpenStudy} onCreateStudy={p.onCreateStudy} onPickLinkedFile={p.onPickLinkedFile}
-        />
-      );
-    },
-  };
-});
-
-const KEY_HELP = [
-  ['Enter', 'Save and move on'], ['Ctrl+Enter', 'New cause'], ['Down, then Enter', 'Reuse wording'],
-  ['Ctrl+Z, Ctrl+Y', 'Undo, redo'], ['Ctrl+D', 'Copy cause'], ['Ctrl+E', 'Shared words: all rows or one'],
-  ['Ctrl+F, Ctrl+H', 'Find, replace'], ['Ctrl+Shift+N', 'Quick parking lot'], ['Ctrl+Shift+Q', 'PSI / Parking Lot drawer'],
-  ['Ctrl+Shift+A', 'AI Assistant'], ['Ctrl+Shift+D', 'Row spacing'], ['Ctrl+Shift+P', 'Freeze Room view'], ['Ctrl+K', 'Any command'],
-];
 
 const GO_TO_SPECS: { view: View; name: string; keys?: string; keywords?: string; registersTab?: RegisterTab }[] = [
   { view: 'projects', name: 'Go to Project', keywords: 'hub modules study mode files' },
@@ -267,64 +156,8 @@ const TOOL_ITEMS: { view: View; label: string; shortLabel: string; registersTab?
 
 const EMPTY_MAP: Entries = new Map();
 const EMPTY_TAGS: TagCatalogEntry[] = [];
-const DEFAULT_GOV_CHECKLIST_IDS = new Set(['human-factors', 'facility-siting', 'previous-incidents']);
 const baseFileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 const created = (patch: Patch, kind: Entry['kind']) => patch.changes.find((c) => !c.before && c.after?.kind === kind)?.after;
-
-export function mapGovParkingCategory(cat: ParkingCategory): ParkingLotCategory {
-  if (cat === 'question') return 'question';
-  if (cat === 'data-needed') return 'psi-gap';
-  if (cat === 'action') return 'action';
-  if (cat === 'follow-up') return 'follow-up';
-  return 'off-topic';
-}
-
-function KeysPopover() {
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (e: globalThis.MouseEvent) => {
-      if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKeyDown = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('mousedown', onPointerDown, true);
-    document.addEventListener('keydown', onKeyDown, true);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown, true);
-      document.removeEventListener('keydown', onKeyDown, true);
-    };
-  }, [open]);
-
-  return (
-    <div ref={box} className="keys">
-      <Button
-        kind="subtle"
-        className="keys-trigger"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-      >
-        Keys
-      </Button>
-      {open && (
-        <div className="keys-popover" role="dialog" aria-label="Keyboard shortcuts">
-          <dl>
-            {KEY_HELP.map(([keys, does]) => (
-              <div key={keys}>
-                <dt>{keys}</dt>
-                <dd>{does}</dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-      )}
-    </div>
-  );
-}
 
 function sameTagCatalog(a: TagCatalogEntry[], b: TagCatalogEntry[]) {
   if (a.length !== b.length) return false;
@@ -339,209 +172,6 @@ const isPassphraseError = (reason: unknown) =>
   /This study is encrypted|That passphrase did not unlock|PassphraseRequired/.test(String(reason));
 
 const isDamagedError = (reason: unknown) => /damaged/i.test(String(reason));
-
-function enclosingNodeId(entries: Entries, id: string | null | undefined): string | null {
-  for (let cur = id ? entries.get(id) : undefined, g = 0; cur && g < 12; g++) {
-    if (cur.kind === 'node') return cur.id;
-    cur = cur.parent ? entries.get(cur.parent) : undefined;
-  }
-  return null;
-}
-
-export function resolveNodeIdBeforeAction(entries: Entries, action: Action): string | null {
-  switch (action.do) {
-    case 'addDeviation': return action.node;
-    case 'addScenario': return enclosingNodeId(entries, action.deviation);
-    case 'addConsequence': return enclosingNodeId(entries, action.cause);
-    case 'mergeCauses': return enclosingNodeId(entries, action.into);
-    case 'addItem': return enclosingNodeId(entries, action.scenario);
-    case 'editItem': return enclosingNodeId(entries, action.link);
-    case 'setText': case 'setValues': case 'copyScenario': case 'copyCause': case 'move': case 'delete':
-      return enclosingNodeId(entries, action.id);
-    case 'copyScenarioTo': case 'moveConsequence':
-      return enclosingNodeId(entries, action.targetCause) ?? enclosingNodeId(entries, action.id);
-    case 'batch':
-      for (const sub of action.actions) {
-        const found = resolveNodeIdBeforeAction(entries, sub);
-        if (found) return found;
-      }
-      return null;
-    default: return null;
-  }
-}
-
-export function undoLabelForAction(action: Action): string {
-  switch (action.do) {
-    case 'addNode': return 'add node';
-    case 'addDeviation': return 'add deviation';
-    case 'addScenario': return 'add cause';
-    case 'addConsequence': return 'add consequence';
-    case 'copyScenario': return 'copy consequence';
-    case 'copyScenarioTo': return 'paste consequence';
-    case 'moveConsequence': return 'move consequence';
-    case 'copyCause': return 'copy cause';
-    case 'mergeCauses': return 'merge causes';
-    case 'setText': return 'edit text';
-    case 'setValues':
-      return Object.keys(action.values).every((k) => k.startsWith('risk.')) ? 'rate risk' : 'edit value';
-    case 'matrix': return 'change risk matrix';
-    case 'addLopa': return 'add LOPA';
-    case 'copyLopa': return 'copy LOPA';
-    case 'addLopaRow': return action.kind === 'layer' ? 'add protection layer' : 'add modifier';
-    case 'lopa': return 'change LOPA setup';
-    case 'hazop': return 'change HAZOP setup';
-    case 'report': return 'change report';
-    case 'governance': return 'change governance';
-    case 'setSection': return `edit ${action.section}`;
-    case 'useSetup': return 'load setup file';
-    case 'addItem': return action.kind === 'safeguard' ? 'add safeguard' : 'add recommendation';
-    case 'editItem': return action.everywhere ? 'reword everywhere' : 'reword here';
-    case 'delete': return 'delete';
-    case 'move': return 'move';
-    case 'batch': return action.label || 'batch edit';
-  }
-}
-
-function actionTouchesSessions(action: Action): boolean {
-  if (action.do === 'setSection' && action.section === 'sessions') return true;
-  if (action.do === 'batch') return action.actions.some(actionTouchesSessions);
-  return false;
-}
-
-/** Bundles an active-session node stamp into the same undoable batch as the edit (B4). */
-export function withSessionStamp(entries: Entries, action: Action): Action {
-  if (actionTouchesSessions(action)) return action;
-  const currentSessions = sessionsOf(entries);
-  const activeSession = getActiveSession(currentSessions);
-  if (!activeSession) return action;
-  const stampedId = resolveNodeIdBeforeAction(entries, action);
-  if (!stampedId || activeSession.touchedNodeIds.includes(stampedId)) return action;
-  const stampAction: Action = {
-    do: 'setSection',
-    section: 'sessions',
-    json: serializeSessionLog(stampNodeInActiveSession(currentSessions, stampedId)),
-  };
-  if (action.do === 'batch') {
-    return { do: 'batch', label: action.label, actions: [...action.actions, stampAction] };
-  }
-  return { do: 'batch', label: undoLabelForAction(action), actions: [action, stampAction] };
-}
-
-/** Idempotently migrates legacy `setup:governance` parking lot, sessions, and checklists into unified stores and clears the legacy copies (B5, N2). */
-export async function buildLegacyGovernanceMigration(entries: Entries): Promise<Action[]> {
-  if (!entries.has('setup:governance')) return [];
-  const gov = governanceOf(entries);
-  const actions: Action[] = [];
-
-  const hasLegacyParking = gov.parkingLot.length > 0;
-  const hasLegacySessions = gov.sessions.length > 0;
-  const hasGovChecklistData = (c: (typeof gov.checklists)[number]) =>
-    !DEFAULT_GOV_CHECKLIST_IDS.has(c.id) ||
-    c.questions.some((q) => q.status !== 'unanswered' || q.notes.trim() || q.recommendationText?.trim());
-  const hasLegacyChecklists = gov.checklists.some(hasGovChecklistData);
-
-  if (!hasLegacyParking && !hasLegacySessions && !hasLegacyChecklists) return [];
-
-  const curSessions = sessionsOf(entries);
-  let nextSessions = curSessions;
-  let sessionsChanged = false;
-
-  const existingParkingIds = new Set(curSessions.parkingLot.map((p) => p.id));
-  const migratedParking = gov.parkingLot
-    .filter((item) => item.text.trim() && !existingParkingIds.has(item.id))
-    .map((item) => ({
-      id: item.id,
-      category: mapGovParkingCategory(item.category),
-      title: item.text.trim(),
-      detail: item.resolution?.trim() ?? '',
-      ...(item.nodeId ? { nodeId: item.nodeId } : {}),
-      ...(item.deviationId ? { deviationId: item.deviationId } : {}),
-      owner: item.owner?.trim() ?? '',
-      resolved: item.status === 'resolved' || item.status === 'promoted',
-      createdAt: item.createdAt || new Date().toISOString(),
-    }));
-  if (migratedParking.length) {
-    nextSessions = { ...nextSessions, parkingLot: [...nextSessions.parkingLot, ...migratedParking] };
-    sessionsChanged = true;
-  }
-
-  const existingSessionIds = new Set(curSessions.sessions.map((s) => s.id));
-  const memberById = new Map(gov.members.map((m) => [m.id, m]));
-  const migratedSessions: WorkshopSession[] = gov.sessions
-    .filter((gs) => !existingSessionIds.has(gs.id))
-    .map((gs) => {
-      const attendees: SessionAttendee[] = gs.attendeeIds
-        .map((mid) => memberById.get(mid))
-        .filter((m): m is NonNullable<typeof m> => Boolean(m && m.name.trim()))
-        .map((m) => {
-          const disc = (ATTENDEE_DISCIPLINES as readonly string[]).includes(m.discipline)
-            ? (m.discipline as AttendeeDiscipline)
-            : inferDiscipline(`${m.discipline} ${m.role}`);
-          return {
-            id: m.id,
-            name: m.name.trim(),
-            role: m.role.trim(),
-            discipline: disc,
-            qualifications: '',
-            ...(m.company.trim() ? { company: m.company.trim() } : {}),
-          };
-        });
-      return {
-        id: gs.id,
-        label: gs.label.trim() || 'Workshop Session',
-        date: gs.date || formatLocalDate(),
-        startTime: '08:00',
-        ...(gs.notes.trim() ? { notes: gs.notes.trim() } : {}),
-        attendees,
-        touchedNodeIds: [],
-      };
-    });
-  if (migratedSessions.length) {
-    nextSessions = { ...nextSessions, sessions: [...nextSessions.sessions, ...migratedSessions] };
-    sessionsChanged = true;
-  }
-
-  if (sessionsChanged) {
-    actions.push({ do: 'setSection', section: 'sessions', json: serializeSessionLog(nextSessions) });
-  }
-
-  if (hasLegacyChecklists) {
-    const cl = await import('./checklists');
-    if (!entries.has('setup:checklists')) {
-      const migrated = cl.migrateFromGovernance(gov.checklists);
-      if (migrated.checklists.length) {
-        actions.push({ do: 'setSection', section: 'checklists', json: JSON.stringify(migrated) });
-      }
-    } else {
-      const existing = cl.checklistsOf(entries);
-      const existingIds = new Set(existing.checklists.map((c) => c.id));
-      const missing = gov.checklists.filter((c) => !existingIds.has(c.id) && hasGovChecklistData(c));
-      if (missing.length) {
-        const migratedMissing = cl.migrateFromGovernance(missing).checklists;
-        actions.push({
-          do: 'setSection',
-          section: 'checklists',
-          json: JSON.stringify({ checklists: [...existing.checklists, ...migratedMissing] }),
-        });
-      }
-    }
-  }
-
-  actions.push({
-    do: 'governance',
-    edit: {
-      change: 'replace',
-      data: {
-        ...gov,
-        parkingLot: [],
-        sessions: [],
-        checklists: [],
-      },
-    },
-  });
-
-  return actions;
-}
 
 function primaryViewForMode(mode: StudyMode): View {
   if (mode === 'lopa-only') return 'lopa';
@@ -563,7 +193,6 @@ export function App() {
   const [findOpen, setFindOpen] = useState<'find' | 'replace' | null>(null);
   const [quickParkingOpen, setQuickParkingOpen] = useState(false);
   const [parkCellTarget, setParkCellTarget] = useState<ParkCellTarget | null>(null);
-  const [formulasApproved, setFormulasApproved] = useState(true);
   const [wrapUpOpen, setWrapUpOpen] = useState(false);
   const [psiDrawerOpen, setPsiDrawerOpen] = useState(false);
   const [activeBowtieId, setActiveBowtieId] = useState('');
@@ -589,13 +218,6 @@ export function App() {
   const [noteUndo, setNoteUndo] = useState(false);
   const [unsaved, setUnsaved] = useState<Unsaved[]>([]);
   const [density, switchDensity] = useDensity();
-  const [roomOpen, setRoomOpen] = useState(false);
-  const [roomFrozen, setRoomFrozen] = useState(false);
-  const [lanShareOpen, setLanShareOpen] = useState(false);
-  const [lanStatus, setLanStatus] = useState<LanStatus | null>(null);
-  const [lanBusy, setLanBusy] = useState(false);
-  const [lanError, setLanError] = useState<string | null>(null);
-  const lanRunning = Boolean(lanStatus?.running);
   const [activeScenarioId, setActiveScenarioId] = useState<string | null>(null);
   const [allDeviationsView, setAllDeviationsView] = useState(false);
   const [copiedConsequence, setCopiedConsequence] = useState<CopiedConsequence | null>(null);
@@ -621,6 +243,7 @@ export function App() {
   }, []);
 
   const entries = study?.entries ?? EMPTY_MAP;
+  const { formulasApproved, approveFormulas, resetSessionTrust } = useFormulaTrust(entries);
   const index = useMemo(() => buildIndex(entries), [entries]);
   const sheets = useMemo(() => (study ? summarize(study.entries, index) : []), [study, index]);
 
@@ -683,7 +306,6 @@ export function App() {
   const selectNext = useRef(false);
   const typing = useRef<{ scenario: string | null; cell: string | null; text: string }>({ scenario: null, cell: null, text: '' });
   const stayOpen = useRef(false);
-  const roomData = useRef<RoomData | null>(null);
   const studyRef = useRef<Study | null>(null);
   const entriesRef = useRef<Entries>(EMPTY_MAP);
   const deviationRef = useRef(deviation);
@@ -787,8 +409,7 @@ export function App() {
   const show = useCallback(
     (opened: Opened) => {
       const map = toEntries(opened.records);
-      const hasExternalFormulas = qualityConfigOf(map).rules.some((r) => r.enabled && r.mode === 'formula');
-      setFormulasApproved(!hasExternalFormulas);
+      resetSessionTrust();
       const nextStudy: Study = {
         path: opened.path, title: opened.title, entries: map,
         undo: opened.undo, redo: opened.redo, encrypted: Boolean(opened.encrypted),
@@ -833,7 +454,7 @@ export function App() {
         });
       }
     },
-    [apply, resetTransient, run],
+    [apply, resetSessionTrust, resetTransient, run],
   );
 
   useEffect(() => {
@@ -892,172 +513,59 @@ export function App() {
   }, [study?.path, study?.entries, index]);
 
   // ---- projector window & LAN Shared Room View ----
-  const [roomTick, setRoomTick] = useState(0);
-  const publishRoom = useCallback(() => {
-    if ((roomOpen || lanRunning) && roomData.current) {
-      const liveEdit = parseLiveEdit(typing.current.cell, typing.current.text, entriesRef.current);
-      const payload = { ...roomData.current, typing: typing.current.text, liveEdit };
-      if (roomOpen) void room.show(payload);
-      if (lanRunning) void lanRoom.pushData(payload);
-    }
-  }, [roomOpen, lanRunning]);
-
-  useEffect(() => {
-    if (!roomOpen && !lanRunning) return;
-    const historySnapshot = study ? recorded(study.entries, index) : NOTHING;
-    if (roomOpen) void room.showHistory(historySnapshot);
-    if (lanRunning) void lanRoom.pushHistory(historySnapshot);
-    if (study && node && deviation) {
-      const targetScenario = activeScenarioId ?? typing.current.scenario;
-      let targetDev = deviation;
-      if (targetScenario) {
-        const sc = study.entries.get(targetScenario);
-        const parent = sc?.parent ? study.entries.get(sc.parent) : undefined;
-        const dev = parent?.kind === 'cause' && parent.parent ? study.entries.get(parent.parent) : parent;
-        if (dev?.kind === 'deviation') targetDev = dev;
-      }
-      const roomView: RoomViewMode =
-        view === 'hazop' || view === 'lopa' || view === 'checklists' || view === 'setup' || view === 'pid'
-          ? view
-          : 'other';
-      const viewLabels: Record<View, string> = {
-        projects: 'Projects',
-        hazop: 'HAZOP',
-        lopa: 'LOPA',
-        pid: 'P&ID Studio',
-        checklists: 'Checklists',
-        bowtie: 'BowTie',
-        methodologies: 'Methods',
-        registers: 'Registers',
-        revalidation: 'Revalidation',
-        cmms: 'CMMS',
-        quality: 'Quality',
-        report: 'Report',
-        setup: 'Study setup',
-      };
-      roomData.current = discussing(study.entries, index, study.title, node, targetDev, targetScenario, {
-        activeView: roomView,
-        activeViewLabel: viewLabels[view],
-        activeSheetId: sheetId,
-      });
-      const liveEdit = parseLiveEdit(typing.current.cell, typing.current.text, study.entries);
-      const payload = { ...roomData.current, typing: typing.current.text, liveEdit };
-      if (roomOpen) void room.show(payload);
-      if (lanRunning) void lanRoom.pushData(payload);
-    }
-  }, [roomOpen, lanRunning, roomTick, study, index, node, deviation, activeScenarioId, view, sheetId]);
-
-  useEffect(() => {
-    const listening = Promise.all([
-      room.onReady(() => { setRoomOpen(true); setRoomTick((t) => t + 1); }),
-      room.onFrozen(setRoomFrozen),
-      room.onClosed(() => { setRoomOpen(false); setRoomFrozen(false); }),
-    ]);
-    return () => void listening.then((stops) => stops.forEach((stop) => stop()));
+  const bumpRoomRef = useRef<() => void>(() => {});
+  const onRemotePatch = useCallback(() => {
+    setNote('Updated by remote facilitator over LAN.');
+    setNoteUndo(true);
   }, []);
-
-  useEffect(() => {
-    void lanRoom.status().then(setLanStatus).catch(() => {});
-    const listening = Promise.all([
-      lanRoom.onStatus(setLanStatus),
-      lanRoom.onStudyPatch((patch) => {
-        receive(patch);
-        setNote('Updated by remote facilitator over LAN.');
-        setNoteUndo(true);
-      }),
-      lanRoom.onCommand((cmd) => {
-        if (cmd.type === 'selectScenario' && cmd.scenarioId) {
-          const map = entriesRef.current;
-          const sc = map.get(cmd.scenarioId);
-          if (!sc) return;
-          const parent = sc.parent ? map.get(sc.parent) : undefined;
-          const dev = parent?.kind === 'cause' && parent.parent ? map.get(parent.parent) : parent;
-          const nd = dev?.parent ? map.get(dev.parent) : undefined;
-          if (nd?.kind === 'node') setNodeId(nd.id);
-          if (dev?.kind === 'deviation') setDeviationId(dev.id);
-          setActiveScenarioId(sc.id);
-          setView('hazop');
-        }
-      }),
-    ]);
-    return () => void listening.then((stops) => stops.forEach((stop) => stop()));
-  }, [receive]);
-
-  const startLanShare = useCallback(async () => {
-    setLanBusy(true);
-    setLanError(null);
-    try {
-      const next = await lanRoom.start();
-      setLanStatus(next);
-      setRoomTick((t) => t + 1);
-    } catch (err) {
-      setLanError(String(err));
-    } finally {
-      setLanBusy(false);
-    }
-  }, []);
-
-  const stopLanShare = useCallback(async () => {
-    setLanBusy(true);
-    setLanError(null);
-    try {
-      const next = await lanRoom.stop();
-      setLanStatus(next);
-    } catch (err) {
-      setLanError(String(err));
-    } finally {
-      setLanBusy(false);
-    }
-  }, []);
-
-  const setLanControl = useCallback(async (clientId: string | null) => {
-    setLanBusy(true);
-    setLanError(null);
-    try {
-      const next = await lanRoom.setControl(clientId);
-      setLanStatus(next);
-    } catch (err) {
-      setLanError(String(err));
-    } finally {
-      setLanBusy(false);
-    }
-  }, []);
-
-  const kickLanClient = useCallback(async (clientId: string) => {
-    setLanBusy(true);
-    setLanError(null);
-    try {
-      const next = await lanRoom.kickClient(clientId);
-      setLanStatus(next);
-    } catch (err) {
-      setLanError(String(err));
-    } finally {
-      setLanBusy(false);
-    }
-  }, []);
-
-  const handleScribeCellChange = useCallback(
-    (cell: string | null) => {
-      if (lanRunning) void lanRoom.setScribeCell(cell);
+  const onSelectRemoteScenario = useCallback(
+    (target: { nodeId?: string; deviationId?: string; scenarioId: string }) => {
+      if (target.nodeId) setNodeId(target.nodeId);
+      if (target.deviationId) setDeviationId(target.deviationId);
+      setActiveScenarioId(target.scenarioId);
+      setView('hazop');
     },
-    [lanRunning],
+    [],
   );
+  const onLanStarted = useCallback(() => bumpRoomRef.current(), []);
+  const {
+    lanShareOpen,
+    setLanShareOpen,
+    lanStatus,
+    lanBusy,
+    lanError,
+    lanRunning,
+    openLanShare,
+    startLanShare,
+    stopLanShare,
+    setLanControl,
+    kickLanClient,
+    handleScribeCellChange,
+  } = useLanShare({
+    study,
+    node,
+    pidEntry,
+    entriesRef,
+    receive,
+    onRemotePatch,
+    onSelectRemoteScenario,
+    onStarted: onLanStarted,
+  });
 
-  // Render active node's highlighted P&ID to PNG for LAN guests when node or markups change (not on keystrokes) (H3).
-  useEffect(() => {
-    if (!lanRunning || !study || !node) return;
-    let cancelled = false;
-    void import('./pid-render')
-      .then(({ renderNodePidDataUrl }) => renderNodePidDataUrl(study.entries, node.id))
-      .then((rendered) => {
-        if (cancelled) return;
-        void lanRoom.pushPidImage(rendered?.name ?? null, rendered?.dataUrl ?? null);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [lanRunning, study?.path, node?.id, pidEntry]);
+  const { roomOpen, roomFrozen, publishRoom, bumpRoom, toggleRoom } = useRoomSync({
+    study,
+    index,
+    node,
+    deviation,
+    activeScenarioId,
+    view,
+    sheetId,
+    lanRunning,
+    entriesRef,
+    typing,
+    run,
+  });
+  bumpRoomRef.current = bumpRoom;
 
   // ---- actions ----
   const flush = () => {
@@ -1469,7 +977,7 @@ export function App() {
   const closeStudy = () => whenClean(() => run(async () => {
     const cur = studyRef.current;
     if (cur) remember(cur.path, tally(cur.entries, buildIndex(cur.entries)));
-    await lanRoom.stop().then(setLanStatus).catch(() => {});
+    await stopLanShare();
     setLanShareOpen(false);
     studyRef.current = null;
     entriesRef.current = EMPTY_MAP;
@@ -1761,12 +1269,6 @@ export function App() {
     });
   };
 
-  const toggleRoom = () =>
-    run(async () => {
-      const opened = await api.toggleRoom();
-      setRoomOpen(opened);
-      if (!opened) setRoomFrozen(false);
-    });
   const openSetup = (tab?: string) => { setSetupTab(tab); goView('setup'); };
 
   const files = useMemo(() => ({
@@ -2007,7 +1509,7 @@ export function App() {
         cmd(
           'Workshop and projector',
           lanRunning ? 'Manage LAN Shared Room View…' : 'Share Room View on LAN…',
-          openPanel(() => { setLanError(null); setLanShareOpen(true); }),
+          openPanel(openLanShare),
           undefined,
           'remote facilitator network lan pin control handoff',
         ),
@@ -2417,10 +1919,7 @@ export function App() {
               })),
               {
                 name: lanRunning ? 'Share Room View (LAN · Live)' : 'Share Room View (LAN)',
-                run: () => {
-                  setLanError(null);
-                  setLanShareOpen(true);
-                },
+                run: openLanShare,
               },
             ]}
           />
@@ -2635,8 +2134,11 @@ export function App() {
               index={index}
               audit={audit ?? undefined}
               allowFormulas={formulasApproved}
-              onApproveFormulas={() => setFormulasApproved(true)}
-              onChangeConfig={(cfg) => send(setQualityConfigAction(cfg))}
+              onApproveFormulas={() => approveFormulas()}
+              onChangeConfig={(cfg) => {
+                approveFormulas(cfg);
+                send(setQualityConfigAction(cfg));
+              }}
               onSaveRankRequirements={(updates) =>
                 send({
                   do: 'batch',
@@ -2740,7 +2242,7 @@ export function App() {
         progress={progress} lopa={lopaTally} quality={qualityBadge} density={density} onDensity={switchDensity}
         roomOpen={roomOpen} frozen={roomFrozen} onFreeze={() => room.toggleFreeze()}
         lanStatus={lanStatus}
-        onOpenLanShare={() => { setLanError(null); setLanShareOpen(true); }}
+        onOpenLanShare={openLanShare}
         sessionActive={Boolean(activeSession)}
         sessionCount={sessionsData.sessions.length}
         parkingCount={parkingCount}

@@ -1053,5 +1053,33 @@ describe('Gate 4 — Matrix-driven quality checks & customizable rules (A25, A26
     const approved = auditStudy(entries, index, true);
     expect(approved.findings.some((f) => f.customRuleId === 'formula-1')).toBe(true);
   });
+
+  it('filters out bulk unrated/empty noise when hideBulkNoise is enabled (Audit-3 M6)', () => {
+    const res = audit([
+      ...setups(),
+      entry('n1', 'node', { text: 'Feed drum' }),
+      entry('d1', 'deviation', { parent: 'n1', text: 'High level' }),
+      entry('d2', 'deviation', { parent: 'n1', text: 'Empty deviation' }),
+      entry('c1', 'cause', { parent: 'd1', text: 'Level transmitter stuck' }),
+      // Unrated scenario without safeguard or consequence
+      entry('s1', 'scenario', { parent: 'c1', detail: '' }),
+    ]);
+
+    const all = filterFindings(res.findings, {});
+    expect(all.some((f) => f.rule === 'empty-deviation')).toBe(true);
+    expect(all.some((f) => f.rule === 'missing-risk')).toBe(true);
+    expect(all.some((f) => f.rule === 'missing-consequence')).toBe(true);
+
+    const focused = filterFindings(res.findings, { hideBulkNoise: true });
+    expect(focused.some((f) => f.rule === 'empty-deviation')).toBe(false);
+    expect(focused.some((f) => f.rule === 'missing-risk')).toBe(false);
+    expect(focused.some((f) => f.rule === 'missing-consequence')).toBe(true);
+
+    // Explicit rule filter overrides hideBulkNoise so clicking a rule pill always works
+    const explicit = filterFindings(res.findings, { hideBulkNoise: true, rule: 'empty-deviation' });
+    expect(explicit.length).toBeGreaterThan(0);
+    expect(explicit.every((f) => f.rule === 'empty-deviation')).toBe(true);
+  });
 });
+
 

@@ -2,6 +2,7 @@
 // what the projector is told about the current cause, live in-place editing,
 // multi-screen payloads (HAZOP, LOPA, Checklists, Setup), P&ID & Risk Matrix
 // context, freeze state, theme, layout, and text-size preferences.
+import { appearanceOf, FONT_STACKS } from './appearance';
 import { checklistsOf, migrateFromGovernance } from './checklists';
 import { governanceOf } from './governance';
 import { layout, ownText, setupOf, stageOf } from './hazop';
@@ -263,6 +264,10 @@ export function discussing(
     pidContext: buildPidContext(entries, index, node, current?.id ?? ''),
     lopaScreen: activeView === 'lopa' ? buildLopaScreen(entries, index, extra?.activeSheetId) : null,
     checklistScreen: activeView === 'checklists' ? buildChecklistScreen(entries) : null,
+    appearance: (() => {
+      const a = appearanceOf(entries);
+      return { fontStack: FONT_STACKS[a.fontFamily].stack, accentColor: a.accentColor, badgeStyle: a.badgeStyle };
+    })(),
   };
 }
 

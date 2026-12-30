@@ -643,11 +643,110 @@ try {
   await pause(200);
   console.log('PASS Task 6 (C6): Two-way Scribe/Guest cell locking and strict cellKey matching verified');
 
-  // Task 4 (C4): Closing the study (File -> Start screen) must stop LAN Share and invalidate old tokens
-  await driver.findElement(By.xpath('//header//button[starts-with(normalize-space(),"File")]')).click();
+  // Task 13 (M3): Report Builder inserts new block immediately after currently open section, opens it, and scrolls it into view
+  await driver.findElement(By.xpath('//header//button[normalize-space()="Report"]')).click();
+  await driver.wait(until.elementLocated(By.css('li[data-section-id="matrix"]')), 10000);
   await pause(200);
-  await driver.findElement(By.xpath('//*[@role="menu"]//button[contains(normalize-space(),"Start screen")]')).click();
-  await pause(600);
+  await driver.findElement(By.css('li[data-section-id="matrix"] summary')).click();
+  await pause(200);
+  const matrixIsOpen = await js(() => Boolean(document.querySelector('li[data-section-id="matrix"] details[open]')));
+  assert.equal(matrixIsOpen, true, 'Task 13 (M3): Risk matrix section must be open before inserting');
+  await driver.findElement(By.xpath('//button[normalize-space()="+ Text"]')).click();
+  await driver.wait(
+    () =>
+      js(() => {
+        const items = [...document.querySelectorAll('.report-sections li[data-section-id]')];
+        const mIdx = items.findIndex((el) => el.getAttribute('data-section-id') === 'matrix');
+        const next = mIdx >= 0 ? items[mIdx + 1] : null;
+        return Boolean(next && next.getAttribute('data-section-kind') === 'text');
+      }),
+    10000,
+    'Task 13 (M3): + Text must insert directly after the open Risk matrix section',
+  );
+  await pause(300);
+  const insertedCheck = await js(() => {
+    const items = [...document.querySelectorAll('.report-sections li[data-section-id]')];
+    const mIdx = items.findIndex((el) => el.getAttribute('data-section-id') === 'matrix');
+    const next = mIdx >= 0 ? items[mIdx + 1] : null;
+    if (!next) return { ok: false };
+    const details = next.querySelector('details');
+    const rect = next.getBoundingClientRect();
+    return {
+      ok: true,
+      id: next.getAttribute('data-section-id') ?? '',
+      kind: next.getAttribute('data-section-kind') ?? '',
+      open: Boolean(details?.hasAttribute('open')),
+      visible: rect.top >= -4 && rect.top < window.innerHeight,
+      top: Math.round(rect.top),
+      vh: window.innerHeight,
+    };
+  });
+  assert.ok(insertedCheck.ok && insertedCheck.kind === 'text', `Task 13 (M3): inserted text block missing (${JSON.stringify(insertedCheck)})`);
+  assert.equal(insertedCheck.open, true, `Task 13 (M3): newly inserted text block must auto-open (${JSON.stringify(insertedCheck)})`);
+  assert.equal(insertedCheck.visible, true, `Task 13 (M3): newly inserted text block must be scrolled into view (${JSON.stringify(insertedCheck)})`);
+  await shot('08-task13-report-insert-after');
+  console.log('PASS Task 13 (M3): Report Builder inserts + Text directly after open Risk matrix, opens it, and scrolls into view');
+
+  // Task 14 (M5) part 1: Author a custom Quality formula rule -> auto-trusted & persisted across study reopen
+  const openQuality = async () => {
+    const toolsBtn = await driver.wait(
+      until.elementLocated(By.xpath('//header[contains(@class,"bar")]//button[starts-with(normalize-space(),"Tools")]')),
+      10000,
+    );
+    await toolsBtn.click();
+    const qualityItem = await driver.wait(
+      until.elementLocated(By.xpath('//*[@role="menu"]//button[contains(normalize-space(),"Quality")]')),
+      10000,
+    );
+    await qualityItem.click();
+    await driver.wait(until.elementLocated(By.css('.quality-screen')), 10000);
+    await pause(200);
+  };
+  await openQuality();
+  const customizeBtn = await driver.wait(
+    until.elementLocated(By.xpath('//button[normalize-space()="Customize checks"]')),
+    10000,
+  );
+  await customizeBtn.click();
+  const advTab = await driver.wait(
+    until.elementLocated(By.xpath('//button[@role="tab" and starts-with(normalize-space(),"Advanced formulas")]')),
+    10000,
+  );
+  await advTab.click();
+  const fExprInput = await driver.wait(until.elementLocated(By.css('textarea[aria-label="Formula expression"]')), 10000);
+  const fNameInput = await driver.wait(until.elementLocated(By.css('input[placeholder*="High severity needs LOPA"]')), 10000);
+  await fNameInput.click();
+  await fNameInput.sendKeys('Audit3 Formula Check');
+  await fExprInput.click();
+  await driver.actions().keyDown(Key.CONTROL).sendKeys('a').keyUp(Key.CONTROL).sendKeys(Key.BACK_SPACE).perform();
+  await fExprInput.sendKeys('consequence.length > 0');
+  await pause(150);
+  const addFormulaBtn = await driver.wait(until.elementLocated(By.xpath('//button[normalize-space()="Add formula rule"]')), 10000);
+  await addFormulaBtn.click();
+  await driver.wait(
+    () => js(() => (document.querySelector('.quality-screen')?.textContent ?? '').includes('Audit3 Formula Check')),
+    10000,
+    'Task 14 (M5): Added custom formula rule must appear and execute immediately',
+  );
+  const bannerAfterAuthor = await js(() => Boolean(document.querySelector('.quality-trust-banner')));
+  assert.equal(bannerAfterAuthor, false, 'Task 14 (M5): Locally authored formula rule must be approved without a trust banner');
+
+  // Task 4 (C4): Closing the study (File -> Start screen) must stop LAN Share and invalidate old tokens
+  const goStartScreen = async () => {
+    const fileBtn = await driver.wait(
+      until.elementLocated(By.xpath('//header[contains(@class,"bar")]//button[starts-with(normalize-space(),"File")]')),
+      10000,
+    );
+    await fileBtn.click();
+    const startItem = await driver.wait(
+      until.elementLocated(By.xpath('//*[@role="menu"]//button[contains(normalize-space(),"Start screen")]')),
+      10000,
+    );
+    await startItem.click();
+    await driver.wait(until.elementLocated(By.css('button.study')), 10000);
+    await pause(300);
+  };
+  await goStartScreen();
 
   let closedBlocked = false;
   try {
@@ -660,8 +759,40 @@ try {
   assert.ok(closedBlocked, 'Task 4 (C4): Closing study must stop LAN Share so old guest tokens fail/401');
   console.log('PASS Task 4 (C4): Closing study stops LAN Share and invalidates guest sessions');
 
+  // Task 14 (M5) part 2: Reopening the study remembers the approved formula fingerprint (no banner)
+  await (await driver.wait(until.elementLocated(By.css('button.study')), 10000)).click();
+  await driver.wait(until.elementLocated(By.css('table.sheet')), 10000);
+  await pause(250);
+  await openQuality();
+  const bannerAfterReopen = await js(() => Boolean(document.querySelector('.quality-trust-banner')));
+  assert.equal(bannerAfterReopen, false, 'Task 14 (M5): Reopening study with previously approved formulas must NOT re-prompt');
+
+  // Task 14 (M5) part 3: Clearing stored approvals (simulating unseen/external study formulas) triggers approval banner, and approving clears it
+  await js(() => window.localStorage.removeItem('hazwright:approved-formulas'));
+  await goStartScreen();
+  await (await driver.wait(until.elementLocated(By.css('button.study')), 10000)).click();
+  await driver.wait(until.elementLocated(By.css('table.sheet')), 10000);
+  await pause(250);
+  await openQuality();
+  await driver.wait(until.elementLocated(By.css('.quality-trust-banner')), 10000);
+  const approveBtn = await driver.wait(
+    until.elementLocated(By.xpath('//div[contains(@class,"quality-trust-banner")]//button[normalize-space()="Approve formula checks"]')),
+    10000,
+  );
+  await approveBtn.click();
+  await driver.wait(
+    () => js(() => !document.querySelector('.quality-trust-banner')),
+    10000,
+    'Task 14 (M5): Clicking Approve formula checks must dismiss the banner and re-enable formulas',
+  );
+  const storedAfterApprove = await js(() => window.localStorage.getItem('hazwright:approved-formulas') ?? '');
+  assert.ok(storedAfterApprove.includes('f1:'), `Task 14 (M5): Approved formula fingerprint must be saved in localStorage (got "${storedAfterApprove}")`);
+  await shot('09-task14-quality-formula-approved');
+  console.log('PASS Task 14 (M5): Formula trust approval persists across reopen and re-prompts when unseen');
+
   console.log('ALL AUDIT-3 E2E CHECKS PASSED');
 } catch (err) {
+  await shot('99-error').catch(() => {});
   console.error('AUDIT-3 E2E ERROR:', err);
   throw err;
 } finally {

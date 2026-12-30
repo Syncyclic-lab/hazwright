@@ -1,6 +1,6 @@
 // A small text box for settings. It saves when you press Enter or move away,
 // and Escape puts the old words back.
-import { useEffect, useRef, useState } from 'react';
+import { useSyncedText } from './hooks/useSyncedText';
 
 type Props = {
   label: string;
@@ -12,17 +12,7 @@ type Props = {
 };
 
 export function Field({ label, value, onCommit, placeholder, disabled, className }: Props) {
-  const [text, setText] = useState(value);
-  const saved = useRef(value);
-
-  // Follow changes made elsewhere, such as Undo, but never overwrite typing.
-  useEffect(() => {
-    const previous = saved.current;
-    if (previous !== value) {
-      saved.current = value;
-      setText((current) => (current === previous ? value : current));
-    }
-  }, [value]);
+  const [text, setText] = useSyncedText(value);
 
   const commit = () => {
     const tidy = text.split(/\s+/).filter(Boolean).join(' ');
