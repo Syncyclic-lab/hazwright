@@ -295,6 +295,17 @@ export const updateParkingLotItem = (
   });
 export const toggleParkingLotResolved = (d: SessionLogData, id: string, at: string = new Date().toISOString()): SessionLogData =>
   mapP(d, id, (i) => { if (!i.resolved) return { ...i, resolved: true, resolvedAt: at }; const n = { ...i, resolved: false }; delete n.resolvedAt; return n; });
+export const disconnectParkingLotItem = (d: SessionLogData, id: string): SessionLogData =>
+  mapP(d, id, (i) => {
+    const n: ParkingLotItem = { ...i };
+    delete n.nodeId;
+    delete n.deviationId;
+    delete n.scenarioId;
+    delete n.cellKey;
+    return n;
+  });
+export const promoteParkingLotItem = (d: SessionLogData, id: string, itemId: string): SessionLogData =>
+  mapP(d, id, (i) => ({ ...i, promotedItemId: itemId }));
 export const deleteParkingLotItem = (d: SessionLogData, id: string): SessionLogData => { const f = d.parkingLot.filter((i) => i.id !== id); return f.length === d.parkingLot.length ? d : { ...d, parkingLot: f }; };
 
 export type AttendanceMatrixRow = { nodeId: string; nodeNumber: number; nodeName: string; sessions: { id: string; label: string; date: string; startTime: string; endTime?: string }[]; disciplinesCovered: AttendeeDiscipline[]; missingRequiredDisciplines: AttendeeDiscipline[]; compliant: boolean; unreviewed: boolean; attendees: SessionAttendee[] };

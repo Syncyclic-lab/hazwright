@@ -1383,7 +1383,7 @@ fn hazop_setup(base: &HazopSetup, layout: &Layout, review_column: bool) -> (Hazo
 /// For going through an old study: is each cause still right?
 pub(crate) fn review(columns: &[Column]) -> Column {
     let taken = columns.iter().any(|c| match_key(&c.name) == "review");
-    let choice = |id: &str, name: &str| Choice { id: id.into(), name: name.into() };
+    let choice = |id: &str, name: &str| Choice { id: id.into(), name: name.into(), ..Choice::default() };
     Column {
         id: "review".into(),
         name: if taken { "Update review".into() } else { "Review".into() },

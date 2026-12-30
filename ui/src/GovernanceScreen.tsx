@@ -229,14 +229,15 @@ function OverviewTab({ onNavigate }: Ctx) {
   );
 }
 
-export type QuickParkingLotProps = { entries: Entries; defaultNodeId?: string; defaultDeviationId?: string; defaultOwner?: string; onAdd: (item: G.ParkingItem) => void; onClose: () => void };
+export type QuickParkingLotProps = { entries: Entries; defaultNodeId?: string; defaultDeviationId?: string; defaultOwner?: string; linkedCellLabel?: string; onAdd: (item: G.ParkingItem) => void; onClose: () => void };
 
-export function QuickParkingLot({ entries, defaultNodeId = '', defaultDeviationId = '', defaultOwner = '', onAdd, onClose }: QuickParkingLotProps) {
+export function QuickParkingLot({ entries, defaultNodeId = '', defaultDeviationId = '', defaultOwner = '', linkedCellLabel, onAdd, onClose }: QuickParkingLotProps) {
   const idx = useMemo(() => buildIndex(entries), [entries]), oid = useId(), d = useDraft(defaultNodeId, defaultDeviationId, defaultOwner);
   const submit = () => { const item = d.build(); if (item) { onAdd(item); onClose(); } };
   return (
     <Modal t="Quick parking lot" btn="Add item" dis={!d.text.trim()} ok={submit} close={onClose} onKey={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(); } }}>
       <Owners id={oid} xs={G.governanceOf(entries).members} />
+      {linkedCellLabel && <p className="psi-linked-banner">📌 Linked to cell: <strong>{linkedCellLabel}</strong></p>}
       <F id="quick-pl-text" l="Question, missing data, or action" rows={3} af ph="Capture now and return later..." v={d.text} set={d.setText} />
       <div className="gov-quick-row">
         <F id="quick-pl-cat" l="Category" v={d.cat} opts={CAT_OPTS} set={(v) => d.setCat(v as G.ParkingCategory)} />

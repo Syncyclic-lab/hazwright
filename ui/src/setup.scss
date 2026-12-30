@@ -368,3 +368,83 @@ $page-edge: $spacing-05;
     margin-bottom: $spacing-02;
   }
 }
+
+.hazop-preset-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $spacing-03;
+  margin-bottom: $spacing-03;
+  padding: $spacing-03;
+  border: 1px solid var(--hw-stroke);
+  border-radius: var(--hw-radius);
+  background: var(--hw-surface-2);
+
+  .hint {
+    margin: 0;
+  }
+}
+
+.auto-lopa-settings {
+  margin-bottom: $spacing-04;
+  padding: $spacing-03;
+  border: 1px solid var(--hw-stroke);
+  border-radius: var(--hw-radius);
+  background: var(--hw-surface-2);
+
+  summary {
+    cursor: pointer;
+    font-weight: 600;
+    font-size: 13px;
+  }
+}
+
+.auto-lopa-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: $spacing-03;
+  margin-top: $spacing-03;
+
+  label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+    color: var(--hw-ink-2);
+  }
+  .auto-lopa-toggle {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    align-items: center;
+    gap: $spacing-02;
+    color: var(--hw-ink);
+    font-size: 13px;
+  }
+}
+
+.lopa-ie-links {
+  margin-top: $spacing-02;
+
+  summary {
+    cursor: pointer;
+    font-size: 12px;
+    color: var(--hw-accent);
+  }
+}
+
+.lopa-ie-grid {
+  display: grid;
+  gap: $spacing-02;
+  margin-top: $spacing-02;
+  max-width: 520px;
+
+  .lopa-ie-row {
+    display: grid;
+    grid-template-columns: minmax(140px, 1fr) minmax(180px, 1fr);
+    align-items: center;
+    gap: $spacing-02;
+    font-size: 12px;
+    color: var(--hw-ink);
+  }
+}
+

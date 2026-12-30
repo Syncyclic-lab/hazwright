@@ -37,10 +37,14 @@ pub enum Width {
 
 /// One entry of a pick list. The id never changes, so rewording a choice
 /// rewords it on every row that picked it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Choice {
     pub id: String,
     pub name: String,
+    /// Optional link to a LOPA initiating event id (`LopaSetup.events[].id`) for auto-bring to LOPA.
+    #[serde(rename = "lopaIeId", skip_serializing_if = "Option::is_none")]
+    pub lopa_ie_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -170,7 +174,10 @@ mod tests {
     }
 
     fn list(id: &str, choices: &[(&str, &str)]) -> Column {
-        let choices = choices.iter().map(|(id, name)| Choice { id: (*id).into(), name: (*name).into() }).collect();
+        let choices = choices
+            .iter()
+            .map(|(id, name)| Choice { id: (*id).into(), name: (*name).into(), ..Choice::default() })
+            .collect();
         Column { choices, ..own(id, id, ColumnType::List) }
     }
 

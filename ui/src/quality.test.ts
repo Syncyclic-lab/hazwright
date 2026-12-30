@@ -962,3 +962,96 @@ describe('multi-consequence cause sub-rows', () => {
     expect(dup[0]?.detail.toLowerCase()).toContain('level transmitter reads low');
   });
 });
+
+describe('Gate 4 — Matrix-driven quality checks & customizable rules (A25, A26)', () => {
+  it('enforces Risk Matrix requiresRecommendation, requiresLopa, and requiresOwnerDueDate flags (A25)', () => {
+    const customMatrix: Matrix = {
+      ...MATRIX,
+      risks: [
+        { id: 'r1', name: 'Low', color: '#22c55e', action: '', requiresRecommendation: false, requiresLopa: false, requiresOwnerDueDate: false },
+        { id: 'r2', name: 'Medium', color: '#eab308', action: '', requiresRecommendation: true, requiresLopa: false, requiresOwnerDueDate: true, suggestedDueDays: 180 },
+        { id: 'r3', name: 'High', color: '#ef4444', action: '', requiresRecommendation: true, requiresLopa: true, requiresOwnerDueDate: true, suggestedDueDays: 60 },
+      ],
+    };
+    const res = audit([
+      entry('setup:matrix', 'setup', { detail: JSON.stringify(customMatrix) }),
+      entry('setup:hazop', 'setup', { detail: JSON.stringify({ columns: [], nodeFields: [], nodeTypes: [] }) }),
+      entry('n1', 'node', { text: 'Reactor' }),
+      entry('d1', 'deviation', { parent: 'n1', text: 'High temperature' }),
+      entry('c1', 'cause', { parent: 'd1', text: 'Cooling water fails' }),
+      // Medium after-risk without recommendation -> flagged because Medium has requiresRecommendation=true
+      entry('s1', 'scenario', { parent: 'c1', detail: 'Off-spec product', values: rated('l2', 's2', 'l2', 's2') }),
+      // High after-risk with recommendation (missing owner/due) and no LOPA -> flagged for matrix-requires-lopa + missing-owner-due
+      entry('s2', 'scenario', { parent: 'c1', detail: 'Runaway reaction', values: rated('l3', 's3', 'l2', 's3') }),
+      entry('sg1', 'safeguard', { text: 'High temp alarm' }),
+      entry('rec1', 'recommendation', { text: 'Add independent quench trip' }),
+      entry('lk1', 'link', { parent: 's1', item: 'sg1' }),
+      entry('lk2', 'link', { parent: 's2', item: 'sg1' }),
+      entry('lk3', 'link', { parent: 's2', item: 'rec1' }),
+    ]);
+
+    expect(res.findings.some((f) => f.rule === 'high-risk-unmitigated' && f.target.scenarioId === 's1')).toBe(true);
+    expect(res.findings.some((f) => f.rule === 'matrix-requires-lopa' && f.target.scenarioId === 's2')).toBe(true);
+    expect(res.findings.some((f) => f.rule === 'missing-owner-due' && f.target.scenarioId === 's2')).toBe(true);
+  });
+
+  it('supports disabling built-in rules, Simple Rules, and safe sandboxed Formula Rules with trust gating (A26)', async () => {
+    const { QUALITY_CONFIG_ID, validateFormula } = await import('./quality-rules');
+    expect(validateFormula('severityCode >= 3 && !hasLopa && safeguardCount < 2')).toBeNull();
+    expect(validateFormula('severityCode >=')).not.toBeNull();
+
+    const qualityCfg = {
+      disabledBuiltins: ['missing-safeguard'],
+      rules: [
+        {
+          id: 'simple-1',
+          name: 'Major scenarios need 2 safeguards',
+          enabled: true,
+          severity: 'warning',
+          category: 'risk',
+          mode: 'simple',
+          whenField: 'severityCode',
+          whenOp: 'gte',
+          whenValue: '3',
+          requireTarget: 'safeguard',
+          requireMinCount: 2,
+          message: 'Add a second independent safeguard.',
+        },
+        {
+          id: 'formula-1',
+          name: 'Runaway needs LOPA',
+          enabled: true,
+          severity: 'error',
+          category: 'lopa',
+          mode: 'formula',
+          expression: 'consequence.includes("runaway") && !hasLopa',
+          message: 'Runaway consequence must be evaluated in LOPA.',
+        },
+      ],
+    };
+
+    const records = [
+      ...setups(),
+      entry(QUALITY_CONFIG_ID, 'setup', { detail: JSON.stringify(qualityCfg) }),
+      entry('n1', 'node', { text: 'Reactor' }),
+      entry('d1', 'deviation', { parent: 'n1', text: 'High temperature' }),
+      entry('c1', 'cause', { parent: 'd1', text: 'Cooling fails' }),
+      entry('s1', 'scenario', { parent: 'c1', detail: 'Thermal runaway', values: rated('l3', 's3', 'l1', 's3') }),
+      entry('rec1', 'recommendation', { text: 'Install quench' }),
+      entry('lk1', 'link', { parent: 's1', item: 'rec1' }),
+    ];
+    const entries = toEntries(records);
+    const index = buildIndex(entries);
+
+    // With allowFormulas = false, built-in disable & simple rule apply, formula rule is paused
+    const paused = auditStudy(entries, index, false);
+    expect(paused.findings.some((f) => f.rule === 'missing-safeguard')).toBe(false);
+    expect(paused.findings.some((f) => f.customRuleId === 'simple-1')).toBe(true);
+    expect(paused.findings.some((f) => f.customRuleId === 'formula-1')).toBe(false);
+
+    // With allowFormulas = true, formula rule also triggers
+    const approved = auditStudy(entries, index, true);
+    expect(approved.findings.some((f) => f.customRuleId === 'formula-1')).toBe(true);
+  });
+});
+

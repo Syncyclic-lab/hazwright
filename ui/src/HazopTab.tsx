@@ -2,10 +2,12 @@
 // Every change is saved at once, and Undo takes it back.
 import { useState } from 'react';
 import type { Action } from './api';
+import { buildCauseCategoryColumn, CAUSE_CATEGORY_COLUMN_ID } from './auto-lopa';
 import { ColumnEditor } from './ColumnEditor';
 import { moved } from './columns';
 import { DragHandle } from './DragHandle';
-import { layout, newNodeType, setupOf, valueKey, type HazopEdit, type NodeType } from './hazop';
+import { EMPTY_AUTO_LOPA, layout, newNodeType, setupOf, valueKey, type AutoLopaRule, type HazopEdit, type NodeType } from './hazop';
+import { setupOf as lopaOf } from './lopa';
 import type { Entries, Kind } from './model';
 import { matrixOf } from './risk';
 import { SettingsExpander, SettingsGroup } from './SettingsCard';
@@ -39,6 +41,8 @@ function Lines({ label, value, onSave }: { label: string; value: string[]; onSav
 
 export function HazopTab({ entries, send }: Props) {
   const setup = setupOf(entries);
+  const matrix = matrixOf(entries);
+  const lopaEvents = lopaOf(entries).events;
   const [typeName, setTypeName] = useState('');
   const change = (edit: HazopEdit) => send({ do: 'hazop', edit });
   const used = (...kinds: Kind[]) => (column: string) =>
@@ -49,23 +53,115 @@ export function HazopTab({ entries, send }: Props) {
   const changeType = (id: string, part: Partial<NodeType>) =>
     saveTypes(types.map((t) => (t.id === id ? { ...t, ...part } : t)));
 
-  const columns = layout(setup, matrixOf(entries).stages);
+  const columns = layout(setup, matrix.stages);
+  const listColumns = columns.filter((c) => c.type === 'list');
+  const hasCauseCategory = columns.some((c) => c.id === CAUSE_CATEGORY_COLUMN_ID);
+  const autoLopa: AutoLopaRule = setup.autoLopa ?? EMPTY_AUTO_LOPA;
+  const saveAutoLopa = (patch: Partial<AutoLopaRule>) =>
+    change({ change: 'autoLopa', rule: { ...autoLopa, ...patch } });
+
+  const addStandardCauseCategory = () => {
+    const col = buildCauseCategoryColumn(lopaEvents);
+    const causeIdx = columns.findIndex((c) => c.id === 'cause');
+    const nextCols = [...columns];
+    nextCols.splice(causeIdx >= 0 ? causeIdx + 1 : 0, 0, col);
+    const defaultMinSev = matrix.severities[Math.max(0, matrix.severities.length - 2)]?.id ?? matrix.severities[0]?.id ?? '';
+    send({
+      do: 'batch',
+      label: 'add Cause Category & LOPA auto-bring',
+      actions: [
+        { do: 'hazop', edit: { change: 'columns', columns: nextCols } },
+        {
+          do: 'hazop',
+          edit: {
+            change: 'autoLopa',
+            rule: {
+              enabled: true,
+              minSeverityId: autoLopa.minSeverityId || defaultMinSev,
+              causeCategoryColumnId: CAUSE_CATEGORY_COLUMN_ID,
+            },
+          },
+        },
+      ],
+    });
+  };
 
   return (
     <div className="hazop-setup">
       <SettingsGroup title="Worksheet">
         <SettingsExpander
           title="Columns"
-          about="Rename, drag to reorder, resize or hide any column, and add your own. Rating columns come from the Risk matrix tab."
+          about="Rename, drag to reorder, resize or hide any column, and add custom text or dropdown (pick list) columns. Rating columns come from the Risk matrix tab."
           state={columnsSummary(columns)}
           open
         >
+          {!hasCauseCategory && (
+            <div className="hazop-preset-bar">
+              <Button kind="subtle" onClick={addStandardCauseCategory}>
+                + Add standard “Cause Category” dropdown (linked to LOPA IEs)
+              </Button>
+            </div>
+          )}
           <ColumnEditor
             columns={columns}
             onChange={(columns) => change({ change: 'columns', columns })}
+            defaultType="list"
             alwaysShown="cause"
             used={used('cause', 'scenario')}
+            lopaEvents={lopaEvents}
           />
+        </SettingsExpander>
+        <SettingsExpander
+          title="Auto-bring to LOPA"
+          about="Automatically create a linked LOPA sheet with pre-filled initiating event frequency when severity reaches your threshold and the chosen dropdown matches a LOPA initiating event."
+          state={autoLopa.enabled ? 'Enabled' : 'Off'}
+          open={autoLopa.enabled || hasCauseCategory}
+        >
+          <div className="auto-lopa-settings">
+            <label className="tick">
+              <input
+                type="checkbox"
+                checked={autoLopa.enabled}
+                onChange={(e) => saveAutoLopa({ enabled: e.target.checked })}
+              />
+              Auto-bring qualifying HAZOP scenarios into LOPA
+            </label>
+            <div className="auto-lopa-grid">
+              <label>
+                Minimum severity to trigger LOPA
+                <select
+                  aria-label="Minimum severity for auto-LOPA"
+                  value={autoLopa.minSeverityId}
+                  onChange={(e) => saveAutoLopa({ minSeverityId: e.target.value })}
+                >
+                  <option value="">Select severity…</option>
+                  {matrix.severities.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.code} {s.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Cause Category dropdown column
+                <select
+                  aria-label="Cause category column for auto-LOPA"
+                  value={autoLopa.causeCategoryColumnId}
+                  onChange={(e) => saveAutoLopa({ causeCategoryColumnId: e.target.value })}
+                >
+                  <option value="">Select dropdown column…</option>
+                  {listColumns.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            {!listColumns.length && (
+              <p className="hint">Add a dropdown column above (or click “+ Add standard Cause Category dropdown”) to link cause categories to LOPA initiating events.</p>
+            )}
+          </div>
         </SettingsExpander>
         <SettingsExpander
           title="Extra boxes on each node"

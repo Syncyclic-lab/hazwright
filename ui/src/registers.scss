@@ -25,3 +25,4 @@ $bd:1px solid var(--hw-stroke);$r:var(--hw-radius);$bg:var(--hw-surface);$bg2:va
 &-edit-box{gap:6px;textarea{width:100%;resize:vertical}}&-edit-controls{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px;.reg-check{margin-right:auto;font-size:12px}}
 }
 .reg-table th.rec-col,.reg-table td.rec-col{min-width:260px;width:34%;white-space:normal}
+.reg-target-btn{min-height:22px;padding:0 7px;font-size:11px;font-weight:600;border-radius:$r;border:1px solid $ac;background:$sl;color:$ac;cursor:pointer;&:hover:not(:disabled){background:$ac;color:$bg}}

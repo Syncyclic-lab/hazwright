@@ -58,11 +58,11 @@ Every item below is written as a concrete **pass / fail** behaviour in the runni
 
 ## Gate 4 — Connected PHA Logic: Cell-Linked Parking Lot, Matrix-Driven & Custom Quality Checks, Smart Registers & LOPA Auto-Bring
 
-- [ ] **A08 — Dropdown (Pick List) columns & LOPA Initiating Event auto-bring**: Pick List columns are front-and-center in HAZOP sheet setup with a built-in `Cause Category` example linked to LOPA Initiating Event tags; when severity meets threshold and cause category matches an IE tag, Hazwright can auto-bring the scenario into LOPA with the matching IE frequency pre-filled.
-- [ ] **A25 — Recommendation requirements driven by Risk Matrix**: Quality checks read each Risk Matrix rank's structured requirements (`Requires recommendation`, `Requires LOPA`, etc.) rather than guessing from rank names or list position.
-- [ ] **A26 — User-built & modifiable Quality Checks**: Users can toggle built-in checks, create custom checks via a Simple Rule Builder, and author advanced formula/script checks (with explicit approval before running scripts from external files).
-- [ ] **A27 — Smart Registers logic**: Safeguard reuse does not falsely warn when shared across consequences of the same cause; High-Risk Scenarios strictly lists high/action-required matrix ranks; Recommendations start with `Open` status and risk-driven priority/due-date guidance.
-- [ ] **A28b — Cell-linked Parking Lot**: Any cell can be parked with a visible cell indicator, jumped back to from the Parking Lot list, disconnected/unpinned, or converted directly into a Recommendation attached to that scenario.
+- [x] **A08 — Dropdown (Pick List) columns & LOPA Initiating Event auto-bring**: Pick List columns are front-and-center in HAZOP sheet setup with a built-in `Cause Category` example linked to LOPA Initiating Event tags; when severity meets threshold and cause category matches an IE tag, Hazwright can auto-bring the scenario into LOPA with the matching IE frequency pre-filled.
+- [x] **A25 — Recommendation requirements driven by Risk Matrix**: Quality checks read each Risk Matrix rank's structured requirements (`Requires recommendation`, `Requires LOPA`, etc.) rather than guessing from rank names or list position.
+- [x] **A26 — User-built & modifiable Quality Checks**: Users can toggle built-in checks, create custom checks via a Simple Rule Builder, and author advanced formula/script checks (with explicit approval before running scripts from external files).
+- [x] **A27 — Smart Registers logic**: Safeguard reuse does not falsely warn when shared across consequences of the same cause; High-Risk Scenarios strictly lists high/action-required matrix ranks; Recommendations start with `Open` status and risk-driven priority/due-date guidance.
+- [x] **A28b — Cell-linked Parking Lot**: Any cell can be parked with a visible cell indicator, jumped back to from the Parking Lot list, disconnected/unpinned, or converted directly into a Recommendation attached to that scenario.
 
 ---
 

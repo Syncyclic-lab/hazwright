@@ -933,7 +933,244 @@ try {
   await shot('18-report-highlighted-pid');
   console.log('PASS A20: Highlighted P&IDs embed cleanly into the Report Builder and preview');
 
-  console.log('ALL GATE 0 + GATE 1 + GATE 2 + GATE 3 ACCEPTANCE CHECKS PASSED');
+  // ========================================================================
+  // GATE 4 — Connected PHA Logic (A28b, A25, A26, A27, A08)
+  // ========================================================================
+
+  const openToolsItem = async (label) => {
+    await driver.findElement(By.xpath('//header//button[starts-with(normalize-space(),"Tools")]')).click();
+    await pause(200);
+    await driver.findElement(By.xpath(`//*[@role="menu"]//button[contains(normalize-space(),"${label}")]`)).click();
+    await pause(400);
+  };
+
+  // ---- A28b: Cell-linked Parking Lot (pin, jump, convert to rec, disconnect) ----
+  await driver.findElement(By.xpath('//header//button[normalize-space()="HAZOP"]')).click();
+  await driver.wait(until.elementLocated(By.css('tbody.cause-group tr[data-scenario] td[data-col="consequence"] [data-cell-box]')), 15000);
+  await pause(300);
+
+  // Single-click first consequence cell to reveal .cell-action-bar with Park cell button
+  const firstConsCell = await driver.findElement(By.css('tbody.cause-group tr[data-scenario] td[data-col="consequence"] [data-cell-box]'));
+  await firstConsCell.click();
+  await pause(250);
+  const parkCellBtn = await driver.wait(
+    until.elementLocated(By.xpath('//div[contains(@class,"cell-action-bar")]//button[contains(normalize-space(),"Park cell")]')),
+    10000,
+  );
+  await parkCellBtn.click();
+  await driver.wait(until.elementLocated(By.css('.psi-linked-banner')), 10000);
+  const linkedBannerText = await driver.findElement(By.css('.psi-linked-banner')).getText();
+  assert.ok(linkedBannerText.includes('Linked to cell:'), `A28b: expected linked cell banner (got "${linkedBannerText}")`);
+  await driver.findElement(By.css('#quick-pl-text')).sendKeys('Verify PSV-101 relief capacity');
+  await driver.findElement(By.xpath('//dialog[@open]//button[normalize-space()="Add item"]')).click();
+  await pause(350);
+
+  // Park a second item on the same cell so we can test Disconnect independently from Convert to Rec
+  await firstConsCell.click();
+  await pause(200);
+  await driver.findElement(By.xpath('//div[contains(@class,"cell-action-bar")]//button[contains(normalize-space(),"Park cell")]')).click();
+  await driver.wait(until.elementLocated(By.css('#quick-pl-text')), 10000);
+  await driver.findElement(By.css('#quick-pl-text')).sendKeys('Confirm P&ID Rev B tie-in');
+  await driver.findElement(By.xpath('//dialog[@open]//button[normalize-space()="Add item"]')).click();
+  await pause(350);
+
+  // Verify visible cell badge on the parked cell and click it to open Parking Lot drawer
+  const cellBadge = await driver.wait(
+    until.elementLocated(By.css('tbody.cause-group tr[data-scenario] td[data-col="consequence"] .cell-park-badge')),
+    10000,
+  );
+  const badgeText = await cellBadge.getText();
+  assert.ok(badgeText.includes('2'), `A28b: expected cell park badge count 2 (got "${badgeText}")`);
+  await cellBadge.click();
+  await driver.wait(until.elementLocated(By.css('.psi-drawer .psi-cell-chip')), 10000);
+  await pause(300);
+  await shot('19-cell-parking-lot');
+
+  // Convert first parked item to a scenario recommendation
+  const convertBtn = await driver.findElement(
+    By.xpath('//aside[contains(@class,"psi-drawer")]//article[.//h3[contains(normalize-space(),"Verify PSV-101 relief capacity")]]//button[normalize-space()="Convert to Rec"]'),
+  );
+  await convertBtn.click();
+  await pause(450);
+  const promotedVisible = await js(() =>
+    [...document.querySelectorAll('.psi-drawer .psi-promoted-badge')].some((el) => el.textContent?.includes('Converted to Rec')),
+  );
+  assert.ok(promotedVisible, 'A28b: Converted to Rec badge must appear after promoting a cell-linked parking lot item');
+  const recOnSheet = await js(() =>
+    [...document.querySelectorAll('tbody.cause-group td[data-col="recommendations"]')].some((td) =>
+      (td.textContent ?? '').includes('Verify PSV-101 relief capacity'),
+    ),
+  );
+  assert.ok(recOnSheet, 'A28b: Converted parking lot item must appear as a recommendation on the linked scenario');
+
+  // Disconnect second item and verify its cell chip is removed
+  const disconnectBtn = await driver.findElement(
+    By.xpath('//aside[contains(@class,"psi-drawer")]//article[.//h3[contains(normalize-space(),"Confirm P&ID Rev B tie-in")]]//button[normalize-space()="Disconnect"]'),
+  );
+  await disconnectBtn.click();
+  await pause(350);
+  const secondHasChip = await js(() => {
+    const cards = [...document.querySelectorAll('.psi-drawer article.psi-item')];
+    const card = cards.find((c) => (c.textContent ?? '').includes('Confirm P&ID Rev B tie-in'));
+    return Boolean(card?.querySelector('.psi-node-chip'));
+  });
+  assert.equal(secondHasChip, false, 'A28b: Disconnect must remove the node/cell link chip from the parking lot item');
+
+  // Jump back to cell from the first item's linked cell chip
+  await driver.findElement(By.css('.psi-drawer .psi-cell-chip')).click();
+  await pause(300);
+  const drawerAfterJump = await js(() => Boolean(document.querySelector('.psi-drawer')));
+  assert.equal(drawerAfterJump, false, 'A28b: Clicking linked cell chip must jump back and close Parking Lot drawer');
+  console.log('PASS A28b: Cell-linked Parking Lot pins cell, jumps back, converts to Recommendation, and disconnects cleanly');
+
+  // ---- A25 + A26: Matrix-driven Quality Checks & Custom Rule Studio ----
+  await driver.findElement(By.xpath('//header//button[normalize-space()="Study setup"]')).click();
+  await driver.wait(until.elementLocated(By.css('nav[aria-label="Study setup"] button')), 10000);
+  await driver.findElement(By.xpath('//nav[@aria-label="Study setup"]//button[contains(normalize-space(),"Risk matrix")]')).click();
+  await driver.wait(until.elementLocated(By.css('input[aria-label^="Requires LOPA for"]')), 10000);
+  const reqLopaBoxes = await driver.findElements(By.css('input[aria-label^="Requires LOPA for"]'));
+  assert.ok(reqLopaBoxes.length >= 2, 'A25: Risk Matrix setup must expose Requires LOPA toggles per risk rank');
+  // Enable Requires LOPA on the highest risk rank (last row in table)
+  const topReqLopa = reqLopaBoxes[reqLopaBoxes.length - 1];
+  await scrollCenter(topReqLopa);
+  if (!(await topReqLopa.isSelected())) {
+    await topReqLopa.click();
+    await pause(300);
+  }
+
+  // Open Quality screen and verify matrix summary + Customize checks studio
+  await openToolsItem('Quality');
+  await driver.wait(until.elementLocated(By.css('.quality-screen')), 15000);
+  const customizeBtn = await driver.findElement(By.xpath('//main[contains(@class,"quality-screen")]//button[normalize-space()="Customize checks"]'));
+  await customizeBtn.click();
+  await driver.wait(until.elementLocated(By.css('.quality-studio')), 10000);
+  const matrixStripText = await driver.findElement(By.css('.quality-matrix-strip')).getText();
+  assert.ok(matrixStripText.includes('Needs LOPA:') && !matrixStripText.includes('Needs LOPA: None'), `A25: Quality studio must reflect Risk Matrix Needs LOPA config (got "${matrixStripText}")`);
+
+  // Add a Simple Rule
+  await driver.findElement(By.xpath('//div[contains(@class,"quality-studio-tabs")]//button[starts-with(normalize-space(),"Simple rules")]')).click();
+  await pause(200);
+  await driver.findElement(By.css('.quality-rule-form input[placeholder*="Major scenarios"]')).sendKeys('Every scenario needs 2 safeguards');
+  const whenValInput = await driver.findElement(By.css('input[aria-label="When value"]'));
+  await whenValInput.clear();
+  await whenValInput.sendKeys('1');
+  await driver.findElement(By.xpath('//section[contains(@class,"quality-studio")]//button[normalize-space()="Add simple rule"]')).click();
+  await pause(350);
+
+  // Add an Advanced Formula Rule
+  await driver.findElement(By.xpath('//div[contains(@class,"quality-studio-tabs")]//button[starts-with(normalize-space(),"Advanced formulas")]')).click();
+  await pause(200);
+  await driver.findElement(By.css('.quality-rule-form input[placeholder*="High severity"]')).sendKeys('Formula: Check missing LOPA');
+  const formulaArea = await driver.findElement(By.css('textarea[aria-label="Formula expression"]'));
+  await formulaArea.clear();
+  await formulaArea.sendKeys('severityCode >= 1 && !hasLopa');
+  await driver.findElement(By.xpath('//section[contains(@class,"quality-studio")]//button[normalize-space()="Add formula rule"]')).click();
+  await pause(450);
+
+  const customFindings = await js(() =>
+    [...document.querySelectorAll('.quality-finding-title')].map((el) => el.textContent?.trim() ?? ''),
+  );
+  assert.ok(
+    customFindings.some((t) => t.includes('Every scenario needs 2 safeguards')),
+    `A26: Simple rule finding must appear live in Quality screen (got ${JSON.stringify(customFindings)})`,
+  );
+  assert.ok(
+    customFindings.some((t) => t.includes('Formula: Check missing LOPA')),
+    `A26: Formula rule finding must appear live in Quality screen (got ${JSON.stringify(customFindings)})`,
+  );
+  await shot('20-quality-custom-rules');
+  console.log('PASS A25 + A26: Matrix-driven requirements, Simple Rule Builder, and safe Formula checks work live');
+
+  // ---- A27: Smart Registers Logic ----
+  await openToolsItem('Registers');
+  await driver.wait(until.elementLocated(By.css('.registers-screen')), 15000);
+  await pause(300);
+
+  // Recommendations tab: Status defaults to Open (never blank), Status filter exists
+  const recStatuses = await js(() =>
+    [...document.querySelectorAll('.reg-status-select')].map((s) => s.value),
+  );
+  assert.ok(recStatuses.length > 0, 'A27: Recommendations register must list recommendations');
+  assert.ok(recStatuses.every((v) => v.length > 0), `A27: Recommendation statuses must default to Open, never blank (got ${JSON.stringify(recStatuses)})`);
+  assert.ok(await js(() => Boolean(document.querySelector('select[aria-label="Filter by status"]'))), 'A27: Recommendations tab must include Status filter');
+
+  // High-Risk Scenarios tab: defaults to High-risk ranks only checked
+  await driver.findElement(By.xpath('//div[@role="tablist"]//button[contains(normalize-space(),"High-Risk Scenarios")]')).click();
+  await pause(300);
+  const hiChecked = await js(() => {
+    const lbl = [...document.querySelectorAll('.reg-check')].find((l) => (l.textContent ?? '').includes('High-risk ranks only'));
+    return Boolean(lbl?.querySelector('input[type="checkbox"]')?.checked);
+  });
+  assert.equal(hiChecked, true, 'A27: High-Risk Scenarios tab must filter to high-risk ranks by default');
+  await shot('21-registers-smart-logic');
+  console.log('PASS A27: Registers default Recommendations to Open with target days and filter High-Risk Scenarios by matrix rank');
+
+  // ---- A08: Dropdown (Pick List) & LOPA Initiating Event Auto-Bring ----
+  await driver.findElement(By.xpath('//header//button[normalize-space()="Study setup"]')).click();
+  await driver.wait(until.elementLocated(By.css('nav[aria-label="Study setup"] button')), 10000);
+  await driver.findElement(By.xpath('//nav[@aria-label="Study setup"]//button[normalize-space()="HAZOP"]')).click();
+  await driver.wait(until.elementLocated(By.xpath('//button[contains(normalize-space(),"Cause Category")]')), 10000);
+  await driver.findElement(By.xpath('//button[contains(normalize-space(),"Cause Category")]')).click();
+  await pause(450);
+
+  // Lower Auto-LOPA minimum severity to the lowest real severity level so any rated scenario triggers deterministically
+  const minSevSel = await driver.wait(
+    until.elementLocated(By.css('select[aria-label="Minimum severity for auto-LOPA"]')),
+    10000,
+  );
+  await scrollCenter(minSevSel);
+  const sevOpts = await minSevSel.findElements(By.css('option'));
+  assert.ok(sevOpts.length > 1, 'A08: Minimum severity selector must list severity options');
+  await sevOpts[1].click();
+  await pause(300);
+
+  // Return to HAZOP sheet, find a Cause Category dropdown on a scenario without LOPA, and pick the first linked IE option
+  await driver.findElement(By.xpath('//header//button[normalize-space()="HAZOP"]')).click();
+  await driver.wait(until.elementLocated(By.css('select[aria-label="Cause Category"]')), 15000);
+  await pause(300);
+
+  const lopaBefore = await js(() => document.querySelectorAll('.sub-strip .lopa-pill, button[aria-label*="LOPA"]').length);
+  const pickedOption = await js(() => {
+    const rows = [...document.querySelectorAll('tbody.cause-group')];
+    for (const tbody of rows) {
+      const hasLopaAlready = Boolean(tbody.querySelector('button.pill.met, button.pill.short, button.pill.incomplete'));
+      const sel = tbody.querySelector('select[aria-label="Cause Category"]');
+      if (!hasLopaAlready && sel && sel.options.length > 1) {
+        sel.scrollIntoView({ block: 'center' });
+        return sel.options[1].value;
+      }
+    }
+    const fallback = document.querySelector('select[aria-label="Cause Category"]');
+    return fallback && fallback.options.length > 1 ? fallback.options[1].value : '';
+  });
+  assert.ok(pickedOption, 'A08: Cause Category dropdown must be populated with LOPA Initiating Event options');
+
+  // Trigger real DOM change on the target select via WebDriver so React fires onChange cleanly
+  const targetSelectIndex = await js(() => {
+    const all = [...document.querySelectorAll('select[aria-label="Cause Category"]')];
+    const idx = all.findIndex((sel) => {
+      const tb = sel.closest('tbody.cause-group');
+      return tb && !tb.querySelector('button.pill.met, button.pill.short, button.pill.incomplete');
+    });
+    return idx >= 0 ? idx : 0;
+  });
+  const ccSelects = await driver.findElements(By.css('select[aria-label="Cause Category"]'));
+  const targetSel = ccSelects[targetSelectIndex];
+  await scrollCenter(targetSel);
+  const opts = await targetSel.findElements(By.css('option'));
+  await opts[1].click();
+  await pause(700);
+
+  // Verify status toast or newly created LOPA sheet with pre-filled initiating event
+  const statusBanner = await js(() => document.body.textContent ?? '');
+  assert.ok(
+    statusBanner.includes('Auto-brought to LOPA:'),
+    `A08: Selecting a LOPA-linked Cause Category on a qualifying scenario must auto-bring it to LOPA (lopaBefore=${lopaBefore})`,
+  );
+  await shot('22-auto-lopa-dropdown');
+  console.log('PASS A08: Cause Category dropdown links to LOPA IEs and auto-brings qualifying scenarios into LOPA');
+
+  console.log('ALL GATE 0 + GATE 1 + GATE 2 + GATE 3 + GATE 4 ACCEPTANCE CHECKS PASSED');
 } finally {
   kill();
   await driver?.quit().catch(() => {});

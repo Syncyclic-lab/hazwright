@@ -25,7 +25,7 @@ fn columns(study: &mut Study, columns: Vec<Column>) -> hazwright_core::Result<Pa
 }
 
 fn choice(id: &str, name: &str) -> Choice {
-    Choice { id: id.into(), name: name.into() }
+    Choice { id: id.into(), name: name.into(), ..Choice::default() }
 }
 
 /// A study with one cause, and an "Owner" and a "Status" column both filled in.

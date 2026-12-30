@@ -41,6 +41,7 @@ import {
   columnIdFromCell,
   type ProceedingSlice,
 } from './scenario-copy';
+import type { ParkingLotItem } from './session-log';
 import {
   buildConsequenceCatalog,
   buildSheetRows,
@@ -63,6 +64,14 @@ export type SelectedSheetCell = {
   deviationId: string;
   columnId: string;
   ref: string;
+};
+
+export type ParkCellTarget = {
+  nodeId: string;
+  deviationId: string;
+  scenarioId: string;
+  cellKey: string;
+  label: string;
 };
 
 export type Edits = {
@@ -104,6 +113,9 @@ type Props = {
   onCopyConsequence?: (item: CopiedConsequence | null) => void;
   copiedSlice?: ProceedingSlice | null;
   onCopySlice?: (slice: ProceedingSlice | null) => void;
+  parkingLot?: ParkingLotItem[];
+  onParkCell?: (target: ParkCellTarget) => void;
+  onOpenParkingLot?: () => void;
   onOpenBowtieFromScenario?: (scenarioId: string) => void;
   onSetDeviationStatus?: (deviationId: string, status: DeviationStatus) => void;
   onOpenMergeDuplicates?: () => void;
@@ -125,9 +137,13 @@ type LiveCtx = {
   entries: Entries;
   index: Index;
   edits: Edits;
+  nodeId: string;
   deviationId: string;
+  columns: Column[];
   consequenceCatalog: ConsequenceCatalog;
   onOpenBowtie?: (scenarioId: string) => void;
+  onParkCell?: (target: ParkCellTarget) => void;
+  onOpenParkingLot?: () => void;
   copiedConsequence: CopiedConsequence | null;
   setCopiedConsequence: (item: CopiedConsequence | null) => void;
   copiedSlice: ProceedingSlice | null;
@@ -135,6 +151,15 @@ type LiveCtx = {
   pasteProceeding: (causeId: string, scenarioId: string) => void;
   openMoveDialog: (scenarioId: string, sourceCauseId: string, label: string) => void;
 };
+
+function cellKeyForColumn(causeId: string, scenarioId: string, column: Column, merged: boolean): string {
+  if (column.id === 'cause') return `${causeId}:text`;
+  if (column.id === 'consequence') return `${scenarioId}:detail`;
+  if (column.id === 'safeguards') return `add:safeguard:${scenarioId}`;
+  if (column.id === 'recommendations') return `add:recommendation:${scenarioId}`;
+  if (column.type === 'risk') return `${scenarioId}:risk:${stageOf(column)}`;
+  return merged ? `${causeId}:col:${column.id}` : `${scenarioId}:col:${column.id}`;
+}
 
 const placeItems = (id: string, at: number, count: number, what: string, edits: Edits) =>
   [
@@ -184,12 +209,30 @@ function subRowContextMenu(
   ctxRef: MutableRefObject<LiveCtx>,
   hasBowtie: boolean,
 ): MenuItem[] {
-  const { edits, copiedConsequence, setCopiedConsequence, copiedSlice, copyProceeding, pasteProceeding, openMoveDialog, entries } =
+  const { edits, nodeId, columns, onParkCell, copiedConsequence, setCopiedConsequence, copiedSlice, copyProceeding, pasteProceeding, openMoveDialog, entries } =
     ctxRef.current;
   const [cUp, cDown, cDel] = placeItems(causeId, causeAt, causeCount, 'cause', edits);
   const [sUp, sDown, sDel] = placeItems(scenarioId, subAt, subCount, 'consequence', edits);
   const scenarioText = entries.get(scenarioId)?.detail.trim() || subRef;
+  const targetCol = columns.find((c) => c.id === columnId);
+  const merged = targetCol ? isCauseSide(columns, targetCol.id) : columnId === 'cause';
+  const cellKey = targetCol ? cellKeyForColumn(causeId, scenarioId, targetCol, merged) : `${scenarioId}:detail`;
   return [
+    ...(onParkCell
+      ? [
+          {
+            name: 'Add to Parking Lot (link cell)',
+            run: () =>
+              onParkCell({
+                nodeId,
+                deviationId,
+                scenarioId,
+                cellKey,
+                label: `${subRef} · ${targetCol?.name ?? columnId}`,
+              }),
+          },
+        ]
+      : []),
     {
       name: 'Copy this cell & proceeding →',
       keys: 'Ctrl+Shift+C',
@@ -246,6 +289,7 @@ type CauseGroupProps = {
   dropHint: DragDropHint | null;
   pillsByScenario: Map<string, Pill>;
   linkedByScenario: Map<string, SubRowLinked>;
+  parkedByCell: Map<string, ParkingLotItem[]>;
   restored: Draft | null;
   columns: Column[];
   mergedColIds: Set<string>;
@@ -308,6 +352,7 @@ function sameCauseGroupProps(a: CauseGroupProps, b: CauseGroupProps): boolean {
     cellInGroup(a.selectedCellId, a.group, a.linkedByScenario) !== cellInGroup(b.selectedCellId, b.group, b.linkedByScenario) ||
     cellInGroup(a.editingCellId, a.group, a.linkedByScenario) !== cellInGroup(b.editingCellId, b.group, b.linkedByScenario) ||
     a.restored !== b.restored ||
+    a.parkedByCell !== b.parkedByCell ||
     a.columns !== b.columns ||
     a.mergedColIds !== b.mergedColIds ||
     a.stripColIndex !== b.stripColIndex ||
@@ -348,6 +393,7 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
     dropHint,
     pillsByScenario,
     linkedByScenario,
+    parkedByCell,
     restored,
     columns,
     mergedColIds,
@@ -830,32 +876,63 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
               </>
             )}
             {columns.map((col, colIdx) => {
+              const renderParkBadge = (items: ParkingLotItem[] | undefined) =>
+                items && items.length > 0 ? (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    className="cell-park-badge"
+                    aria-label={`${items.length} parked item${items.length === 1 ? '' : 's'} on ${col.name}`}
+                    title={items.map((p) => p.title).join(' · ')}
+                    onMouseDown={hold}
+                    onClick={() => ctxRef.current.onOpenParkingLot?.()}
+                  >
+                    📌 {items.length}
+                  </button>
+                ) : null;
+
               if (mergedColIds.has(col.id)) {
                 if (k > 0) return null;
+                const cellKey = cellKeyForColumn(cause.id, s.id, col, true);
+                const parked = parkedByCell.get(cellKey);
                 return (
                   <td
                     key={col.id}
                     rowSpan={span > 1 ? span : undefined}
                     data-col={col.id}
                     data-label={col.name}
-                    className={col.id === 'cause' ? 'cause-cell' : 'cause-side-cell'}
+                    className={[col.id === 'cause' ? 'cause-cell' : 'cause-side-cell', parked?.length ? 'has-parked' : ''].filter(Boolean).join(' ')}
                   >
+                    {renderParkBadge(parked)}
                     {renderMergedBox(col)}
                   </td>
                 );
               }
               const isStripCol = colIdx === stripColIndex;
               const isUnderStrip = colIdx === stripColIndex || colIdx === stripColIndex + 1;
+              const cellKey = cellKeyForColumn(cause.id, s.id, col, false);
+              let parked = parkedByCell.get(cellKey);
+              if (col.id === 'safeguards' || col.id === 'recommendations') {
+                const extra: ParkingLotItem[] = parked ? [...parked] : [];
+                const itemList = col.id === 'safeguards' ? linked.safeguards : linked.recommendations;
+                for (const { link, item } of itemList) {
+                  const hit = parkedByCell.get(`${link.id}:${item.id}`);
+                  if (hit) extra.push(...hit);
+                }
+                parked = extra.length ? extra : undefined;
+              }
               const tdClass =
                 [
                   col.type === 'risk' ? 'rate' : '',
                   isStripCol ? 'sub-strip-cell' : '',
                   isUnderStrip ? 'under-strip' : '',
+                  parked?.length ? 'has-parked' : '',
                 ]
                   .filter(Boolean)
                   .join(' ') || undefined;
               return (
                 <td key={col.id} data-col={col.id} data-label={col.name} className={tdClass}>
+                  {renderParkBadge(parked)}
                   {renderSubBox(col)}
                   {isStripCol && (
                     <SubRowStrip
@@ -1025,13 +1102,29 @@ export function Sheet(props: Props) {
     [allNodeCauses],
   );
 
+  const parkedByCell = useMemo(() => {
+    const map = new Map<string, ParkingLotItem[]>();
+    if (!props.parkingLot?.length) return map;
+    for (const item of props.parkingLot) {
+      if (item.resolved || !item.cellKey) continue;
+      const list = map.get(item.cellKey);
+      if (list) list.push(item);
+      else map.set(item.cellKey, [item]);
+    }
+    return map;
+  }, [props.parkingLot]);
+
   const ctxRef = useRef<LiveCtx>({
     entries,
     index,
     edits,
+    nodeId: node.id,
     deviationId: deviation.id,
+    columns,
     consequenceCatalog,
     onOpenBowtie: props.onOpenBowtieFromScenario,
+    onParkCell: props.onParkCell,
+    onOpenParkingLot: props.onOpenParkingLot,
     copiedConsequence,
     setCopiedConsequence,
     copiedSlice,
@@ -1043,9 +1136,13 @@ export function Sheet(props: Props) {
     entries,
     index,
     edits,
+    nodeId: node.id,
     deviationId: deviation.id,
+    columns,
     consequenceCatalog,
     onOpenBowtie: props.onOpenBowtieFromScenario,
+    onParkCell: props.onParkCell,
+    onOpenParkingLot: props.onOpenParkingLot,
     copiedConsequence,
     setCopiedConsequence,
     copiedSlice,
@@ -1492,6 +1589,22 @@ export function Sheet(props: Props) {
               >
                 Copy cell &amp; proceeding →
               </Button>
+              {props.onParkCell && (
+                <Button
+                  kind="subtle"
+                  onClick={() =>
+                    props.onParkCell!({
+                      nodeId: node.id,
+                      deviationId: selectedCell.deviationId,
+                      scenarioId: selectedCell.scenarioId,
+                      cellKey: selectedCell.cell,
+                      label: `${selectedCell.ref} · ${selectedColName}`,
+                    })
+                  }
+                >
+                  📌 Park cell
+                </Button>
+              )}
               {copiedSlice && (
                 <Button kind="primary" onClick={() => pasteProceeding(selectedCell.causeId, selectedCell.scenarioId)}>
                   Paste proceeding ({copiedSlice.startColumnName} →)
@@ -1662,6 +1775,7 @@ export function Sheet(props: Props) {
                     dropHint={dropHint}
                     pillsByScenario={pills}
                     linkedByScenario={linkedByScenario}
+                    parkedByCell={parkedByCell}
                     restored={groupRestored}
                     columns={columns}
                     mergedColIds={mergedColIds}

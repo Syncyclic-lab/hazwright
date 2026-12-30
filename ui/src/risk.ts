@@ -15,7 +15,16 @@ export type Level = {
   byCategory: Record<string, string>;
   perYear: number | null;
 };
-export type RiskLevel = { id: string; name: string; color: string; action: string };
+export type RiskLevel = {
+  id: string;
+  name: string;
+  color: string;
+  action: string;
+  requiresRecommendation?: boolean;
+  requiresLopa?: boolean;
+  requiresOwnerDueDate?: boolean;
+  suggestedDueDays?: number | null;
+};
 export type Named = { id: string; name: string };
 
 export type Matrix = {
@@ -38,13 +47,22 @@ export type LevelField =
   | { name: 'perYear' }
   | { name: 'category'; id: string };
 
+export type RiskField =
+  | 'name'
+  | 'color'
+  | 'action'
+  | 'requiresRecommendation'
+  | 'requiresLopa'
+  | 'requiresOwnerDueDate'
+  | 'suggestedDueDays';
+
 export type MatrixEdit =
   | { change: 'setLevel'; axis: Axis; id: string; field: LevelField; value: string }
   | { change: 'addLevel'; axis: Axis }
   | { change: 'removeLevel'; axis: Axis; id: string }
   | { change: 'setCell'; likelihood: string; severity: string; risk: string }
   | { change: 'addRisk' }
-  | { change: 'setRisk'; id: string; field: 'name' | 'color' | 'action'; value: string }
+  | { change: 'setRisk'; id: string; field: RiskField; value: string }
   | { change: 'removeRisk'; id: string }
   | { change: 'addName'; list: NameList }
   | { change: 'setName'; list: NameList; id: string; name: string }
@@ -52,6 +70,35 @@ export type MatrixEdit =
   | { change: 'setSeverityOnRows'; on_rows: boolean }
   | { change: 'setLocked'; locked: boolean }
   | { change: 'useTemplate'; template: '3x3' | '4x4' | '5x5' };
+
+const LEGACY_HIGH_RISK_RE = /\b(high|critical|extreme|intolerable|unacceptable|catastrophic)\b/i;
+
+/** Whether scenarios at this matrix rank require a recommendation (or LOPA). Uses explicit matrix setting when present. */
+export function rankRequiresRecommendation(matrix: Matrix, risk: RiskLevel): boolean {
+  if (typeof risk.requiresRecommendation === 'boolean') return risk.requiresRecommendation;
+  const idx = matrix.risks.findIndex((r) => r.id === risk.id);
+  return idx === matrix.risks.length - 1 || LEGACY_HIGH_RISK_RE.test(risk.name);
+}
+
+/** Whether scenarios at this matrix rank explicitly require a LOPA sheet. */
+export function rankRequiresLopa(risk: RiskLevel): boolean {
+  return Boolean(risk.requiresLopa);
+}
+
+/** Whether recommendations on scenarios at this rank require an owner and due date. */
+export function rankRequiresOwnerDueDate(matrix: Matrix, risk: RiskLevel): boolean {
+  if (typeof risk.requiresOwnerDueDate === 'boolean') return risk.requiresOwnerDueDate;
+  return rankRequiresRecommendation(matrix, risk);
+}
+
+/** Returns the set of matrix risk rank ids that require action (recommendation or LOPA). */
+export function highActionRiskIds(matrix: Matrix): Set<string> {
+  return new Set(
+    matrix.risks
+      .filter((r) => rankRequiresRecommendation(matrix, r) || rankRequiresLopa(r))
+      .map((r) => r.id),
+  );
+}
 
 export const MATRIX_ID = 'setup:matrix';
 const EMPTY: Matrix = {

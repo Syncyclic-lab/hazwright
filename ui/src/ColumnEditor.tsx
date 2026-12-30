@@ -12,6 +12,7 @@ import {
   type Width,
 } from './columns';
 import { DragHandle } from './DragHandle';
+import type { LibraryRow } from './lopa';
 import { Button } from './ui';
 
 type Props = {
@@ -23,19 +24,23 @@ type Props = {
   alwaysShown?: string;
   /** How many rows hold a value, so removing a column can warn first. */
   used?: (column: string) => number;
+  /** Optional default type for newly added columns (defaults to first allowed type, typically 'text'). */
+  defaultType?: ColumnType;
+  /** Optional LOPA initiating events so pick-list choices can link to IE tags for auto-bring to LOPA. */
+  lopaEvents?: LibraryRow[];
 };
 
-export function ColumnEditor({ columns, onChange, types = ['text', 'list'], alwaysShown, used }: Props) {
+export function ColumnEditor({ columns, onChange, types = ['text', 'list'], defaultType, alwaysShown, used, lopaEvents }: Props) {
   const [name, setName] = useState('');
-  const [type, setType] = useState<ColumnType>('text');
+  const [type, setType] = useState<ColumnType>(defaultType ?? types[0] ?? 'text');
   const [removing, setRemoving] = useState('');
 
   const change = (id: string, part: Partial<Column>) =>
     onChange(columns.map((c) => (c.id === id ? { ...c, ...part } : c)));
 
-  const add = () => {
+  const add = (overrideType?: ColumnType) => {
     if (!name.trim()) return;
-    onChange([...columns, newColumn(name, type)]);
+    onChange([...columns, newColumn(name, overrideType ?? type)]);
     setName('');
   };
 
@@ -48,7 +53,7 @@ export function ColumnEditor({ columns, onChange, types = ['text', 'list'], alwa
     <div className="column-editor">
       <ul className="drag-list">
         {columns.map((column, i) => (
-          <li key={column.id}>
+          <li key={column.id} data-column-id={column.id}>
             <div className="column-row">
               <DragHandle
                 name={column.name}
@@ -95,18 +100,65 @@ export function ColumnEditor({ columns, onChange, types = ['text', 'list'], alwa
               )}
             </div>
             {column.type === 'list' && (
-              <label className="choices">
-                Choices, one on each line
-                <textarea
-                  key={column.choices.map((c) => c.name).join('\n')}
-                  rows={Math.max(3, column.choices.length + 1)}
-                  defaultValue={column.choices.map((c) => c.name).join('\n')}
-                  onBlur={(e) => {
-                    const choices = choicesFromLines(column.choices, e.target.value);
-                    if (JSON.stringify(choices) !== JSON.stringify(column.choices)) change(column.id, { choices });
-                  }}
-                />
-              </label>
+              <div className="column-list-config">
+                <label className="choices">
+                  Dropdown choices, one on each line
+                  <textarea
+                    aria-label={`Choices for ${column.name}`}
+                    key={column.choices.map((c) => c.name).join('\n')}
+                    rows={Math.max(3, Math.min(10, column.choices.length + 1))}
+                    defaultValue={column.choices.map((c) => c.name).join('\n')}
+                    onBlur={(e) => {
+                      const choices = choicesFromLines(column.choices, e.target.value);
+                      if (JSON.stringify(choices) !== JSON.stringify(column.choices)) change(column.id, { choices });
+                    }}
+                  />
+                </label>
+                {lopaEvents && lopaEvents.length > 0 && column.choices.length > 0 && (
+                  <details className="lopa-ie-links">
+                    <summary>
+                      LOPA Initiating Event links ({column.choices.filter((c) => c.lopaIeId).length} of {column.choices.length} linked)
+                    </summary>
+                    <table className="list">
+                      <thead>
+                        <tr>
+                          <th>Dropdown choice</th>
+                          <th>Linked LOPA Initiating Event</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {column.choices.map((choice) => (
+                          <tr key={choice.id}>
+                            <td>{choice.name}</td>
+                            <td>
+                              <select
+                                aria-label={`LOPA initiating event for ${choice.name}`}
+                                value={choice.lopaIeId ?? ''}
+                                onChange={(e) => {
+                                  const lopaIeId = e.target.value || undefined;
+                                  const nextChoices = column.choices.map((c) =>
+                                    c.id === choice.id
+                                      ? { id: c.id, name: c.name, ...(lopaIeId ? { lopaIeId } : {}) }
+                                      : c,
+                                  );
+                                  change(column.id, { choices: nextChoices });
+                                }}
+                              >
+                                <option value="">None (not linked)</option>
+                                {lopaEvents.map((ev) => (
+                                  <option key={ev.id} value={ev.id}>
+                                    {ev.name} {ev.value !== null ? `(${ev.value} /yr)` : ''}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </details>
+                )}
+              </div>
             )}
             {removing === column.id && (
               <div className="confirm" role="alert">
@@ -135,7 +187,7 @@ export function ColumnEditor({ columns, onChange, types = ['text', 'list'], alwa
       >
         <input
           aria-label="New column name"
-          placeholder="New column name"
+          placeholder="New column name (e.g. Cause Category, Area, Status)"
           value={name}
           onChange={(e) => setName(e.target.value)}
         />

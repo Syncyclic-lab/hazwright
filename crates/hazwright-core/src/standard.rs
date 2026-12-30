@@ -173,6 +173,7 @@ fn guideword() -> HazopSetup {
             "After",
         ]),
         parameters: words(&["Material", "Flow", "Pressure", "Temperature", "Action", "Source", "Destination", "Time"]),
+        auto_lopa: Default::default(),
     }
 }
 
@@ -200,6 +201,7 @@ fn procedure() -> HazopSetup {
         ],
         guidewords: words(&["No", "More", "Less", "Part of", "As well as", "Other than", "Out of order"]),
         parameters: words(&["Step"]),
+        auto_lopa: Default::default(),
     }
 }
 
@@ -290,6 +292,7 @@ fn whatif_checklist() -> HazopSetup {
             "Fire & Explosion",
             "Emergency Response",
         ]),
+        auto_lopa: Default::default(),
     }
 }
 
@@ -409,6 +412,7 @@ fn dha() -> HazopSetup {
             "Isolation",
             "Area Classification",
         ]),
+        auto_lopa: Default::default(),
     }
 }
 
@@ -420,6 +424,7 @@ fn blank_hazop() -> HazopSetup {
         node_types: vec![node_type("general", "General", &[])],
         guidewords: Vec::new(),
         parameters: Vec::new(),
+        auto_lopa: Default::default(),
     }
 }
 
@@ -441,7 +446,7 @@ fn release() -> LopaSetup {
 /// IEC 61511-3 lists ahead of it. No safety function is in the list of layers,
 /// because that is what the sheet is sizing.
 fn sil() -> LopaSetup {
-    let choice = |id: &str, name: &str| Choice { id: id.into(), name: name.into() };
+    let choice = |id: &str, name: &str| Choice { id: id.into(), name: name.into(), ..Choice::default() };
     LopaSetup {
         layers: vec![
             row("p1", "General process design", 0.1),

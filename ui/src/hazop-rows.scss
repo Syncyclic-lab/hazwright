@@ -110,6 +110,33 @@ table.sheet tbody.cause-group:is(:hover, :focus-within) .cause-bar-extra {
   }
 }
 
+table.sheet td.has-parked {
+  position: relative;
+  padding-top: 22px;
+}
+
+.cell-park-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  z-index: 1;
+  min-height: 18px;
+  padding: 0 5px;
+  border: 1px solid var(--hw-accent);
+  border-radius: 999px;
+  background: var(--hw-selected);
+  color: var(--hw-accent);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--hw-accent);
+    color: var(--hw-surface);
+  }
+}
+
 table.sheet tr.is-dragging {
   opacity: 0.45;
 }

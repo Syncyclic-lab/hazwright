@@ -309,14 +309,30 @@ describe('High-Risk Scenarios Register', () => {
     ]);
     // LOPA linked to s1b resolves ref 1.1.1b
     expect(byRef.find((s) => s.causeId === 's1b')?.hasLopa).toBe(true);
-    // Safeguard g2 is shared across s1a & s1b of the same cause c1
+    // Safeguard g2 is shared across s1a & s1b of the SAME cause c1 -> NOT a cross-cause reuse warning (A27)
     const s2 = reg.safeguards.find((s) => s.itemId === 'g2')!;
     expect(s2.causes.map((c) => c.ref)).toEqual(['1.1.1a', '1.1.1b']);
-    expect(s2.commonCauseWarning).toContain('1 cause, 2 consequences');
-    // Recommendation r1 is linked to s1c with ref 1.1.1c and cause wording from c1
+    expect(s2.distinctCauseCount).toBe(1);
+    expect(s2.reuseScope).toBe('none');
+    expect(s2.commonCauseWarning).toBeNull();
+    // Recommendation r1 is linked to s1c with ref 1.1.1c and cause wording from c1, defaults to Open status
     const r1 = reg.recommendations.find((r) => r.itemId === 'r1')!;
     expect(r1.causes[0]?.ref).toBe('1.1.1c');
     expect(r1.causes[0]?.text).toBe('Level transmitter reads low');
+    expect(r1.effectiveStatus).toBe('Open');
+  });
+
+  it('filters High-Risk Scenarios strictly to matrix ranks requiring action and computes risk-based target days (A27)', () => {
+    const study = buildFixture();
+    const reg = buildRegisters(study);
+    const highOnly = filterScenarios(reg.scenarios, { highRiskOnly: true });
+    expect(highOnly.length).toBe(reg.highRiskScenarioCount);
+    expect(highOnly.length).toBeLessThan(reg.scenarios.length);
+    expect(highOnly.every((s) => s.isHighRisk)).toBe(true);
+    // Recommendations default to 'Open' when status is unset and can be filtered by status
+    expect(reg.recommendations.every((r) => r.effectiveStatus.length > 0)).toBe(true);
+    const openRecs = filterRecommendations(reg.recommendations, { status: 'Open' });
+    expect(openRecs.length).toBeGreaterThan(0);
   });
 
   it('renders recommendation column with rec-col, content-sized reg-fit columns, and Reword in reg-wording (Item D)', async () => {

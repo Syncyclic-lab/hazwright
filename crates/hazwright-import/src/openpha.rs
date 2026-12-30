@@ -351,7 +351,15 @@ fn matrix(study: &Value, report: &mut Report) -> Option<Risk> {
             } else {
                 format!("LOPA credits required: {credits}")
             };
-            RiskLevel { id, name: text(r, "RM_Description"), color: colour(&text(r, "Color")), action }
+            let needs_lopa = !credits.is_empty() && credits != "0";
+            RiskLevel {
+                id,
+                name: text(r, "RM_Description"),
+                color: colour(&text(r, "Color")),
+                action,
+                requires_lopa: if needs_lopa { Some(true) } else { None },
+                ..RiskLevel::default()
+            }
         })
         .collect();
 
