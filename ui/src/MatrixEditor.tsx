@@ -535,10 +535,25 @@ function Names({
 }: PartProps & { title: string; add: string; list: NameList; max: number }) {
   const off = matrix.locked;
   const names = matrix[list];
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const pendingLenRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (pendingLenRef.current !== null && names.length > pendingLenRef.current) {
+      pendingLenRef.current = null;
+      const inputs = wrapRef.current?.querySelectorAll<HTMLInputElement>('input.field');
+      const last = inputs?.[inputs.length - 1];
+      if (last) {
+        last.focus();
+        last.select();
+      }
+    }
+  }, [names.length]);
+
   const uses = (id: string) => (key: string) =>
     list === 'categories' ? key.endsWith(`.s.${id}`) : key.startsWith(`risk.${id}.`);
   return (
-    <>
+    <div ref={wrapRef}>
       {names.map((entry) => (
         <div className="named" key={entry.id}>
           <Field
@@ -559,10 +574,13 @@ function Names({
       <Button
         kind="secondary"
         disabled={off || names.length >= max}
-        onClick={() => change({ change: 'addName', list })}
+        onClick={() => {
+          pendingLenRef.current = names.length;
+          change({ change: 'addName', list });
+        }}
       >
         {add}
       </Button>
-    </>
+    </div>
   );
 }
