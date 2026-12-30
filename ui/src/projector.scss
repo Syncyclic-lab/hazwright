@@ -813,12 +813,17 @@
     }
   }
   .room-pid-status {
-    margin-bottom: $spacing-03;
-    padding: $spacing-02 $spacing-04;
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 2;
+    padding: 4px 12px;
     border-radius: var(--hw-radius);
     background: var(--hw-surface);
     color: var(--hw-ink);
-    font-size: 0.75em;
+    font-size: 12.5px;
+    box-shadow: 0 2px 8px rgb(0 0 0 / 25%);
 
     &.is-err {
       background: var(--hw-danger-tint, #fee2e2);

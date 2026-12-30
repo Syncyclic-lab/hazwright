@@ -58,8 +58,8 @@ export function RoomPidPanel({ context, compact }: Props) {
       const style = getComputedStyle(el);
       const padX = parseFloat(style.paddingLeft || '0') + parseFloat(style.paddingRight || '0');
       const padY = parseFloat(style.paddingTop || '0') + parseFloat(style.paddingBottom || '0');
-      const w = Math.max(0, Math.floor(el.clientWidth - padX));
-      const h = Math.max(0, Math.floor(el.clientHeight - padY));
+      const w = Math.max(0, Math.floor(el.clientWidth - padX - 4));
+      const h = Math.max(0, Math.floor(el.clientHeight - padY - 4));
       setStageSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
     };
     measure();
