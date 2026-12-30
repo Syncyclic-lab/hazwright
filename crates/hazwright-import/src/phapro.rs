@@ -605,7 +605,7 @@ fn build_native_matrix(tables: &BTreeMap<String, NativeTable>) -> Option<Matrix>
             let id = format!("r{}", i + 1);
             rank_id_by_rid.insert(rid, id.clone());
             let color = palette[i.min(palette.len() - 1)].to_owned();
-            RiskLevel { id, name, color, action }
+            RiskLevel { id, name, color, action, ..RiskLevel::default() }
         })
         .collect();
 

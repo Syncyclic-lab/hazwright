@@ -1,7 +1,7 @@
 import {asChance,causeOf,KEY,notCounted,rowsOf,setupOf as lopaOf,shortAnswer,silFor,summarize} from './lopa';
 import {buildIndex,causeCountLabel,type Entries,type Entry,type ItemKind} from './model';
 import {detailsOf,nodeKey} from './report';
-import {matrixOf,ratingOf,ratingText,type Matrix,type Named,type RiskLevel} from './risk';
+import {highActionRiskIds,matrixOf,ratingOf,ratingText,type Matrix,type Named,type RiskLevel} from './risk';
 import {compareRefs,walkDeviation} from './study-walk';
 export type RegisterTab='recommendations'|'safeguards'|'scenarios'|'sce';
 export type SortDirection='asc'|'desc';
@@ -21,6 +21,10 @@ type ItemBase={itemId:string;ref:string;text:string;primaryLinkId:string|null;ca
 export type RecommendationRow=ItemBase&{
 worstByStage:Record<string,RiskSummary|null>;worstBefore:RiskSummary|null;worstAfter:RiskSummary|null;
 lopaGaps:LopaGapSummary[];hasLopaGap:boolean;customFields:Record<string,string>;shared:boolean;
+/** Risk-based target closure window in days derived from the highest matrix risk rank, if configured. */
+suggestedDueDays:number|null;
+/** Effective recommendation status (defaults to 'Open' when unset). */
+effectiveStatus:string;
 };
 export type SafeguardLopaUse={
 sheetId:string;sheetNumber:number;title:string;layerId:string;layerName:string;
@@ -30,16 +34,20 @@ export type SafeguardRow=ItemBase&{
 lopaSheets:SafeguardLopaUse[];countedSheetCount:number;totalLopaLinkCount:number;
 unlistedOnLopa:{sheetId:string;sheetNumber:number;title:string}[];
 reuseScope:'none'|'causes'|'lopa'|'both';commonCauseReasons:string[];commonCauseWarning:string|null;worstRisk:RiskSummary|null;
+distinctCauseCount:number;
 };
 export type ScenarioRow=NodeLoc&{
 causeId:string;causeRecordId:string;ref:string;cause:string;consequence:string;ratings:Record<string,RiskSummary|null>;
 before:RiskSummary|null;after:RiskSummary|null;safeguardRefs:string[];safeguardCount:number;
 recommendationRefs:string[];recommendationCount:number;lopaSheets:LopaGapSummary[];
 hasRecommendation:boolean;hasLopa:boolean;hasLopaGap:boolean;
+/** True when the scenario's highest/effective rating lands in a matrix rank requiring action (rec or LOPA). */
+isHighRisk:boolean;
 };
 export type StudyRegisters={
 recommendations:RecommendationRow[];recommendationCustomColumns:CustomColumnDef[];
 safeguards:SafeguardRow[];scenarios:ScenarioRow[];
+highRiskScenarioCount:number;
 causeCount:number;consequenceCount:number;
 matrix:Matrix;stages:Named[];risks:RiskLevel[];
 nodes:{id:string;number:number;name:string;inReport:boolean}[];
@@ -53,7 +61,8 @@ export function buildRegisters(entries:Entries):StudyRegisters{
 const hit=rCache.get(entries);
 if(hit&&hit.size===entries.size)return hit.res;
 const index=buildIndex(entries),m=matrixOf(entries),details=detailsOf(entries),lopaSetup=lopaOf(entries);
-const rIdx=new Map(m.risks.map((r,i)=>[r.id,i])),sIdx=new Map(m.severities.map((s,i)=>[s.id,i])),lIdx=new Map(m.likelihoods.map((l,i)=>[l.id,i]));
+const rIdx=new Map(m.risks.map((r,i)=>[r.id,i])),rMap=new Map(m.risks.map((r)=>[r.id,r])),sIdx=new Map(m.severities.map((s,i)=>[s.id,i])),lIdx=new Map(m.likelihoods.map((l,i)=>[l.id,i]));
+const hiIds=highActionRiskIds(m);
 const sLen=m.stages.length,firstSt=m.stages[0],lastSt=sLen>1?m.stages[sLen-1]:undefined;
 const nodes=index.nodes.map((n,i)=>({id:n.id,number:i+1,name:n.text||`Node ${i+1}`,inReport:details[nodeKey(n.id)]!=='out'}));
 const rate=(e:Entry,st:Named):RiskSummary|null=>{
@@ -111,7 +120,10 @@ items.set(it.id,acc);
 (kind==='safeguard'?sRefs:rRefs).push(acc.ref);
 }
 const shs=lopaByCause.get(sc.id)??[];
-scenarios.push({...loc,causeId:sc.id,causeRecordId:causeRec.id,ref,cause:ct,consequence:cq,ratings,before:firstSt?stArr[0]!:null,after:lastSt?stArr[sLen-1]!:null,safeguardRefs:sRefs,safeguardCount:sRefs.length,recommendationRefs:rRefs,recommendationCount:rRefs.length,lopaSheets:shs,hasRecommendation:rRefs.length>0,hasLopa:shs.length>0,hasLopaGap:shs.some((g)=>g.state==='short')});
+const before=firstSt?stArr[0]!:null,after=lastSt?stArr[sLen-1]!:null;
+const eff=after??before;
+const isHighRisk=Boolean((eff&&hiIds.has(eff.riskId))||(before&&hiIds.has(before.riskId)));
+scenarios.push({...loc,causeId:sc.id,causeRecordId:causeRec.id,ref,cause:ct,consequence:cq,ratings,before,after,safeguardRefs:sRefs,safeguardCount:sRefs.length,recommendationRefs:rRefs,recommendationCount:rRefs.length,lopaSheets:shs,hasRecommendation:rRefs.length>0,hasLopa:shs.length>0,hasLopaGap:shs.some((g)=>g.state==='short'),isHighRisk});
 });
 });
 }
@@ -125,7 +137,12 @@ const gapMap=new Map<string,LopaGapSummary>();
 for(const c of acc.causes)for(const g of lopaByCause.get(c.causeId)??[])gapMap.set(g.sheetId,g);
 const lopaGaps=[...gapMap.values()],customFields:Record<string,string>={};
 for(const [k,v] of Object.entries(acc.item.values))if(v){customKeys.add(k);customFields[k]=v;}
-recommendations.push({...base,worstByStage,worstBefore:firstSt?acc.worst[0]!:null,worstAfter:lastSt?acc.worst[sLen-1]!:null,lopaGaps,hasLopaGap:lopaGaps.some((g)=>g.state==='short'),customFields,shared:acc.causes.length>1});
+const worstBefore=firstSt?acc.worst[0]!:null,worstAfter=lastSt?acc.worst[sLen-1]!:null;
+const driveRank=worstAfter??worstBefore;
+const riskDef=driveRank?rMap.get(driveRank.riskId):undefined;
+const suggestedDueDays=typeof riskDef?.suggestedDueDays==='number'?riskDef.suggestedDueDays:null;
+const rawStatus=(acc.item.values.status??acc.item.values['rec.status']??acc.item.values['col.status']??'').trim();
+recommendations.push({...base,worstByStage,worstBefore,worstAfter,lopaGaps,hasLopaGap:lopaGaps.some((g)=>g.state==='short'),customFields,shared:acc.causes.length>1,suggestedDueDays,effectiveStatus:rawStatus||'Open'});
 }else{
 const cIds=new Set(acc.causes.map((c)=>c.causeId));
 const distinctCauses=new Set(acc.causes.map((c)=>c.causeRecordId??c.causeId)).size;
@@ -139,16 +156,19 @@ return {sheetId:p.sum.sheetId,sheetNumber:p.sum.sheetNumber,title:p.sum.title,la
 const unl:{sheetId:string;sheetNumber:number;title:string}[]=[];
 for(const c of acc.causes)for(const g of lopaByCause.get(c.causeId)??[])if(!seenSh.has(g.sheetId)){seenSh.add(g.sheetId);unl.push({sheetId:g.sheetId,sheetNumber:g.sheetNumber,title:g.title});}
 if(unl.length>1)unl.sort((a,b)=>a.sheetNumber-b.sheetNumber);
-const csc=cntSh.size,mc=acc.causes.length>1,ml=csc>1,reasons:string[]=[];
+// A27: Sharing a safeguard across consequences of the SAME cause is normal and NOT a cross-cause reuse warning.
+const csc=cntSh.size,mc=distinctCauses>1,ml=csc>1,reasons:string[]=[];
 if(ml)reasons.push(`Credited on ${csc} LOPA sheets (check independence / common-cause failure)`);
-if(mc)reasons.push(distinctCauses===acc.causes.length?`Shared across ${acc.causes.length} HAZOP causes`:`Shared across ${causeCountLabel(distinctCauses,acc.causes.length)}`);
-safeguards.push({...base,lopaSheets,countedSheetCount:csc,totalLopaLinkCount:lopaSheets.length,unlistedOnLopa:unl,reuseScope:ml&&mc?'both':ml?'lopa':mc?'causes':'none',commonCauseReasons:reasons,commonCauseWarning:reasons.length?reasons.join(' · '):null,worstRisk:firstSt?acc.worst[0]!:null});
+if(mc)reasons.push(distinctCauses===acc.causes.length?`Shared across ${distinctCauses} HAZOP causes`:`Shared across ${causeCountLabel(distinctCauses,acc.causes.length)}`);
+safeguards.push({...base,lopaSheets,countedSheetCount:csc,totalLopaLinkCount:lopaSheets.length,unlistedOnLopa:unl,reuseScope:ml&&mc?'both':ml?'lopa':mc?'causes':'none',commonCauseReasons:reasons,commonCauseWarning:reasons.length?reasons.join(' · '):null,worstRisk:firstSt?acc.worst[0]!:null,distinctCauseCount:distinctCauses});
 }
 }
+const sortedScenarios=sortScenarios(scenarios,'rank','desc');
 const res:StudyRegisters={
 recommendations,
 recommendationCustomColumns:[...customKeys].sort().map((key)=>{const w=key.replace(/^(col\.|rec\.|meta\.)/,'').replace(/[_.-]+/g,' ').trim();return {key,label:w?w[0]!.toUpperCase()+w.slice(1):key};}),
-safeguards,scenarios:sortScenarios(scenarios,'rank','desc'),
+safeguards,scenarios:sortedScenarios,
+highRiskScenarioCount:sortedScenarios.filter((s)=>s.isHighRisk).length,
 causeCount:seenCauses.size,consequenceCount:scenarios.length,
 matrix:m,stages:m.stages,risks:m.risks,nodes,
 };
@@ -164,20 +184,21 @@ return [...rows].sort((a,b)=>fn(a,b)*f||cmpRef(a.ref,b.ref));
 };
 const itemCmp=(k:string,a:ItemBase,b:ItemBase)=>k==='ref'?cmpRef(a.ref,b.ref):k==='text'?a.text.localeCompare(b.text):k==='causeCount'?a.causes.length-b.causes.length:null;
 const okIt=(r:ItemBase,f:{inReportOnly?:boolean;nodeId?:string})=>(!f.inReportOnly||r.inReport)&&(!f.nodeId||r.nodeIds.includes(f.nodeId));
-export type RecommendationFilter={search?:string;nodeId?:string;riskId?:string;lopaGapOnly?:boolean;sharedOnly?:boolean;inReportOnly?:boolean};
+export type RecommendationFilter={search?:string;nodeId?:string;riskId?:string;status?:string;lopaGapOnly?:boolean;sharedOnly?:boolean;inReportOnly?:boolean};
 export type RecommendationSortKey='ref'|'text'|'causeCount'|'worstBefore'|'worstAfter'|'lopaGap';
-export const filterRecommendations=(rows:RecommendationRow[],f:RecommendationFilter={})=>rows.filter((r)=>okIt(r,f)&&(!f.riskId||r.worstBefore?.riskId===f.riskId)&&(!f.lopaGapOnly||r.hasLopaGap)&&(!f.sharedOnly||r.shared)&&hasQ(f.search,[r.ref,r.text,...cHay(r.causes),...gHay(r.lopaGaps),...Object.values(r.customFields)]));
+export const filterRecommendations=(rows:RecommendationRow[],f:RecommendationFilter={})=>rows.filter((r)=>okIt(r,f)&&(!f.riskId||r.worstBefore?.riskId===f.riskId)&&(!f.status||r.effectiveStatus===f.status)&&(!f.lopaGapOnly||r.hasLopaGap)&&(!f.sharedOnly||r.shared)&&hasQ(f.search,[r.ref,r.text,r.effectiveStatus,...cHay(r.causes),...gHay(r.lopaGaps),...Object.values(r.customFields)]));
 export const sortRecommendations=(rows:RecommendationRow[],k:RecommendationSortKey,dir:SortDirection='asc')=>sortBy(rows,dir,(a,b)=>itemCmp(k,a,b)??(k==='worstBefore'?cmpRisk(a.worstBefore,b.worstBefore):k==='worstAfter'?cmpRisk(a.worstAfter,b.worstAfter):Number(a.hasLopaGap)-Number(b.hasLopaGap)||Math.max(0,...a.lopaGaps.map((g)=>g.gapFactor??0))-Math.max(0,...b.lopaGaps.map((g)=>g.gapFactor??0))));
 export type SafeguardFilter={search?:string;nodeId?:string;warningsOnly?:boolean;lopaCountedOnly?:boolean;inReportOnly?:boolean};
 export type SafeguardSortKey='ref'|'text'|'causeCount'|'countedLopa'|'warning';
 const REUSE_RANK:Record<SafeguardRow['reuseScope'],number>={none:0,causes:1,lopa:2,both:3};
 export const filterSafeguards=(rows:SafeguardRow[],f:SafeguardFilter={})=>rows.filter((r)=>okIt(r,f)&&(!f.warningsOnly||Boolean(r.commonCauseWarning))&&(!f.lopaCountedOnly||r.countedSheetCount>0)&&hasQ(f.search,[r.ref,r.text,...cHay(r.causes),...r.lopaSheets.map((s)=>`LOPA ${s.sheetNumber} ${s.title}`)]));
 export const sortSafeguards=(rows:SafeguardRow[],k:SafeguardSortKey,dir:SortDirection='asc')=>sortBy(rows,dir,(a,b)=>itemCmp(k,a,b)??(k==='countedLopa'?a.countedSheetCount-b.countedSheetCount:REUSE_RANK[a.reuseScope]-REUSE_RANK[b.reuseScope]));
-export type ScenarioFilter={search?:string;stageId?:string;riskId?:string;nodeId?:string;missingRec?:boolean;missingLopa?:boolean;hasLopaGap?:boolean;inReportOnly?:boolean};
+export type ScenarioFilter={search?:string;stageId?:string;riskId?:string;nodeId?:string;highRiskOnly?:boolean;missingRec?:boolean;missingLopa?:boolean;hasLopaGap?:boolean;inReportOnly?:boolean};
 export type ScenarioSortKey='rank'|'ref'|'node'|'cause'|'safeguards'|'recommendations'|'lopa';
 export const filterScenarios=(rows:ScenarioRow[],f:ScenarioFilter={})=>
 rows.filter((r)=>{
 if((f.inReportOnly&&!r.inReport)||(f.nodeId&&r.nodeId!==f.nodeId))return false;
+if(f.highRiskOnly&&!r.isHighRisk)return false;
 if(f.riskId){const rt=f.stageId?(r.ratings[f.stageId]??null):r.before;if(f.riskId==='unrated'?rt!==null:rt?.riskId!==f.riskId)return false;}
 return (!f.missingRec||!r.hasRecommendation)&&(!f.missingLopa||!r.hasLopa)&&(!f.hasLopaGap||r.hasLopaGap)&&hasQ(f.search,[r.ref,r.nodeName,r.deviationName,r.cause,r.consequence,...r.safeguardRefs,...r.recommendationRefs,...gHay(r.lopaSheets)]);
 });

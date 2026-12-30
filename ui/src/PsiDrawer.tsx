@@ -2,19 +2,30 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Entries, Entry } from './model';
 import {
   PARKING_LOT_CATEGORIES, PARKING_LOT_CATEGORY_LABELS, addParkingLotItem,
-  deleteParkingLotItem, toggleParkingLotResolved, type ParkingLotCategory, type SessionLogData,
+  deleteParkingLotItem, disconnectParkingLotItem, toggleParkingLotResolved,
+  type ParkingLotCategory, type ParkingLotItem, type SessionLogData,
 } from './session-log';
 import { Button } from './ui';
 import './session-log.scss';
 
 export type PsiDrawerProps = {
-  open: boolean; data: SessionLogData; entries: Entries; activeNodeId?: string | null; activeDeviationId?: string | null;
-  onChange: (next: SessionLogData) => void; onClose: () => void; onSelectNode?: (nodeId: string, deviationId?: string) => void;
+  open: boolean;
+  data: SessionLogData;
+  entries: Entries;
+  activeNodeId?: string | null;
+  activeDeviationId?: string | null;
+  onChange: (next: SessionLogData) => void;
+  onClose: () => void;
+  onSelectNode?: (nodeId: string, deviationId?: string) => void;
+  onJumpToCell?: (target: { nodeId: string; deviationId?: string; scenarioId?: string; cellKey?: string }) => void;
+  onConvertToRecommendation?: (item: ParkingLotItem) => void;
 };
 
 type CatFilter = 'all' | ParkingLotCategory;
 
-export function PsiDrawer({ open, data, entries, activeNodeId, activeDeviationId, onChange, onClose, onSelectNode }: PsiDrawerProps) {
+export function PsiDrawer({
+  open, data, entries, activeNodeId, activeDeviationId, onChange, onClose, onSelectNode, onJumpToCell, onConvertToRecommendation,
+}: PsiDrawerProps) {
   const [cat, setCat] = useState<ParkingLotCategory>('question');
   const [title, setTitle] = useState('');
   const [detail, setDetail] = useState('');
@@ -139,17 +150,42 @@ export function PsiDrawer({ open, data, entries, activeNodeId, activeDeviationId
         {!items.length ? <p className="psi-empty">No matching items.</p> : items.map((it) => {
           const lbl = it.nodeId ? labels.get(it.nodeId) : undefined;
           const devLbl = it.deviationId ? devLabels.get(it.deviationId) : undefined;
-          const loc = lbl && devLbl ? `${lbl} · ${devLbl}` : (lbl ?? devLbl);
+          const baseLoc = lbl && devLbl ? `${lbl} · ${devLbl}` : (lbl ?? devLbl);
+          const loc = it.cellKey ? `${baseLoc ? `${baseLoc} · ` : ''}Linked cell` : it.scenarioId ? `${baseLoc ? `${baseLoc} · ` : ''}Scenario` : baseLoc;
+          const isLinked = Boolean(it.nodeId || it.deviationId || it.scenarioId || it.cellKey);
+          const canJump = Boolean(it.nodeId && (onJumpToCell || onSelectNode));
           return (
-            <article key={it.id} className={`psi-item${it.resolved ? ' resolved' : ''}`}>
+            <article key={it.id} className={`psi-item${it.resolved ? ' resolved' : ''}`} data-parking-id={it.id}>
               <div className="psi-item-top">
                 <span className={`psi-badge cat-${it.category}`}>{PARKING_LOT_CATEGORY_LABELS[it.category]}</span>
+                {it.promotedItemId && <span className="psi-promoted-badge">Converted to Rec</span>}
                 {it.owner && <span className="psi-owner">Owner: {it.owner}</span>}
-                {loc && (onSelectNode && it.nodeId ? <button type="button" className="psi-node-chip" onClick={() => onSelectNode(it.nodeId!, it.deviationId)} title={`Jump to ${loc}`}>{loc}</button> : <span className="psi-node-chip">{loc}</span>)}
+                {loc && (canJump ? (
+                  <button
+                    type="button"
+                    className={`psi-node-chip${it.cellKey ? ' psi-cell-chip' : ''}`}
+                    onClick={() => {
+                      if (onJumpToCell && it.nodeId) {
+                        onJumpToCell({ nodeId: it.nodeId, deviationId: it.deviationId, scenarioId: it.scenarioId, cellKey: it.cellKey });
+                      } else if (onSelectNode && it.nodeId) {
+                        onSelectNode(it.nodeId, it.deviationId);
+                      }
+                    }}
+                    title={`Jump to ${loc}`}
+                  >
+                    {it.cellKey ? '📌 ' : ''}{loc}
+                  </button>
+                ) : <span className="psi-node-chip">{loc}</span>)}
               </div>
               <h3 className="psi-item-title">{it.title}</h3>
               {it.detail && <p className="psi-item-detail">{it.detail}</p>}
               <div className="psi-item-actions">
+                {it.scenarioId && !it.promotedItemId && onConvertToRecommendation && (
+                  <Button kind="primary" onClick={() => onConvertToRecommendation(it)}>Convert to Rec</Button>
+                )}
+                {isLinked && (
+                  <Button kind="subtle" onClick={() => onChange(disconnectParkingLotItem(data, it.id))}>Disconnect</Button>
+                )}
                 <Button kind="subtle" onClick={() => onChange(toggleParkingLotResolved(data, it.id))}>{it.resolved ? 'Reopen' : 'Resolve'}</Button>
                 <Button kind="danger" onClick={() => onChange(deleteParkingLotItem(data, it.id))}>Delete</Button>
               </div>

@@ -8,6 +8,9 @@ import { Field } from './Field';
 import type { Entries } from './model';
 import {
   matrixOf,
+  rankRequiresLopa,
+  rankRequiresOwnerDueDate,
+  rankRequiresRecommendation,
   textOn,
   type Axis,
   type Level,
@@ -115,7 +118,7 @@ export function MatrixEditor({ entries, send, files }: SetupProps) {
         </SettingsExpander>
         <SettingsExpander
           title="Risk ranks"
-          about="Lowest first. A cause takes the highest rank of any category."
+          about="Lowest first. A cause takes the highest rank of any category. Quality checks and registers follow the requirements ticked here."
           state={count(matrix.risks.length, 'rank')}
           open
         >
@@ -125,48 +128,99 @@ export function MatrixEditor({ entries, send, files }: SetupProps) {
                 <th className="narrow">Colour</th>
                 <th>Name</th>
                 <th className="wide">What the company requires</th>
+                <th className="narrow" title="Quality checks require a recommendation (or LOPA) for this rank">Needs rec</th>
+                <th className="narrow" title="Quality checks require a linked LOPA sheet for this rank">Needs LOPA</th>
+                <th className="narrow" title="Recommendations at this rank require an owner and due date">Owner / Due</th>
+                <th className="narrow" title="Suggested due-date window in days for recommendations at this rank">Target days</th>
                 <th className="narrow" />
               </tr>
             </thead>
             <tbody>
-              {matrix.risks.map((risk) => (
-                <tr key={risk.id}>
-                  <td>
-                    <ColorBox
-                      key={risk.color}
-                      label={`Colour of ${risk.name}`}
-                      disabled={off}
-                      value={risk.color}
-                      onCommit={(value) => change({ change: 'setRisk', id: risk.id, field: 'color', value })}
-                    />
-                  </td>
-                  <td>
-                    <Field
-                      label="Rank name"
-                      disabled={off}
-                      value={risk.name}
-                      onCommit={(value) => change({ change: 'setRisk', id: risk.id, field: 'name', value })}
-                    />
-                  </td>
-                  <td>
-                    <Field
-                      label={`Required action for ${risk.name}`}
-                      disabled={off}
-                      value={risk.action}
-                      onCommit={(value) => change({ change: 'setRisk', id: risk.id, field: 'action', value })}
-                    />
-                  </td>
-                  <td>
-                    <Button
-                      kind="subtle"
-                      disabled={off || matrix.risks.length <= 2}
-                      onClick={() => change({ change: 'removeRisk', id: risk.id })}
-                    >
-                      Remove
-                    </Button>
-                  </td>
-                </tr>
-              ))}
+              {matrix.risks.map((risk) => {
+                const reqRec = rankRequiresRecommendation(matrix, risk);
+                const reqLopa = rankRequiresLopa(risk);
+                const reqOwner = rankRequiresOwnerDueDate(matrix, risk);
+                return (
+                  <tr key={risk.id} data-risk-id={risk.id}>
+                    <td>
+                      <ColorBox
+                        key={risk.color}
+                        label={`Colour of ${risk.name}`}
+                        disabled={off}
+                        value={risk.color}
+                        onCommit={(value) => change({ change: 'setRisk', id: risk.id, field: 'color', value })}
+                      />
+                    </td>
+                    <td>
+                      <Field
+                        label="Rank name"
+                        disabled={off}
+                        value={risk.name}
+                        onCommit={(value) => change({ change: 'setRisk', id: risk.id, field: 'name', value })}
+                      />
+                    </td>
+                    <td>
+                      <Field
+                        label={`Required action for ${risk.name}`}
+                        disabled={off}
+                        value={risk.action}
+                        onCommit={(value) => change({ change: 'setRisk', id: risk.id, field: 'action', value })}
+                      />
+                    </td>
+                    <td>
+                      <input
+                        type="checkbox"
+                        aria-label={`Requires recommendation for ${risk.name}`}
+                        disabled={off}
+                        checked={reqRec}
+                        onChange={(e) =>
+                          change({ change: 'setRisk', id: risk.id, field: 'requiresRecommendation', value: String(e.target.checked) })
+                        }
+                      />
+                    </td>
+                    <td>
+                      <input
+                        type="checkbox"
+                        aria-label={`Requires LOPA for ${risk.name}`}
+                        disabled={off}
+                        checked={reqLopa}
+                        onChange={(e) =>
+                          change({ change: 'setRisk', id: risk.id, field: 'requiresLopa', value: String(e.target.checked) })
+                        }
+                      />
+                    </td>
+                    <td>
+                      <input
+                        type="checkbox"
+                        aria-label={`Requires owner and due date for ${risk.name}`}
+                        disabled={off}
+                        checked={reqOwner}
+                        onChange={(e) =>
+                          change({ change: 'setRisk', id: risk.id, field: 'requiresOwnerDueDate', value: String(e.target.checked) })
+                        }
+                      />
+                    </td>
+                    <td>
+                      <Field
+                        label={`Target due days for ${risk.name}`}
+                        placeholder="—"
+                        disabled={off}
+                        value={risk.suggestedDueDays ? String(risk.suggestedDueDays) : ''}
+                        onCommit={(value) => change({ change: 'setRisk', id: risk.id, field: 'suggestedDueDays', value })}
+                      />
+                    </td>
+                    <td>
+                      <Button
+                        kind="subtle"
+                        disabled={off || matrix.risks.length <= 2}
+                        onClick={() => change({ change: 'removeRisk', id: risk.id })}
+                      >
+                        Remove
+                      </Button>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
           <Button disabled={off || matrix.risks.length >= 8} onClick={() => change({ change: 'addRisk' })}>

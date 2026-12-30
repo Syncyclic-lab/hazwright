@@ -5,22 +5,43 @@ import type { Entries, Entry } from './model';
 
 export type NodeType = { id: string; name: string; deviations: string[] };
 
+export type AutoLopaRule = {
+  enabled: boolean;
+  minSeverityId: string;
+  causeCategoryColumnId: string;
+};
+
+export const EMPTY_AUTO_LOPA: AutoLopaRule = {
+  enabled: false,
+  minSeverityId: '',
+  causeCategoryColumnId: '',
+};
+
 export type HazopSetup = {
   columns: Column[];
   nodeFields: Column[];
   nodeTypes: NodeType[];
   guidewords: string[];
   parameters: string[];
+  autoLopa?: AutoLopaRule;
 };
 
 export type HazopEdit =
   | { change: 'columns'; columns: Column[] }
   | { change: 'nodeFields'; fields: Column[] }
   | { change: 'nodeTypes'; types: NodeType[] }
-  | { change: 'words'; guidewords: string[]; parameters: string[] };
+  | { change: 'words'; guidewords: string[]; parameters: string[] }
+  | { change: 'autoLopa'; rule: AutoLopaRule };
 
 export const HAZOP_ID = 'setup:hazop';
-const EMPTY: HazopSetup = { columns: [], nodeFields: [], nodeTypes: [], guidewords: [], parameters: [] };
+const EMPTY: HazopSetup = {
+  columns: [],
+  nodeFields: [],
+  nodeTypes: [],
+  guidewords: [],
+  parameters: [],
+  autoLopa: EMPTY_AUTO_LOPA,
+};
 
 const read = new WeakMap<Entry, HazopSetup>();
 
@@ -32,7 +53,10 @@ export function setupOf(entries: Entries): HazopSetup {
   if (!setup) {
     try {
       const parsed = JSON.parse(entry.detail) as Partial<HazopSetup>;
-      setup = parsed && typeof parsed === 'object' ? { ...EMPTY, ...parsed } : EMPTY;
+      setup =
+        parsed && typeof parsed === 'object'
+          ? { ...EMPTY, ...parsed, autoLopa: { ...EMPTY_AUTO_LOPA, ...(parsed.autoLopa ?? {}) } }
+          : EMPTY;
     } catch {
       setup = EMPTY;
     }

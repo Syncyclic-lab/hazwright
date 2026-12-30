@@ -28,7 +28,7 @@ const FIELDS: Partial<Record<CmmsProviderId, [string, string, StrKey, string][][
   maximo: [[['cmms-max-site', 'Site ID', 'maximoSiteId', 'BEDFORD'], ['cmms-max-wt', 'Work Type', 'maximoWorkType', 'CM']], [['cmms-max-asset', 'Asset Num', 'maximoAssetNum', 'Optional']]],
   jira: [[['cmms-jira-project', 'Project Key', 'jiraProjectKey', 'PHA'], ['cmms-jira-type', 'Issue Type', 'jiraIssueType', 'Task']], [['cmms-jira-labels', 'Labels', 'jiraLabels', 'hazwright,pha']]],
 };
-const SAMPLE: RecommendationRow = { itemId: 'sample', ref: 'R1', text: 'Verify PSV-101 sizing', primaryLinkId: null, causes: [], nodeIds: [], nodeNames: ['Node 1'], worstByStage: {}, worstBefore: null, worstAfter: null, lopaGaps: [], hasLopaGap: false, customFields: {}, shared: false, inReport: true };
+const SAMPLE: RecommendationRow = { itemId: 'sample', ref: 'R1', text: 'Verify PSV-101 sizing', primaryLinkId: null, causes: [], nodeIds: [], nodeNames: ['Node 1'], worstByStage: {}, worstBefore: null, worstAfter: null, lopaGaps: [], hasLopaGap: false, customFields: {}, shared: false, inReport: true, suggestedDueDays: null, effectiveStatus: 'Open' };
 const fmt = (s: string) => { const d = s ? new Date(s) : null; return !d || Number.isNaN(d.getTime()) ? s : d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }); };
 
 const F = (p: { id: string; label: string; hint?: string; children: ReactNode }) => <div className="cmms-f cmms-col"><label htmlFor={p.id}>{p.label}</label>{p.children}{p.hint && <small>{p.hint}</small>}</div>;

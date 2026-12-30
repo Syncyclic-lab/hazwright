@@ -250,6 +250,7 @@ impl Action {
                 "revalidation" => "edit revalidation",
                 "sessions" => "edit sessions",
                 "attachments" => "edit attachments",
+                "quality" => "edit quality checks",
                 _ => "edit section",
             },
             Action::UseSetup { .. } => "load setup file",
@@ -685,7 +686,10 @@ fn find_or_add_item(step: &mut Step, kind: Kind, cleaned: &str) -> Result<String
     if let Some(id) = find_item(step, kind, cleaned)? {
         return Ok(id);
     }
-    let item = Record::new(kind, None, cleaned);
+    let mut item = Record::new(kind, None, cleaned);
+    if kind == Kind::Recommendation {
+        item.values.insert("status".into(), "Open".into());
+    }
     let id = item.id.clone();
     step.insert_new(item)?;
     Ok(id)

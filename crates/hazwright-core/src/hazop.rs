@@ -26,6 +26,18 @@ pub struct NodeType {
     pub deviations: Vec<String>,
 }
 
+/// Rule for automatically bringing qualifying HAZOP scenarios into LOPA when severity
+/// meets the threshold and a cause-category dropdown matches a LOPA initiating event tag.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AutoLopaRule {
+    pub enabled: bool,
+    /// Minimum severity level id (e.g. "s4") that qualifies a scenario for LOPA auto-bring.
+    pub min_severity_id: String,
+    /// Pick-list column id (e.g. "cause-category") whose choice links to a LOPA initiating event.
+    pub cause_category_column_id: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct HazopSetup {
@@ -36,6 +48,8 @@ pub struct HazopSetup {
     /// Offered when adding a deviation: "More" with "Flow" makes "More flow".
     pub guidewords: Vec<String>,
     pub parameters: Vec<String>,
+    /// Optional rule to auto-bring high-severity scenarios with matched cause categories into LOPA.
+    pub auto_lopa: AutoLopaRule,
 }
 
 impl Default for HazopSetup {
@@ -117,6 +131,7 @@ impl Default for HazopSetup {
                 "Mixing",
                 "Time",
             ]),
+            auto_lopa: AutoLopaRule::default(),
         }
     }
 }
@@ -163,6 +178,9 @@ pub enum HazopEdit {
         guidewords: Vec<String>,
         parameters: Vec<String>,
     },
+    AutoLopa {
+        rule: AutoLopaRule,
+    },
     /// Takes a setup from somewhere else, such as a file saved from another study.
     Replace {
         setup: Box<HazopSetup>,
@@ -179,6 +197,13 @@ pub(crate) fn apply(step: &mut Step, edit: HazopEdit) -> Result<()> {
         HazopEdit::Words { guidewords, parameters } => {
             new.guidewords = guidewords;
             new.parameters = parameters;
+        }
+        HazopEdit::AutoLopa { rule } => {
+            new.auto_lopa = AutoLopaRule {
+                enabled: rule.enabled,
+                min_severity_id: clean(&rule.min_severity_id),
+                cause_category_column_id: clean(&rule.cause_category_column_id),
+            };
         }
         HazopEdit::Replace { setup } => new = *setup,
     }

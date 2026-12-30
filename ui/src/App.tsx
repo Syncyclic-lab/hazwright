@@ -2,6 +2,7 @@
 // and applies the small patch that comes back.
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
 import { api, room, type Action, type ScenarioItemInput } from './api';
+import { evaluateAutoLopa } from './auto-lopa';
 import type { AiSuggestion, AiTaskId } from './ai';
 import type { BowtieDiagram } from './bowtie';
 import { planBulkDelete } from './bulk';
@@ -37,6 +38,7 @@ import {
   auditStudy, DEVIATION_STATUS_KEY, isDeviationResolved, qualitySummaryText,
   type DeviationStatus, type JumpTarget,
 } from './quality';
+import { qualityConfigOf, setQualityConfigAction } from './quality-rules';
 import { addTemplate, remember, sortDropped, tally } from './recent';
 import type { RegisterTab } from './registers';
 import { ReportScreen } from './ReportScreen';
@@ -46,13 +48,13 @@ import { lopaPills } from './row';
 import { latestEvery, replaces, typedText } from './saving';
 import {
   ATTENDEE_DISCIPLINES, addParkingLotItem, formatLocalDate, getActiveSession, inferDiscipline,
-  serializeSessionLog, sessionsOf, stampNodeInActiveSession,
-  type AttendeeDiscipline, type ParkingLotCategory, type SessionAttendee, type SessionLogData, type WorkshopSession,
+  promoteParkingLotItem, serializeSessionLog, sessionsOf, stampNodeInActiveSession,
+  type AttendeeDiscipline, type ParkingLotCategory, type ParkingLotItem, type SessionAttendee, type SessionLogData, type WorkshopSession,
 } from './session-log';
 import { SessionStampBar } from './SessionStampBar';
 import { Setup, TABS } from './Setup';
 import type { ProceedingSlice } from './scenario-copy';
-import { Sheet, type CopiedConsequence, type Edits } from './Sheet';
+import { Sheet, type CopiedConsequence, type Edits, type ParkCellTarget } from './Sheet';
 import {
   buildMergeAction, computeDeleteImpact, planDuplicateCauseMerges, resolveActiveRowTarget,
 } from './sheet-model';
@@ -557,6 +559,8 @@ export function App() {
   const [commandsOpen, setCommandsOpen] = useState(false);
   const [findOpen, setFindOpen] = useState<'find' | 'replace' | null>(null);
   const [quickParkingOpen, setQuickParkingOpen] = useState(false);
+  const [parkCellTarget, setParkCellTarget] = useState<ParkCellTarget | null>(null);
+  const [formulasApproved, setFormulasApproved] = useState(true);
   const [wrapUpOpen, setWrapUpOpen] = useState(false);
   const [psiDrawerOpen, setPsiDrawerOpen] = useState(false);
   const [activeBowtieId, setActiveBowtieId] = useState('');
@@ -635,13 +639,13 @@ export function App() {
   const matrixEntry = entries.get('setup:matrix');
   const matrix = useMemo(() => matrixOf(entries), [matrixEntry]);
 
-  const liveAudit = useMemo(() => (study && view === 'quality' ? auditStudy(study.entries, index) : null), [study, view, index]);
+  const liveAudit = useMemo(() => (study && view === 'quality' ? auditStudy(study.entries, index, formulasApproved) : null), [study, view, index, formulasApproved]);
   useEffect(() => {
     if (!study) return void setIdleAudit(null);
     if (view === 'quality') return;
-    const timer = setTimeout(() => setIdleAudit(auditStudy(study.entries, index)), idleAudit ? 250 : 40);
+    const timer = setTimeout(() => setIdleAudit(auditStudy(study.entries, index, formulasApproved)), idleAudit ? 250 : 40);
     return () => clearTimeout(timer);
-  }, [study?.entries, index, view]);
+  }, [study?.entries, index, view, formulasApproved]);
   const audit = liveAudit ?? idleAudit;
 
   const needsTags = view === 'hazop' || view === 'lopa' || view === 'pid';
@@ -747,6 +751,7 @@ export function App() {
   const resetTransient = useCallback(() => {
     setFindOpen(null);
     setQuickParkingOpen(false);
+    setParkCellTarget(null);
     setWrapUpOpen(false);
     setPsiDrawerOpen(false);
     setActiveBowtieId('');
@@ -767,6 +772,8 @@ export function App() {
   const show = useCallback(
     (opened: Opened) => {
       const map = toEntries(opened.records);
+      const hasExternalFormulas = qualityConfigOf(map).rules.some((r) => r.enabled && r.mode === 'formula');
+      setFormulasApproved(!hasExternalFormulas);
       const nextStudy: Study = {
         path: opened.path, title: opened.title, entries: map,
         undo: opened.undo, redo: opened.redo, encrypted: Boolean(opened.encrypted),
@@ -1659,10 +1666,48 @@ export function App() {
     setMergeDialog(devMerges.length > 0 ? 'deviation' : 'study');
   }, []);
 
+  const maybeAutoBringToLopa = useCallback(
+    (editedId: string, keys: string[]) => {
+      if (!keys.some((k) => k.startsWith('risk.') || k.startsWith('col.'))) return;
+      const curEntries = studyRef.current?.entries ?? entriesRef.current;
+      const target = curEntries.get(editedId);
+      if (!target) return;
+      const scenarioIds: string[] = [];
+      if (target.kind === 'scenario') {
+        scenarioIds.push(target.id);
+      } else if (target.kind === 'cause') {
+        for (const e of curEntries.values()) {
+          if (e.kind === 'scenario' && e.parent === target.id) scenarioIds.push(e.id);
+        }
+      }
+      for (const scId of scenarioIds) {
+        const match = evaluateAutoLopa(curEntries, scId);
+        if (!match) continue;
+        send({ do: 'addLopa', from: match.scenarioId }, (patch) => {
+          const added = created(patch, 'lopa');
+          if (!added) return;
+          const lopaVals: Record<string, string> = {
+            [LOPA_KEY.event]: match.eventName,
+            ...(match.frequency ? { [LOPA_KEY.frequency]: match.frequency } : {}),
+          };
+          send({ do: 'setValues', id: added.id, values: lopaVals });
+          setNote(
+            `Auto-brought to LOPA: ${match.eventName}${match.frequency ? ` (${match.frequency}/yr)` : ''}`,
+          );
+          setNoteUndo(false);
+        });
+      }
+    },
+    [send],
+  );
+
   const edits = useMemo<Edits>(() => ({
-    setValues: (id, values) => { typing.current = { scenario: id, cell: null, text: '' }; send({ do: 'setValues', id, values }); },
+    setValues: (id, values) => {
+      typing.current = { scenario: id, cell: null, text: '' };
+      send({ do: 'setValues', id, values }, () => maybeAutoBringToLopa(id, Object.keys(values)));
+    },
     setText: (id, field, value) => send({ do: 'setText', id, field, value }),
-    setValue: (id, key, value) => send({ do: 'setValues', id, values: { [key]: value } }),
+    setValue: (id, key, value) => send({ do: 'setValues', id, values: { [key]: value } }, () => maybeAutoBringToLopa(id, [key])),
     addCause: newCause,
     addConsequence: handleAddConsequence,
     lopa: lopaFrom,
@@ -2329,6 +2374,9 @@ export function App() {
                   onCopyConsequence={setCopiedConsequence}
                   copiedSlice={copiedSlice}
                   onCopySlice={setCopiedSlice}
+                  parkingLot={sessionsData.parkingLot}
+                  onParkCell={(target) => { setParkCellTarget(target); setQuickParkingOpen(true); }}
+                  onOpenParkingLot={() => setPsiDrawerOpen(true)}
                   onOpenBowtieFromScenario={handleOpenBowtieFromScenario}
                   onSetDeviationStatus={handleSetDeviationStatus}
                   onOpenMergeDuplicates={openMergeDuplicates}
@@ -2394,6 +2442,9 @@ export function App() {
                       onCopyConsequence={setCopiedConsequence}
                       copiedSlice={copiedSlice}
                       onCopySlice={setCopiedSlice}
+                      parkingLot={sessionsData.parkingLot}
+                      onParkCell={(target) => { setParkCellTarget(target); setQuickParkingOpen(true); }}
+                      onOpenParkingLot={() => setPsiDrawerOpen(true)}
                       onOpenBowtieFromScenario={handleOpenBowtieFromScenario}
                       onSetDeviationStatus={handleSetDeviationStatus}
                       onOpenMergeDuplicates={openMergeDuplicates}
@@ -2431,7 +2482,16 @@ export function App() {
           ) : view === 'cmms' ? (
             <LazyCmmsScreen entries={study.entries} studyTitle={study.title} transport={(req) => api.aiRequest(req)} onMarkSynced={(id, values) => send({ do: 'setValues', id, values })} onJump={handleJump} />
           ) : (
-            <LazyQualityScreen entries={study.entries} index={index} audit={audit ?? undefined} onJump={handleJump} onSetDeviationStatus={handleSetDeviationStatus} />
+            <LazyQualityScreen
+              entries={study.entries}
+              index={index}
+              audit={audit ?? undefined}
+              allowFormulas={formulasApproved}
+              onApproveFormulas={() => setFormulasApproved(true)}
+              onChangeConfig={(cfg) => send(setQualityConfigAction(cfg))}
+              onJump={handleJump}
+              onSetDeviationStatus={handleSetDeviationStatus}
+            />
           )}
         </Suspense>
       )}
@@ -2448,8 +2508,12 @@ export function App() {
         )}
         {quickParkingOpen && (
           <LazyQuickParkingLot
-            entries={study.entries} defaultNodeId={node?.id ?? ''} defaultDeviationId={deviation?.id ?? ''}
+            entries={study.entries}
+            defaultNodeId={parkCellTarget?.nodeId ?? node?.id ?? ''}
+            defaultDeviationId={parkCellTarget?.deviationId ?? deviation?.id ?? ''}
+            linkedCellLabel={parkCellTarget?.label}
             onAdd={(item) => {
+              const linked = parkCellTarget;
               updateSection('sessions', (curEntries) =>
                 serializeSessionLog(
                   addParkingLotItem(sessionsOf(curEntries), {
@@ -2457,17 +2521,20 @@ export function App() {
                     category: mapGovParkingCategory(item.category),
                     title: item.text,
                     detail: item.resolution || '',
-                    nodeId: item.nodeId || undefined,
-                    deviationId: item.deviationId || undefined,
+                    nodeId: item.nodeId || linked?.nodeId || undefined,
+                    deviationId: item.deviationId || linked?.deviationId || undefined,
+                    ...(linked?.scenarioId ? { scenarioId: linked.scenarioId } : {}),
+                    ...(linked?.cellKey ? { cellKey: linked.cellKey } : {}),
                     owner: item.owner || '',
                     createdAt: item.createdAt || new Date().toISOString(),
                   }),
                 ),
               );
-              setNote('Added item to Parking lot.');
+              setParkCellTarget(null);
+              setNote(linked ? `Parked item linked to ${linked.label}.` : 'Added item to Parking lot.');
               setNoteUndo(false);
             }}
-            onClose={() => setQuickParkingOpen(false)}
+            onClose={() => { setQuickParkingOpen(false); setParkCellTarget(null); }}
           />
         )}
         {wrapUpOpen && (
@@ -2481,6 +2548,24 @@ export function App() {
               if (did) goDeviation(did, nid);
               else goNode(nid);
               setPsiDrawerOpen(false);
+            }}
+            onJumpToCell={({ nodeId: nid, deviationId: did, scenarioId: sid, cellKey }) => {
+              handleJump({ view: 'hazop', nodeId: nid, deviationId: did, scenarioId: sid, cell: cellKey });
+              setPsiDrawerOpen(false);
+            }}
+            onConvertToRecommendation={(item: ParkingLotItem) => {
+              if (!item.scenarioId) return;
+              const recText = item.detail.trim() ? `${item.title} — ${item.detail.trim()}` : item.title;
+              send({ do: 'addItem', scenario: item.scenarioId, kind: 'recommendation', text: recText }, (patch) => {
+                const addedRec = created(patch, 'recommendation');
+                const addedLink = created(patch, 'link');
+                const promotedId = addedRec?.id ?? addedLink?.item ?? item.id;
+                updateSection('sessions', (curEntries) =>
+                  serializeSessionLog(promoteParkingLotItem(sessionsOf(curEntries), item.id, promotedId)),
+                );
+                setNote('Converted parking lot item to a scenario recommendation.');
+                setNoteUndo(true);
+              });
             }}
           />
         )}

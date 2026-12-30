@@ -400,8 +400,8 @@ mod tests {
             name: "Review".into(),
             kind: ColumnType::List,
             choices: vec![
-                Choice { id: "valid".into(), name: "Still valid".into() },
-                Choice { id: "changed".into(), name: "Changed".into() },
+                Choice { id: "valid".into(), name: "Still valid".into(), ..Choice::default() },
+                Choice { id: "changed".into(), name: "Changed".into(), ..Choice::default() },
             ],
             ..Column::default()
         };

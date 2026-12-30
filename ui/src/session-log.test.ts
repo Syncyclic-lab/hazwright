@@ -598,4 +598,29 @@ describe('buildDailyWrapUp', () => {
       deviationId: 'd-high-pressure',
     });
   });
+
+  it('links parking lot items to a cell, disconnects cleanly, and marks promoted recommendations (A28b)', async () => {
+    const { disconnectParkingLotItem, promoteParkingLotItem } = await import('./session-log');
+    let data = addParkingLotItem(EMPTY_SESSION_LOG, {
+      id: 'p-cell',
+      category: 'follow-up',
+      title: 'Confirm relief valve set pressure',
+      nodeId: 'n1',
+      deviationId: 'd1',
+      scenarioId: 's1',
+      cellKey: 's1:detail',
+      owner: 'Sam',
+    });
+    const rt = parseSessionLog(serializeSessionLog(data));
+    expect(rt.parkingLot[0]).toMatchObject({ scenarioId: 's1', cellKey: 's1:detail' });
+
+    const promoted = promoteParkingLotItem(rt, 'p-cell', 'rec-99');
+    expect(promoted.parkingLot[0]?.promotedItemId).toBe('rec-99');
+
+    const disconnected = disconnectParkingLotItem(rt, 'p-cell');
+    expect(disconnected.parkingLot[0]?.nodeId).toBeUndefined();
+    expect(disconnected.parkingLot[0]?.deviationId).toBeUndefined();
+    expect(disconnected.parkingLot[0]?.scenarioId).toBeUndefined();
+    expect(disconnected.parkingLot[0]?.cellKey).toBeUndefined();
+  });
 });

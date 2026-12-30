@@ -49,7 +49,7 @@ pub struct Level {
 
 /// What a cell of the grid means, such as "High".
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(rename_all = "camelCase", default)]
 pub struct RiskLevel {
     pub id: String,
     pub name: String,
@@ -57,6 +57,18 @@ pub struct RiskLevel {
     pub color: String,
     /// What the company requires when a cause lands here.
     pub action: String,
+    /// Structured requirement: scenarios at this rank require a recommendation (or LOPA).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub requires_recommendation: Option<bool>,
+    /// Structured requirement: scenarios at this rank require a LOPA assessment.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub requires_lopa: Option<bool>,
+    /// Structured requirement: recommendations at this rank require an owner and due date.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub requires_owner_due_date: Option<bool>,
+    /// Risk-based target closure window (in days) used for recommendation due-date guidance.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggested_due_days: Option<u32>,
 }
 
 /// A category of consequence, or a point at which risk is rated.
@@ -106,11 +118,15 @@ pub enum LevelField {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "camelCase")]
 pub enum RiskField {
     Name,
     Color,
     Action,
+    RequiresRecommendation,
+    RequiresLopa,
+    RequiresOwnerDueDate,
+    SuggestedDueDays,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -344,10 +360,25 @@ impl Matrix {
             MatrixEdit::SetRisk { id, field, value } => {
                 let at = index(&self.risks, &id, |r| &r.id)?;
                 let risk = &mut self.risks[at];
+                let parse_bool = |v: &str| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes");
                 match field {
                     RiskField::Name => risk.name = clean(&value),
                     RiskField::Color => risk.color = value.to_lowercase(),
                     RiskField::Action => risk.action = clean(&value),
+                    RiskField::RequiresRecommendation => risk.requires_recommendation = Some(parse_bool(&value)),
+                    RiskField::RequiresLopa => risk.requires_lopa = Some(parse_bool(&value)),
+                    RiskField::RequiresOwnerDueDate => risk.requires_owner_due_date = Some(parse_bool(&value)),
+                    RiskField::SuggestedDueDays => {
+                        let trimmed = value.trim();
+                        risk.suggested_due_days = if trimmed.is_empty() {
+                            None
+                        } else {
+                            match trimmed.parse::<u32>() {
+                                Ok(days) if (1..=3650).contains(&days) => Some(days),
+                                _ => return Err(Error::Rule("Target due days must be a whole number from 1 to 3650.")),
+                            }
+                        };
+                    }
                 }
             }
             MatrixEdit::RemoveRisk { id } => {
@@ -455,19 +486,34 @@ impl Matrix {
                 ("E", "Frequent", 1.0),
             ],
         };
-        let risk = |id: &str, name: &str, color: &str, action: &str| RiskLevel {
-            id: id.into(),
-            name: name.into(),
-            color: color.into(),
-            action: action.into(),
-        };
+        let risk =
+            |id: &str, name: &str, color: &str, action: &str, req_rec: bool, req_owner: bool, days: Option<u32>| {
+                RiskLevel {
+                    id: id.into(),
+                    name: name.into(),
+                    color: color.into(),
+                    action: action.into(),
+                    requires_recommendation: Some(req_rec),
+                    requires_lopa: Some(false),
+                    requires_owner_due_date: Some(req_owner),
+                    suggested_due_days: days,
+                }
+            };
         let mut risks = vec![
-            risk("low", "Low", "#dbeafe", "No further action needed."),
-            risk("medium", "Medium", "#fef3c7", "Reduce if it is practical to do so."),
-            risk("high", "High", "#fed7aa", "Action required, with an owner and a date."),
+            risk("low", "Low", "#dbeafe", "No further action needed.", false, false, None),
+            risk("medium", "Medium", "#fef3c7", "Reduce if it is practical to do so.", false, false, Some(180)),
+            risk("high", "High", "#fed7aa", "Action required, with an owner and a date.", true, true, Some(90)),
         ];
         if template != Template::Three {
-            risks.push(risk("extreme", "Extreme", "#fecdd3", "Action required before operation continues."));
+            risks.push(risk(
+                "extreme",
+                "Extreme",
+                "#fecdd3",
+                "Action required before operation continues.",
+                true,
+                true,
+                Some(30),
+            ));
         }
         // How severity and likelihood steps add up to a rank, from the mildest corner.
         let ranks: &[usize] = match template {

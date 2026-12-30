@@ -467,6 +467,10 @@ try {
   // Node types move the same way. The first one is what "New node" uses.
   const typeNames = () =>
     driver.executeScript(() => [...document.querySelectorAll('[aria-label="Node type name"]')].map((i) => i.value));
+  await driver.executeScript(() => {
+    const s = [...document.querySelectorAll('summary')].find((el) => el.textContent?.includes('Node types'));
+    s?.scrollIntoView({ block: 'center' });
+  });
   await click('//summary[contains(., "Node types")]');
   await driver.executeScript(() => document.querySelector('.node-types').scrollIntoView({ block: 'center' }));
   await (await grip('Vessel or tank')).click();

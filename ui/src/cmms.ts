@@ -349,7 +349,7 @@ export const pushRecommendationToCmms = async (c: CmmsConfig, rec: Recommendatio
 
 const TEST_REC: RecommendationRow = {
   itemId: 'cmms_test', ref: 'R0', text: 'Hazwright CMMS test', primaryLinkId: null, causes: [], nodeIds: [], nodeNames: ['Test Node'],
-  worstByStage: {}, worstBefore: null, worstAfter: null, lopaGaps: [], hasLopaGap: false, customFields: { priority: 'Low' }, shared: false, inReport: false,
+  worstByStage: {}, worstBefore: null, worstAfter: null, lopaGaps: [], hasLopaGap: false, customFields: { priority: 'Low' }, shared: false, inReport: false, suggestedDueDays: null, effectiveStatus: 'Open',
 };
 
 export const testCmmsConnection = (c: CmmsConfig, meta?: CmmsStudyMeta, tr: CmmsTransport = fetchCmmsTransport, sig?: AbortSignal): Promise<CmmsParsedResponse> =>

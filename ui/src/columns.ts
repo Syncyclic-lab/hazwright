@@ -3,7 +3,7 @@
 
 export type ColumnType = 'text' | 'list' | 'risk';
 export type Width = 'narrow' | 'normal' | 'wide';
-export type Choice = { id: string; name: string };
+export type Choice = { id: string; name: string; lopaIeId?: string };
 
 export type Column = {
   id: string;
@@ -57,12 +57,16 @@ export function choicesFromLines(before: Choice[], text: string): Choice[] {
     .map((line) => line.split(/\s+/).filter(Boolean).join(' '))
     .filter(Boolean);
   const key = (name: string) => name.toLowerCase();
-  const byName = new Map(before.map((c) => [key(c.name), c.id]));
+  const byName = new Map(before.map((c) => [key(c.name), c]));
   const kept = new Set(names.map(key));
   return names.map((name, i) => {
-    let id = byName.get(key(name));
+    let existing = byName.get(key(name));
     const replaced = before.length === names.length ? before[i] : undefined;
-    if (!id && replaced && !kept.has(key(replaced.name))) id = replaced.id;
-    return { id: id ?? newId(), name };
+    if (!existing && replaced && !kept.has(key(replaced.name))) existing = replaced;
+    return {
+      id: existing?.id ?? newId(),
+      name,
+      ...(existing?.lopaIeId ? { lopaIeId: existing.lopaIeId } : {}),
+    };
   });
 }

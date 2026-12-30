@@ -120,6 +120,8 @@ function sampleRec(overrides: Partial<RecommendationRow> = {}): RecommendationRo
     customFields: { owner: 'J. Patel', equipment: 'PSV-101' },
     shared: false,
     inReport: true,
+    suggestedDueDays: 90,
+    effectiveStatus: 'Open',
     ...overrides,
   };
 }
