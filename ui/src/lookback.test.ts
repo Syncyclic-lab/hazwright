@@ -46,12 +46,14 @@ describe('recorded', () => {
     ]);
     const history = recorded(study, buildIndex(study));
     expect(history.columns).toEqual(['Cause', 'Owner', 'Safeguards']);
+    expect(history.mergedCols).toEqual([true, false, false]);
     expect(history.deviations).toEqual([
       {
         id: 'high',
         node: 'Drum',
         deviation: 'High level',
-        causes: [{ id: 's', cells: [['Valve shuts'], ['Sam'], ['Level trip']] }],
+        causeCount: 1,
+        causes: [{ id: 's', causeId: 's', subIndex: 0, subCount: 1, cells: [['Valve shuts'], ['Sam'], ['Level trip']] }],
       },
     ]);
   });
@@ -73,12 +75,14 @@ describe('recorded', () => {
     study.get('c1')!.values['col.tag'] = 'LT-101';
     const history = recorded(study, buildIndex(study));
     expect(history.deviations).toHaveLength(2);
+    expect(history.mergedCols).toEqual([true, true, false, false]);
     const high = history.deviations[0]!;
-    expect(high.causes.map((c) => [c.id, c.cells[0]![0], c.cells[1]![0], c.cells[2]![0]])).toEqual([
-      ['s1a', 'Level transmitter reads low', 'LT-101', 'a. Drum overfills'],
-      ['s1b', 'Level transmitter reads low', 'LT-101', 'b. Relief valve lifts to flare'],
-      ['s1c', 'Level transmitter reads low', 'LT-101', 'c. Liquid carry-over to compressor'],
-      ['s2', 'Outlet valve fails closed', '', 'Drum overfills'],
+    expect(high.causeCount).toBe(2);
+    expect(high.causes.map((c) => [c.id, c.causeId, c.subIndex, c.subCount, c.cells[0]![0], c.cells[1]![0], c.cells[2]![0]])).toEqual([
+      ['s1a', 'c1', 0, 3, 'Level transmitter reads low', 'LT-101', 'a. Drum overfills'],
+      ['s1b', 'c1', 1, 3, 'Level transmitter reads low', 'LT-101', 'b. Relief valve lifts to flare'],
+      ['s1c', 'c1', 2, 3, 'Level transmitter reads low', 'LT-101', 'c. Liquid carry-over to compressor'],
+      ['s2', 'c2', 0, 1, 'Outlet valve fails closed', '', 'Drum overfills'],
     ]);
     // Legacy row under d2
     expect(history.deviations[1]!.causes[0]!.cells[0]).toEqual(['Legacy cause wording']);

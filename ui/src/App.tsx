@@ -19,7 +19,7 @@ import { Menu } from './Menu';
 import type { StudyMode } from './methodologies';
 import {
   applyPatch, buildIndex, causeCountLabel, causeText, DEFAULT_DEVIATIONS, scenariosOf, toEntries,
-  type Draft, type Entries, type Entry, type Index, type Opened, type Patch, type RoomData,
+  type Draft, type Entries, type Entry, type Index, type Opened, type Patch, type RoomData, type RoomViewMode,
 } from './model';
 import { NewStudy, type NewStudyChoice } from './NewStudy';
 import type { CausePastePlan } from './paste';
@@ -28,7 +28,7 @@ import {
   type PidEdit, type PidPhaPin, type PidViewport,
 } from './pid-studio';
 import type { CreatePhaFromPinRequest, CreatePhaFromPinResult } from './PidStudioScreen';
-import { discussing } from './projector';
+import { discussing, parseLiveEdit } from './projector';
 import {
   applyProjectEdit, defaultModulesForMode, projectOf, serializeProjectConfig,
   type LinkedFileKind, type ModuleKey, type ProjectConfig,
@@ -662,7 +662,7 @@ export function App() {
   const queue = useRef(Promise.resolve());
   const focusNext = useRef<string | null>(null);
   const selectNext = useRef(false);
-  const typing = useRef<{ scenario: string | null; text: string }>({ scenario: null, text: '' });
+  const typing = useRef<{ scenario: string | null; cell: string | null; text: string }>({ scenario: null, cell: null, text: '' });
   const stayOpen = useRef(false);
   const roomData = useRef<RoomData | null>(null);
   const studyRef = useRef<Study | null>(null);
@@ -722,6 +722,7 @@ export function App() {
     (action: Action, after?: (patch: Patch) => void) => {
       setRestored(null);
       draftCopy.cancel();
+      typing.current = { scenario: typing.current.scenario, cell: null, text: '' };
       run(() => applyInQueue(action, after));
     },
     [applyInQueue, draftCopy, run],
@@ -871,7 +872,10 @@ export function App() {
   // ---- projector window (computed only when Room view is open) ----
   const [roomTick, setRoomTick] = useState(0);
   const publishRoom = useCallback(() => {
-    if (roomOpen && roomData.current) room.show({ ...roomData.current, typing: typing.current.text });
+    if (roomOpen && roomData.current) {
+      const liveEdit = parseLiveEdit(typing.current.cell, typing.current.text, entriesRef.current);
+      room.show({ ...roomData.current, typing: typing.current.text, liveEdit });
+    }
   }, [roomOpen]);
 
   useEffect(() => {
@@ -886,10 +890,34 @@ export function App() {
         const dev = parent?.kind === 'cause' && parent.parent ? study.entries.get(parent.parent) : parent;
         if (dev?.kind === 'deviation') targetDev = dev;
       }
-      roomData.current = discussing(study.entries, index, study.title, node, targetDev, targetScenario);
-      room.show({ ...roomData.current, typing: typing.current.text });
+      const roomView: RoomViewMode =
+        view === 'hazop' || view === 'lopa' || view === 'checklists' || view === 'setup' || view === 'pid'
+          ? view
+          : 'other';
+      const viewLabels: Record<View, string> = {
+        projects: 'Projects',
+        hazop: 'HAZOP',
+        lopa: 'LOPA',
+        pid: 'P&ID Studio',
+        checklists: 'Checklists',
+        bowtie: 'BowTie',
+        methodologies: 'Methods',
+        registers: 'Registers',
+        revalidation: 'Revalidation',
+        cmms: 'CMMS',
+        quality: 'Quality',
+        report: 'Report',
+        setup: 'Study setup',
+      };
+      roomData.current = discussing(study.entries, index, study.title, node, targetDev, targetScenario, {
+        activeView: roomView,
+        activeViewLabel: viewLabels[view],
+        activeSheetId: sheetId,
+      });
+      const liveEdit = parseLiveEdit(typing.current.cell, typing.current.text, study.entries);
+      room.show({ ...roomData.current, typing: typing.current.text, liveEdit });
     }
-  }, [roomOpen, roomTick, study, index, node, deviation, activeScenarioId]);
+  }, [roomOpen, roomTick, study, index, node, deviation, activeScenarioId, view, sheetId]);
 
   useEffect(() => {
     const listening = Promise.all([
@@ -925,7 +953,7 @@ export function App() {
     setAllDeviationsView(false);
     setActiveScenarioId(null);
     setRestored(null);
-    typing.current = { scenario: null, text: '' };
+    typing.current = { scenario: null, cell: null, text: '' };
     const hasCauses = id ? causeGroups(index, id).length > 0 : false;
     if (!hasCauses && id) {
       focusNext.current = `add:cause:${id}`;
@@ -985,7 +1013,7 @@ export function App() {
     setView('hazop');
     if (target.nodeId) setNodeId(target.nodeId);
     if (target.deviationId) setDeviationId(target.deviationId);
-    typing.current = { scenario: target.scenarioId ?? null, text: '' };
+    typing.current = { scenario: target.scenarioId ?? null, cell: null, text: '' };
     focusNext.current =
       target.cell ??
       (target.scenarioId ? `${target.scenarioId}:text` : target.deviationId ? `add:cause:${target.deviationId}` : target.nodeId ? `${target.nodeId}:text` : null);
@@ -1632,7 +1660,7 @@ export function App() {
   }, []);
 
   const edits = useMemo<Edits>(() => ({
-    setValues: (id, values) => { typing.current = { scenario: id, text: '' }; send({ do: 'setValues', id, values }); },
+    setValues: (id, values) => { typing.current = { scenario: id, cell: null, text: '' }; send({ do: 'setValues', id, values }); },
     setText: (id, field, value) => send({ do: 'setText', id, field, value }),
     setValue: (id, key, value) => send({ do: 'setValues', id, values: { [key]: value } }),
     addCause: newCause,
@@ -1671,7 +1699,7 @@ export function App() {
       });
     },
     selectScenario: (scenarioId, devId) => {
-      typing.current = { scenario: scenarioId, text: '' };
+      typing.current = { scenario: scenarioId, cell: null, text: '' };
       setActiveScenarioId(scenarioId);
       if (devId && devId !== deviationRef.current?.id) setDeviationId(devId);
     },
@@ -1707,7 +1735,15 @@ export function App() {
       if (text === null) { draftCopy.cancel(); return run(() => api.saveDraft(null)); }
       if (deviationRef.current) draftCopy.push({ deviation: deviationRef.current.id, cell, text });
     },
-    typing: (scenario, text) => { typing.current = { scenario: scenario ?? typing.current.scenario, text }; publishRoom(); },
+    typing: (scenario, text, cell) => {
+      typing.current = {
+        scenario: scenario ?? typing.current.scenario,
+        cell: cell ?? null,
+        text,
+      };
+      if (scenario) setActiveScenarioId((prev) => (prev === scenario ? prev : scenario));
+      publishRoom();
+    },
   }), [draftCopy, handleAddConsequence, lopaFrom, newCause, publishRoom, requestBulkDelete, requestDelete, run, send]);
 
   const openPanel = (fn: () => void) => () => { flush(); fn(); };

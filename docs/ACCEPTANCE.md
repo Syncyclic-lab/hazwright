@@ -26,15 +26,15 @@ Every item below is written as a concrete **pass / fail** behaviour in the runni
 
 ---
 
-## Gate 1 — Worksheet Core: Real Cell Selection, Keyboard Flow, Drag/Drop & All Deviations
+## Gate 1 — Worksheet Core: Real Cell Selection, Keyboard Flow, Drag/Drop & All Deviations (Verified & Merged on `main`)
 
-- [ ] **A01 — Fast keyboard flow (Consequence → Severity → Frequency → Safeguards)**: Pressing `Tab` or `Enter` from Consequence goes directly to Severity, then Frequency, then Safeguards, skipping inline action buttons (`+ LOPA`, `BowTie`, `Matrix`, drag/delete buttons).
-- [ ] **A02 — Escape preserves typed text and selects cell**: Pressing `Escape` while editing a cell commits/keeps the typed text, exits text editing, and leaves the cell highlighted/selected.
-- [ ] **A03 — Single-click selects cell & updates Room view; double-click edits**: Single-clicking a cell highlights/selects it and immediately points Room view to that row/cell; double-clicking (or pressing `Enter`/`F2`) opens text editing.
-- [ ] **A04 — Copy consequence to target cause/deviation**: Copying a consequence allows pasting or targeting it into another cause or deviation rather than only duplicating in place.
-- [ ] **A05 — Drag consequences within a cause or to another cause**: Consequences have drag handles to reorder within the same cause or drag across to a different cause (with full undo/redo).
-- [ ] **A06 — Copy cell & all proceeding scenario data**: Selecting any cell allows copying that cell and all proceeding columns (downstream in that scenario) and pasting into any scenario in any deviation.
-- [ ] **A07 — View all deviations at once**: The main HAZOP sheet offers an "All deviations" view toggle displaying every deviation for the node in one continuous scrollable worksheet with clear deviation dividers.
+- [x] **A01 — Fast keyboard flow (Consequence → Severity → Frequency → Safeguards)**: Pressing `Tab` or `Enter` from Consequence goes directly to Severity, then Frequency, then Safeguards, skipping inline action buttons (`+ LOPA`, `BowTie`, `Matrix`, drag/delete buttons).
+- [x] **A02 — Escape preserves typed text and selects cell**: Pressing `Escape` while editing a cell commits/keeps the typed text, exits text editing, and leaves the cell highlighted/selected.
+- [x] **A03 — Single-click selects cell & updates Room view; double-click edits**: Single-clicking a cell highlights/selects it and immediately points Room view to that row/cell; double-clicking (or pressing `Enter`/`F2`) opens text editing.
+- [x] **A04 — Copy consequence to target cause/deviation**: Copying a consequence allows pasting or targeting it into another cause or deviation rather than only duplicating in place.
+- [x] **A05 — Drag consequences within a cause or to another cause**: Consequences have drag handles to reorder within the same cause or drag across to a different cause (with full undo/redo).
+- [x] **A06 — Copy cell & all proceeding scenario data**: Selecting any cell allows copying that cell and all proceeding columns (downstream in that scenario) and pasting into any scenario in any deviation.
+- [x] **A07 — View all deviations at once**: The main HAZOP sheet offers an "All deviations" view toggle displaying every deviation for the node in one continuous scrollable worksheet with clear deviation dividers.
 
 ---
 
