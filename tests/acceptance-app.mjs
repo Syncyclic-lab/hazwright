@@ -513,10 +513,24 @@ try {
   const cause2Cell = await driver.findElement(
     By.css(`tbody[data-cause="${causeIdsBefore[1].id}"] tr[data-scenario] textarea[aria-label="Consequence"]`),
   );
-  await driver.actions().move({ origin: cause2Cell }).click().perform();
-  await pause(200);
-  await driver.findElement(By.xpath('//div[contains(@class,"cell-action-bar")]//button[starts-with(normalize-space(), "Paste consequence into")]')).click();
-  await pause(500);
+  await js((el) => el.scrollIntoView({ block: 'center' }), cause2Cell);
+  await pause(120);
+  await cause2Cell.click();
+  const pasteConsBtn = await driver.wait(
+    until.elementLocated(By.xpath('//div[contains(@class,"cell-action-bar")]//button[contains(normalize-space(), "Paste consequence into 1.1.2")]')),
+    10000,
+  );
+  await pasteConsBtn.click();
+  await driver.wait(
+    () =>
+      js(
+        (cid, expected) => document.querySelectorAll(`tbody[data-cause="${cid}"] tr[data-scenario]`).length === expected,
+        causeIdsBefore[1].id,
+        causeIdsBefore[1].count + 1,
+      ),
+    10000,
+    'A04: copied consequence pasted into Cause 2',
+  );
   const cause2AfterPaste = await js((cid) => {
     const rows = [...document.querySelectorAll(`tbody[data-cause="${cid}"] tr[data-scenario]`)];
     return rows.map((r) => r.querySelector('textarea[aria-label="Consequence"]').value);
@@ -573,7 +587,17 @@ try {
     `tbody[data-cause="${c1Id}"] tr[data-scenario]:nth-of-type(1) .consequence-drag`,
     `tbody[data-cause="${c1Id}"] tr[data-scenario]:nth-of-type(2)`,
   );
-  await pause(500);
+  await driver.wait(
+    () =>
+      js(
+        (cid, expectedFirst) =>
+          document.querySelector(`tbody[data-cause="${cid}"] tr[data-scenario] textarea[aria-label="Consequence"]`)?.value === expectedFirst,
+        c1Id,
+        c1BeforeTexts[1],
+      ),
+    10000,
+    'A05: dragging reordered consequences within Cause 1',
+  );
   const c1Reordered = await js((cid) =>
     [...document.querySelectorAll(`tbody[data-cause="${cid}"] tr[data-scenario] textarea[aria-label="Consequence"]`)].map((t) => t.value),
     c1Id,
@@ -586,7 +610,16 @@ try {
     `tbody[data-cause="${c1Id}"] tr[data-scenario]:nth-of-type(2) .consequence-drag`,
     `tbody[data-cause="${c2Id}"] tr[data-scenario]:nth-of-type(1)`,
   );
-  await pause(500);
+  await driver.wait(
+    () =>
+      js(
+        (id2, expectedCount) => document.querySelectorAll(`tbody[data-cause="${id2}"] tr[data-scenario]`).length === expectedCount,
+        c2Id,
+        causeIdsBefore[1].count + 1,
+      ),
+    10000,
+    'A05: Cause 2 received the moved consequence',
+  );
   const countsAfterCrossDrag = await js((id1, id2) => ({
     c1: document.querySelectorAll(`tbody[data-cause="${id1}"] tr[data-scenario]`).length,
     c2: document.querySelectorAll(`tbody[data-cause="${id2}"] tr[data-scenario]`).length,
