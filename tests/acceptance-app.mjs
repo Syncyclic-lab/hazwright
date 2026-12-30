@@ -643,15 +643,22 @@ try {
 
   // Switch to Low level deviation and add a cause
   await driver.findElement(By.xpath('//nav//button[contains(@class,"tree-deviation")][.//span[normalize-space()="Low level"]]')).click();
-  await pause(400);
-  await js(() => document.querySelector('[aria-label="Add cause"]').focus());
+  const addCauseBox = await driver.wait(until.elementLocated(By.css('[aria-label="Add cause"]')), 10000);
+  await addCauseBox.click();
+  await pause(120);
   await driver.actions().sendKeys('Pump P-101 trips', Key.ENTER).perform();
-  await pause(500);
   // Select the new row's Consequence cell and paste proceeding
-  const lowCons = await driver.findElement(By.css('tbody tr[data-scenario] textarea[aria-label="Consequence"]'));
-  await driver.actions().move({ origin: lowCons }).click().perform();
+  const lowCons = await driver.wait(
+    until.elementLocated(By.css('tbody tr[data-scenario] textarea[aria-label="Consequence"]')),
+    10000,
+  );
+  await lowCons.click();
   await pause(200);
-  await driver.findElement(By.xpath('//div[contains(@class,"cell-action-bar")]//button[starts-with(normalize-space(), "Paste proceeding")]')).click();
+  const pasteProcBtn = await driver.wait(
+    until.elementLocated(By.xpath('//div[contains(@class,"cell-action-bar")]//button[starts-with(normalize-space(), "Paste proceeding")]')),
+    10000,
+  );
+  await pasteProcBtn.click();
   await pause(500);
   const pastedCheck = await js(() => {
     const row = document.querySelector('tbody tr[data-scenario]');
