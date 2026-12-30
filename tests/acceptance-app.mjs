@@ -360,9 +360,13 @@ try {
     By.css('.report-sections input[type="checkbox"][aria-label*="Safety-Critical Equipment"]'),
   );
   await js((el) => el.scrollIntoView({ block: 'center' }), sceCheckbox);
+  await pause(200);
   await sceCheckbox.click();
-  await pause(400);
-  assert.equal(await sceCheckbox.isSelected(), false, 'A21: SCE appendix section can be unchecked');
+  await driver.wait(
+    async () => !(await driver.findElement(By.css('.report-sections input[type="checkbox"][aria-label*="Safety-Critical Equipment"]')).isSelected()),
+    8000,
+    'A21: SCE appendix section can be unchecked',
+  );
   await shot('08-report-sections-reordered');
   console.log('PASS A21: Appendix sections are controllable, toggleable, and reorderable');
 
