@@ -2637,6 +2637,16 @@ export function App() {
               allowFormulas={formulasApproved}
               onApproveFormulas={() => setFormulasApproved(true)}
               onChangeConfig={(cfg) => send(setQualityConfigAction(cfg))}
+              onSaveRankRequirements={(updates) =>
+                send({
+                  do: 'batch',
+                  label: 'set risk rank recommendation requirements',
+                  actions: updates.map(({ id, requires }) => ({
+                    do: 'matrix',
+                    edit: { change: 'setRisk', id, field: 'requiresRecommendation', value: String(requires) },
+                  })),
+                })
+              }
               onJump={handleJump}
               onSetDeviationStatus={handleSetDeviationStatus}
             />

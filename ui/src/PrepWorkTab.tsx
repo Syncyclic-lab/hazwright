@@ -11,7 +11,9 @@ import {
   computePrepReadiness,
   PREP_NODE_CONDITIONS_KEY,
   PREP_NODE_PID_KEY,
+  prepNodeField,
   prepOf,
+  readPrepNodeValue,
   setPrepAction,
   type PrepData,
   type PriorItemKind,
@@ -34,7 +36,9 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
   const index = useMemo(() => buildIndex(entries), [entries]);
   const hazop = useMemo(() => hazopOf(entries), [entries]);
   const pidData = useMemo(() => pidStudioOf(entries), [entries]);
-  const readiness = useMemo(() => computePrepReadiness(prep, entries, pidData), [prep, entries, pidData]);
+  const readiness = useMemo(() => computePrepReadiness(prep, entries, pidData, hazop), [prep, entries, pidData, hazop]);
+  const drawingField = useMemo(() => prepNodeField(hazop, 'drawing'), [hazop]);
+  const conditionsField = useMemo(() => prepNodeField(hazop, 'conditions'), [hazop]);
 
   // Bulk Add Node form
   const [nodeName, setNodeName] = useState('');
@@ -61,31 +65,63 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
   const savePrep = (next: PrepData) => send(setPrepAction(next));
   const patchPrep = (part: Partial<PrepData>) => savePrep({ ...prep, ...part });
 
+  const ensureNodeFieldId = (kind: 'drawing' | 'conditions'): string => {
+    const existing = kind === 'drawing' ? drawingField : conditionsField;
+    if (existing) return existing.id;
+    const id = kind === 'drawing' ? 'drawing' : 'conditions';
+    const name = kind === 'drawing' ? 'P&ID Drawings' : 'Design Conditions';
+    const nextFields = [
+      ...hazop.nodeFields,
+      { id, name, type: 'text' as const, choices: [], width: 'normal' as const, hidden: false, builtin: false },
+    ];
+    send({ do: 'hazop', edit: { change: 'nodeFields', fields: nextFields } });
+    return id;
+  };
+
+  const writeNodePrepField = (nodeId: string, kind: 'drawing' | 'conditions', value: string) => {
+    const legacyKey = kind === 'drawing' ? PREP_NODE_PID_KEY : PREP_NODE_CONDITIONS_KEY;
+    const existing = kind === 'drawing' ? drawingField : conditionsField;
+    if (!existing && !value.trim()) {
+      send({ do: 'setValues', id: nodeId, values: { [legacyKey]: '' } });
+      return;
+    }
+    const fieldId = existing ? existing.id : ensureNodeFieldId(kind);
+    send({ do: 'setValues', id: nodeId, values: { [`col.${fieldId}`]: value, [legacyKey]: '' } });
+  };
+
   const addPreppedNode = () => {
     const trimmed = nodeName.trim();
     if (!trimmed) return;
     const type = hazop.nodeTypes.find((t) => t.id === nodeTypeId) ?? hazop.nodeTypes[0];
     const deviations = type?.deviations?.length ? type.deviations : DEFAULT_DEVIATIONS;
-    // Create the real node record with its design intent and deviations, and if P&IDs or design conditions
-    // were entered we record them immediately after via a follow-up setValues using the returned node id,
-    // or simply let the user edit inline. Since `send` doesn't return patch directly on SetupProps,
-    // we encode P&ID/conditions into intent suffix only if needed? Even better: we support optional callback
-    // or update values on existing nodes inline; wait: SetupProps.send can accept an optional `after` callback!
     const pidText = nodePids.trim();
     const condText = nodeConds.trim();
+    // Ensure real node fields exist before writing values when the user supplied drawings or conditions.
+    const nextFields = [...hazop.nodeFields];
+    let drawingId = drawingField?.id;
+    let conditionsId = conditionsField?.id;
+    let fieldsChanged = false;
+    if (pidText && !drawingId) {
+      drawingId = 'drawing';
+      nextFields.push({ id: drawingId, name: 'P&ID Drawings', type: 'text', choices: [], width: 'normal', hidden: false, builtin: false });
+      fieldsChanged = true;
+    }
+    if (condText && !conditionsId) {
+      conditionsId = 'conditions';
+      nextFields.push({ id: conditionsId, name: 'Design Conditions', type: 'text', choices: [], width: 'normal', hidden: false, builtin: false });
+      fieldsChanged = true;
+    }
+    if (fieldsChanged) {
+      send({ do: 'hazop', edit: { change: 'nodeFields', fields: nextFields } });
+    }
     send(
       { do: 'addNode', name: trimmed, intent: nodeIntent.trim(), deviations },
       (patch) => {
         const added = patch.changes.find((c) => !c.before && c.after?.kind === 'node')?.after;
         if (added && (pidText || condText)) {
           const vals: Record<string, string> = {};
-          if (pidText) vals[PREP_NODE_PID_KEY] = pidText;
-          if (condText) vals[PREP_NODE_CONDITIONS_KEY] = condText;
-          // Also populate any matching custom node field (e.g. P&ID or Drawing) if defined in HAZOP setup
-          for (const nf of hazop.nodeFields) {
-            if (pidText && /p&id|pid|drawing|dwg/i.test(nf.name)) vals[`col.${nf.id}`] = pidText;
-            if (condText && /condition|pressure|temp/i.test(nf.name)) vals[`col.${nf.id}`] = condText;
-          }
+          if (pidText && drawingId) vals[`col.${drawingId}`] = pidText;
+          if (condText && conditionsId) vals[`col.${conditionsId}`] = condText;
           send({ do: 'setValues', id: added.id, values: vals });
         }
       },
@@ -224,8 +260,8 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
               <tbody>
                 {index.nodes.map((n, i) => {
                   const devCount = index.childrenOf(n.id).filter((c) => c.kind === 'deviation').length;
-                  const pidVal = n.values[PREP_NODE_PID_KEY] ?? '';
-                  const condVal = n.values[PREP_NODE_CONDITIONS_KEY] ?? '';
+                  const pidVal = readPrepNodeValue(n, hazop, 'drawing');
+                  const condVal = readPrepNodeValue(n, hazop, 'conditions');
                   return (
                     <tr key={n.id}>
                       <td className="prep-num">{i + 1}</td>
@@ -257,8 +293,7 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
                           defaultValue={pidVal}
                           key={`pd:${n.id}:${pidVal}`}
                           onBlur={(e) =>
-                            e.target.value !== pidVal &&
-                            send({ do: 'setValues', id: n.id, values: { [PREP_NODE_PID_KEY]: e.target.value } })
+                            e.target.value !== pidVal && writeNodePrepField(n.id, 'drawing', e.target.value)
                           }
                         />
                       </td>
@@ -270,8 +305,7 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
                           defaultValue={condVal}
                           key={`cd:${n.id}:${condVal}`}
                           onBlur={(e) =>
-                            e.target.value !== condVal &&
-                            send({ do: 'setValues', id: n.id, values: { [PREP_NODE_CONDITIONS_KEY]: e.target.value } })
+                            e.target.value !== condVal && writeNodePrepField(n.id, 'conditions', e.target.value)
                           }
                         />
                       </td>

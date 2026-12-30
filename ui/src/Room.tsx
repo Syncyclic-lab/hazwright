@@ -245,9 +245,9 @@ export function Room() {
       style={{ ['--room-scale' as string]: String(fontScale) }}
     >
       <header>
-        <div className="where">
-          <strong>{data.title}</strong>
-          <span>
+        <div className="where" title={`${data.title} — ${data.node} · ${data.deviation}`}>
+          <strong className="where-title">{data.title}</strong>
+          <span className="where-node">
             {data.node} · {data.deviation}
           </span>
           {data.activeView && data.activeView !== 'hazop' && (
