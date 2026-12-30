@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { buildIndex, toEntries, type Entry, type RoomData } from './model';
-import { BLANK, discussing, nextScreen, readTheme } from './projector';
+import {
+  BLANK,
+  applyLiveEdit,
+  clampRoomScale,
+  discussing,
+  estimateScenarioWords,
+  nextScreen,
+  parseLiveEdit,
+  readRoomFontScale,
+  readRoomLayout,
+  readRoomSectionScales,
+  readTheme,
+} from './projector';
 
 const entry = (id: string, kind: Entry['kind'], more: Partial<Entry> = {}): Entry => ({
   id,
@@ -78,6 +90,8 @@ describe('what the projector is told', () => {
     expect(data.fields[1]).toMatchObject({ color: '#fed7aa', ink: '#000000' });
     expect(data.nodeFields).toEqual([{ name: 'P&ID', value: '400-012' }]);
     expect([data.causeNumber, data.causeCount, data.deviationsDone, data.deviationCount]).toEqual([1, 2, 1, 2]);
+    expect(data.matrixContext?.pins).toHaveLength(1);
+    expect(data.matrixContext?.pins[0]).toMatchObject({ stageId: 'before', sevId: 's1', likId: 'l1', label: '4D High' });
   });
 
   it('shows the last cause when the scribe is in none, with empty boxes empty', () => {
@@ -116,6 +130,25 @@ describe('what the projector is told', () => {
     });
     expect(data.fields.find((f) => f.type === 'risk')?.lines).toEqual(['4D High']);
     expect(data.fields.find((f) => f.id === 'safeguards')?.lines).toEqual(['High-high level trip']);
+    expect(data.allConsequences).toHaveLength(3);
+  });
+
+  it('updates sections live in place via parseLiveEdit and applyLiveEdit (A11)', () => {
+    const base = show('a');
+    const editCause = parseLiveEdit('a:text', 'Valve shuts completely', study);
+    const updatedCause = applyLiveEdit({ ...base, liveEdit: editCause });
+    expect(updatedCause.fields.find((f) => f.id === 'cause')?.lines).toEqual(['Valve shuts completely']);
+    expect(updatedCause.fields.find((f) => f.id === 'cause')?.liveIndex).toBe(0);
+
+    const editSg = parseLiveEdit('l:trip', 'Level trip LSHH-103', study);
+    const updatedSg = applyLiveEdit({ ...base, liveEdit: editSg });
+    expect(updatedSg.fields.find((f) => f.id === 'safeguards')?.lines).toEqual(['Level trip LSHH-103']);
+    expect(updatedSg.fields.find((f) => f.id === 'safeguards')?.liveIndex).toBe(0);
+
+    const addSg = parseLiveEdit('add:safeguard:a', 'Relief valve PSV-101', study);
+    const appendedSg = applyLiveEdit({ ...base, liveEdit: addSg });
+    expect(appendedSg.fields.find((f) => f.id === 'safeguards')?.lines).toEqual(['Level trip', 'Relief valve PSV-101']);
+    expect(appendedSg.fields.find((f) => f.id === 'safeguards')?.liveIndex).toBe(1);
   });
 });
 
@@ -140,8 +173,18 @@ describe('freeze', () => {
   });
 });
 
-describe('readTheme', () => {
-  it('is light unless dark was chosen', () => {
+describe('room display preferences (A14, A15b)', () => {
+  it('reads theme, layout, global & section text scales safely', () => {
     expect([null, 'x', 'light', 'dark'].map(readTheme)).toEqual(['light', 'light', 'light', 'dark']);
+    expect(readRoomLayout(null)).toBe('sheet');
+    expect(readRoomLayout('split-pid')).toBe('split-pid');
+    expect(readRoomLayout('split-matrix')).toBe('split-matrix');
+    expect(readRoomLayout('spotlight')).toBe('spotlight');
+    expect(readRoomLayout('bogus')).toBe('sheet');
+    expect(clampRoomScale(3.5)).toBe(1.8);
+    expect(clampRoomScale(0.1)).toBe(0.65);
+    expect(readRoomFontScale('1.3')).toBe(1.3);
+    expect(readRoomSectionScales(JSON.stringify({ safeguards: 0.85, bad: 'x' }))).toEqual({ safeguards: 0.85 });
+    expect(estimateScenarioWords(show('a'))).toBeGreaterThanOrEqual(5);
   });
 });

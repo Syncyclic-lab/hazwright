@@ -625,7 +625,129 @@ try {
   await shot('12-all-deviations-view');
   console.log('PASS A07: All deviations view renders every deviation together on the main sheet');
 
-  console.log('ALL GATE 0 + GATE 1 ACCEPTANCE CHECKS PASSED');
+  // ==================== GATE 2 ACCEPTANCE CHECKS (A11 - A15b) ====================
+  // Return to single deviation (High level) so Room view starts on multi-consequence Cause 1.1.1
+  await driver.findElement(By.css('button.all-devs-toggle')).click();
+  await pause(300);
+  await driver.findElement(By.xpath('//nav//button[contains(@class,"tree-deviation")][.//span[normalize-space()="High level"]]')).click();
+  await pause(350);
+
+  // Open Room view
+  await driver.findElement(By.css('header.bar .room-btn')).click();
+  await driver.wait(
+    () => js(() => document.querySelector('header.bar .room-btn')?.getAttribute('aria-pressed') === 'true'),
+    15000,
+  );
+  await pause(500);
+
+  // A11: Double-click Row 1 Consequence and type live text WITHOUT pressing Enter
+  const r1Cons = await driver.findElement(By.css('tbody tr[data-scenario] textarea[aria-label="Consequence"]'));
+  await driver.actions().move({ origin: r1Cons }).doubleClick().perform();
+  await pause(200);
+  await driver.actions().sendKeys(' [LIVE-IN-PLACE]').perform();
+  await pause(450);
+
+  await driver.wait(async () => (await driver.getAllWindowHandles()).length >= 2, 10000, 'Gate 2: Room view window handle must be accessible');
+  const roomHandlesG2 = await driver.getAllWindowHandles();
+  const roomHandleG2 = roomHandlesG2.find((h) => h !== mainHandle);
+  await driver.switchTo().window(roomHandleG2);
+  await driver.wait(until.elementLocated(By.css('main.room header')), 15000);
+  await driver.findElement(By.xpath('//div[@aria-label="Room view layout"]//button[normalize-space()="Sheet"]')).click();
+  await driver.wait(until.elementLocated(By.css('main.room section[data-field="consequence"]')), 15000);
+
+  // Verify A11 live in-place update inside the Consequence card itself
+  await driver.wait(
+    async () =>
+      js(() => {
+        const card = document.querySelector('section[data-field="consequence"]');
+        return Boolean(card && card.textContent.includes('[LIVE-IN-PLACE]') && card.getAttribute('data-live-field') === 'true');
+      }),
+    10000,
+    'A11: Consequence card must live-update in place on keystroke without committing',
+  );
+
+  // Verify A15 multi-consequence grouping via rowSpan in Recorded history table
+  const groupedCauseSpan = await js(() => {
+    const td = document.querySelector('.recorded tbody.recorded-cause-group td.merged-cause-cell[rowspan]');
+    return td ? Number(td.getAttribute('rowspan')) : 0;
+  });
+  assert.ok(groupedCauseSpan >= 2, `A15: Multi-consequence cause in Room view must merge cause cell via rowSpan (got ${groupedCauseSpan})`);
+  await shot('13-room-live-grouped');
+  console.log('PASS A11 (live in-place) & A15: Room view updates in place and groups multi-consequence causes');
+
+  // Verify A13 Risk Matrix split screen with highlighted active rating pin
+  await driver.findElement(By.xpath('//div[@aria-label="Room view layout"]//button[normalize-space()="Split + Matrix"]')).click();
+  await driver.wait(until.elementLocated(By.css('.room-split-body .room-matrix-panel .room-matrix-table')), 10000);
+  await pause(300);
+  const activeMatrixPins = await js(() => document.querySelectorAll('.room-matrix-table td.matrix-cell.is-active-pin').length);
+  assert.ok(activeMatrixPins >= 1, `A13: Risk Matrix split view must highlight active scenario rating (got ${activeMatrixPins})`);
+  await shot('14-room-split-matrix');
+  console.log('PASS A13: Risk Matrix split view renders and highlights active scenario rating');
+
+  // Verify A12 P&ID split screen
+  await driver.findElement(By.xpath('//div[@aria-label="Room view layout"]//button[normalize-space()="Split + P&ID"]')).click();
+  await driver.wait(until.elementLocated(By.css('.room-split-body .room-pid-panel')), 10000);
+  await pause(300);
+  await shot('15-room-split-pid');
+  console.log('PASS A12: P&ID split view renders inside Room view');
+
+  // Verify A15b Spotlight mode & A14 Global + Per-section text sizing
+  await driver.findElement(By.xpath('//div[@aria-label="Room view layout"]//button[normalize-space()="Spotlight"]')).click();
+  await driver.wait(until.elementLocated(By.css('.spotlight-stage')), 10000);
+  await pause(250);
+  // Ensure clean 100% baseline in case localStorage carried over from an earlier run
+  await driver.findElement(By.css('.room-zoom-group .zoom-readout')).click();
+  await js(() => document.querySelector('.spotlight-stage .section-size button.reset')?.click());
+  await pause(150);
+  const zoomPlus = await driver.findElement(By.css('.room-zoom-group button[aria-label="Increase text size"]'));
+  await zoomPlus.click();
+  await zoomPlus.click();
+  await pause(200);
+  const globalZoomText = await js(() => document.querySelector('.room-zoom-group .zoom-readout')?.textContent?.trim() ?? '');
+  assert.equal(globalZoomText, '120%', `A14: Global text size must increase to 120% (got "${globalZoomText}")`);
+  const sectionPlus = await driver.findElement(By.css('.spotlight-stage .section-size button[title^="Larger"]'));
+  await sectionPlus.click();
+  await pause(200);
+  const sectionResetText = await js(() => document.querySelector('.spotlight-stage .section-size button.reset')?.textContent?.trim() ?? '');
+  assert.equal(sectionResetText, '115%', `A14: Section text size must increase to 115% (got "${sectionResetText}")`);
+  await shot('16-room-spotlight-zoom');
+
+  // Reset global & section zoom and return to Sheet layout
+  await driver.findElement(By.css('.spotlight-stage .section-size button.reset')).click();
+  await driver.findElement(By.css('.room-zoom-group .zoom-readout')).click();
+  await driver.findElement(By.xpath('//div[@aria-label="Room view layout"]//button[normalize-space()="Sheet"]')).click();
+  await pause(250);
+  console.log('PASS A14 & A15b: Global & per-section text sizing and Spotlight mode work in Room view');
+
+  // Verify A11 multi-screen awareness (switching main window to Checklists updates Room view)
+  await driver.switchTo().window(mainHandle);
+  await pause(200);
+  await driver.actions().sendKeys(Key.ESCAPE).perform();
+  await pause(300);
+  await chord(Key.CONTROL, 'z');
+  await pause(300);
+  await driver.findElement(By.xpath('//header//button[normalize-space()="Checklists"]')).click();
+  await driver.wait(until.elementLocated(By.css('.chk-screen')), 10000);
+  await pause(450);
+
+  await driver.switchTo().window(roomHandleG2);
+  await driver.wait(
+    () => js(() => document.querySelector('main.room')?.getAttribute('data-view') === 'checklists'),
+    10000,
+    'A11: Room view must reflect Checklists screen when scribe opens Checklists',
+  );
+  console.log('PASS A11 (multi-screen): Room view switches context when scribe navigates to Checklists');
+
+  await driver.switchTo().window(mainHandle);
+  await driver.findElement(By.xpath('//header//button[normalize-space()="HAZOP"]')).click();
+  await pause(250);
+  await driver.findElement(By.css('header.bar .room-btn')).click();
+  await driver.wait(
+    () => js(() => document.querySelector('header.bar .room-btn')?.getAttribute('aria-pressed') === 'false'),
+    15000,
+  );
+
+  console.log('ALL GATE 0 + GATE 1 + GATE 2 ACCEPTANCE CHECKS PASSED');
 } finally {
   kill();
   await driver?.quit().catch(() => {});

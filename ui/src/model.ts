@@ -352,22 +352,131 @@ export type RoomField = {
   name: string;
   type: ColumnType;
   lines: string[];
+  /** Parallel entry ids for linked item fields (safeguards, recommendations) so live edits match in place. */
+  itemIds?: string[];
+  /** Index of the line currently being edited live in place, if any. */
+  liveIndex?: number;
   color?: string;
   ink?: string;
 };
 
+export type RoomLiveEdit = {
+  cell: string;
+  fieldId: string;
+  ownerId?: string;
+  itemId?: string;
+  isAdd?: boolean;
+  text: string;
+};
+
+export type RoomMatrixStagePin = {
+  stageId: string;
+  stageName: string;
+  sevId: string;
+  likId: string;
+  label: string;
+  color: string;
+  ink: string;
+};
+
+export type RoomMatrixContext = {
+  severities: { id: string; code: string; name: string }[];
+  likelihoods: { id: string; code: string; name: string }[];
+  risks: { id: string; name: string; color: string; action: string }[];
+  cells: string[][];
+  severityOnRows: boolean;
+  pins: RoomMatrixStagePin[];
+};
+
+export type RoomPidContext = {
+  activeNodeId: string;
+  activeNodeName: string;
+  activeNodeIndex: number;
+  activeScenarioId: string;
+  documents: { id: string; name: string; assetId?: string; pageCount: number; dataBase64?: string }[];
+  markups: {
+    id: string;
+    docId: string;
+    page: number;
+    kind: string;
+    nodeId?: string;
+    color: string;
+    linetype?: string;
+    points: { x: number; y: number }[];
+    text?: string;
+    strokeWidth?: number;
+    layer: string;
+    visible?: boolean;
+  }[];
+  pins: {
+    id: string;
+    docId: string;
+    page: number;
+    x: number;
+    y: number;
+    pinMode: string;
+    nodeId: string;
+    deviationId: string;
+    scenarioId: string;
+    label: string;
+  }[];
+  layers: Record<string, boolean>;
+  drawings: { number: string; title: string; rev: string }[];
+};
+
+export type RoomLopaScreen = {
+  id: string;
+  title: string;
+  initiatingEvent: string;
+  initiatingFrequency: string;
+  targetFrequency: string;
+  mitigatedFrequency: string;
+  verdictState: 'met' | 'short' | 'incomplete';
+  verdictText: string;
+  layers: { name: string; pfd: string; counted: boolean }[];
+  modifiers: { name: string; pfd: string }[];
+};
+
+export type RoomChecklistScreen = {
+  title: string;
+  done: number;
+  total: number;
+  items: { section: string; prompt: string; status: string; notes: string }[];
+};
+
+export type RoomSiblingConsequence = {
+  id: string;
+  letter: string;
+  detail: string;
+  rating: string;
+  color?: string;
+  ink?: string;
+};
+
+export type RoomViewMode = 'hazop' | 'lopa' | 'checklists' | 'setup' | 'pid' | 'other';
+
 export type RoomData = {
   title: string;
   node: string;
+  nodeId?: string;
   intent: string;
   nodeFields: { name: string; value: string }[];
   deviation: string;
   fields: RoomField[];
   causeNumber: number;
   causeCount: number;
+  causeEntryId?: string;
   deviationId: string;
   causeId: string;
   deviationsDone: number;
   deviationCount: number;
   typing: string;
+  liveEdit?: RoomLiveEdit | null;
+  activeView?: RoomViewMode;
+  activeViewLabel?: string;
+  allConsequences?: RoomSiblingConsequence[];
+  matrixContext?: RoomMatrixContext;
+  pidContext?: RoomPidContext;
+  lopaScreen?: RoomLopaScreen | null;
+  checklistScreen?: RoomChecklistScreen | null;
 };

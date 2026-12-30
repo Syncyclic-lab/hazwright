@@ -22,7 +22,7 @@
   height: 100%;
   background: var(--hw-surface);
   color: var(--hw-ink);
-  font-size: clamp(20px, 1.25vw, 32px);
+  font-size: calc(clamp(18px, 1.2vw, 28px) * var(--room-scale, 1));
 
   // A fixed smallest margin, content centred and capped.
   --edge: max(#{$spacing-06}, calc((100vw - 1920px) / 2));
@@ -52,28 +52,31 @@
     padding: var(--edge);
   }
 
-  // ---- The bar across the top ----
+  // ---- The bar across the top (stays single-row & compact even when content is zoomed) ----
   > header {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: $spacing-04;
-    padding: $spacing-03 var(--edge);
+    gap: 6px;
+    padding: 7px 16px;
     background: var(--room-bar);
     color: var(--room-bar-ink);
-    font-size: 0.8em;
+    font-size: 13.5px;
 
     .where {
-      flex: 1;
-      min-width: 12em;
+      flex: 1 1 auto;
+      min-width: 140px;
       display: flex;
+      align-items: center;
       flex-wrap: wrap;
-      column-gap: $spacing-06;
+      column-gap: 10px;
       overflow-wrap: anywhere;
     }
     .btn {
       color: var(--hw-ink);
-      min-height: 2em;
+      min-height: 28px;
+      padding: 0 9px;
+      font-size: 13px;
     }
     .btn:hover:not(:disabled) {
       background: var(--hw-surface-2);
@@ -304,14 +307,550 @@
     tr[aria-current] td:first-child {
       box-shadow: inset 4px 0 var(--hw-accent);
     }
+    tbody.recorded-cause-group + tbody.recorded-cause-group > tr:first-child > td {
+      border-top: 2px solid var(--hw-stroke-strong);
+    }
+    tbody.recorded-cause-group > tr.is-subrow > td {
+      border-top: 1px dashed var(--hw-stroke);
+    }
+    td.merged-cause-cell {
+      font-weight: 600;
+      background: color-mix(in srgb, var(--hw-surface-2) 55%, transparent);
+    }
+    .recorded-nav-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: $spacing-02;
+      padding: 0 $spacing-02 $spacing-02;
+    }
+  }
+
+  // ---- Header layout & text-size groups (A12, A13, A14, A15b) ----
+  .view-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.1em 0.55em;
+    border-radius: 999px;
+    background: var(--hw-accent);
+    color: var(--hw-accent-ink);
+    font-size: 0.78em;
+    font-weight: 600;
+  }
+  .room-layout-group,
+  .room-zoom-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: var(--hw-radius);
+    background: rgb(255 255 255 / 12%);
+
+    .btn {
+      min-height: 1.75em;
+      padding: 0 0.55em;
+      border-color: transparent;
+      background: transparent;
+      color: var(--room-bar-ink);
+      font-size: 0.9em;
+    }
+    .btn:hover:not(:disabled) {
+      background: rgb(255 255 255 / 18%);
+    }
+    .btn[aria-pressed='true'],
+    .btn[aria-pressed='true']:hover {
+      background: #fff;
+      color: #12243d;
+      font-weight: 700;
+    }
+    .zoom-readout {
+      min-width: 3.4em;
+      font-variant-numeric: tabular-nums;
+    }
+  }
+
+  // ---- Per-section text sizer & live in-place editing highlight (A11, A14) ----
+  .headline-left,
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: $spacing-03;
+  }
+  .section-size {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+
+    button {
+      min-width: 1.6em;
+      min-height: 1.5em;
+      padding: 0 0.35em;
+      border: 1px solid var(--hw-stroke);
+      border-radius: var(--hw-radius);
+      background: var(--hw-surface);
+      color: var(--hw-ink-2);
+      font-size: 0.7em;
+      line-height: 1.2;
+      cursor: pointer;
+
+      &:hover {
+        border-color: var(--hw-accent);
+        color: var(--hw-accent);
+      }
+      &.reset {
+        font-variant-numeric: tabular-nums;
+      }
+    }
+  }
+  .live-badge {
+    display: inline-block;
+    margin-left: 0.5em;
+    padding: 0.08em 0.45em;
+    border-radius: 999px;
+    background: var(--hw-accent);
+    color: var(--hw-accent-ink);
+    font-size: 0.78em;
+    font-weight: 600;
+    vertical-align: middle;
+  }
+  .card.is-live,
+  .big.is-live {
+    border-color: var(--hw-accent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--hw-accent) 35%, transparent);
+  }
+  .big.is-live {
+    padding: $spacing-02 $spacing-03;
+    border-radius: var(--hw-radius);
+    background: var(--room-live);
+    color: var(--room-live-ink);
+  }
+  .live-line {
+    padding: 0.1em 0.3em;
+    border-radius: var(--hw-radius);
+    background: var(--room-live);
+    color: var(--room-live-ink);
+  }
+
+  // ---- Multi-consequence sibling chips & word-heavy hint ----
+  .sibling-consequences {
+    display: flex;
+    flex-wrap: wrap;
+    gap: $spacing-02;
+    margin-bottom: $spacing-03;
+    font-size: 0.72em;
+  }
+  .sib-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35em;
+    padding: 0.2em 0.55em;
+    border: 1px solid var(--hw-stroke);
+    border-radius: var(--hw-radius);
+    background: var(--hw-surface);
+    color: var(--hw-ink-2);
+
+    &.is-current {
+      border-color: var(--hw-accent);
+      background: var(--room-live);
+      color: var(--room-live-ink);
+      font-weight: 600;
+    }
+    em {
+      font-style: normal;
+      padding: 0.05em 0.4em;
+      border-radius: var(--hw-radius);
+      font-weight: 600;
+      font-size: 0.9em;
+    }
+  }
+  .word-heavy-hint {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: $spacing-03;
+    margin-bottom: $spacing-03;
+    padding: $spacing-02 $spacing-04;
+    border: 1px solid var(--hw-accent);
+    border-radius: var(--hw-radius);
+    background: var(--room-live);
+    color: var(--room-live-ink);
+    font-size: 0.72em;
+  }
+
+  // ---- Spotlight mode (A15b) ----
+  .now.is-compact {
+    grid-template-columns: minmax(0, 1fr);
+    max-height: none;
+    flex: 1;
+  }
+  .spotlight-now {
+    flex: 1;
+    max-height: none;
+    display: flex;
+    flex-direction: column;
+    gap: $spacing-04;
+  }
+  .spotlight-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: $spacing-02;
+    margin-top: $spacing-02;
+
+    button {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4em;
+      padding: 0.35em 0.75em;
+      border: 1px solid var(--hw-stroke);
+      border-radius: var(--hw-radius);
+      background: var(--hw-surface-2);
+      color: var(--hw-ink);
+      font-size: 0.8em;
+      cursor: pointer;
+
+      &[aria-selected='true'] {
+        border-color: var(--hw-accent);
+        background: var(--hw-accent);
+        color: var(--hw-accent-ink);
+        font-weight: 600;
+      }
+      small {
+        opacity: 0.8;
+      }
+    }
+  }
+  .spotlight-stage {
+    flex: 1;
+    padding: $spacing-05;
+    border: 2px solid var(--hw-accent);
+    border-radius: var(--hw-radius-lg);
+    background: var(--hw-surface-2);
+    font-size: 1.15em;
+    line-height: 1.45;
+    overflow: auto;
+
+    ol {
+      margin-top: $spacing-03;
+      padding-left: 1.4em;
+      list-style: decimal;
+    }
+    li + li,
+    p + p {
+      margin-top: $spacing-03;
+    }
+  }
+
+  // ---- Split & full-screen P&ID / Risk Matrix layouts (A12, A13) ----
+  .room-split-body {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+    gap: 0;
+    border-top: 1px solid var(--hw-stroke);
+  }
+  .room-split-left,
+  .room-split-right {
+    min-height: 0;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+  }
+  .room-split-right {
+    border-left: 2px solid var(--hw-stroke-strong);
+    background: var(--hw-surface-2);
+  }
+  .room-full-pane {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+  }
+  .room-panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: $spacing-03;
+    padding: $spacing-03 $spacing-04;
+    border-bottom: 1px solid var(--hw-stroke);
+    background: var(--hw-surface);
+
+    h2 {
+      font-size: 0.85em;
+      color: var(--hw-ink);
+    }
+  }
+
+  // ---- Risk Matrix panel (A13) ----
+  .room-matrix-panel {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .room-matrix-pins {
+    display: flex;
+    flex-wrap: wrap;
+    gap: $spacing-02;
+    font-size: 0.72em;
+  }
+  .matrix-pin-chip {
+    padding: 0.2em 0.6em;
+    border: 2px solid rgb(0 0 0 / 35%);
+    border-radius: var(--hw-radius);
+  }
+  .room-matrix-scroll {
+    flex: 1;
+    overflow: auto;
+    padding: $spacing-04;
+  }
+  .room-matrix-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.78em;
+
+    th,
+    td {
+      border: 2px solid var(--hw-surface);
+      padding: 0.55em 0.45em;
+      text-align: center;
+      vertical-align: middle;
+    }
+    th {
+      background: var(--hw-surface-2);
+      color: var(--hw-ink);
+      font-weight: 600;
+    }
+    th.corner {
+      font-size: 0.85em;
+      color: var(--hw-ink-2);
+    }
+    .axis-code {
+      display: block;
+      font-size: 1.05em;
+      font-weight: 700;
+    }
+    .axis-name {
+      display: block;
+      font-size: 0.82em;
+      color: var(--hw-ink-2);
+    }
+    td.matrix-cell {
+      position: relative;
+      font-weight: 600;
+      min-width: 4.5em;
+    }
+    td.matrix-cell.is-active-pin {
+      outline: 4px solid var(--hw-accent);
+      outline-offset: -4px;
+      box-shadow: inset 0 0 0 2px #fff;
+    }
+    .cell-pin-badges {
+      display: flex;
+      justify-content: center;
+      gap: 4px;
+      margin-top: 0.25em;
+    }
+    .pin-tag {
+      padding: 0.08em 0.4em;
+      border-radius: 999px;
+      background: #111827;
+      color: #fff;
+      font-size: 0.76em;
+      font-weight: 700;
+    }
+    .pin-tag.is-after {
+      background: #0f766e;
+    }
+  }
+  .room-matrix-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: $spacing-03 $spacing-05;
+    margin: 0;
+    padding: $spacing-03 $spacing-04;
+    border-top: 1px solid var(--hw-stroke);
+    background: var(--hw-surface);
+    list-style: none;
+    font-size: 0.7em;
+
+    li {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45em;
+    }
+    .swatch {
+      padding: 0.12em 0.5em;
+      border-radius: var(--hw-radius);
+      font-weight: 600;
+    }
+  }
+
+  // ---- P&ID panel (A12) ----
+  .room-pid-panel {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .room-pid-controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: $spacing-02;
+    font-size: 0.75em;
+
+    select {
+      padding: 0.2em 0.45em;
+      border: 1px solid var(--hw-stroke);
+      border-radius: var(--hw-radius);
+      background: var(--hw-surface-2);
+      color: var(--hw-ink);
+      font: inherit;
+    }
+    .pid-page-nav,
+    .pid-zoom-nav {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+  }
+  .room-pid-stage {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: $spacing-04;
+    background: #1e293b;
+  }
+  .room-pid-canvas-wrap {
+    position: relative;
+    margin: 0 auto;
+    background: #fff;
+    box-shadow: 0 6px 24px rgb(0 0 0 / 35%);
+
+    canvas {
+      display: block;
+    }
+    .room-pid-overlay {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+  }
+  .room-pid-status {
+    margin-bottom: $spacing-03;
+    padding: $spacing-02 $spacing-04;
+    border-radius: var(--hw-radius);
+    background: var(--hw-surface);
+    color: var(--hw-ink);
+    font-size: 0.75em;
+
+    &.is-err {
+      background: var(--hw-danger-tint, #fee2e2);
+      color: var(--hw-danger, #991b1b);
+    }
+  }
+  .room-pid-empty {
+    padding: $spacing-05;
+
+    .room-pid-register {
+      margin-top: $spacing-04;
+      padding: $spacing-04;
+      border: 1px solid var(--hw-stroke);
+      border-radius: var(--hw-radius);
+      background: var(--hw-surface);
+      font-size: 0.8em;
+    }
+  }
+
+  // ---- Multi-screen LOPA & Checklist views (A11) ----
+  .room-module-view {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: $spacing-04 var(--edge);
+    display: flex;
+    flex-direction: column;
+    gap: $spacing-04;
+  }
+  .lopa-summary-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: $spacing-04;
+  }
+  .lopa-verdict-chip,
+  .checklist-progress-chip {
+    padding: 0.25em 0.7em;
+    border-radius: 999px;
+    font-size: 0.85em;
+    font-weight: 700;
+    background: var(--room-follow);
+    color: var(--room-follow-ink);
+  }
+  .lopa-verdict-chip.is-short {
+    background: var(--hw-danger-tint, #fee2e2);
+    color: var(--hw-danger, #991b1b);
+  }
+  .lopa-verdict-chip.is-incomplete {
+    background: var(--hw-warn-tint);
+    color: var(--hw-warn);
+  }
+  .room-lopa-view .is-uncounted {
+    opacity: 0.65;
+  }
+  .room-checklist-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.8em;
+
+    th,
+    td {
+      padding: $spacing-03;
+      border-bottom: 1px solid var(--hw-stroke);
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background: var(--hw-surface-2);
+      color: var(--hw-ink-2);
+    }
+    .chk-badge {
+      display: inline-block;
+      padding: 0.1em 0.5em;
+      border-radius: 999px;
+      font-size: 0.85em;
+      font-weight: 600;
+      background: var(--hw-surface-2);
+      text-transform: capitalize;
+    }
+    .chk-badge.is-compliant {
+      background: var(--room-follow);
+      color: var(--room-follow-ink);
+    }
+    .chk-badge.is-gap {
+      background: var(--hw-danger-tint, #fee2e2);
+      color: var(--hw-danger, #991b1b);
+    }
+  }
+  .room-setup-view {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
   }
 }
 
 // A narrow window, or a phone held upright: one column.
-@media (max-width: 800px) {
+@media (max-width: 900px) {
   .room .now,
   .room .cards,
-  .room .recorded {
+  .room .recorded,
+  .room .room-split-body,
+  .room .lopa-summary-grid {
     grid-template-columns: minmax(0, 1fr);
   }
   .room .recorded {

@@ -1,6 +1,6 @@
 // What the Room view looks back on: every deviation with something written under it,
 // in the columns the team chose, and every LOPA sheet with its answer.
-import { layout, ownText, setupOf, stageOf } from './hazop';
+import { isMergedColumn, layout, ownText, setupOf, stageOf } from './hazop';
 import {
   KEY,
   asFrequency,
@@ -16,12 +16,21 @@ import { causeOf, causeText, consequenceLetter, linkedItems, type Entries, type 
 import { matrixOf, ratingOf, ratingText, type Matrix } from './risk';
 import { filledCauseGroups } from './study-walk';
 
+export type RecordedRow = {
+  id: string;
+  causeId: string;
+  subIndex: number;
+  subCount: number;
+  cells: string[][];
+};
+
 export type RecordedDeviation = {
   id: string;
   node: string;
   deviation: string;
-  /** One list of lines for each column. */
-  causes: { id: string; cells: string[][] }[];
+  causeCount: number;
+  /** One row per consequence, grouped by `causeId` with `subIndex` / `subCount` for cause-cell rowSpan. */
+  causes: RecordedRow[];
 };
 
 export type RecordedLopa = {
@@ -34,9 +43,15 @@ export type RecordedLopa = {
   answer: string;
 };
 
-export type History = { columns: string[]; deviations: RecordedDeviation[]; lopa: RecordedLopa[] };
+export type History = {
+  columns: string[];
+  /** True for cause-side columns that should span across a cause's multiple consequences. */
+  mergedCols?: boolean[];
+  deviations: RecordedDeviation[];
+  lopa: RecordedLopa[];
+};
 
-export const NOTHING: History = { columns: [], deviations: [], lopa: [] };
+export const NOTHING: History = { columns: [], mergedCols: [], deviations: [], lopa: [] };
 
 /** What one column of the worksheet says for one scenario (consequence), as lines of words. */
 export function linesFor(entries: Entries, index: Index, matrix: Matrix, column: Column, scenario: Entry): string[] {
@@ -54,17 +69,23 @@ export function linesFor(entries: Entries, index: Index, matrix: Matrix, column:
 
 export function recorded(entries: Entries, index: Index): History {
   const matrix = matrixOf(entries);
-  const columns = layout(setupOf(entries), matrix.stages).filter((c) => !c.hidden);
+  const allCols = layout(setupOf(entries), matrix.stages);
+  const columns = allCols.filter((c) => !c.hidden);
+  const mergedCols = columns.map((c) => isMergedColumn(allCols, c.id));
 
   const deviations = index.nodes.flatMap((node) =>
     index.childrenOf(node.id).flatMap((deviation) => {
       if (deviation.kind !== 'deviation') return [];
-      const causes = filledCauseGroups(index, deviation.id, entries).flatMap((g) => {
+      const groups = filledCauseGroups(index, deviation.id, entries);
+      const causes = groups.flatMap((g) => {
         const n = g.scenarios.length;
         return g.scenarios.map((s, k) => {
           const letter = consequenceLetter(k, n);
           return {
             id: s.id,
+            causeId: g.cause.id,
+            subIndex: k,
+            subCount: n,
             cells: columns.map((column) => {
               const lines = linesFor(entries, index, matrix, column, s);
               if (column.id === 'consequence' && letter && lines[0]) return [`${letter}. ${lines[0]}`];
@@ -73,7 +94,9 @@ export function recorded(entries: Entries, index: Index): History {
           };
         });
       });
-      return causes.length ? [{ id: deviation.id, node: node.text, deviation: deviation.text, causes }] : [];
+      return causes.length
+        ? [{ id: deviation.id, node: node.text, deviation: deviation.text, causeCount: groups.length, causes }]
+        : [];
     }),
   );
 
@@ -95,5 +118,5 @@ export function recorded(entries: Entries, index: Index): History {
     };
   });
 
-  return { columns: columns.map((c) => c.name), deviations, lopa };
+  return { columns: columns.map((c) => c.name), mergedCols, deviations, lopa };
 }

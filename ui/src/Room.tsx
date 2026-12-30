@@ -1,33 +1,107 @@
-// The projector window. It only displays what the worksheet sends it. The team
-// can hold the picture still (Freeze), switch between light and dark, and look
-// back at what was recorded earlier (Recorded.tsx).
-import { useCallback, useEffect, useReducer, useState } from 'react';
+// The projector / conference-room window (Gate 2 overhaul: A11–A15b).
+// Supports live in-place updates as the scribe types, multi-screen awareness (HAZOP, LOPA,
+// Checklists, Setup), P&ID and Risk Matrix full/split views, global & per-section text sizing,
+// multi-consequence grouping in history, and Spotlight mode for word-heavy scenarios.
+import { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
 import { Recorded } from './Recorded';
+import { RoomMatrixPanel } from './RoomMatrixPanel';
+import { RoomPidPanel } from './RoomPidPanel';
 import { api, room } from './api';
-import { BLANK, THEME_KEY, nextScreen, readTheme } from './projector';
-import type { RoomField } from './model';
+import {
+  BLANK,
+  ROOM_FONT_SCALE_KEY,
+  ROOM_LAYOUT_KEY,
+  ROOM_SECTION_SCALES_KEY,
+  THEME_KEY,
+  applyLiveEdit,
+  clampRoomScale,
+  estimateScenarioWords,
+  nextScreen,
+  readRoomFontScale,
+  readRoomLayout,
+  readRoomSectionScales,
+  readTheme,
+  type RoomLayout,
+} from './projector';
+import type { RoomChecklistScreen, RoomData, RoomField, RoomLopaScreen } from './model';
 import { Button } from './ui';
 import './projector.scss';
 
 const BUILT_IN = ['consequence', 'safeguards', 'recommendations'];
 
+const LAYOUT_BUTTONS: readonly { id: RoomLayout; label: string; title: string }[] = [
+  { id: 'sheet', label: 'Sheet', title: 'Standard HAZOP / active screen view' },
+  { id: 'spotlight', label: 'Spotlight', title: 'Focus active section for word-heavy scenarios' },
+  { id: 'split-pid', label: 'Split + P&ID', title: 'Side-by-side worksheet and highlighted P&ID' },
+  { id: 'pid', label: 'P&ID', title: 'Full-screen highlighted P&ID' },
+  { id: 'split-matrix', label: 'Split + Matrix', title: 'Side-by-side worksheet and Risk Matrix' },
+  { id: 'matrix', label: 'Matrix', title: 'Full-screen Risk Matrix' },
+];
+
 export function Room() {
   const [screen, dispatch] = useReducer(nextScreen, BLANK);
   const [theme, setTheme] = useState(() => readTheme(localStorage.getItem(THEME_KEY)));
+  const [layout, setLayoutState] = useState<RoomLayout>(() => readRoomLayout(localStorage.getItem(ROOM_LAYOUT_KEY)));
+  const [fontScale, setFontScaleState] = useState(() => readRoomFontScale(localStorage.getItem(ROOM_FONT_SCALE_KEY)));
+  const [sectionScales, setSectionScalesState] = useState<Record<string, number>>(() =>
+    readRoomSectionScales(localStorage.getItem(ROOM_SECTION_SCALES_KEY)),
+  );
+  const [spotlightField, setSpotlightField] = useState<string>('consequence');
   const [drawer, setDrawer] = useState(true);
   const [fullscreen, setFullscreen] = useState(false);
-  const frozen = screen.held !== null;
-  const { data, history } = screen.held ?? screen.live;
 
-  const toggleFullscreen = useCallback(async (next?: boolean) => {
-    const target = next ?? !fullscreen;
-    try {
-      const actual = await api.setRoomFullscreen(target);
-      setFullscreen(actual);
-    } catch {
-      // ignore if window does not support fullscreen
-    }
-  }, [fullscreen]);
+  const frozen = screen.held !== null;
+  const { data: rawData, history } = screen.held ?? screen.live;
+  const data = useMemo(() => (rawData ? applyLiveEdit(rawData) : null), [rawData]);
+
+  const setLayout = useCallback((next: RoomLayout) => {
+    localStorage.setItem(ROOM_LAYOUT_KEY, next);
+    setLayoutState(next);
+  }, []);
+
+  const stepGlobalScale = useCallback((delta: number) => {
+    setFontScaleState((prev) => {
+      const next = clampRoomScale(prev + delta);
+      localStorage.setItem(ROOM_FONT_SCALE_KEY, String(next));
+      return next;
+    });
+  }, []);
+
+  const resetGlobalScale = useCallback(() => {
+    localStorage.setItem(ROOM_FONT_SCALE_KEY, '1');
+    setFontScaleState(1);
+  }, []);
+
+  const stepSectionScale = useCallback((sectionId: string, delta: number) => {
+    setSectionScalesState((prev) => {
+      const nextVal = clampRoomScale((prev[sectionId] ?? 1) + delta, 0.7, 1.8);
+      const next = { ...prev, [sectionId]: nextVal };
+      localStorage.setItem(ROOM_SECTION_SCALES_KEY, JSON.stringify(next));
+      return next;
+    });
+  }, []);
+
+  const resetSectionScale = useCallback((sectionId: string) => {
+    setSectionScalesState((prev) => {
+      const next = { ...prev };
+      delete next[sectionId];
+      localStorage.setItem(ROOM_SECTION_SCALES_KEY, JSON.stringify(next));
+      return next;
+    });
+  }, []);
+
+  const toggleFullscreen = useCallback(
+    async (next?: boolean) => {
+      const target = next ?? !fullscreen;
+      try {
+        const actual = await api.setRoomFullscreen(target);
+        setFullscreen(actual);
+      } catch {
+        // ignore if window does not support fullscreen
+      }
+    },
+    [fullscreen],
+  );
 
   useEffect(() => {
     void api.getRoomFullscreen().then(setFullscreen).catch(() => {});
@@ -36,17 +110,27 @@ export function Room() {
   useEffect(() => {
     const listening = Promise.all([
       room.onShow((show) => dispatch({ show })),
-      room.onHistory((history) => dispatch({ history })),
+      room.onHistory((hist) => dispatch({ history: hist })),
       room.onToggleFreeze(() => dispatch('freeze')),
     ]);
-    listening.then(room.ready); // ask for the current state once we can hear the answer
+    listening.then(room.ready);
     return () => void listening.then((stops) => stops.forEach((stop) => stop()));
   }, []);
 
-  // The worksheet's status bar says whether the picture is held.
   useEffect(() => void room.frozen(frozen), [frozen]);
 
-  // Ctrl+Shift+P freezes from this window; F11 toggles true OS fullscreen; Escape exits fullscreen.
+  // Follow the scribe's active field in Spotlight mode and auto-scroll it into view (A11, A15b).
+  const activeLiveFieldId = data?.liveEdit?.fieldId ?? null;
+  useEffect(() => {
+    if (!activeLiveFieldId) return;
+    if (activeLiveFieldId === 'cause' || activeLiveFieldId === 'consequence' || activeLiveFieldId === 'safeguards' || activeLiveFieldId === 'recommendations') {
+      setSpotlightField(activeLiveFieldId);
+    }
+    const el = document.querySelector<HTMLElement>('.room [data-live-field="true"]');
+    el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [activeLiveFieldId, data?.causeId]);
+
+  // Keyboard shortcuts: F11 fullscreen, Escape exit fullscreen, Ctrl+Shift+P freeze, Ctrl+=/-/0 text zoom.
   useEffect(() => {
     if (location.hash !== '#room') return;
     const onKey = (event: KeyboardEvent) => {
@@ -60,17 +144,34 @@ export function Room() {
         void toggleFullscreen(false);
         return;
       }
+      if (event.ctrlKey && !event.shiftKey && !event.altKey) {
+        if (event.key === '=' || event.key === '+') {
+          event.preventDefault();
+          stepGlobalScale(0.1);
+          return;
+        }
+        if (event.key === '-') {
+          event.preventDefault();
+          stepGlobalScale(-0.1);
+          return;
+        }
+        if (event.key === '0') {
+          event.preventDefault();
+          resetGlobalScale();
+          return;
+        }
+      }
       if (!event.ctrlKey || !event.shiftKey || event.key.toLowerCase() !== 'p') return;
-      event.preventDefault(); // otherwise Windows offers to print
+      event.preventDefault();
       dispatch('freeze');
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [fullscreen, toggleFullscreen]);
+  }, [fullscreen, toggleFullscreen, stepGlobalScale, resetGlobalScale]);
 
   const switchTheme = () => {
     const next = theme === 'light' ? 'dark' : 'light';
-    localStorage.setItem(THEME_KEY, next); // this computer's choice, not the study's
+    localStorage.setItem(THEME_KEY, next);
     setTheme(next);
   };
 
@@ -82,23 +183,96 @@ export function Room() {
     );
   }
 
-  const cause = data.fields.find((f) => f.id === 'cause');
-  const ratings = data.fields.filter((f) => f.type === 'risk');
-  const words = data.fields.filter((f) => f.id !== 'cause' && f.type !== 'risk');
-  // The usual columns get a card each. The team's own are usually short (an owner,
-  // a status), so they share one line and leave the height to the history below.
-  const cards = words.filter((f) => BUILT_IN.includes(f.id));
-  const own = words.filter((f) => !BUILT_IN.includes(f.id));
-  const percent = data.deviationCount ? Math.round((100 * data.deviationsDone) / data.deviationCount) : 0;
+  const isSplit = layout === 'split-pid' || layout === 'split-matrix';
+  const isFullSide = layout === 'pid' || layout === 'matrix';
+  const showHistory = drawer && layout === 'sheet';
+  const wordCount = estimateScenarioWords(data);
+  const showTypingBanner = Boolean(
+    data.typing && (!data.liveEdit || data.liveEdit.fieldId === 'add-cause'),
+  );
+
+  const rootClass = [
+    'room',
+    !showHistory ? 'alone' : '',
+    isSplit ? 'is-split' : '',
+    isFullSide ? 'is-full-panel' : '',
+    layout === 'spotlight' ? 'is-spotlight' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const renderPrimary = () => {
+    if (data.activeView === 'lopa' && data.lopaScreen) {
+      return <LopaRoomView screen={data.lopaScreen} />;
+    }
+    if (data.activeView === 'checklists' && data.checklistScreen) {
+      return <ChecklistRoomView screen={data.checklistScreen} />;
+    }
+    if (data.activeView === 'setup') {
+      return (
+        <div className="room-setup-view">
+          <RoomMatrixPanel context={data.matrixContext} />
+        </div>
+      );
+    }
+    return (
+      <HazopRoomView
+        data={data}
+        spotlight={layout === 'spotlight'}
+        spotlightField={spotlightField}
+        onPickSpotlight={setSpotlightField}
+        sectionScales={sectionScales}
+        onStepSection={stepSectionScale}
+        onResetSection={resetSectionScale}
+        compact={isSplit}
+        wordCount={wordCount}
+        onSuggestSpotlight={() => setLayout('spotlight')}
+      />
+    );
+  };
 
   return (
-    <main className={drawer ? 'room' : 'room alone'} data-theme={theme}>
+    <main
+      className={rootClass}
+      data-theme={theme}
+      data-layout={layout}
+      data-view={data.activeView ?? 'hazop'}
+      style={{ ['--room-scale' as string]: String(fontScale) }}
+    >
       <header>
         <div className="where">
           <strong>{data.title}</strong>
           <span>
             {data.node} · {data.deviation}
           </span>
+          {data.activeView && data.activeView !== 'hazop' && (
+            <span className="view-pill">{data.activeViewLabel || data.activeView.toUpperCase()}</span>
+          )}
+        </div>
+        <div className="room-layout-group" role="group" aria-label="Room view layout">
+          {LAYOUT_BUTTONS.map((btn) => (
+            <Button
+              key={btn.id}
+              kind="subtle"
+              className="layout-btn"
+              title={btn.title}
+              aria-pressed={layout === btn.id}
+              onClick={() => setLayout(btn.id)}
+            >
+              {btn.label}
+            </Button>
+          ))}
+        </div>
+        <div className="room-zoom-group" role="group" aria-label="Global text size">
+          <Button kind="subtle" title="Decrease text size (Ctrl+-)" aria-label="Decrease text size" onClick={() => stepGlobalScale(-0.1)}>
+            A−
+          </Button>
+          <Button kind="subtle" className="zoom-readout" title="Reset text size (Ctrl+0)" onClick={resetGlobalScale}>
+            {Math.round(fontScale * 100)}%
+          </Button>
+          <Button kind="subtle" title="Increase text size (Ctrl+=)" aria-label="Increase text size" onClick={() => stepGlobalScale(0.1)}>
+            A+
+          </Button>
         </div>
         <span className={frozen ? 'state frozen' : 'state'} role="status">
           {frozen ? 'Screen frozen' : 'Following scribe'}
@@ -110,16 +284,122 @@ export function Room() {
           {fullscreen ? 'Exit full screen' : 'Full screen'}
         </Button>
         <Button onClick={switchTheme}>{theme === 'light' ? 'Dark' : 'Light'}</Button>
-        <Button aria-expanded={drawer} onClick={() => setDrawer(!drawer)}>
-          {drawer ? 'Hide history' : 'Show history'}
-        </Button>
+        {layout === 'sheet' && (
+          <Button aria-expanded={drawer} onClick={() => setDrawer(!drawer)}>
+            {drawer ? 'Hide history' : 'Show history'}
+          </Button>
+        )}
       </header>
-      {/* Near the top: the bottom of a window is the first thing to fall off a screen. */}
-      <p className="typing" aria-live="off">
-        <strong>Scribe</strong> {data.typing}
-      </p>
-      <div className="now">
-        <div>
+      {showTypingBanner && (
+        <p className="typing" aria-live="off">
+          <strong>Scribe</strong> {data.typing}
+        </p>
+      )}
+      {layout === 'pid' ? (
+        <div className="room-full-pane">
+          <RoomPidPanel context={data.pidContext} />
+        </div>
+      ) : layout === 'matrix' ? (
+        <div className="room-full-pane">
+          <RoomMatrixPanel context={data.matrixContext} />
+        </div>
+      ) : isSplit ? (
+        <div className="room-split-body">
+          <div className="room-split-left">{renderPrimary()}</div>
+          <div className="room-split-right">
+            {layout === 'split-pid' ? (
+              <RoomPidPanel context={data.pidContext} compact />
+            ) : (
+              <RoomMatrixPanel context={data.matrixContext} compact />
+            )}
+          </div>
+        </div>
+      ) : (
+        renderPrimary()
+      )}
+      {showHistory && (
+        <Recorded
+          history={history}
+          deviationId={data.deviationId}
+          causeId={data.causeId}
+          fontScale={sectionScales.history ?? 1}
+          onScaleChange={(d) => stepSectionScale('history', d)}
+          onScaleReset={() => resetSectionScale('history')}
+        />
+      )}
+    </main>
+  );
+}
+
+function SectionSizer({
+  label,
+  scale,
+  onStep,
+  onReset,
+}: {
+  label: string;
+  scale: number;
+  onStep: (delta: number) => void;
+  onReset: () => void;
+}) {
+  return (
+    <span className="section-size" aria-label={`${label} text size`}>
+      <button type="button" title={`Smaller ${label} text`} aria-label={`Smaller ${label} text`} onClick={() => onStep(-0.15)}>
+        −
+      </button>
+      {scale !== 1 && (
+        <button type="button" className="reset" title={`Reset ${label} text size`} onClick={onReset}>
+          {Math.round(scale * 100)}%
+        </button>
+      )}
+      <button type="button" title={`Larger ${label} text`} aria-label={`Larger ${label} text`} onClick={() => onStep(0.15)}>
+        +
+      </button>
+    </span>
+  );
+}
+
+function HazopRoomView({
+  data,
+  spotlight,
+  spotlightField,
+  onPickSpotlight,
+  sectionScales,
+  onStepSection,
+  onResetSection,
+  compact,
+  wordCount,
+  onSuggestSpotlight,
+}: {
+  data: RoomData;
+  spotlight: boolean;
+  spotlightField: string;
+  onPickSpotlight: (id: string) => void;
+  sectionScales: Record<string, number>;
+  onStepSection: (id: string, delta: number) => void;
+  onResetSection: (id: string) => void;
+  compact: boolean;
+  wordCount: number;
+  onSuggestSpotlight: () => void;
+}) {
+  const cause = data.fields.find((f) => f.id === 'cause');
+  const ratings = data.fields.filter((f) => f.type === 'risk');
+  const words = data.fields.filter((f) => f.id !== 'cause' && f.type !== 'risk');
+  const cards = words.filter((f) => BUILT_IN.includes(f.id));
+  const own = words.filter((f) => !BUILT_IN.includes(f.id));
+  const percent = data.deviationCount ? Math.round((100 * data.deviationsDone) / data.deviationCount) : 0;
+  const liveFieldId = data.liveEdit?.fieldId ?? null;
+  const causeScale = sectionScales.cause ?? 1;
+  const detailScale = sectionScales.details ?? 1;
+
+  if (spotlight) {
+    const focusable = [cause, ...cards, ...own].filter((f): f is RoomField => Boolean(f));
+    const focused = focusable.find((f) => f.id === spotlightField) ?? focusable[0];
+    const focusScale = focused ? (sectionScales[focused.id] ?? 1) : 1;
+    const numbered = focused && (focused.id === 'safeguards' || focused.id === 'recommendations');
+    return (
+      <div className="now spotlight-now">
+        <div className="spotlight-header">
           <div className="headline">
             <h2>
               {cause?.name ?? 'Cause'} {data.causeCount > 0 && `${data.causeNumber} of ${data.causeCount}`}
@@ -129,34 +409,175 @@ export function Room() {
                 {ratings.map((rating) => (
                   <li key={rating.id}>
                     {rating.name}
-                    <strong style={{ background: rating.color, color: rating.ink }}>
-                      {rating.lines[0] ?? 'Not rated'}
-                    </strong>
+                    <strong style={{ background: rating.color, color: rating.ink }}>{rating.lines[0] ?? 'Not rated'}</strong>
                   </li>
                 ))}
               </ul>
             )}
           </div>
-          {cause && <p className="big">{cause.lines[0] ?? '—'}</p>}
-          <div className="cards">
-            {cards.map((field) => (
-              <Card key={field.id} field={field} />
+          {cause && (
+            <p
+              className="big spotlight-cause"
+              data-live-field={liveFieldId === 'cause' ? 'true' : undefined}
+              style={causeScale !== 1 ? { fontSize: `${1.25 * causeScale}em` } : undefined}
+            >
+              {cause.lines[0] ?? '—'}
+              {liveFieldId === 'cause' && <span className="live-dot" aria-label="Editing live" />}
+            </p>
+          )}
+          <div className="spotlight-tabs" role="tablist" aria-label="Scenario sections">
+            {focusable.map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                role="tab"
+                aria-selected={focused?.id === f.id}
+                data-live-field={liveFieldId === f.id ? 'true' : undefined}
+                onClick={() => onPickSpotlight(f.id)}
+              >
+                <span>{f.name}</span>
+                {f.lines.length > 0 && <small>{f.lines.length}</small>}
+              </button>
             ))}
           </div>
-          {own.length > 0 && (
-            <dl className="own">
-              {own.map((field) => (
-                <div key={field.id}>
-                  <dt>{field.name}</dt>
-                  <dd>{field.lines[0] ?? '—'}</dd>
-                </div>
+        </div>
+        {focused && (
+          <section
+            className="spotlight-stage"
+            data-field={focused.id}
+            data-live-field={liveFieldId === focused.id ? 'true' : undefined}
+            style={focusScale !== 1 ? { fontSize: `${focusScale}em` } : undefined}
+          >
+            <div className="card-head">
+              <h2>
+                {focused.name}
+                {liveFieldId === focused.id && <span className="live-badge">Live</span>}
+              </h2>
+              <SectionSizer
+                label={focused.name}
+                scale={focusScale}
+                onStep={(d) => onStepSection(focused.id, d)}
+                onReset={() => onResetSection(focused.id)}
+              />
+            </div>
+            {focused.lines.length === 0 ? (
+              <p className="none">{numbered ? 'None yet' : '—'}</p>
+            ) : numbered ? (
+              <ol>
+                {focused.lines.map((line, i) => (
+                  <li key={i} className={focused.liveIndex === i ? 'live-line' : undefined}>
+                    {line}
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              focused.lines.map((line, i) => (
+                <p key={i} className={focused.liveIndex === i ? 'live-line' : undefined}>
+                  {line}
+                </p>
+              ))
+            )}
+          </section>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className={compact ? 'now is-compact' : 'now'}>
+      <div>
+        <div className="headline">
+          <div className="headline-left">
+            <h2>
+              {cause?.name ?? 'Cause'} {data.causeCount > 0 && `${data.causeNumber} of ${data.causeCount}`}
+              {liveFieldId === 'cause' && <span className="live-badge">Live</span>}
+            </h2>
+            <SectionSizer
+              label="Cause"
+              scale={causeScale}
+              onStep={(d) => onStepSection('cause', d)}
+              onReset={() => onResetSection('cause')}
+            />
+          </div>
+          {ratings.length > 0 && (
+            <ul className="ratings">
+              {ratings.map((rating) => (
+                <li key={rating.id}>
+                  {rating.name}
+                  <strong style={{ background: rating.color, color: rating.ink }}>{rating.lines[0] ?? 'Not rated'}</strong>
+                </li>
               ))}
-            </dl>
+            </ul>
           )}
         </div>
-        <aside>
-          <h2>Design intent</h2>
-          <p>{data.intent || '—'}</p>
+        {cause && (
+          <p
+            className={liveFieldId === 'cause' ? 'big is-live' : 'big'}
+            data-field="cause"
+            data-live-field={liveFieldId === 'cause' ? 'true' : undefined}
+            style={causeScale !== 1 ? { fontSize: `${1.3 * causeScale}em` } : undefined}
+          >
+            {cause.lines[0] ?? '—'}
+          </p>
+        )}
+        {wordCount >= 75 && (
+          <div className="word-heavy-hint">
+            <span>Word-heavy scenario ({wordCount} words)</span>
+            <Button kind="subtle" onClick={onSuggestSpotlight}>
+              Switch to Spotlight
+            </Button>
+          </div>
+        )}
+        {data.allConsequences && data.allConsequences.length > 1 && (
+          <div className="sibling-consequences" aria-label="All consequences for this cause">
+            {data.allConsequences.map((sib) => (
+              <span
+                key={sib.id}
+                className={sib.id === data.causeId ? 'sib-chip is-current' : 'sib-chip'}
+              >
+                <strong>{sib.letter}.</strong> {sib.detail || '(Blank consequence)'}
+                {sib.rating && (
+                  <em style={sib.color ? { background: sib.color, color: sib.ink } : undefined}>{sib.rating}</em>
+                )}
+              </span>
+            ))}
+          </div>
+        )}
+        <div className="cards">
+          {cards.map((field) => (
+            <Card
+              key={field.id}
+              field={field}
+              isLive={liveFieldId === field.id}
+              scale={sectionScales[field.id] ?? 1}
+              onStep={(d) => onStepSection(field.id, d)}
+              onReset={() => onResetSection(field.id)}
+            />
+          ))}
+        </div>
+        {own.length > 0 && (
+          <dl className="own">
+            {own.map((field) => (
+              <div key={field.id} data-field={field.id} data-live-field={liveFieldId === field.id ? 'true' : undefined}>
+                <dt>{field.name}</dt>
+                <dd>{field.lines[0] ?? '—'}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+      </div>
+      {!compact && (
+        <aside style={detailScale !== 1 ? { fontSize: `${0.85 * detailScale}em` } : undefined}>
+          <div className="card-head">
+            <h2>Design intent</h2>
+            <SectionSizer
+              label="Node details"
+              scale={detailScale}
+              onStep={(d) => onStepSection('details', d)}
+              onReset={() => onResetSection('details')}
+            />
+          </div>
+          <p data-live-field={liveFieldId === 'intent' ? 'true' : undefined}>{data.intent || '—'}</p>
           {data.nodeFields.map((field, i) => (
             <div key={i}>
               <h2>{field.name}</h2>
@@ -169,31 +590,141 @@ export function Room() {
           </p>
           <progress aria-label="Deviations started" value={data.deviationsDone} max={data.deviationCount || 1} />
         </aside>
-      </div>
-      {drawer && <Recorded history={history} deviationId={data.deviationId} causeId={data.causeId} />}
-    </main>
+      )}
+    </div>
   );
 }
 
 /** One column of the current cause. The consequence takes the full width. */
-function Card({ field }: { field: RoomField }) {
+function Card({
+  field,
+  isLive,
+  scale,
+  onStep,
+  onReset,
+}: {
+  field: RoomField;
+  isLive: boolean;
+  scale: number;
+  onStep: (delta: number) => void;
+  onReset: () => void;
+}) {
   const numbered = field.id === 'safeguards' || field.id === 'recommendations';
+  const cls = [
+    'card',
+    field.id === 'consequence' ? 'wide' : '',
+    isLive ? 'is-live' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
   return (
-    <section className={field.id === 'consequence' ? 'card wide' : 'card'}>
-      <h2>
-        {field.name} {numbered && field.lines.length > 0 && `(${field.lines.length})`}
-      </h2>
+    <section
+      className={cls}
+      data-field={field.id}
+      data-live-field={isLive ? 'true' : undefined}
+      style={scale !== 1 ? { fontSize: `${scale}em` } : undefined}
+    >
+      <div className="card-head">
+        <h2>
+          {field.name} {numbered && field.lines.length > 0 && `(${field.lines.length})`}
+          {isLive && <span className="live-badge">Live</span>}
+        </h2>
+        <SectionSizer label={field.name} scale={scale} onStep={onStep} onReset={onReset} />
+      </div>
       {field.lines.length === 0 ? (
         <p className="none">{numbered ? 'None yet' : '—'}</p>
       ) : numbered ? (
         <ol>
           {field.lines.map((line, i) => (
-            <li key={i}>{line}</li>
+            <li key={i} className={field.liveIndex === i ? 'live-line' : undefined}>
+              {line}
+            </li>
           ))}
         </ol>
       ) : (
-        field.lines.map((line, i) => <p key={i}>{line}</p>)
+        field.lines.map((line, i) => (
+          <p key={i} className={field.liveIndex === i ? 'live-line' : undefined}>
+            {line}
+          </p>
+        ))
       )}
     </section>
+  );
+}
+
+function LopaRoomView({ screen }: { screen: RoomLopaScreen }) {
+  return (
+    <div className="room-module-view room-lopa-view" aria-label="Active LOPA sheet">
+      <div className="headline">
+        <div>
+          <h2>LOPA Sheet</h2>
+          <p className="big">{screen.title}</p>
+        </div>
+        <span className={`lopa-verdict-chip is-${screen.verdictState}`}>{screen.verdictText}</span>
+      </div>
+      <div className="lopa-summary-grid">
+        <div className="card">
+          <h2>Initiating Event</h2>
+          <p>{screen.initiatingEvent || '—'}</p>
+          <p className="meta">Frequency: <strong>{screen.initiatingFrequency}</strong></p>
+        </div>
+        <div className="card">
+          <h2>Mitigated vs. Target</h2>
+          <p>Mitigated: <strong>{screen.mitigatedFrequency}</strong></p>
+          <p>Target: <strong>{screen.targetFrequency}</strong></p>
+        </div>
+      </div>
+      <section className="card">
+        <h2>Independent Protection Layers ({screen.layers.length})</h2>
+        {screen.layers.length === 0 ? (
+          <p className="none">No protection layers added yet.</p>
+        ) : (
+          <ol>
+            {screen.layers.map((l, i) => (
+              <li key={i} className={!l.counted ? 'is-uncounted' : undefined}>
+                {l.name} — <strong>{l.pfd}</strong> {!l.counted && <em>(not counted)</em>}
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function ChecklistRoomView({ screen }: { screen: RoomChecklistScreen }) {
+  const pct = screen.total ? Math.round((100 * screen.done) / screen.total) : 0;
+  return (
+    <div className="room-module-view room-checklist-view" aria-label="Active Checklist">
+      <div className="headline">
+        <div>
+          <h2>Checklist</h2>
+          <p className="big">{screen.title}</p>
+        </div>
+        <span className="checklist-progress-chip">
+          {screen.done} / {screen.total} answered ({pct}%)
+        </span>
+      </div>
+      <table className="room-checklist-table">
+        <thead>
+          <tr>
+            <th>Section</th>
+            <th>Question</th>
+            <th>Status</th>
+            <th>Notes</th>
+          </tr>
+        </thead>
+        <tbody>
+          {screen.items.map((item, i) => (
+            <tr key={i}>
+              <td>{item.section}</td>
+              <td>{item.prompt}</td>
+              <td><span className={`chk-badge is-${item.status}`}>{item.status}</span></td>
+              <td>{item.notes || '—'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }

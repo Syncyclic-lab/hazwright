@@ -85,7 +85,7 @@ export type Edits = {
   batch: (label: string, actions: Action[]) => void;
   pasteCauses: (plan: CausePastePlan) => void;
   draft: (cell: string, text: string | null) => void;
-  typing: (scenario: string | null, text: string) => void;
+  typing: (scenario: string | null, text: string, cell?: string) => void;
 };
 
 type Props = {
@@ -383,7 +383,7 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
   const renderMergedBox = (column: Column) => {
     const firstRow = rows[0]!;
     const firstScenario = firstRow.scenario;
-    const onFocusCause = (t: string) => ctxRef.current.edits.typing(firstScenario.id, t);
+    const onFocusCause = (cellName: string) => (t: string) => ctxRef.current.edits.typing(firstScenario.id, t, cellName);
     if (column.id === 'cause') {
       const cellName = `${cause.id}:text`;
       return (
@@ -407,7 +407,7 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
             onNavigateGrid={(dir) => onNavigateGrid(cellName, dir)}
             onCommit={(t) => ctxRef.current.edits.setText(cause.id, 'text', t)}
             onDraft={onDraft}
-            onFocusText={onFocusCause}
+            onFocusText={onFocusCause(cellName)}
           />
           <div className="cause-bar">
             <button
@@ -544,7 +544,7 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
           onNavigateGrid={(dir) => onNavigateGrid(cellName, dir)}
           onCommit={(t) => ctxRef.current.edits.setValue(cause.id, key, t)}
           onDraft={onDraft}
-          onFocusText={onFocusCause}
+          onFocusText={onFocusCause(cellName)}
         />
       );
     }
@@ -577,7 +577,7 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
         const prevLinked = k > 0 ? linkedByScenario.get(rows[k - 1]!.scenario.id) : undefined;
         const prevSafeguards = prevLinked?.safeguards ?? [];
         const pill = pillsByScenario.get(s.id) ?? NO_LOPA;
-        const onFocusScenario = (t: string) => ctxRef.current.edits.typing(s.id, t);
+        const onFocusScenario = (cellName: string) => (t: string) => ctxRef.current.edits.typing(s.id, t, cellName);
 
         const renderSubCell = (
           cellName: string,
@@ -611,7 +611,7 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
               onNavigateGrid={(dir) => onNavigateGrid(cellName, dir)}
               onCommit={onCommit}
               onDraft={onDraft}
-              onFocusText={onFocusScenario}
+              onFocusText={onFocusScenario(cellName)}
             />
           );
         };
@@ -679,7 +679,7 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
                 }}
                 onCommit={(text) => ctxRef.current.edits.addItem(s.id, kind, text)}
                 onDraft={onDraft}
-                onFocusText={onFocusScenario}
+                onFocusText={onFocusScenario(addCell)}
               />
             </>
           );
@@ -732,7 +732,7 @@ const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
                   onNavigateGrid={(dir) => onNavigateGrid(cellName, dir)}
                   onCommit={(t) => ctxRef.current.edits.setText(s.id, 'detail', t)}
                   onDraft={onDraft}
-                  onFocusText={onFocusScenario}
+                  onFocusText={onFocusScenario(cellName)}
                 />
               </div>
             );
@@ -1373,7 +1373,7 @@ export function Sheet(props: Props) {
       preferredNodeId={node.id}
       onCommit={onCommit}
       onDraft={(c, t) => ctxRef.current.edits.draft(c, t)}
-      onFocusText={(t) => ctxRef.current.edits.typing(null, t)}
+      onFocusText={(t) => ctxRef.current.edits.typing(null, t, cellName)}
     />
   );
 
@@ -1715,7 +1715,7 @@ export function Sheet(props: Props) {
                             t.trim() && ctxRef.current.edits.addCause(secDev.id, null, t, (s, c) => boxAfterCause(all, s, c))
                           }
                           onDraft={(c, t) => ctxRef.current.edits.draft(c, t)}
-                          onFocusText={(t) => ctxRef.current.edits.typing(null, t)}
+                          onFocusText={(t) => ctxRef.current.edits.typing(null, t, secAddBox)}
                         />
                       )}
                     </td>
