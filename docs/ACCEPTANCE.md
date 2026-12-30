@@ -75,4 +75,4 @@ Every item below is written as a concrete **pass / fail** behaviour in the runni
 
 ## Gate 6 — LAN Shared Room View & Facilitator Control Handoff
 
-- [ ] **A18 — Shared Room View control over local network (LAN)**: Scribe can host the live Room View on the local network with a join PIN and grant/revoke equal facilitator control (navigation, P&ID/Matrix splits, zoom, cell editing with per-cell lock) while the scribe's PC remains the sole file-saving authority.
+- [x] **A18 — Shared Room View control over local network (LAN)**: Scribe can host the live Room View on the local network with a join PIN and grant/revoke equal facilitator control (navigation, P&ID/Matrix splits, zoom, cell editing with per-cell lock) while the scribe's PC remains the sole file-saving authority.

@@ -1,0 +1,608 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Hazwright — Shared Room View (LAN)</title>
+  <style>
+    :root {
+      --bg: #f6f8fb;
+      --surface: #ffffff;
+      --surface-2: #eef2f6;
+      --ink: #18212d;
+      --ink-2: #4a5567;
+      --stroke: #d4dce6;
+      --accent: #0f6cbd;
+      --accent-tint: #dcebf9;
+      --ok: #006b4f;
+      --ok-tint: #e6f4ee;
+      --warn: #92400e;
+      --warn-tint: #fef3c7;
+      --danger: #881337;
+      --danger-tint: #fde4e8;
+      --scale: 1;
+    }
+    [data-theme="dark"] {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --surface-2: #0b1220;
+      --ink: #f1f5f9;
+      --ink-2: #94a3b8;
+      --stroke: #334155;
+      --accent: #38bdf8;
+      --accent-tint: rgba(56, 189, 248, 0.16);
+      --ok: #34d399;
+      --ok-tint: rgba(52, 211, 153, 0.16);
+      --warn: #fbbf24;
+      --warn-tint: rgba(251, 191, 36, 0.16);
+      --danger: #fb7185;
+      --danger-tint: rgba(251, 113, 133, 0.16);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; font-family: 'Segoe UI Variable Text', system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--ink); }
+    button, input, textarea, select { font: inherit; color: inherit; }
+    .join-wrap { min-height: 100%; display: grid; place-items: center; padding: 24px; }
+    .join-card { width: min(420px, 100%); background: var(--surface); border: 1px solid var(--stroke); border-radius: 12px; padding: 24px; display: flex; flex-direction: column; gap: 14px; box-shadow: 0 12px 32px rgba(0,0,0,0.08); }
+    .join-card h1 { font-size: 20px; }
+    .join-card p { font-size: 13px; color: var(--ink-2); line-height: 1.45; }
+    .join-card label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ink-2); }
+    .join-card input { padding: 9px 11px; border: 1px solid var(--stroke); border-radius: 6px; background: var(--surface); font-size: 15px; }
+    .join-pin { letter-spacing: 0.25em; font-weight: 700; font-size: 20px !important; text-align: center; }
+    .btn { min-height: 32px; padding: 0 12px; border: 1px solid var(--stroke); border-radius: 6px; background: var(--surface); cursor: pointer; font-size: 13px; font-weight: 500; }
+    .btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn.primary:hover:not(:disabled) { filter: brightness(1.06); color: #fff; }
+    .btn.active { background: var(--accent-tint); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+    .btn:disabled { opacity: 0.45; cursor: default; }
+    .err { padding: 8px 10px; border-radius: 6px; background: var(--danger-tint); color: var(--danger); font-size: 13px; }
+    .app { display: flex; flex-direction: column; height: 100%; }
+    .topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 14px; background: var(--surface); border-bottom: 1px solid var(--stroke); }
+    .brand { font-weight: 700; font-size: 14px; }
+    .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; border: 1px solid var(--stroke); background: var(--surface-2); color: var(--ink-2); }
+    .pill.control { border-color: var(--ok); background: var(--ok-tint); color: var(--ok); }
+    .pill.warn { border-color: var(--warn); background: var(--warn-tint); color: var(--warn); }
+    .group { display: inline-flex; align-items: center; gap: 4px; }
+    .spacer { margin-left: auto; }
+    .main { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 290px; }
+    .main.no-hist { grid-template-columns: 1fr; }
+    .stage { overflow: auto; padding: 18px 22px; display: flex; flex-direction: column; gap: 16px; font-size: calc(15px * var(--scale)); line-height: 1.45; }
+    .split { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+    @media (max-width: 960px) { .main { grid-template-columns: 1fr; } .split { grid-template-columns: 1fr; } }
+    .card { background: var(--surface); border: 1px solid var(--stroke); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+    .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .card-label { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; font-weight: 700; color: var(--ink-2); }
+    .node-head h2 { font-size: calc(20px * var(--scale)); }
+    .node-head p { color: var(--ink-2); font-size: calc(13px * var(--scale)); }
+    .field-val { white-space: pre-wrap; word-break: break-word; }
+    .edit-box { display: flex; flex-direction: column; gap: 8px; }
+    .edit-box textarea, .edit-box input { width: 100%; padding: 8px 10px; border: 1px solid var(--accent); border-radius: 6px; background: var(--surface); }
+    .edit-actions { display: flex; gap: 6px; justify-content: flex-end; }
+    .item-list { list-style: disc; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+    .add-row { display: flex; gap: 6px; margin-top: 6px; }
+    .add-row input { flex: 1; padding: 6px 9px; border: 1px solid var(--stroke); border-radius: 6px; background: var(--surface); font-size: 13px; }
+    .hist { border-left: 1px solid var(--stroke); background: var(--surface); overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+    .hist h3 { font-size: 13px; color: var(--ink-2); text-transform: uppercase; letter-spacing: 0.04em; }
+    .hist-item { text-align: left; padding: 8px 10px; border: 1px solid var(--stroke); border-radius: 8px; background: var(--bg); cursor: pointer; display: flex; flex-direction: column; gap: 3px; }
+    .hist-item.active { border-color: var(--accent); background: var(--accent-tint); }
+    .hist-item strong { font-size: 12px; color: var(--accent); }
+    .hist-item span { font-size: 12.5px; color: var(--ink); }
+    .matrix-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .matrix-tbl th, .matrix-tbl td { border: 1px solid var(--stroke); padding: 6px; text-align: center; }
+    .matrix-tbl td.active-cell { outline: 3px solid var(--ink); font-weight: 700; }
+    .pid-img { width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--stroke); background: #fff; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div id="join-view" class="join-wrap">
+    <form id="join-form" class="join-card">
+      <h1>Hazwright Shared Room View</h1>
+      <p>Connect over your local network to view the live PHA workshop. Everything stays 100% offline — the scribe's PC remains the sole file-saving authority.</p>
+      <div id="join-error" class="err hidden"></div>
+      <label>
+        Your name / role
+        <input id="join-name" type="text" value="Facilitator" placeholder="e.g. Facilitator" required />
+      </label>
+      <label>
+        6-digit Join PIN (shown on scribe's screen)
+        <input id="join-pin" class="join-pin" type="text" inputmode="numeric" maxlength="6" placeholder="000000" required />
+      </label>
+      <button type="submit" class="btn primary">Join Shared Room</button>
+    </form>
+  </div>
+
+  <div id="room-view" class="app hidden">
+    <header class="topbar">
+      <span class="brand" id="study-title">Hazwright Room</span>
+      <span id="role-pill" class="pill">View only</span>
+      <span id="conn-pill" class="pill">Connected</span>
+      <div class="group" id="layout-bar"></div>
+      <div class="spacer"></div>
+      <div class="group">
+        <button type="button" class="btn" id="zoom-out" title="Smaller text">A−</button>
+        <span id="zoom-val" class="pill">100%</span>
+        <button type="button" class="btn" id="zoom-in" title="Larger text">A+</button>
+      </div>
+      <button type="button" class="btn" id="theme-btn">Dark</button>
+      <button type="button" class="btn" id="fs-btn">Full screen</button>
+    </header>
+    <div id="main-grid" class="main">
+      <main id="stage" class="stage"></main>
+      <aside id="hist" class="hist">
+        <h3>Recorded scenarios</h3>
+        <div id="hist-list"></div>
+      </aside>
+    </div>
+  </div>
+
+  <script>
+    const state = {
+      token: '',
+      clientId: '',
+      name: '',
+      controlGranted: false,
+      layout: 'sheet',
+      scale: 1,
+      theme: 'light',
+      roomData: null,
+      history: null,
+      locks: [],
+      editing: null, // { cellKey, recordId, field, value }
+    };
+    const LAYOUTS = [
+      ['sheet', 'Sheet'],
+      ['spotlight', 'Spotlight'],
+      ['split-pid', 'Split + P&ID'],
+      ['pid', 'P&ID'],
+      ['split-matrix', 'Split + Matrix'],
+      ['matrix', 'Matrix'],
+    ];
+    let es = null;
+
+    const $ = (id) => document.getElementById(id);
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+    async function apiPost(path, body) {
+      const res = await fetch(path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + state.token },
+        body: JSON.stringify(body),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || ('HTTP ' + res.status));
+      return json;
+    }
+
+    function sendCommand(cmd) {
+      if (!state.controlGranted) return;
+      apiPost('/api/command', cmd).catch(() => {});
+    }
+
+    function applySnapshot(snap) {
+      if (!snap) return;
+      state.controlGranted = Boolean(snap.controlGranted);
+      state.locks = Array.isArray(snap.locks) ? snap.locks : [];
+      if (snap.roomData) state.roomData = snap.roomData;
+      if (snap.history) state.history = snap.history;
+      if (!state.controlGranted && state.editing) state.editing = null;
+      render();
+    }
+
+    function renderLayouts() {
+      const bar = $('layout-bar');
+      bar.innerHTML = '';
+      LAYOUTS.forEach(([id, label]) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn' + (state.layout === id ? ' active' : '');
+        b.textContent = label;
+        b.onclick = () => {
+          state.layout = id;
+          sendCommand({ type: 'layout', layout: id });
+          render();
+        };
+        bar.appendChild(b);
+      });
+    }
+
+    function lockFor(cellKey) {
+      return state.locks.find((l) => l.cellKey === cellKey);
+    }
+
+    async function startEdit(cellKey, recordId, field, currentVal) {
+      if (!state.controlGranted) return;
+      try {
+        await apiPost('/api/lock', { cellKey });
+        state.editing = { cellKey, recordId, field, value: currentVal || '' };
+        render();
+      } catch (e) {
+        alert(e.message);
+      }
+    }
+
+    async function cancelEdit() {
+      if (state.editing) {
+        const key = state.editing.cellKey;
+        state.editing = null;
+        render();
+        await apiPost('/api/unlock', { cellKey: key }).catch(() => {});
+      }
+    }
+
+    async function commitEdit(newValue) {
+      if (!state.editing) return;
+      const { cellKey, recordId, field } = state.editing;
+      try {
+        await apiPost('/api/edit', {
+          cellKey,
+          action: { do: 'setText', id: recordId, field, value: newValue },
+        });
+        state.editing = null;
+        render();
+      } catch (e) {
+        alert(e.message);
+      }
+    }
+
+    async function addItem(scenarioId, kind, text) {
+      if (!state.controlGranted || !text.trim()) return;
+      try {
+        await apiPost('/api/edit', {
+          cellKey: 'add:' + kind + ':' + scenarioId,
+          action: { do: 'addItem', scenario: scenarioId, kind, text: text.trim() },
+        });
+      } catch (e) {
+        alert(e.message);
+      }
+    }
+
+    function renderEditableCard(title, value, cellKey, recordId, field) {
+      const lock = lockFor(cellKey);
+      const lockedByOther = lock && lock.clientId !== state.clientId;
+      const isEditing = state.editing && state.editing.cellKey === cellKey;
+      const card = document.createElement('section');
+      card.className = 'card';
+      const head = document.createElement('div');
+      head.className = 'card-head';
+      head.innerHTML = '<span class="card-label">' + esc(title) + '</span>';
+      if (lockedByOther) {
+        const b = document.createElement('span');
+        b.className = 'pill warn';
+        b.textContent = 'Locked by ' + lock.name;
+        head.appendChild(b);
+      } else if (state.controlGranted && recordId && !isEditing) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn';
+        btn.textContent = 'Edit';
+        btn.onclick = () => startEdit(cellKey, recordId, field, value);
+        head.appendChild(btn);
+      }
+      card.appendChild(head);
+      if (isEditing) {
+        const box = document.createElement('div');
+        box.className = 'edit-box';
+        const ta = document.createElement('textarea');
+        ta.rows = 3;
+        ta.value = state.editing.value;
+        ta.oninput = () => { state.editing.value = ta.value; };
+        const acts = document.createElement('div');
+        acts.className = 'edit-actions';
+        const cancel = document.createElement('button');
+        cancel.type = 'button';
+        cancel.className = 'btn';
+        cancel.textContent = 'Cancel';
+        cancel.onclick = cancelEdit;
+        const save = document.createElement('button');
+        save.type = 'button';
+        save.className = 'btn primary';
+        save.textContent = 'Save to study';
+        save.onclick = () => commitEdit(ta.value);
+        acts.append(cancel, save);
+        box.append(ta, acts);
+        card.appendChild(box);
+        setTimeout(() => ta.focus(), 0);
+      } else {
+        const body = document.createElement('div');
+        body.className = 'field-val';
+        body.textContent = value || '—';
+        card.appendChild(body);
+      }
+      return card;
+    }
+
+    function renderMatrixCard(rd) {
+      const card = document.createElement('section');
+      card.className = 'card';
+      card.innerHTML = '<div class="card-head"><span class="card-label">Risk Matrix</span></div>';
+      const m = rd && rd.matrixContext;
+      if (!m || !m.severities || !m.likelihoods) {
+        card.innerHTML += '<p class="field-val">Matrix data unavailable.</p>';
+        return card;
+      }
+      const tbl = document.createElement('table');
+      tbl.className = 'matrix-tbl';
+      const rowAxis = m.severityOnRows ? m.severities : m.likelihoods;
+      const colAxis = m.severityOnRows ? m.likelihoods : m.severities;
+      const thead = document.createElement('thead');
+      const hr = document.createElement('tr');
+      hr.innerHTML = '<th>' + (m.severityOnRows ? 'Severity \\ Likelihood' : 'Likelihood \\ Severity') + '</th>'
+        + colAxis.map((c) => '<th>' + esc(c.code + ' ' + c.name) + '</th>').join('');
+      thead.appendChild(hr);
+      tbl.appendChild(thead);
+      const tbody = document.createElement('tbody');
+      const riskById = new Map((m.risks || []).map((r) => [r.id, r]));
+      const pins = Array.isArray(m.pins) ? m.pins : [];
+      rowAxis.forEach((rItem, ri) => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = '<th>' + esc(rItem.code + ' ' + rItem.name) + '</th>';
+        colAxis.forEach((cItem, ci) => {
+          const sevId = m.severityOnRows ? rItem.id : cItem.id;
+          const likId = m.severityOnRows ? cItem.id : rItem.id;
+          const rid = m.cells && m.cells[ri] ? m.cells[ri][ci] : '';
+          const risk = riskById.get(rid);
+          const cellPins = pins.filter((p) => p.sevId === sevId && p.likId === likId);
+          const td = document.createElement('td');
+          td.textContent = (risk ? risk.name : '—') + (cellPins.length ? ' ★ ' + cellPins.map((p) => p.stageName).join(', ') : '');
+          if (risk && risk.color) td.style.background = risk.color;
+          if (cellPins.length) td.style.outline = '2px solid #0f172a';
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+      });
+      tbl.appendChild(tbody);
+      card.appendChild(tbl);
+      return card;
+    }
+
+    function renderPidCard(rd) {
+      const card = document.createElement('section');
+      card.className = 'card';
+      const ctx = rd && rd.pidContext;
+      const title = ctx && ctx.activeNodeName ? ('P&ID Context — ' + ctx.activeNodeName) : 'Highlighted P&ID';
+      card.innerHTML = '<div class="card-head"><span class="card-label">' + esc(title) + '</span></div>';
+      const docs = ctx && Array.isArray(ctx.documents) ? ctx.documents : [];
+      const drawings = ctx && Array.isArray(ctx.drawings) ? ctx.drawings : [];
+      const pins = ctx && Array.isArray(ctx.pins) ? ctx.pins : [];
+      if (docs.length || drawings.length) {
+        const ul = document.createElement('ul');
+        ul.className = 'item-list';
+        docs.forEach((d) => {
+          const li = document.createElement('li');
+          const pinCount = pins.filter((p) => p.docId === d.id).length;
+          li.textContent = d.name + ' (' + d.pageCount + ' page' + (d.pageCount === 1 ? '' : 's') + (pinCount ? ' · ' + pinCount + ' scenario pins' : '') + ')';
+          ul.appendChild(li);
+        });
+        drawings.forEach((d) => {
+          const li = document.createElement('li');
+          li.textContent = [d.number, d.title, d.rev ? ('Rev ' + d.rev) : ''].filter(Boolean).join(' — ');
+          ul.appendChild(li);
+        });
+        card.appendChild(ul);
+      } else {
+        const p = document.createElement('p');
+        p.className = 'field-val';
+        p.textContent = 'No P&ID drawings attached to this node yet.';
+        card.appendChild(p);
+      }
+      return card;
+    }
+
+    function fieldText(fields, id) {
+      const f = fields.find((x) => x.id === id);
+      if (!f) return '';
+      if (Array.isArray(f.lines)) return f.lines.join('\n');
+      return f.text || '';
+    }
+
+    function fieldLines(fields, id) {
+      const f = fields.find((x) => x.id === id);
+      if (!f) return [];
+      if (Array.isArray(f.lines)) return f.lines.filter(Boolean);
+      return f.text ? f.text.split('\n').filter(Boolean) : [];
+    }
+
+    function renderSheetColumn(rd) {
+      const wrap = document.createElement('div');
+      wrap.style.display = 'flex';
+      wrap.style.flexDirection = 'column';
+      wrap.style.gap = '12px';
+
+      const header = document.createElement('section');
+      header.className = 'card node-head';
+      header.innerHTML = '<h2>' + esc((rd.node || 'Study') + (rd.deviation ? ' — ' + rd.deviation : '')) + '</h2>'
+        + (rd.intent ? '<p><strong>Design intent:</strong> ' + esc(rd.intent) + '</p>' : '');
+      wrap.appendChild(header);
+
+      const fields = Array.isArray(rd.fields) ? rd.fields : [];
+      const causeRecordId = rd.causeEntryId || rd.causeId || '';
+      const scenarioId = rd.causeId || '';
+      const causeVal = fieldText(fields, 'cause') || rd.cause || '';
+      const consVal = fieldText(fields, 'consequence');
+
+      wrap.appendChild(renderEditableCard('Cause', causeVal, causeRecordId ? causeRecordId + ':text' : '', causeRecordId, 'text'));
+      wrap.appendChild(renderEditableCard('Consequence', consVal, scenarioId ? scenarioId + ':detail' : '', scenarioId, 'detail'));
+
+      const riskFields = fields.filter((f) => f.type === 'risk' && Array.isArray(f.lines) && f.lines.length);
+      if (riskFields.length) {
+        const rc = document.createElement('section');
+        rc.className = 'card';
+        rc.innerHTML = '<div class="card-head"><span class="card-label">Risk Ranking</span></div>';
+        const row = document.createElement('div');
+        row.style.display = 'flex';
+        row.style.flexWrap = 'wrap';
+        row.style.gap = '8px';
+        riskFields.forEach((rf) => {
+          const pill = document.createElement('span');
+          pill.className = 'pill';
+          pill.textContent = rf.name + ': ' + rf.lines.join(' ');
+          if (rf.color) pill.style.background = rf.color;
+          if (rf.ink) pill.style.color = rf.ink;
+          row.appendChild(pill);
+        });
+        rc.appendChild(row);
+        wrap.appendChild(rc);
+      }
+
+      const renderListCard = (title, fieldId, kind) => {
+        const lines = fieldLines(fields, fieldId);
+        const card = document.createElement('section');
+        card.className = 'card';
+        card.innerHTML = '<div class="card-head"><span class="card-label">' + esc(title) + '</span></div>';
+        if (lines.length) {
+          const ul = document.createElement('ul');
+          ul.className = 'item-list';
+          lines.forEach((ln) => { const li = document.createElement('li'); li.textContent = ln; ul.appendChild(li); });
+          card.appendChild(ul);
+        } else {
+          const p = document.createElement('div');
+          p.className = 'field-val';
+          p.textContent = 'None recorded';
+          card.appendChild(p);
+        }
+        if (state.controlGranted && scenarioId) {
+          const row = document.createElement('form');
+          row.className = 'add-row';
+          const inp = document.createElement('input');
+          inp.placeholder = 'Add ' + kind + '…';
+          const btn = document.createElement('button');
+          btn.type = 'submit';
+          btn.className = 'btn primary';
+          btn.textContent = '+ Add';
+          row.onsubmit = (e) => {
+            e.preventDefault();
+            if (!inp.value.trim()) return;
+            addItem(scenarioId, kind, inp.value);
+            inp.value = '';
+          };
+          row.append(inp, btn);
+          card.appendChild(row);
+        }
+        return card;
+      };
+
+      wrap.appendChild(renderListCard('Safeguards', 'safeguards', 'safeguard'));
+      wrap.appendChild(renderListCard('Recommendations', 'recommendations', 'recommendation'));
+      return wrap;
+    }
+
+    function renderHistory() {
+      const list = $('hist-list');
+      list.innerHTML = '';
+      const devs = (state.history && Array.isArray(state.history.deviations)) ? state.history.deviations : [];
+      if (!devs.length) {
+        list.innerHTML = '<p style="font-size:12px;color:var(--ink-2)">No recorded scenarios in this study yet.</p>';
+        return;
+      }
+      devs.forEach((d) => {
+        const grp = document.createElement('div');
+        grp.style.fontSize = '11px';
+        grp.style.fontWeight = '700';
+        grp.style.color = 'var(--ink-2)';
+        grp.style.marginTop = '6px';
+        grp.textContent = d.node + ' · ' + d.deviation;
+        list.appendChild(grp);
+        (d.causes || []).forEach((r, idx) => {
+          const causeText = (r.cells && r.cells[0] && r.cells[0][0]) ? r.cells[0][0] : '(Blank cause)';
+          const consText = (r.cells && r.cells[1] && r.cells[1][0]) ? r.cells[1][0] : '';
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'hist-item' + (state.roomData && state.roomData.causeId === r.id ? ' active' : '');
+          b.innerHTML = '<strong>#' + (idx + 1) + '</strong><span>' + esc(causeText) + '</span>'
+            + (consText ? '<span style="color:var(--ink-2)">→ ' + esc(consText) + '</span>' : '');
+          b.onclick = () => {
+            if (state.controlGranted && r.id) {
+              sendCommand({ type: 'selectScenario', scenarioId: r.id });
+            }
+          };
+          list.appendChild(b);
+        });
+      });
+    }
+
+    function render() {
+      document.documentElement.dataset.theme = state.theme;
+      document.documentElement.style.setProperty('--scale', String(state.scale));
+      $('zoom-val').textContent = Math.round(state.scale * 100) + '%';
+      $('theme-btn').textContent = state.theme === 'dark' ? 'Light' : 'Dark';
+
+      const role = $('role-pill');
+      role.textContent = state.controlGranted ? 'Equal control active' : 'View only';
+      role.className = 'pill' + (state.controlGranted ? ' control' : '');
+
+      renderLayouts();
+      renderHistory();
+
+      const rd = state.roomData;
+      if (rd && rd.title) $('study-title').textContent = rd.title;
+      const stage = $('stage');
+      stage.innerHTML = '';
+      if (!rd) {
+        stage.innerHTML = '<section class="card"><p>Waiting for scribe to open a study…</p></section>';
+        return;
+      }
+      if (state.layout === 'pid') {
+        stage.appendChild(renderPidCard(rd));
+      } else if (state.layout === 'matrix') {
+        stage.appendChild(renderMatrixCard(rd));
+      } else if (state.layout === 'split-pid') {
+        const sp = document.createElement('div');
+        sp.className = 'split';
+        sp.append(renderSheetColumn(rd), renderPidCard(rd));
+        stage.appendChild(sp);
+      } else if (state.layout === 'split-matrix') {
+        const sp = document.createElement('div');
+        sp.className = 'split';
+        sp.append(renderSheetColumn(rd), renderMatrixCard(rd));
+        stage.appendChild(sp);
+      } else {
+        stage.appendChild(renderSheetColumn(rd));
+      }
+    }
+
+    function connectStream() {
+      if (es) es.close();
+      es = new EventSource('/events?token=' + encodeURIComponent(state.token));
+      es.addEventListener('state', (ev) => {
+        try { applySnapshot(JSON.parse(ev.data)); } catch {}
+      });
+      es.onopen = () => { $('conn-pill').textContent = 'Live'; $('conn-pill').className = 'pill control'; };
+      es.onerror = () => { $('conn-pill').textContent = 'Reconnecting…'; $('conn-pill').className = 'pill warn'; };
+    }
+
+    $('join-form').onsubmit = async (e) => {
+      e.preventDefault();
+      $('join-error').classList.add('hidden');
+      const name = $('join-name').value.trim() || 'Facilitator';
+      const pin = $('join-pin').value.trim();
+      try {
+        const res = await fetch('/api/join', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, pin }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Invalid PIN');
+        state.token = data.token;
+        state.clientId = data.clientId;
+        state.name = data.name;
+        $('join-view').classList.add('hidden');
+        $('room-view').classList.remove('hidden');
+        applySnapshot(data.snapshot);
+        connectStream();
+      } catch (err) {
+        $('join-error').textContent = err.message || 'Could not join room.';
+        $('join-error').classList.remove('hidden');
+      }
+    };
+
+    $('zoom-in').onclick = () => { state.scale = Math.min(1.8, Math.round((state.scale + 0.1) * 10) / 10); render(); };
+    $('zoom-out').onclick = () => { state.scale = Math.max(0.7, Math.round((state.scale - 0.1) * 10) / 10); render(); };
+    $('theme-btn').onclick = () => { state.theme = state.theme === 'dark' ? 'light' : 'dark'; render(); };
+    $('fs-btn').onclick = () => {
+      if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+      else document.exitFullscreen?.().catch(() => {});
+    };
+  </script>
+</body>
+</html>

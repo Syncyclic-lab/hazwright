@@ -755,3 +755,203 @@ table.sheet tbody tr.is-selected td {
     list-style: disc;
   }
 }
+
+// ---- LAN Shared Room View & Facilitator Control Handoff (Gate 6 A18) ----
+.statusbar .lan-share-btn {
+  &.is-live {
+    color: var(--hw-good);
+    font-weight: 600;
+  }
+  &.has-control {
+    color: var(--hw-accent);
+    font-weight: 700;
+  }
+}
+
+.lan-share-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 460px;
+  max-width: 560px;
+  font-size: 13px;
+  line-height: 1.45;
+
+  .lan-share-error {
+    padding: 8px 10px;
+    border: 1px solid var(--hw-danger);
+    border-radius: var(--hw-radius);
+    background: var(--hw-danger-tint, rgba(220, 38, 38, 0.08));
+    color: var(--hw-danger);
+    font-weight: 600;
+  }
+
+  .lan-share-intro {
+    p {
+      margin: 0 0 8px;
+    }
+    ul {
+      margin: 0;
+      padding-left: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      color: var(--hw-ink-2);
+    }
+  }
+
+  .lan-status-strip {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 8px 10px;
+    border: 1px solid var(--hw-line);
+    border-radius: var(--hw-radius);
+    background: var(--hw-surface-2);
+
+    .btn-danger {
+      margin-left: auto;
+    }
+  }
+
+  .lan-live-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 600;
+    color: var(--hw-good);
+  }
+
+  .lan-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--hw-good);
+    display: inline-block;
+  }
+
+  .lan-control-pill {
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    background: var(--hw-surface);
+    border: 1px solid var(--hw-line);
+    color: var(--hw-ink-2);
+
+    &.granted {
+      background: var(--hw-accent-tint, rgba(37, 99, 235, 0.12));
+      border-color: var(--hw-accent);
+      color: var(--hw-accent);
+    }
+  }
+
+  .lan-join-grid {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 10px;
+  }
+
+  .lan-join-card,
+  .lan-pin-card {
+    padding: 10px 12px;
+    border: 1px solid var(--hw-line);
+    border-radius: var(--hw-radius);
+    background: var(--hw-surface);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .lan-label {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--hw-ink-2);
+  }
+
+  .lan-url-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .lan-url {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--hw-ink);
+    word-break: break-all;
+  }
+
+  .lan-local-note {
+    color: var(--hw-ink-2);
+    font-size: 11px;
+  }
+
+  .lan-pin-card {
+    align-items: center;
+    justify-content: center;
+    min-width: 130px;
+  }
+
+  .lan-pin {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 22px;
+    letter-spacing: 0.14em;
+    color: var(--hw-accent);
+  }
+
+  .lan-handoff-note {
+    padding: 8px 10px;
+    border-radius: var(--hw-radius);
+    background: var(--hw-surface-2);
+    color: var(--hw-ink-2);
+
+    p {
+      margin: 0;
+    }
+  }
+
+  .lan-section {
+    h4 {
+      margin: 0 0 6px;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--hw-ink-2);
+    }
+  }
+
+  .lan-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+
+    li {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 6px 10px;
+      border: 1px solid var(--hw-line);
+      border-radius: var(--hw-radius);
+      background: var(--hw-surface);
+    }
+  }
+
+  .lan-meta {
+    font-size: 12px;
+    color: var(--hw-ink-2);
+  }
+
+  .lan-empty {
+    margin: 0;
+    color: var(--hw-ink-2);
+    font-size: 12px;
+  }
+}
+

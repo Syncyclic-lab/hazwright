@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
 import { Recorded } from './Recorded';
 import { RoomMatrixPanel } from './RoomMatrixPanel';
 import { RoomPidPanel } from './RoomPidPanel';
-import { api, room } from './api';
+import { api, lanRoom, room } from './api';
 import {
   BLANK,
   ROOM_FONT_SCALE_KEY,
@@ -112,10 +112,15 @@ export function Room() {
       room.onShow((show) => dispatch({ show })),
       room.onHistory((hist) => dispatch({ history: hist })),
       room.onToggleFreeze(() => dispatch('freeze')),
+      lanRoom.onCommand((cmd) => {
+        if (cmd.type === 'layout' && typeof cmd.layout === 'string') {
+          setLayout(readRoomLayout(cmd.layout));
+        }
+      }),
     ]);
     listening.then(room.ready);
     return () => void listening.then((stops) => stops.forEach((stop) => stop()));
-  }, []);
+  }, [setLayout]);
 
   useEffect(() => void room.frozen(frozen), [frozen]);
 

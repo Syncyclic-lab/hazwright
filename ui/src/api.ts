@@ -276,3 +276,75 @@ export const room = {
   frozen: (frozen: boolean) => emit('room-frozen', frozen),
   onFrozen: (handle: (frozen: boolean) => void) => listen<boolean>('room-frozen', (event) => handle(event.payload)),
 };
+
+export type LanClientInfo = {
+  clientId: string;
+  name: string;
+  connectedAtMs: number;
+};
+
+export type LanCellLock = {
+  cellKey: string;
+  clientId: string;
+  name: string;
+};
+
+export type LanStatus = {
+  running: boolean;
+  port: number | null;
+  lanUrl: string | null;
+  localUrl: string | null;
+  pin: string | null;
+  controlGranted: boolean;
+  clients: LanClientInfo[];
+  locks: LanCellLock[];
+};
+
+export type LanRoomCommand =
+  | { type: 'layout'; layout: string }
+  | { type: 'selectScenario'; scenarioId: string };
+
+const EMPTY_LAN_STATUS: LanStatus = {
+  running: false,
+  port: null,
+  lanUrl: null,
+  localUrl: null,
+  pin: null,
+  controlGranted: false,
+  clients: [],
+  locks: [],
+};
+
+export const lanRoom = {
+  start: (): Promise<LanStatus> =>
+    isTauriRuntime() ? invoke<LanStatus>('lan_room_start') : Promise.reject(new Error('LAN hosting requires the desktop app.')),
+  stop: (): Promise<LanStatus> =>
+    isTauriRuntime() ? invoke<LanStatus>('lan_room_stop') : Promise.resolve(EMPTY_LAN_STATUS),
+  status: (): Promise<LanStatus> =>
+    isTauriRuntime() ? invoke<LanStatus>('lan_room_status') : Promise.resolve(EMPTY_LAN_STATUS),
+  setControl: (granted: boolean): Promise<LanStatus> =>
+    isTauriRuntime() ? invoke<LanStatus>('lan_room_set_control', { granted }) : Promise.resolve(EMPTY_LAN_STATUS),
+  pushData: (data: RoomData): Promise<void> => {
+    if (!isTauriRuntime()) return Promise.resolve();
+    // Strip heavy embedded PDF bytes before broadcasting over LAN SSE.
+    const slim: RoomData = data.pidContext
+      ? {
+          ...data,
+          pidContext: {
+            ...data.pidContext,
+            documents: data.pidContext.documents.map(({ dataBase64: _b64, ...rest }) => rest),
+          },
+        }
+      : data;
+    return invoke<void>('lan_room_push_data', { data: slim });
+  },
+  pushHistory: (history: History): Promise<void> =>
+    isTauriRuntime() ? invoke<void>('lan_room_push_history', { history }) : Promise.resolve(),
+  onStatus: (handle: (status: LanStatus) => void) =>
+    isTauriRuntime() ? listen<LanStatus>('lan-room-status', (event) => handle(event.payload)) : Promise.resolve(() => {}),
+  onStudyPatch: (handle: (patch: Patch) => void) =>
+    isTauriRuntime() ? listen<Patch>('lan-study-patch', (event) => handle(event.payload)) : Promise.resolve(() => {}),
+  onCommand: (handle: (command: LanRoomCommand) => void) =>
+    isTauriRuntime() ? listen<LanRoomCommand>('lan-room-command', (event) => handle(event.payload)) : Promise.resolve(() => {}),
+};
+

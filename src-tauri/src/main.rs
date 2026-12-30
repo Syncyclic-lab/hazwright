@@ -4,6 +4,7 @@
 //! The thin layer between the screen and the study file.
 //! Each `#[tauri::command]` below is something the screen can call by name.
 
+mod lan_room;
 mod secrets;
 
 use std::collections::{BTreeMap, HashSet};
@@ -15,6 +16,7 @@ use std::time::Duration;
 
 use hazwright_core::{Action, Error, Opened, Patch, Record, Study};
 use hazwright_import::{Plan, Preview};
+use lan_room::{LanRoomHub, LanStatus};
 use secrets::SecretVault;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
@@ -646,12 +648,43 @@ fn disable_browser_accelerator_keys(window: &tauri::WebviewWindow) {
     });
 }
 
+#[tauri::command]
+fn lan_room_start(app: AppHandle, hub: State<LanRoomHub>) -> Answer<LanStatus> {
+    hub.start(app)
+}
+
+#[tauri::command]
+fn lan_room_stop(app: AppHandle, hub: State<LanRoomHub>) -> LanStatus {
+    hub.stop(Some(&app))
+}
+
+#[tauri::command]
+fn lan_room_status(hub: State<LanRoomHub>) -> LanStatus {
+    hub.status()
+}
+
+#[tauri::command]
+fn lan_room_set_control(app: AppHandle, hub: State<LanRoomHub>, granted: bool) -> LanStatus {
+    hub.set_control_granted(granted, Some(&app))
+}
+
+#[tauri::command]
+fn lan_room_push_data(hub: State<LanRoomHub>, data: serde_json::Value) {
+    hub.push_room_data(data);
+}
+
+#[tauri::command]
+fn lan_room_push_history(hub: State<LanRoomHub>, history: serde_json::Value) {
+    hub.push_room_history(history);
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Current(Mutex::new(None)))
         .manage(PickedFiles::default())
         .manage(SecretVault::default())
+        .manage(LanRoomHub::default())
         .setup(|app| {
             #[cfg(target_os = "windows")]
             if let Some(window) = app.get_webview_window("main") {
@@ -694,6 +727,12 @@ fn main() {
             toggle_room,
             set_room_fullscreen,
             get_room_fullscreen,
+            lan_room_start,
+            lan_room_stop,
+            lan_room_status,
+            lan_room_set_control,
+            lan_room_push_data,
+            lan_room_push_history,
             backdrop,
             missing_files,
             standard_setup,
@@ -703,7 +742,10 @@ fn main() {
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 match window.label() {
-                    "main" => window.app_handle().exit(0),
+                    "main" => {
+                        window.app_handle().state::<LanRoomHub>().stop(None);
+                        window.app_handle().exit(0);
+                    }
                     "room" => _ = window.app_handle().emit("room-closed", ()),
                     _ => {}
                 }
