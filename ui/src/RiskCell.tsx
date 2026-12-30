@@ -56,10 +56,11 @@ type Props = {
   onRate: (values: Record<string, string>) => void;
   lopa?: LopaLink;
   onSelectCell?: (cell: string) => void;
+  onNavigate?: (from: string, dir: 'up' | 'down' | 'left' | 'right') => void;
 };
 
 export function RiskCell(props: Props) {
-  const { matrix, entry, stage, cell, onRate, onSelectCell } = props;
+  const { matrix, entry, stage, cell, onRate, onSelectCell, onNavigate } = props;
   const [open, setOpen] = useState(false);
   const chip = useRef<HTMLButtonElement>(null);
   const rating = ratingOf(matrix, entry, stage.id);
@@ -84,6 +85,7 @@ export function RiskCell(props: Props) {
             chosen={rating.severities[category.id]}
             onSet={(id) => onRate({ [severityKey(stage.id, category.id)]: id })}
             onSelect={onSelectCell ? () => onSelectCell(boxCell) : undefined}
+            onNavigate={onNavigate ? (dir) => onNavigate(boxCell, dir) : undefined}
           />
         );
       })}
@@ -95,6 +97,7 @@ export function RiskCell(props: Props) {
         chosen={rating.likelihood}
         onSet={(id) => onRate({ [likelihoodKey(stage.id)]: id })}
         onSelect={onSelectCell ? () => onSelectCell(`${name}:l`) : undefined}
+        onNavigate={onNavigate ? (dir) => onNavigate(`${name}:l`, dir) : undefined}
       />
       <button
         ref={chip}
@@ -142,12 +145,13 @@ type BoxProps = {
   /** A level's id, or '' to clear. */
   onSet: (id: string) => void;
   onSelect?: () => void;
+  onNavigate?: (dir: 'up' | 'down' | 'left' | 'right') => void;
 };
 
 /** The list's choices: "Clear" first, as the empty choice of a plain list, then the levels. */
 type Choice = { id: string; text: string; level?: Level };
 
-function LevelBox({ cell, caption, label, levels, chosen, onSet, onSelect }: BoxProps) {
+function LevelBox({ cell, caption, label, levels, chosen, onSet, onSelect, onNavigate }: BoxProps) {
   const [draft, setDraft] = useState<string | null>(null);
   const [listOpen, setListOpen] = useState(false);
   const [active, setActive] = useState(-1);
@@ -243,9 +247,37 @@ function LevelBox({ cell, caption, label, levels, chosen, onSet, onSelect }: Box
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) return;
     const plain = !event.ctrlKey && !event.metaKey;
+    if (
+      onNavigate &&
+      plain &&
+      !event.altKey &&
+      !listOpen &&
+      draft === null &&
+      (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'ArrowLeft' || event.key === 'ArrowRight')
+    ) {
+      event.preventDefault();
+      const dir =
+        event.key === 'ArrowDown'
+          ? 'down'
+          : event.key === 'ArrowUp'
+            ? 'up'
+            : event.key === 'ArrowLeft'
+              ? 'left'
+              : 'right';
+      onNavigate(dir);
+      return;
+    }
     if (plain && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
       event.preventDefault();
-      move(event.key === 'ArrowDown' ? 1 : -1);
+      if (event.altKey && !listOpen) {
+        event.stopPropagation();
+        const from = matchIndex >= 0 ? matchIndex : choices.findIndex((c) => c.level === chosen);
+        setListOpen(true);
+        setActive(Math.max(0, from));
+        setMessage('');
+      } else {
+        move(event.key === 'ArrowDown' ? 1 : -1);
+      }
     } else if (plain && !event.altKey && (event.key === 'PageDown' || event.key === 'PageUp') && listOpen) {
       event.preventDefault();
       move(event.key === 'PageDown' ? choices.length : -choices.length);

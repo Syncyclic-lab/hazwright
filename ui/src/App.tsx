@@ -2002,7 +2002,7 @@ export function App() {
       'alt+shift+arrowdown': 'Move consequence down',
     };
     const onKey = (event: KeyboardEvent) => {
-      if (!study || document.querySelector('.picker, dialog[open]')) return;
+      if (event.defaultPrevented || !study || document.querySelector('.picker, dialog[open]')) return;
       const key = event.key.toLowerCase();
       const chord = `${event.ctrlKey ? 'ctrl+' : ''}${event.altKey ? 'alt+' : ''}${event.shiftKey ? 'shift+' : ''}${key}`;
       const active = document.activeElement as HTMLElement | null;

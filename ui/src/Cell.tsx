@@ -84,9 +84,10 @@ export const Cell = memo(
     };
 
     useEffect(() => {
-      if (saved.current !== props.value) {
-        setText((cur) => (cur === saved.current ? props.value : cur));
+      const previous = saved.current;
+      if (previous !== props.value) {
         saved.current = props.value;
+        setText((cur) => (cur === previous ? props.value : cur));
       }
     }, [props.value]);
 

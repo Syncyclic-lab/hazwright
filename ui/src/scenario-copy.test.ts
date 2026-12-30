@@ -95,13 +95,110 @@ describe('scenario-copy (#6)', () => {
         values: {
           'risk.before.l': 'l3',
           'risk.before.s.people': 's4',
-          'risk.after.l': '',
-          'risk.after.s.people': '',
           'col.notes': 'Check PSV',
         },
       },
       { do: 'addItem', scenario: 's2', kind: 'safeguard', text: 'LSHH-103 trip' },
       { do: 'addItem', scenario: 's2', kind: 'recommendation', text: 'Verify interlock' },
+    ]);
+  });
+
+  test('a blank source never clears the target', () => {
+    const entries = toEntries([
+      entry('node', 'n1', { text: 'Drum' }),
+      entry('deviation', 'd1', { parent: 'n1', text: 'High level' }),
+      entry('cause', 'c2', { parent: 'd1', text: 'Existing cause' }),
+      entry('scenario', 's2', {
+        parent: 'c2',
+        detail: 'Existing consequence',
+        values: { 'risk.before.s.people': 's4', 'risk.before.l': 'l3', 'col.notes': 'Keep note' },
+      }),
+    ]);
+    const index = buildIndex(entries);
+
+    const actions = buildProceedingPasteActions(
+      {
+        startColumnId: 'cause',
+        startColumnName: 'Cause',
+        sourceRef: '1.1.1b',
+        columnNames: ['Cause', 'Consequence', 'Before safeguards', 'After safeguards', 'Notes'],
+        causeText: '',
+        causeValues: { 'col.custom': '' },
+        consequenceText: '',
+        scenarioValues: {
+          'risk.before.l': '',
+          'risk.before.s.people': '',
+          'risk.after.l': '',
+          'risk.after.s.people': '',
+          'col.notes': '',
+        },
+        safeguards: [],
+        recommendations: [],
+      },
+      'c2',
+      's2',
+      entries,
+      index,
+    );
+
+    expect(actions.filter((a) => a.do === 'setText')).toEqual([]);
+    const riskKeys = actions
+      .filter((a): a is Extract<typeof a, { do: 'setValues' }> => a.do === 'setValues')
+      .flatMap((a) => Object.keys(a.values))
+      .filter((k) => k.startsWith('risk.'));
+    expect(riskKeys).toEqual([]);
+    expect(actions).toEqual([]);
+  });
+
+  test('a rated stage copies whole while a completely unrated stage is left out', () => {
+    const entries = toEntries([
+      entry('cause', 'c2', { text: 'Target cause' }),
+      entry('scenario', 's2', {
+        parent: 'c2',
+        detail: 'Target cons',
+        values: {
+          'risk.before.s.people': 's4',
+          'risk.before.s.env': 's3',
+          'risk.before.l': 'l3',
+          'risk.after.s.people': 's2',
+          'risk.after.l': 'l1',
+        },
+      }),
+    ]);
+    const index = buildIndex(entries);
+
+    const actions = buildProceedingPasteActions(
+      {
+        startColumnId: 'risk:before',
+        startColumnName: 'Before safeguards',
+        sourceRef: '1.1.1a',
+        columnNames: ['Before safeguards', 'After safeguards'],
+        causeValues: {},
+        scenarioValues: {
+          'risk.before.l': '',
+          'risk.before.s.people': 's4',
+          'risk.before.s.env': '',
+          'risk.after.l': '',
+          'risk.after.s.people': '',
+          'risk.after.s.env': '',
+        },
+      },
+      'c2',
+      's2',
+      entries,
+      index,
+    );
+
+    expect(actions).toEqual([
+      {
+        do: 'setValues',
+        id: 's2',
+        values: {
+          'risk.before.l': '',
+          'risk.before.s.people': 's4',
+          'risk.before.s.env': '',
+        },
+      },
     ]);
   });
 });
