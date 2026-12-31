@@ -386,7 +386,16 @@ function SheetView(props: SheetProps) {
               value=""
               onChange={(e) => {
                 const row = setup.events.find((r) => r.id === e.target.value);
-                if (row) setValues(sheet.id, usualEventValues(sheet.values[KEY.event] ?? '', row.name, stored(row.value)));
+                if (row)
+                  setValues(
+                    sheet.id,
+                    usualEventValues(
+                      sheet.values[KEY.event] ?? '',
+                      row.name,
+                      stored(row.value),
+                      setup.events.map((r) => r.name),
+                    ),
+                  );
                 else if (e.target.value) props.focus(`${sheet.id}:${KEY.event}`);
               }}
             >

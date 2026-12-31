@@ -267,4 +267,41 @@ describe('usualEventValues', () => {
       [KEY.frequency]: '0.1',
     });
   });
+
+  it('replaces a previously picked usual-value name on a second pick, while keeping custom wording', async () => {
+    const { KEY, usualEventValues } = await import('./lopa');
+    // 1. Blank sheet -> pick usual value A
+    const first = usualEventValues('', 'Pump or compressor stops', '0.1');
+    expect(first).toEqual({
+      [KEY.event]: 'Pump or compressor stops',
+      [KEY.frequency]: '0.1',
+    });
+    // 2. Immediately pick usual value B -> name and frequency both update
+    const second = usualEventValues(first[KEY.event], 'Control system (BPCS) loop fails', '0.1');
+    expect(second).toEqual({
+      [KEY.event]: 'Control system (BPCS) loop fails',
+      [KEY.frequency]: '0.1',
+    });
+    const third = usualEventValues(second[KEY.event], 'Relief valve opens early', '0.01');
+    expect(third).toEqual({
+      [KEY.event]: 'Relief valve opens early',
+      [KEY.frequency]: '0.01',
+    });
+    // 3. Existing HAZOP cause or custom typed wording stays untouched; only frequency updates
+    expect(usualEventValues('Pump or compressor stops on P-101', 'Relief valve opens early', '0.01')).toEqual({
+      [KEY.frequency]: '0.01',
+    });
+    expect(usualEventValues('Road tanker runs empty', 'Relief valve opens early', '0.01')).toEqual({
+      [KEY.frequency]: '0.01',
+    });
+    // Trimmed usual-value name and custom usualNames library are also handled
+    expect(usualEventValues('  Pump or compressor stops  ', 'Outside impact', '0.01')).toEqual({
+      [KEY.event]: 'Outside impact',
+      [KEY.frequency]: '0.01',
+    });
+    expect(usualEventValues('Valve jams open', 'Line ruptures', '0.001', ['Valve jams open', 'Line ruptures'])).toEqual({
+      [KEY.event]: 'Line ruptures',
+      [KEY.frequency]: '0.001',
+    });
+  });
 });

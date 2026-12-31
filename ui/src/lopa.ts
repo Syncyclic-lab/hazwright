@@ -380,13 +380,32 @@ export function unlisted(entries: Entries, index: Index, sheet: Entry): Entry[] 
   });
 }
 
+/** Built-in usual initiating-event names, matching `LopaSetup::default().events` in `hazwright-core`. */
+export const DEFAULT_USUAL_EVENT_NAMES = [
+  'Control system (BPCS) loop fails',
+  'Pump or compressor stops',
+  'Operator makes an error in a routine task',
+  'Cooling water, power or instrument air is lost',
+  'Pump seal fails',
+  'Relief valve opens early',
+  'Outside impact',
+] as const;
+
 /**
  * Values to apply when picking a "usual value" initiating event in LOPA.
- * Keeps an existing "What starts it" wording (e.g. carried over from a HAZOP cause),
- * filling in the library name only when the field is blank, while always setting frequency.
+ * Keeps an existing "What starts it" wording (e.g. carried over from a HAZOP cause
+ * or typed by the user), filling in the library name when the field is blank or
+ * currently holds one of the usual-value names, while always setting frequency.
  */
-export function usualEventValues(currentEvent: string, usualName: string, storedFrequency: string): Record<string, string> {
-  return currentEvent.trim()
-    ? { [KEY.frequency]: storedFrequency }
-    : { [KEY.event]: usualName, [KEY.frequency]: storedFrequency };
+export function usualEventValues(
+  currentEvent: string,
+  usualName: string,
+  storedFrequency: string,
+  usualNames: readonly string[] = DEFAULT_USUAL_EVENT_NAMES,
+): Record<string, string> {
+  const trimmed = currentEvent.trim();
+  const replaceName = !trimmed || usualNames.some((name) => name.trim() === trimmed);
+  return replaceName
+    ? { [KEY.event]: usualName, [KEY.frequency]: storedFrequency }
+    : { [KEY.frequency]: storedFrequency };
 }
