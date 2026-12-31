@@ -693,11 +693,20 @@ try {
   assert.equal(countsAfterCrossDrag.c1, c1BeforeTexts.length - 1, 'A05: Cause 1 lost the moved consequence');
   assert.equal(countsAfterCrossDrag.c2, causeIdsBefore[1].count + 1, 'A05: Cause 2 received the moved consequence');
   await shot('10-consequence-moved');
-  // Undo both moves
+  // Undo both moves and wait deterministically for Row 1 consequence to be restored
   await chord(Key.CONTROL, 'z');
-  await pause(350);
+  await pause(250);
   await chord(Key.CONTROL, 'z');
-  await pause(400);
+  await driver.wait(
+    () =>
+      js(
+        (expected) =>
+          document.querySelector('tbody tr[data-scenario] textarea[aria-label="Consequence"]')?.value === expected,
+        origConsText,
+      ),
+    10000,
+    'A05: undoing both moves must restore original Row 1 consequence before A06',
+  );
   console.log('PASS A05: Drag consequences within same cause and across causes with Undo');
 
   // ---- A06: Copy cell & proceeding columns and paste into another deviation ----
@@ -725,7 +734,16 @@ try {
     10000,
   );
   await pasteProcBtn.click();
-  await pause(500);
+  await driver.wait(
+    () =>
+      js(
+        (expected) =>
+          document.querySelector('tbody tr[data-scenario] textarea[aria-label="Consequence"]')?.value === expected,
+        origConsText,
+      ),
+    10000,
+    'A06: Consequence text pasted into Low level deviation',
+  );
   const pastedCheck = await js(() => {
     const row = document.querySelector('tbody tr[data-scenario]');
     return {
@@ -1668,8 +1686,18 @@ try {
   await scrollCenter(minSevSel);
   const sevOpts = await minSevSel.findElements(By.css('option'));
   assert.ok(sevOpts.length > 1, 'A08: Minimum severity selector must list severity options');
+  const chosenSevVal = await sevOpts[1].getAttribute('value');
   await sevOpts[1].click();
-  await pause(300);
+  await driver.wait(
+    () =>
+      js(
+        (v) => document.querySelector('select[aria-label="Minimum severity for auto-LOPA"]')?.value === v,
+        chosenSevVal,
+      ),
+    5000,
+    'A08: Minimum severity selection must persist',
+  );
+  await pause(400);
 
   // Return to HAZOP sheet, find a Cause Category dropdown on a scenario without LOPA, and pick the first linked IE option
   await driver.findElement(By.xpath('//header//button[normalize-space()="HAZOP"]')).click();
@@ -1706,12 +1734,11 @@ try {
   await scrollCenter(targetSel);
   const opts = await targetSel.findElements(By.css('option'));
   await opts[1].click();
-  await pause(700);
 
-  // Verify status toast or newly created LOPA sheet with pre-filled initiating event
-  const statusBanner = await js(() => document.body.textContent ?? '');
-  assert.ok(
-    statusBanner.includes('Auto-brought to LOPA:'),
+  // Wait deterministically for both setValues and addLopa IPC round-trips to display the Auto-brought toast
+  await driver.wait(
+    () => js(() => (document.body.textContent ?? '').includes('Auto-brought to LOPA:')),
+    15000,
     `A08: Selecting a LOPA-linked Cause Category on a qualifying scenario must auto-bring it to LOPA (lopaBefore=${lopaBefore})`,
   );
   await shot('22-auto-lopa-dropdown');
