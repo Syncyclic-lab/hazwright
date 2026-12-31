@@ -113,6 +113,8 @@ export async function appTest(name) {
     },
 
     async close() {
+      // What the window showed at the end, which is what matters when a test failed.
+      await test.shot('last').catch(() => {});
       if (windows) test.kill();
       await test.driver?.quit().catch(() => {});
       test.kill();

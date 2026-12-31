@@ -1,6 +1,6 @@
 // Holds the screen's copy of the study, sends each action to Rust,
 // and applies the small patch that comes back.
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, room, type Action } from '../study/api';
 import { APPEARANCE_ID, appearanceOf, applyAppearanceToDocument } from '../shared/appearance';
 import { autoLopaValues, evaluateAutoLopa, scenariosWithChangedValues } from '../worksheets/auto-lopa';
@@ -313,7 +313,8 @@ export function App() {
     [applyInQueue, clearTransientNotice, draftCopy, run],
   );
 
-  useEffect(() => {
+  // Before the new screen is painted, so that it does not jump up as the message goes.
+  useLayoutEffect(() => {
     const hist = historyNoteRef.current;
     if (!hist) return;
     historyNoteRef.current = '';
