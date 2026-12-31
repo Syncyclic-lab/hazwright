@@ -55,6 +55,7 @@ pub struct LanCellLock {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LanStatus {
+    pub seq: u64,
     pub running: bool,
     pub port: Option<u16>,
     pub lan_url: Option<String>,
@@ -87,6 +88,7 @@ struct Subscriber {
 }
 
 struct HubInner {
+    pub status_seq: u64,
     pub running: bool,
     pub port: Option<u16>,
     pub lan_ip: Option<String>,
@@ -120,6 +122,7 @@ struct HubInner {
 impl Default for HubInner {
     fn default() -> Self {
         Self {
+            status_seq: 0,
             running: false,
             port: None,
             lan_ip: None,
@@ -201,7 +204,9 @@ impl HubInner {
             (true, Some(p)) => Some(format!("http://127.0.0.1:{p}")),
             _ => None,
         };
+        self.status_seq += 1;
         LanStatus {
+            seq: self.status_seq,
             running: self.running,
             port: self.port,
             lan_url,
@@ -736,8 +741,10 @@ mod tests {
             400
         );
 
-        // Kick Alice -> her token is rejected (401), control & locks cleared
+        // Kick Alice -> her token is rejected (401), control & locks cleared, and seq advances monotonically
+        let before_kick_seq = hub.status().seq;
         let after_kick = hub.kick_client(&cid1, None);
+        assert!(after_kick.seq > before_kick_seq, "LanStatus seq must increase monotonically");
         assert!(!after_kick.control_granted);
         assert!(after_kick.locks.is_empty());
         assert_eq!(http_call(port, "GET", "/api/state", Some(&tok1), None).0, 401);
@@ -749,7 +756,9 @@ mod tests {
                 bob.last_seen = Instant::now() - Duration::from_secs(65);
             }
         }
-        assert!(hub.status().clients.is_empty(), "idle disconnected client must expire after 60s");
+        let after_idle = hub.status();
+        assert!(after_idle.seq > after_kick.seq, "subsequent LanStatus seq must increase");
+        assert!(after_idle.clients.is_empty(), "idle disconnected client must expire after 60s");
 
         hub.stop(None);
     }

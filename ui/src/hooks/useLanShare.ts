@@ -49,10 +49,17 @@ export function useLanShare({
   const [lanError, setLanError] = useState<string | null>(null);
   const lanRunning = Boolean(lanStatus?.running);
 
+  const applyLanStatus = useCallback((next: LanStatus) => {
+    setLanStatus((prev) => {
+      if (prev?.seq != null && next.seq != null && next.seq < prev.seq) return prev;
+      return next;
+    });
+  }, []);
+
   useEffect(() => {
-    void lanRoom.status().then(setLanStatus).catch(() => {});
+    void lanRoom.status().then(applyLanStatus).catch(() => {});
     const listening = Promise.all([
-      lanRoom.onStatus(setLanStatus),
+      lanRoom.onStatus(applyLanStatus),
       lanRoom.onStudyPatch((patch) => {
         receive(patch);
         onRemotePatch();
@@ -74,7 +81,7 @@ export function useLanShare({
       }),
     ]);
     return () => void listening.then((stops) => stops.forEach((stop) => stop()));
-  }, [entriesRef, onRemotePatch, onSelectRemoteScenario, receive]);
+  }, [applyLanStatus, entriesRef, onRemotePatch, onSelectRemoteScenario, receive]);
 
   const openLanShare = useCallback(() => {
     setLanError(null);
@@ -86,53 +93,53 @@ export function useLanShare({
     setLanError(null);
     try {
       const next = await lanRoom.start();
-      setLanStatus(next);
+      applyLanStatus(next);
       onStarted();
     } catch (err) {
       setLanError(String(err));
     } finally {
       setLanBusy(false);
     }
-  }, [onStarted]);
+  }, [applyLanStatus, onStarted]);
 
   const stopLanShare = useCallback(async () => {
     setLanBusy(true);
     setLanError(null);
     try {
       const next = await lanRoom.stop();
-      setLanStatus(next);
+      applyLanStatus(next);
     } catch (err) {
       setLanError(String(err));
     } finally {
       setLanBusy(false);
     }
-  }, []);
+  }, [applyLanStatus]);
 
   const setLanControl = useCallback(async (clientId: string | null) => {
     setLanBusy(true);
     setLanError(null);
     try {
       const next = await lanRoom.setControl(clientId);
-      setLanStatus(next);
+      applyLanStatus(next);
     } catch (err) {
       setLanError(String(err));
     } finally {
       setLanBusy(false);
     }
-  }, []);
+  }, [applyLanStatus]);
 
   const kickLanClient = useCallback(async (clientId: string) => {
     setLanBusy(true);
     setLanError(null);
     try {
       const next = await lanRoom.kickClient(clientId);
-      setLanStatus(next);
+      applyLanStatus(next);
     } catch (err) {
       setLanError(String(err));
     } finally {
       setLanBusy(false);
     }
-  }, []);
+  }, [applyLanStatus]);
 
   const handleScribeCellChange = useCallback(
     (cell: string | null) => {

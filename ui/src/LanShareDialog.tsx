@@ -185,9 +185,9 @@ export function LanShareDialog({
               )}
             </div>
 
-            {status && status.locks.length > 0 && (
-              <div className="lan-section" data-testid="lan-locks">
-                <h4>Active cell locks ({status.locks.length})</h4>
+            <div className="lan-section lan-locks-section" data-testid="lan-locks">
+              <h4>Active cell locks ({status?.locks.length ?? 0})</h4>
+              {status && status.locks.length > 0 ? (
                 <ul className="lan-list">
                   {status.locks.map((l) => (
                     <li key={l.cellKey}>
@@ -196,8 +196,10 @@ export function LanShareDialog({
                     </li>
                   ))}
                 </ul>
-              </div>
-            )}
+              ) : (
+                <p className="lan-empty lan-empty-slot">No cells currently locked.</p>
+              )}
+            </div>
           </>
         )}
       </div>

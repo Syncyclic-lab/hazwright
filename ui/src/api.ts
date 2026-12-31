@@ -291,6 +291,7 @@ export type LanCellLock = {
 };
 
 export type LanStatus = {
+  seq?: number;
   running: boolean;
   port: number | null;
   lanUrl: string | null;

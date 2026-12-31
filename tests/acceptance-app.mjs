@@ -1049,10 +1049,15 @@ try {
   await pause(350);
 
   // Verify visible cell badge on the parked cell and click it to open Parking Lot drawer
-  const cellBadge = await driver.wait(
-    until.elementLocated(By.css('tbody.cause-group tr[data-scenario] td[data-col="consequence"] .cell-park-badge')),
+  await driver.wait(
+    () =>
+      js(() =>
+        (document.querySelector('tbody.cause-group tr[data-scenario] td[data-col="consequence"] .cell-park-badge')?.textContent ?? '').includes('2'),
+      ),
     10000,
+    'A28b: expected cell park badge count 2',
   );
+  const cellBadge = await driver.findElement(By.css('tbody.cause-group tr[data-scenario] td[data-col="consequence"] .cell-park-badge'));
   const badgeText = await cellBadge.getText();
   assert.ok(badgeText.includes('2'), `A28b: expected cell park badge count 2 (got "${badgeText}")`);
   await cellBadge.click();
