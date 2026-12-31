@@ -6,11 +6,14 @@ import {
   buildCellPasteActions,
   buildPasteCauseAction,
   buildProceedingPasteActions,
+  buildTextPasteActions,
   captureCellClipboard,
   captureFullCause,
   captureProceedingSlice,
+  cellCopyText,
   columnIdFromCell,
   pasteCauseNote,
+  proceedingCopyText,
 } from './scenario-copy';
 
 const entry = (kind: Entry['kind'], id: string, more: Partial<Entry> = {}): Entry => ({
@@ -371,6 +374,37 @@ describe('single-cell copy/cut/paste', () => {
     expect(paste(cut('lk2:sg1', 'safeguards'), 'safeguard', 'safeguards')).toEqual([
       { do: 'addItem', scenario: 's2', kind: 'safeguard', text: 'PSV-101' },
     ]);
+  });
+
+  test('a single value from another program goes into the selected cell', () => {
+    const { entries, index } = buildStudy();
+    const paste = (columnId: string, text: string, cell = '') =>
+      buildTextPasteActions(text, { cell, causeId: 'c1', scenarioId: 's1', columnId }, entries, index, columns, matrix);
+    expect(paste('cause', ' Valve\nfails ')).toEqual([{ do: 'setText', id: 'c1', field: 'text', value: 'Valve fails' }]);
+    expect(paste('consequence', 'High level')).toEqual([{ do: 'setText', id: 's1', field: 'detail', value: 'High level' }]);
+    expect(paste('safeguards', 'New trip\nNew alarm', 'add:safeguard:s1')).toEqual([
+      { do: 'addItem', scenario: 's1', kind: 'safeguard', text: 'New trip' },
+      { do: 'addItem', scenario: 's1', kind: 'safeguard', text: 'New alarm' },
+    ]);
+    expect(paste('risk:after', '4C High')).toEqual([
+      { do: 'setValues', id: 's1', values: { 'risk.after.l': 'l3', 'risk.after.s.people': 's4' } },
+    ]);
+    expect(paste('risk:after', 'not a rating')).toEqual([]);
+    expect(paste('status', 'nonsense')).toEqual([]);
+  });
+
+  test('the text put on the system clipboard is what the cell shows', () => {
+    const { entries, index } = buildStudy();
+    const text = (columnId: string) =>
+      cellCopyText(
+        captureCellClipboard(entries, index, columns, matrix, { cell: '', causeId: 'c1', scenarioId: 's1', columnId }, 'copy')!
+          .payload,
+      );
+    expect(text('cause')).toBe(entries.get('c1')!.text);
+    expect(text('risk:before')).toBe('4C High');
+    expect(text('risk:after')).toBe('');
+    const slice = captureProceedingSlice(entries, index, columns, matrix, 'c1', 's1', 'cause', '1.1.1')!;
+    expect(proceedingCopyText(slice).startsWith(`${entries.get('c1')!.text}; ${entries.get('s1')!.detail}`)).toBe(true);
   });
 
   test('copies/cuts a risk cell and remaps stage keys when pasting Before -> After', () => {

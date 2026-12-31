@@ -118,7 +118,7 @@ function matchHeader(heading: string, columns: Column[]): Omit<PasteColumnMappin
   return null;
 }
 
-function parseRisk(t: string, col: Column, matrix?: Matrix): { values: Record<string, string>; warning?: string } {
+export function parseRisk(t: string, col: Column, matrix?: Matrix): { values: Record<string, string>; warning?: string } {
   if (!matrix) return { values: {}, warning: `Skipped risk rating "${t}" for ${col.name} (no risk matrix provided).` };
   const stage = stageOf(col);
   if (!matrix.stages.some((s) => s.id === stage)) return { values: {}, warning: `Skipped risk rating "${t}" for unknown stage "${col.name}".` };

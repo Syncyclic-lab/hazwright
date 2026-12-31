@@ -4,6 +4,7 @@ import type { Action, PastedConsequenceInput, ScenarioItemInput } from './api';
 import type { Column } from './columns';
 import { isCauseSide, ownText, stageOf, valueKey } from './hazop';
 import { linkedItems, type Entries, type Index, type ItemKind } from './model';
+import { parseRisk, splitListCell } from './paste';
 import { likelihoodKey, ratingOf, ratingText, severityKey, type Matrix } from './risk';
 
 export type ProceedingSlice = {
@@ -364,6 +365,46 @@ export function buildCellPasteActions(
   if ((owner.values[key] ?? '') === textValue) return [];
   return [{ do: 'setValues', id: owner.id, values: { [key]: textValue } }];
 }
+
+/** Puts one value copied in another program into the selected cell, worded the way typing it would be. */
+export function buildTextPasteActions(
+  text: string,
+  target: CellTarget,
+  entries: Entries,
+  index: Index,
+  columns: Column[],
+  matrix: Matrix,
+): Action[] {
+  const value = text.trim().replace(/\s+/g, ' ');
+  if (!value) return [];
+  const col = columns.find((c) => c.id === target.columnId);
+  if (col?.type === 'risk') {
+    const { values, warning } = parseRisk(value, col, matrix);
+    return warning || !entries.has(target.scenarioId) ? [] : [{ do: 'setValues', id: target.scenarioId, values }];
+  }
+  const isList = target.columnId === 'safeguards' || target.columnId === 'recommendations';
+  const clip: CellClipboard = {
+    mode: 'copy',
+    kind: 'custom',
+    columnId: '',
+    columnName: '',
+    sourceRef: '',
+    text: value,
+    ...(isList ? { items: splitListCell(text) } : {}),
+    preview: shortPreview(value),
+  };
+  return buildCellPasteActions(clip, target, entries, index, columns, matrix);
+}
+
+/** What a copied cell puts on the system clipboard. */
+export const cellCopyText = (clip: CellClipboard): string =>
+  clip.kind === 'risk' ? (clip.preview === '(unrated)' ? '' : clip.preview) : (clip.displayText ?? clip.text ?? '');
+
+/** One line, so pasting it into a box that is being edited stays plain text. */
+export const proceedingCopyText = (slice: ProceedingSlice): string =>
+  [slice.causeText, slice.consequenceText, ...(slice.safeguards ?? []), ...(slice.recommendations ?? [])]
+    .filter((t) => t?.trim())
+    .join('; ');
 
 export function captureFullCause(
   entries: Entries,
