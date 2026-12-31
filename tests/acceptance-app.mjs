@@ -887,19 +887,60 @@ try {
   await waitReportReady();
 
   const scrollCenter = async (el) => {
-    await js((node) => {
-      node.scrollIntoView({ block: 'center' });
-      const aside = node.closest('.report-choices');
-      const sticky = aside?.querySelector('.report-actions');
-      if (aside && sticky) {
-        const nr = node.getBoundingClientRect();
-        const sr = sticky.getBoundingClientRect();
-        if (nr.top < sr.bottom + 8) {
-          aside.scrollTop -= sr.bottom + 8 - nr.top;
+    const positionAndCheck = async () =>
+      js((node) => {
+        const aside = node.closest('.report-choices');
+        const sticky = aside?.querySelector('.report-actions');
+        if (aside && sticky) {
+          const ar = aside.getBoundingClientRect();
+          const sr = sticky.getBoundingClientRect();
+          const bandTop = Math.max(ar.top, sr.bottom) + 12;
+          const bandBottom = ar.bottom - 12;
+          const targetY = bandTop + Math.max(0, bandBottom - bandTop) / 2;
+          const nr = node.getBoundingClientRect();
+          const delta = nr.top + nr.height / 2 - targetY;
+          if (Math.abs(delta) > 1) {
+            const nextTop = Math.max(0, aside.scrollTop + delta);
+            try {
+              aside.scrollTo({ top: nextTop, behavior: 'instant' });
+            } catch {
+              aside.scrollTop = nextTop;
+            }
+          }
+        } else {
+          node.scrollIntoView({ block: 'center' });
         }
+        const after = node.getBoundingClientRect();
+        const cx = after.left + after.width / 2;
+        const cy = after.top + after.height / 2;
+        const hit = document.elementFromPoint(cx, cy);
+        const clearOfSticky = !aside || !sticky || after.top >= sticky.getBoundingClientRect().bottom + 4;
+        return {
+          top: after.top,
+          unobstructed: Boolean(hit && (hit === node || node.contains(hit))) && clearOfSticky,
+        };
+      }, el);
+
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const first = await positionAndCheck();
+      await pause(120);
+      const settled = await js((node) => {
+        const r = node.getBoundingClientRect();
+        const cx = r.left + r.width / 2;
+        const cy = r.top + r.height / 2;
+        const hit = document.elementFromPoint(cx, cy);
+        const aside = node.closest('.report-choices');
+        const sticky = aside?.querySelector('.report-actions');
+        const clearOfSticky = !aside || !sticky || r.top >= sticky.getBoundingClientRect().bottom + 4;
+        return {
+          top: r.top,
+          unobstructed: Boolean(hit && (hit === node || node.contains(hit))) && clearOfSticky,
+        };
+      }, el);
+      if (first.unobstructed && settled.unobstructed && Math.abs(settled.top - first.top) <= 1) {
+        return;
       }
-    }, el);
-    await pause(120);
+    }
   };
 
   // A19: Set Risk matrix section to Portrait (while default orientation is Landscape),
