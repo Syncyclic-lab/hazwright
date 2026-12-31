@@ -1,4 +1,5 @@
 import { moved, newId, type Choice, type Width } from './columns';
+import { csvCell } from './csv';
 import type { Entries } from './model';
 import { ratingOf, ratingText, type Matrix, type Named } from './risk';
 
@@ -321,5 +322,4 @@ export function assessmentStats(a: RiskAssessment, m: Matrix): AssessmentStats {
   return { groupCount: a.groups.length, rowCount, ratedRowCount, maxRpn };
 }
 
-const esc = (v: string) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
-export const assessmentToCsv = (a: RiskAssessment, m: Matrix): string => [[a.schema.groupLabel, ...a.schema.columns.map((c) => c.name)].map(esc).join(','), ...a.groups.flatMap((g) => g.rows.map((r) => [g.name, ...a.schema.columns.map((c) => cellDisplayText(a.schema, c, r, m))].map(esc).join(',')))].join('\r\n');
+export const assessmentToCsv = (a: RiskAssessment, m: Matrix): string => [[a.schema.groupLabel, ...a.schema.columns.map((c) => c.name)].map(csvCell).join(','), ...a.groups.flatMap((g) => g.rows.map((r) => [g.name, ...a.schema.columns.map((c) => cellDisplayText(a.schema, c, r, m))].map(csvCell).join(',')))].join('\r\n');

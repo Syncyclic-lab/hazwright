@@ -1,3 +1,4 @@
+import { csvCell } from './csv';
 import { asChance, causeOf, EMPTY_SETUP, KEY, layerInput, notCounted, scientific, setupOf as lopaOf, silFor, type LopaSetup } from './lopa';
 import { linkedItems, type Entries, type Entry, type Index } from './model';
 import { buildXlsx, XML_DECL, type XlsxCell } from './ooxml';
@@ -419,24 +420,19 @@ export function buildSceRegister(entries: Entries, index: Index, pidState?: PidS
   }).sort((a, b) => (b.maxRrf ?? 0) - (a.maxRrf ?? 0) || b.warningCount - a.warningCount || b.lopaIplCount - a.lopaIplCount || b.safeguardCount - a.safeguardCount || a.tag.localeCompare(b.tag));
 }
 
-const csv = (v: string | number | null | undefined) => {
-  const raw = v == null ? '' : String(v);
-  const s = typeof v === 'number' ? raw : /^[ \t\r\n]*[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
-  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-};
 export const SCE_CSV_HEADERS = ['Tag', 'Category', 'ISA Loop Family', 'In P&ID', 'HAZOP Nodes', 'Linked Causes', 'Safeguard Credits', 'Counted LOPA IPLs', 'Lowest PFD', 'Max RRF', 'SIL Band', 'Independence Warnings', 'Warning Details', 'Suggested Performance / Testing Standard'] as const;
 
 const fmtSceWarn = (w: TagIndependenceWarning) =>
   `[${w.sheetTitle}] ${w.resolved ? `Justified (${formatIndependenceJustification(w)}): ` : ''}${w.message}`;
 
 export const exportSceCsv = (reg: SceEntry[]): string => `${[
-  SCE_CSV_HEADERS.map(csv).join(','),
+  SCE_CSV_HEADERS.map(csvCell).join(','),
   ...reg.map((r) => [
     r.tag, r.category, r.loopFamily, r.inPid ? 'Yes' : 'No',
     r.nodes.map((n) => `Node ${n.nodeNumber}: ${n.nodeName}`).join('; '), r.causes.map((c) => `${c.ref} (${c.text})`).join('; '),
     r.safeguardCount, r.lopaIplCount, r.lowestPfd !== null ? scientific(r.lowestPfd) : '', r.maxRrf !== null ? String(r.maxRrf) : '',
     r.silBand ?? '', r.warningCount, r.warnings.map(fmtSceWarn).join(' | '), r.performanceStandard,
-  ].map(csv).join(',')),
+  ].map(csvCell).join(',')),
 ].join('\r\n')}\r\n`;
 
 const xf = (nf: number, f: number, fl: number, b: number, al?: string) =>

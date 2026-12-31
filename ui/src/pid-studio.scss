@@ -25,7 +25,8 @@ $ink2: var(--hw-ink-2);
   &-toolbar-label, &-page-select, &-zoom-readout, &-node-select, &-tool-btn, &-layer-chip, &-segmented button, &-drawer-tabs button, &-selection-bar, &-popover label, &-return-meta { font-size: 12px; }
   &-page-select { min-width: 78px; }
   &-zoom-readout { min-width: 48px; padding: 0 6px; text-align: center; }
-  &-node-select { max-width: 190px; }
+  // WebKit lays the whole node name out past the box, which widens the page, so the box clips its own text.
+  &-node-select { max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
   &-tool-btn { padding: 0 8px; white-space: nowrap; }
 
   &-segmented {
