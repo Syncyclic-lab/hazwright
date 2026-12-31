@@ -78,8 +78,11 @@ export async function appTest(name) {
         rmSync(portFile, { force: true });
         app = spawn(exe, args, { stdio: 'ignore', env });
         await waitFor('Hazwright, or its debugging port,', async () => {
-          if (!existsSync(portFile)) return false;
-          debugging = `127.0.0.1:${readFileSync(portFile, 'utf8').split('\n')[0].trim()}`;
+          try {
+            debugging = `127.0.0.1:${readFileSync(portFile, 'utf8').split('\n')[0].trim()}`;
+          } catch {
+            return false; // not there yet, or still being written
+          }
           const pages = await fetch(`http://${debugging}/json/list`).then((r) => r.json(), () => []);
           return pages.some((p) => p.type === 'page');
         });

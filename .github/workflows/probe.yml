@@ -1,0 +1,44 @@
+name: probe
+on: pull_request
+permissions: { contents: read }
+env: { CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: 0, RUSTC_BOOTSTRAP: 1 }
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: rustup toolchain install stable --no-self-update --profile minimal
+      - uses: actions/cache/restore@v4
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            ~/AppData/Local/tauri/
+            target/
+          key: win-installer-v3-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml', 'src-tauri/Cargo.toml') }}
+          restore-keys: |
+            win-installer-v3-
+            win-installer-v2-
+      - run: npm ci
+      - run: npm run ui:build
+      - shell: pwsh
+        run: |
+          function Go($l) {
+            (Get-Item src-tauri/src/main.rs).LastWriteTime = Get-Date
+            $t = Measure-Command { cmd /c "cargo rustc --release --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol --bin hazwright -- -Ztime-passes > out.txt 2>&1" }
+            Write-Host "=== $l $($t.TotalSeconds)"
+            Get-Content out.txt | Select-String 'time:\s+(\d+)' | Where-Object { [int]$_.Matches[0].Groups[1].Value -ge 2 } | ForEach-Object { Write-Host $_ }
+            Get-Content out.txt -Tail 3
+          }
+          Go 'first'
+          Go 'default'
+          $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = 'rust-lld'
+          Go 'lld'
+          exit 0
