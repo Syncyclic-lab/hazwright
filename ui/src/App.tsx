@@ -394,11 +394,19 @@ export function App() {
         const curEntries = studyRef.current?.entries ?? entriesRef.current;
         const json = buildJson(curEntries);
         if (json === null) return;
+        clearTransientNotice();
         await applyInQueue({ do: 'setSection', section, json }, after);
       });
     },
-    [applyInQueue, draftCopy, run],
+    [applyInQueue, clearTransientNotice, draftCopy, run],
   );
+
+  useEffect(() => {
+    const hist = historyNoteRef.current;
+    if (!hist) return;
+    historyNoteRef.current = '';
+    setNote((cur) => (cur === hist ? '' : cur));
+  }, [view]);
 
   const saveSection = useCallback((section: SectionName, json: string) => send({ do: 'setSection', section, json }), [send]);
 
