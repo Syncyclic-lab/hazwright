@@ -1,3 +1,5 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import {
   APPEARANCE_ID,
@@ -5,10 +7,12 @@ import {
   appearanceCssVars,
   appearanceOf,
   DEFAULT_APPEARANCE,
+  FONT_STACKS,
   isDefaultAppearance,
   parseAppearance,
   setAppearanceAction,
 } from './appearance';
+import { AppearanceTab, presetThumbMetrics } from './AppearanceTab';
 import { toEntries } from './model';
 
 describe('appearance (Gate 5 A22)', () => {
@@ -59,10 +63,12 @@ describe('appearance (Gate 5 A22)', () => {
     expect(compactVars['--hw-cell-pad']).toBe('6px 10px');
     expect(compactVars['--hw-sheet-zebra-bg']).toBe('#f1f5f9');
     expect(compactVars['--hw-control-h']).toBeUndefined();
+    expect(compactVars['--hw-bar-control-h']).toBeUndefined();
 
     const comfVars = appearanceCssVars(preset, 'comfortable');
     expect(comfVars['--hw-cell-font']).toBe('15px');
     expect(comfVars['--hw-cell-pad']).toBe('9px 10px');
+    expect(comfVars['--hw-bar-control-h']).toBeUndefined();
   });
 
   it('round-trips via setAppearanceAction and appearanceOf cache', () => {
@@ -77,5 +83,52 @@ describe('appearance (Gate 5 A22)', () => {
     const r2 = appearanceOf(entries);
     expect(r1).toBe(r2);
     expect(r1).toEqual(preset);
+  });
+
+  it('derives distinct miniature worksheet thumbnail metrics per preset density and font', () => {
+    const classic = presetThumbMetrics(APPEARANCE_PRESETS.find((p) => p.id === 'classic')!.values);
+    const highContrast = presetThumbMetrics(APPEARANCE_PRESETS.find((p) => p.id === 'high-contrast')!.values);
+    const spreadsheet = presetThumbMetrics(APPEARANCE_PRESETS.find((p) => p.id === 'spreadsheet')!.values);
+    const warmPaper = presetThumbMetrics(APPEARANCE_PRESETS.find((p) => p.id === 'warm-paper')!.values);
+
+    expect(spreadsheet.density).toBe('compact');
+    expect(classic.density).toBe('comfortable');
+    expect(highContrast.density).toBe('spacious');
+    expect(warmPaper.density).toBe('spacious');
+
+    expect(spreadsheet.rowHeightPx).toBeLessThan(classic.rowHeightPx);
+    expect(classic.rowHeightPx).toBeLessThan(highContrast.rowHeightPx);
+    expect(spreadsheet.fontSizePx).toBeLessThan(classic.fontSizePx);
+    expect(classic.fontSizePx).toBeLessThan(highContrast.fontSizePx);
+    expect(warmPaper.fontStack).toBe(FONT_STACKS.serif.stack);
+  });
+
+  it('renders full miniature worksheet preview thumbnails inside every preset card', () => {
+    const html = renderToStaticMarkup(
+      createElement(AppearanceTab, {
+        entries: toEntries([]),
+        send: () => {},
+        files: { saveMatrix: () => {}, loadMatrix: () => {} },
+      }),
+    );
+
+    expect(html).not.toContain('preset-swatch');
+    expect((html.match(/class="preset-thumb"/g) ?? []).length).toBe(APPEARANCE_PRESETS.length);
+
+    for (const preset of APPEARANCE_PRESETS) {
+      expect(html).toContain(`<strong>${preset.name}</strong>`);
+      expect(html).toContain(`--thumb-header-bg:${preset.values.headerBg}`);
+      expect(html).toContain(`--thumb-border:${preset.values.borderColor}`);
+      expect(html).toContain(`--thumb-accent:${preset.values.accentColor}`);
+    }
+
+    expect(html).toContain('data-grid-lines="horizontal"');
+    expect(html).toContain('data-badge-style="pill"');
+    expect(html).toContain('data-badge-style="square"');
+    expect(html).toContain('data-badge-style="outline"');
+    expect(html).toContain('data-zebra="off"');
+    expect(html).toContain('data-zebra="on"');
+    expect(html).toContain('is-selected');
+    expect(html).toContain('preset-thumb-badge');
   });
 });

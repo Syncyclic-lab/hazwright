@@ -24,7 +24,7 @@ header.bar {
   align-items: center;
   flex-wrap: wrap; // a very narrow window wraps rather than cutting off controls
   gap: $spacing-02;
-  min-height: $spacing-09;
+  min-height: 42px;
   padding: $spacing-02 $spacing-03;
   white-space: nowrap;
 
@@ -33,14 +33,21 @@ header.bar {
   }
 
   > strong {
+    display: inline-flex;
+    align-items: center;
     font-weight: 600;
     flex-shrink: 0;
+    padding-right: 10px;
+    margin-right: 6px;
+    border-right: 1px solid color-mix(in srgb, var(--hw-stroke-strong) 42%, transparent);
+    line-height: 1.25;
   }
-  // The study's name gives way first when the window is narrow.
+  // The study's name hugs short titles without leaving a gap, and gives way first when narrow.
   > span[title] {
     min-width: 36px;
-    max-width: 150px;
-    flex: 0 1 130px;
+    max-width: 170px;
+    flex: 0 1 auto;
+    margin-right: $spacing-02;
     overflow: hidden;
     text-overflow: ellipsis;
     color: var(--hw-ink-2);
@@ -54,12 +61,12 @@ header.bar {
   .spacer {
     margin-left: auto;
   }
-  // Every control in the top bar shares the exact same density height and vertical alignment.
+  // Every control in the top bar shares a fixed height independent of worksheet row density.
   .btn,
   .menu > button,
   .keys-trigger {
-    height: var(--hw-control-h);
-    min-height: var(--hw-control-h);
+    height: var(--hw-bar-control-h);
+    min-height: var(--hw-bar-control-h);
     padding: 0 9px;
     display: inline-flex;
     align-items: center;
@@ -72,6 +79,10 @@ header.bar {
     gap: 3px;
     padding-inline: 6px;
 
+    > strong {
+      padding-right: 8px;
+      margin-right: 5px;
+    }
     .btn,
     .menu > button,
     .keys-trigger {
@@ -79,7 +90,8 @@ header.bar {
       font-size: 12.5px;
     }
     > span[title] {
-      max-width: 96px;
+      max-width: 104px;
+      margin-right: 2px;
     }
   }
   .menu > button {

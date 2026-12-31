@@ -48,6 +48,8 @@
   --hw-cell-pad: 4px 8px;
   --hw-row-min: 28px;
   --hw-control-h: 28px;
+  // Top command bar stays fixed height so toggling Compact/Comfortable only resizes worksheet rows.
+  --hw-bar-control-h: 28px;
 }
 
 :root[data-density='comfortable'] {
