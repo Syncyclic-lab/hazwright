@@ -375,7 +375,7 @@ export function ReportScreen({ entries, title, send, onExportStudy, onOpenQualit
           <Button onClick={exportHtml}>Export Interactive HTML</Button>
           <Button onClick={() => setActionSyncOpen(true)}>Sync Action Tracker (.xlsx)</Button>
           <Button onClick={onExportStudy} title="One file holding the whole study, to open in Hazwright on any PC">Export study file</Button>
-          <p className="hint">Excel re-import brings back the HAZOP worksheet only. Use “Export study file” for a full copy with LOPA.</p>
+          <p className="hint">Excel is for sharing (no LOPA or custom rank names/colours on re-import). Use “Export study file” (.hazw) for a full backup.</p>
           <p role="status">{said}</p>
           {problem && <p role="alert" className="report-problem">{problem}</p>}
           {issueCount > 0 && (

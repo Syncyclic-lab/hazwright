@@ -56,7 +56,7 @@ const start = async (file = study) => {
         : { browserName: 'wry', 'tauri:options': { application: exe, args: [file] } },
     )
     .build();
-  await driver.manage().window().setRect({ width: 1366, height: 768, x: 0, y: 0 });
+  await driver.manage().window().setRect({ width: 1366, height: 768, x: 0, y: 0 }).catch(() => {});
   await driver.wait(until.elementLocated(By.css('header.bar')), 30000);
   await driver.wait(until.elementLocated(By.css('tbody.cause-group tr[data-scenario]')), 30000);
 };
@@ -323,6 +323,10 @@ try {
   // Check if a hidden file input exists; if Tauri uses native dialog, inject via Pdf upload helper or input[type=file].
   const hasFileInput = await js(() => Boolean(document.querySelector('.pid-studio input[type="file"]')));
   if (hasFileInput) {
+    await js(() => {
+      const inp = document.querySelector('.pid-studio input[type="file"]');
+      if (inp) inp.hidden = false;
+    });
     const input = await driver.findElement(By.css('.pid-studio input[type="file"]'));
     await input.sendKeys(pdfPath);
   } else {
@@ -432,7 +436,7 @@ try {
   kill();
   await driver.quit().catch(() => {});
   driver = undefined;
-  await sleep(1000);
+  await sleep(windows ? 1500 : 1000);
   await start();
   await pause(450);
 
@@ -458,5 +462,9 @@ try {
   if (driver) await driver.quit().catch(() => {});
   kill();
   driverProcess.kill();
-  rmSync(folder, { recursive: true, force: true });
+  try {
+    rmSync(folder, { recursive: true, force: true });
+  } catch {
+    // Windows may briefly keep the SQLite handle open while hazwright.exe exits.
+  }
 }
