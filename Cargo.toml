@@ -7,11 +7,11 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
-# Full optimisation inside each crate, none across crates. Going across them (LTO) more
-# than doubled the time for our own crates and made no difference to save times.
+# Optimised, but without LTO (a second pass over the finished code). LTO took more time
+# than the rest of the compile put together and made no difference to save times.
 [profile.release]
 opt-level = 3
-lto = false
+lto = "off"
 codegen-units = 16
 strip = true
 

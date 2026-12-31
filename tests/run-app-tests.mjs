@@ -16,7 +16,7 @@ const LINUX_ONLY = ['report-app', 'lopa-app', 'new-screens-app', 'import-app'];
 const all = windows ? EVERYWHERE : ['app', 'subrows-app', ...EVERYWHERE, ...LINUX_ONLY];
 const chosen = process.argv.slice(2);
 const queue = chosen.length ? [...chosen] : all;
-const jobs = Math.min(queue.length, Number(process.env.JOBS) || availableParallelism());
+const jobs = Math.min(queue.length, Number(process.env.JOBS) || (windows ? 3 : availableParallelism()));
 
 // Built once here, so that the tests do not queue for cargo's lock, and in the same
 // optimised build as the program, so that its libraries are not compiled twice.

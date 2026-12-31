@@ -818,8 +818,14 @@ try {
   await pause(300);
   await js(() => document.querySelector('.setup-page')?.scrollTo(0, 0));
   await pause(250);
-  const kpiText = await driver.findElement(By.css('.prep-kpi-bar')).getText();
-  assert.ok(kpiText.includes('2') && !kpiText.includes('0%'), `A23: Prep readiness KPI bar must reflect 2 nodes and >0% ready (got "${kpiText}")`);
+  let kpiText = '';
+  await driver
+    .wait(async () => {
+      kpiText = await driver.findElement(By.css('.prep-kpi-bar')).getText();
+      return kpiText.includes('2') && !/(^|\D)0%/.test(kpiText);
+    }, 10000)
+    .catch(() => {});
+  assert.ok(kpiText.includes('2') && !/(^|\D)0%/.test(kpiText), `A23: Prep readiness KPI bar must reflect 2 nodes and >0% ready (got "${kpiText}")`);
   await shot('25-setup-prep-work');
 
   // Switch to HAZOP and confirm the prepped node and its design intent are live in the main study!
