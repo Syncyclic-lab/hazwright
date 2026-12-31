@@ -117,6 +117,9 @@ export const Cell = memo(
     };
 
     const enterEdit = (selectEnd = true): boolean => {
+      if (isEditing || (box.current && !box.current.readOnly && document.activeElement === box.current)) {
+        return true;
+      }
       props.onSelectCell?.();
       if (props.onStartEdit?.() === false) {
         wrap.current?.focus();
@@ -308,9 +311,6 @@ export const Cell = memo(
           value={text}
           readOnly={Boolean(props.managedSelection && !isEditing)}
           spellCheck={focused && isEditing}
-          onDoubleClick={() => {
-            if (props.managedSelection) enterEdit(true);
-          }}
           onChange={(e) => {
             const val = e.target.value;
             setText(val);

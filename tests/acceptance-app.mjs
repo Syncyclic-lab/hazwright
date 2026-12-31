@@ -864,27 +864,48 @@ try {
   await driver.findElement(By.xpath('//nav//button[contains(@class,"tree-deviation")][.//span[normalize-space()="High level"]]')).click();
   await pause(350);
 
-  // Open Room view
+  // Open Room view and wait for it to finish mounting before live-typing in the main window
   await driver.findElement(By.css('header.bar .room-btn')).click();
   await driver.wait(
     () => js(() => document.querySelector('header.bar .room-btn')?.getAttribute('aria-pressed') === 'true'),
     15000,
   );
-  await pause(500);
-
-  // A11: Double-click Row 1 Consequence and type live text WITHOUT pressing Enter
-  const r1Cons = await driver.findElement(By.css('tbody tr[data-scenario] textarea[aria-label="Consequence"]'));
-  await driver.actions().move({ origin: r1Cons }).doubleClick().perform();
-  await pause(200);
-  await driver.actions().sendKeys(' [LIVE-IN-PLACE]').perform();
-  await pause(450);
-
   await driver.wait(async () => (await driver.getAllWindowHandles()).length >= 2, 10000, 'Gate 2: Room view window handle must be accessible');
   const roomHandlesG2 = await driver.getAllWindowHandles();
   const roomHandleG2 = roomHandlesG2.find((h) => h !== mainHandle);
   await driver.switchTo().window(roomHandleG2);
   await driver.wait(until.elementLocated(By.css('main.room header')), 15000);
   await driver.findElement(By.xpath('//div[@aria-label="Room view layout"]//button[normalize-space()="Sheet"]')).click();
+  await driver.wait(until.elementLocated(By.css('main.room section[data-field="consequence"]')), 15000);
+  await driver.switchTo().window(mainHandle);
+  await pause(250);
+
+  // A11: Double-click Row 1 Consequence and type live text WITHOUT pressing Enter
+  const r1Cons = await driver.findElement(By.css('tbody tr[data-scenario] textarea[aria-label="Consequence"]'));
+  await driver.actions().move({ origin: r1Cons }).doubleClick().perform();
+  await driver.wait(
+    () =>
+      js(() => {
+        const ta = document.querySelector('tbody tr[data-scenario] textarea[aria-label="Consequence"]');
+        return Boolean(ta && !ta.readOnly && document.activeElement === ta);
+      }),
+    5000,
+    'A11: double-clicking Row 1 Consequence must open text edit mode',
+  );
+  await driver.actions().sendKeys(' [LIVE-IN-PLACE]').perform();
+  await driver.wait(
+    () =>
+      js(() =>
+        (document.querySelector('tbody tr[data-scenario] textarea[aria-label="Consequence"]')?.value ?? '').includes(
+          '[LIVE-IN-PLACE]',
+        ),
+      ),
+    5000,
+    'A11: main window Consequence textarea must receive live keystrokes',
+  );
+  await pause(300);
+
+  await driver.switchTo().window(roomHandleG2);
   await driver.wait(until.elementLocated(By.css('main.room section[data-field="consequence"]')), 15000);
 
   // Verify A11 live in-place update inside the Consequence card itself
