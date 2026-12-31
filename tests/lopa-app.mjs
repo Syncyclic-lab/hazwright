@@ -91,7 +91,11 @@ try {
   await pick('.lopa-new select', 'High level');
   assert.equal(await answer(), 'Not finished');
   await pick('select.severity', 'Catastrophic');
-  await fill(await box('How often, per year'), '0.1');
+  const hazopCause = await (await box('What starts it')).getAttribute('value');
+  assert.ok(hazopCause.trim().length > 0, 'HAZOP cause text came over');
+  await pick('select[aria-label="Use a usual value"]', 'Pump or compressor stops');
+  assert.equal(await (await box('What starts it')).getAttribute('value'), hazopCause, 'picking a usual value must keep the HAZOP cause wording');
+  assert.equal(await (await box('How often, per year')).getAttribute('value'), '0.1', 'picking a usual value sets frequency to 0.1');
   assert.match(await answer(), /Gap: .* RRF needed/);
   assert.match(await driver.findElement(By.css('.equation')).getText(), /1\.00E-01 \/yr[\s\S]*1\.00E-05 \/yr/);
   const layers = await driver.findElements(By.css('[aria-label="Layer"]'));
@@ -196,6 +200,13 @@ try {
   await click('LOPA');
   assert.equal(await answer(), 'Target met');
   assert.equal(await (await box('Action owner')).getAttribute('value'), 'Sam');
+
+  // On a blank LOPA sheet, picking a usual value fills in both the event name and frequency.
+  await click('New LOPA sheet');
+  assert.equal(await (await box('What starts it')).getAttribute('value'), '');
+  await pick('select[aria-label="Use a usual value"]', 'Pump or compressor stops');
+  assert.equal(await (await box('What starts it')).getAttribute('value'), 'Pump or compressor stops');
+  assert.equal(await (await box('How often, per year')).getAttribute('value'), '0.1');
   console.log('LOPA app test passed');
 } catch (error) {
   await shot('lopa-failed').catch(() => {});

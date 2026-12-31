@@ -75,7 +75,8 @@ export type LiveCtx = {
 };
 
 export const NARROWEST: Record<Width, number> = { narrow: 96, normal: 124, wide: 164 };
-export const RATING_WIDTHS: Record<Width, number> = { narrow: 120, normal: 134, wide: 158 };
+export const RATING_WIDTHS: Record<Width, number> = { narrow: 146, normal: 158, wide: 178 };
+export const MULTI_RATING_WIDTHS: Record<Width, number> = { narrow: 184, normal: 196, wide: 214 };
 export const HEAD_WIDTH = 48;
 export const STRIP_WIDTH = 276;
 export const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;

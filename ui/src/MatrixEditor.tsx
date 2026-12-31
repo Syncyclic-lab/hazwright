@@ -122,16 +122,17 @@ export function MatrixEditor({ entries, send, files }: SetupProps) {
           state={count(matrix.risks.length, 'rank')}
           open
         >
+          <div className="list-scroll">
           <table className="list">
             <thead>
               <tr>
                 <th className="narrow">Colour</th>
-                <th>Name</th>
-                <th className="wide">What the company requires</th>
-                <th className="narrow" title="Quality checks require a recommendation (or LOPA) for this rank">Needs rec</th>
-                <th className="narrow" title="Quality checks require a linked LOPA sheet for this rank">Needs LOPA</th>
-                <th className="narrow" title="Recommendations at this rank require an owner and due date">Owner / Due</th>
-                <th className="narrow" title="Suggested due-date window in days for recommendations at this rank">Target days</th>
+                <th className="rank-name">Name</th>
+                <th className="rank-action">What the company requires</th>
+                <th className="rank-check" title="Quality checks require a recommendation (or LOPA) for this rank">Needs rec</th>
+                <th className="rank-check" title="Quality checks require a linked LOPA sheet for this rank">Needs LOPA</th>
+                <th className="rank-check" title="Recommendations at this rank require an owner and due date">Owner / Due</th>
+                <th className="rank-days" title="Suggested due-date window in days for recommendations at this rank">Target days</th>
                 <th className="narrow" />
               </tr>
             </thead>
@@ -151,15 +152,16 @@ export function MatrixEditor({ entries, send, files }: SetupProps) {
                         onCommit={(value) => change({ change: 'setRisk', id: risk.id, field: 'color', value })}
                       />
                     </td>
-                    <td>
+                    <td className="rank-name">
                       <Field
+                        className="rank-name-input"
                         label="Rank name"
                         disabled={off}
                         value={risk.name}
                         onCommit={(value) => change({ change: 'setRisk', id: risk.id, field: 'name', value })}
                       />
                     </td>
-                    <td>
+                    <td className="rank-action">
                       <Field
                         label={`Required action for ${risk.name}`}
                         disabled={off}
@@ -167,7 +169,7 @@ export function MatrixEditor({ entries, send, files }: SetupProps) {
                         onCommit={(value) => change({ change: 'setRisk', id: risk.id, field: 'action', value })}
                       />
                     </td>
-                    <td>
+                    <td className="rank-check">
                       <input
                         type="checkbox"
                         aria-label={`Requires recommendation for ${risk.name}`}
@@ -178,7 +180,7 @@ export function MatrixEditor({ entries, send, files }: SetupProps) {
                         }
                       />
                     </td>
-                    <td>
+                    <td className="rank-check">
                       <input
                         type="checkbox"
                         aria-label={`Requires LOPA for ${risk.name}`}
@@ -189,7 +191,7 @@ export function MatrixEditor({ entries, send, files }: SetupProps) {
                         }
                       />
                     </td>
-                    <td>
+                    <td className="rank-check">
                       <input
                         type="checkbox"
                         aria-label={`Requires owner and due date for ${risk.name}`}
@@ -200,8 +202,9 @@ export function MatrixEditor({ entries, send, files }: SetupProps) {
                         }
                       />
                     </td>
-                    <td>
+                    <td className="rank-days">
                       <Field
+                        className="rank-days-input"
                         label={`Target due days for ${risk.name}`}
                         placeholder="—"
                         disabled={off}
@@ -209,7 +212,7 @@ export function MatrixEditor({ entries, send, files }: SetupProps) {
                         onCommit={(value) => change({ change: 'setRisk', id: risk.id, field: 'suggestedDueDays', value })}
                       />
                     </td>
-                    <td>
+                    <td className="narrow">
                       <Button
                         kind="subtle"
                         disabled={off || matrix.risks.length <= 2}
@@ -223,6 +226,7 @@ export function MatrixEditor({ entries, send, files }: SetupProps) {
               })}
             </tbody>
           </table>
+          </div>
           <Button disabled={off || matrix.risks.length >= 8} onClick={() => change({ change: 'addRisk' })}>
             Add rank
           </Button>
@@ -531,10 +535,25 @@ function Names({
 }: PartProps & { title: string; add: string; list: NameList; max: number }) {
   const off = matrix.locked;
   const names = matrix[list];
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const pendingLenRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (pendingLenRef.current !== null && names.length > pendingLenRef.current) {
+      pendingLenRef.current = null;
+      const inputs = wrapRef.current?.querySelectorAll<HTMLInputElement>('input.field');
+      const last = inputs?.[inputs.length - 1];
+      if (last) {
+        last.focus();
+        last.select();
+      }
+    }
+  }, [names.length]);
+
   const uses = (id: string) => (key: string) =>
     list === 'categories' ? key.endsWith(`.s.${id}`) : key.startsWith(`risk.${id}.`);
   return (
-    <>
+    <div ref={wrapRef}>
       {names.map((entry) => (
         <div className="named" key={entry.id}>
           <Field
@@ -555,10 +574,13 @@ function Names({
       <Button
         kind="secondary"
         disabled={off || names.length >= max}
-        onClick={() => change({ change: 'addName', list })}
+        onClick={() => {
+          pendingLenRef.current = names.length;
+          change({ change: 'addName', list });
+        }}
       >
         {add}
       </Button>
-    </>
+    </div>
   );
 }

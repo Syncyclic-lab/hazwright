@@ -402,6 +402,7 @@ describe('makeWorkbook (.xlsx)', () => {
     const hazopRows = readSheetRows(hazopDoc, shared);
     expect(hazopRows[0]).toEqual([
       'Node',
+      'Design intent',
       'P&ID',
       'Deviation',
       'No.',
@@ -415,6 +416,8 @@ describe('makeWorkbook (.xlsx)', () => {
     ]);
     const hazopText = hazopRows.flat().join('\n');
     expect(hazopText).toContain('Separator V-101 <HP> & "Feed"');
+    expect(hazopText).toContain('Separate gas/oil phase');
+    expect(hazopText).toContain('Boost feed pressure');
     expect(hazopText).toContain('Pump P-202 🚀');
     expect(hazopText).toContain('LV-101 fails closed while inflow > outflow');
     expect(hazopText).toContain('Pump dead-heading & seal failure 🔥');
@@ -727,5 +730,205 @@ describe('makeWorkbook (.xlsx)', () => {
     const guardRows = readSheetRows(parseXmlStrict('xl/worksheets/sheet5.xml', files['xl/worksheets/sheet5.xml']!), shared);
     expect(guardRows[1]![3]).toBe('1.1.1a, 1.1.1b');
     expect(guardRows[1]![4]).toBe('Feed Drum V-101');
+  });
+
+  test('matches the real-exporter Rust round-trip fixture headings and HAZOP cells', async () => {
+    const setting = (id: string, detail: unknown) => entry('setup', { id, detail: JSON.stringify(detail) });
+    const matrix = {
+      severities: [
+        { id: 's1', code: '1', name: 'Minor', description: '', byCategory: {}, perYear: null },
+        { id: 's2', code: '2', name: 'Moderate', description: '', byCategory: {}, perYear: null },
+        { id: 's3', code: '3', name: 'Serious', description: '', byCategory: {}, perYear: null },
+        { id: 's4', code: '4', name: 'Major', description: '', byCategory: {}, perYear: null },
+        { id: 's5', code: '5', name: 'Catastrophic', description: '', byCategory: {}, perYear: null },
+      ],
+      likelihoods: [
+        { id: 'l1', code: 'A', name: 'Remote', description: '', byCategory: {}, perYear: 0.0001 },
+        { id: 'l2', code: 'B', name: 'Unlikely', description: '', byCategory: {}, perYear: 0.001 },
+        { id: 'l3', code: 'C', name: 'Possible', description: '', byCategory: {}, perYear: 0.01 },
+        { id: 'l4', code: 'D', name: 'Likely', description: '', byCategory: {}, perYear: 0.1 },
+        { id: 'l5', code: 'E', name: 'Frequent', description: '', byCategory: {}, perYear: 1.0 },
+      ],
+      risks: [
+        { id: 'low', name: 'Low', color: '#dbeafe', action: 'No further action needed.' },
+        { id: 'medium', name: 'Medium', color: '#fef3c7', action: 'Reduce if it is practical to do so.' },
+        { id: 'high', name: 'High', color: '#fed7aa', action: 'Action required, with an owner and a date.' },
+        { id: 'extreme', name: 'Extreme', color: '#fecdd3', action: 'Action required before operation continues.' },
+      ],
+      categories: [
+        { id: 'people', name: 'People' },
+        { id: 'environment', name: 'Environment' },
+      ],
+      stages: [
+        { id: 'before', name: 'Before safeguards' },
+        { id: 'after', name: 'After safeguards' },
+      ],
+      cells: [
+        ['low', 'low', 'low', 'medium', 'medium'],
+        ['low', 'low', 'medium', 'medium', 'high'],
+        ['low', 'medium', 'medium', 'high', 'high'],
+        ['medium', 'medium', 'high', 'high', 'extreme'],
+        ['medium', 'high', 'high', 'extreme', 'extreme'],
+      ],
+      severityOnRows: false,
+      locked: false,
+    };
+    const columns = [
+      { id: 'cause', name: 'Cause', type: 'text', choices: [], width: 'normal', hidden: false, builtin: true },
+      { id: 'consequence', name: 'Consequence', type: 'text', choices: [], width: 'normal', hidden: false, builtin: true },
+      { id: 'risk:before', name: 'Before safeguards', type: 'risk', choices: [], width: 'narrow', hidden: false, builtin: false },
+      { id: 'safeguards', name: 'Safeguards', type: 'text', choices: [], width: 'normal', hidden: false, builtin: true },
+      { id: 'risk:after', name: 'After safeguards', type: 'risk', choices: [], width: 'narrow', hidden: false, builtin: false },
+      { id: 'recommendations', name: 'Recommendations', type: 'text', choices: [], width: 'normal', hidden: false, builtin: true },
+    ];
+    const nodeFields = [
+      { id: 'drawing', name: 'P&ID', type: 'text', choices: [], width: 'narrow', hidden: false, builtin: false },
+      { id: 'conditions', name: 'Design Conditions', type: 'text', choices: [], width: 'normal', hidden: false, builtin: false },
+    ];
+    const node = entry('node', {
+      text: 'Truck unloading: transfer hose to V-101 inlet',
+      detail: 'Transfer liquid propane from road tanker to V-101 at 150 gpm',
+      position: 0,
+      values: { 'col.drawing': 'PID-100 rev C', 'col.conditions': '250 psig / -20 to 130 F' },
+    });
+    const devNoFlow = entry('deviation', { parent: node.id, text: 'No flow', position: 0 });
+    const devLessFlow = entry('deviation', { parent: node.id, text: 'Less flow', position: 1 });
+    const c1 = entry('cause', { parent: devNoFlow.id, text: 'XV-101 closes during transfer (instrument air failure)', position: 0 });
+    const s1a = entry('scenario', {
+      parent: c1.id,
+      detail: 'P-101 deadheads; seal failure releases LPG, flash fire',
+      position: 0,
+      values: {
+        'risk.before.s.people': 's4',
+        'risk.before.s.environment': 's2',
+        'risk.before.l': 'l3',
+        'risk.after.s.people': 's4',
+        'risk.after.s.environment': 's2',
+        'risk.after.l': 'l2',
+      },
+    });
+    const s1b = entry('scenario', {
+      parent: c1.id,
+      detail: 'Hose over-pressured between P-101 and closed XV-101; hose rupture, pool fire',
+      position: 1,
+      values: {
+        'risk.before.s.people': 's5',
+        'risk.before.s.environment': 's3',
+        'risk.before.l': 'l2',
+      },
+    });
+    const sg1 = entry('safeguard', { text: 'PSV-101 relief on V-101' });
+    const sg2 = entry('safeguard', { text: 'Excess flow valve EFV-101' });
+    const rec1 = entry('recommendation', { text: 'Add low-flow trip on P-101 (FSL-101) with 5 s delay' });
+    const entries = toEntries([
+      setting('setup:matrix', matrix),
+      setting('setup:hazop', { columns, nodeFields, nodeTypes: [], guidewords: [], parameters: [] }),
+      setting('setup:report', { ...EMPTY, emptyDeviations: true }),
+      node, devNoFlow, devLessFlow, c1, s1a, s1b, sg1, sg2, rec1,
+      entry('link', { parent: s1a.id, item: sg1.id }),
+      entry('link', { parent: s1a.id, item: sg2.id }),
+      entry('link', { parent: s1a.id, item: rec1.id }),
+      entry('link', { parent: s1b.id, item: sg1.id }),
+    ]);
+
+    const bytes = makeWorkbook(entries, 'Propane Unloading HAZOP', '2026-12-30');
+    const fsSpec = 'node:fs';
+    const fs = (await import(/* @vite-ignore */ fsSpec)) as {
+      existsSync: (p: URL) => boolean;
+      readFileSync: (p: URL) => Uint8Array;
+      writeFileSync: (p: URL, data: Uint8Array) => void;
+    };
+    const fixtureUrl = new URL('../../crates/hazwright-import/tests/fixtures/hazwright-roundtrip.xlsx', import.meta.url);
+    const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
+    if (env?.UPDATE_ROUNDTRIP_FIXTURE === '1') {
+      fs.writeFileSync(fixtureUrl, bytes);
+    }
+    expect(fs.existsSync(fixtureUrl), `Fixture missing at ${fixtureUrl.pathname}`).toBe(true);
+
+    const extractHazopRows = (buf: Uint8Array) => {
+      const files = unzipSync(buf);
+      const shared = readSharedStrings(parseXmlStrict('xl/sharedStrings.xml', files['xl/sharedStrings.xml']!));
+      const wb = parseXmlStrict('xl/workbook.xml', files['xl/workbook.xml']!);
+      const rels = parseXmlStrict('xl/_rels/workbook.xml.rels', files['xl/_rels/workbook.xml.rels']!);
+      const targets = new Map(
+        Array.from(rels.getElementsByTagName('Relationship')).map((r) => [r.getAttribute('Id'), r.getAttribute('Target')]),
+      );
+      const hazopSheet = Array.from(wb.getElementsByTagName('sheet')).find((s) => s.getAttribute('name') === 'HAZOP');
+      const target = targets.get(hazopSheet?.getAttribute('r:id') ?? '')!;
+      return readSheetRows(parseXmlStrict(`xl/${target}`, files[`xl/${target}`]!), shared);
+    };
+
+    const actualRows = extractHazopRows(bytes);
+    const fixtureRows = extractHazopRows(new Uint8Array(fs.readFileSync(fixtureUrl)));
+    expect(actualRows).toEqual(fixtureRows);
+    expect(actualRows[0]).toEqual([
+      'Node',
+      'Design intent',
+      'P&ID',
+      'Design Conditions',
+      'Deviation',
+      'No.',
+      'Cause',
+      'Consequence',
+      'Before safeguards',
+      'Safeguards',
+      'After safeguards',
+      'Recommendations',
+    ]);
+  });
+
+  test('LOPA sheet Warnings cell includes tag independence warnings when a tag is double-counted', () => {
+    const setting = (id: string, detail: unknown) => entry('setup', { id, detail: JSON.stringify(detail) });
+    const matrix = {
+      severities: [{ id: 's1', code: '4', name: 'Major', description: '', byCategory: {}, perYear: null }],
+      likelihoods: [{ id: 'l1', code: 'C', name: 'Possible', description: '', byCategory: {}, perYear: 0.01 }],
+      risks: [{ id: 'high', name: 'High', color: '#fed7aa', action: '' }],
+      categories: [{ id: 'people', name: 'People' }],
+      stages: [{ id: 'before', name: 'Before safeguards' }],
+      cells: [['high']],
+      severityOnRows: false,
+      locked: false,
+    };
+    const lopaSetup = {
+      events: [],
+      layers: [],
+      modifiers: [],
+      checks: [{ id: 'ind', name: 'Independent' }],
+      requireChecks: true,
+      showModifiers: false,
+      numbers: 'probability',
+      names: { modifiers: 'Modifiers', layers: 'Protection layers' },
+      targets: { s1: 0.0001 },
+      columns: [],
+    };
+    const sheet = entry('lopa', {
+      text: 'Overpressure Scenario',
+      values: { 'lopa.event': 'Control valve fails open', 'lopa.frequency': '0.1', 'lopa.severity': 's1' },
+    });
+    const lay1 = entry('layer', {
+      parent: sheet.id,
+      text: 'Primary credit for PSV-101',
+      values: { 'lopa.pfd': '0.01', 'lopa.check.ind': '1' },
+    });
+    const lay2 = entry('layer', {
+      parent: sheet.id,
+      text: 'Backup relief PSV-101',
+      values: { 'lopa.pfd': '0.01', 'lopa.check.ind': '1' },
+    });
+    const entries = toEntries([
+      setting('setup:matrix', matrix),
+      setting('setup:lopa', lopaSetup),
+      sheet,
+      lay1,
+      lay2,
+    ]);
+    const bytes = makeWorkbook(entries, 'LOPA Independence Export', '2026-12-30');
+    const files = unzipSync(bytes);
+    const shared = readSharedStrings(parseXmlStrict('xl/sharedStrings.xml', files['xl/sharedStrings.xml']!));
+    const lopaRows = readSheetRows(parseXmlStrict('xl/worksheets/sheet4.xml', files['xl/worksheets/sheet4.xml']!), shared);
+    const warnIdx = lopaRows[0]!.indexOf('Warnings');
+    expect(warnIdx).toBeGreaterThan(-1);
+    expect(lopaRows[1]![warnIdx]).toContain('double-counted');
+    expect(lopaRows[1]![warnIdx]).toContain('PSV-101');
   });
 });

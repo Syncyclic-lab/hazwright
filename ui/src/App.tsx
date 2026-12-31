@@ -216,6 +216,8 @@ export function App() {
   const [recovering, setRecovering] = useState(false);
   const [note, setNote] = useState('');
   const [noteUndo, setNoteUndo] = useState(false);
+  const recoveryNoteRef = useRef('');
+  const historyNoteRef = useRef('');
   const [unsaved, setUnsaved] = useState<Unsaved[]>([]);
   const [density, switchDensity] = useDensity();
   const [activeScenarioId, setActiveScenarioId] = useState<string | null>(null);
@@ -359,14 +361,29 @@ export function App() {
     [receive],
   );
 
+  const clearTransientNotice = useCallback(() => {
+    const rec = recoveryNoteRef.current;
+    const hist = historyNoteRef.current;
+    if (!rec && !hist) return;
+    recoveryNoteRef.current = '';
+    historyNoteRef.current = '';
+    setNote((cur) => {
+      let next = cur;
+      if (rec) next = next === rec ? '' : next.replace(rec, '').trim();
+      if (hist && next === hist) next = '';
+      return next;
+    });
+  }, []);
+
   const send = useCallback(
     (action: Action, after?: (patch: Patch) => void) => {
       setRestored(null);
+      clearTransientNotice();
       draftCopy.cancel();
       typing.current = { scenario: typing.current.scenario, cell: null, text: '' };
       run(() => applyInQueue(action, after));
     },
-    [applyInQueue, draftCopy, run],
+    [applyInQueue, clearTransientNotice, draftCopy, run],
   );
 
   const updateSection = useCallback(
@@ -377,11 +394,19 @@ export function App() {
         const curEntries = studyRef.current?.entries ?? entriesRef.current;
         const json = buildJson(curEntries);
         if (json === null) return;
+        clearTransientNotice();
         await applyInQueue({ do: 'setSection', section, json }, after);
       });
     },
-    [applyInQueue, draftCopy, run],
+    [applyInQueue, clearTransientNotice, draftCopy, run],
   );
+
+  useEffect(() => {
+    const hist = historyNoteRef.current;
+    if (!hist) return;
+    historyNoteRef.current = '';
+    setNote((cur) => (cur === hist ? '' : cur));
+  }, [view]);
 
   const saveSection = useCallback((section: SectionName, json: string) => send({ do: 'setSection', section, json }), [send]);
 
@@ -436,6 +461,7 @@ export function App() {
       setSheetId(where?.kind === 'lopa' ? where.id : '');
       resetTransient();
       const recovered = where && draft?.text ? `Recovered what you were typing: “${draft.text}”. Press Enter to keep it.` : '';
+      recoveryNoteRef.current = recovered;
       setNote([opened.notice, recovered].filter(Boolean).join(' '));
       setNoteUndo(false);
       const firstDev = idx.nodes[0] ? idx.childrenOf(idx.nodes[0].id)[0] : undefined;
@@ -885,8 +911,17 @@ export function App() {
   const history = (way: 'undo' | 'redo') => {
     const { cell } = flush();
     run(async () => {
-      receive(await (way === 'undo' ? api.undo() : api.redo()));
+      const label = way === 'undo' ? studyRef.current?.undo : studyRef.current?.redo;
+      const patch = await (way === 'undo' ? api.undo() : api.redo());
+      receive(patch);
       if (way === 'undo') setNoteUndo(false);
+      if (patch.changes.length > 0 && label) {
+        const msg = way === 'undo' ? `Undid: ${label}` : `Redid: ${label}`;
+        recoveryNoteRef.current = '';
+        historyNoteRef.current = msg;
+        setNote(msg);
+        setNoteUndo(false);
+      }
       focusNext.current = cell;
     });
   };

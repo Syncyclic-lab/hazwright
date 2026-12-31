@@ -88,6 +88,10 @@ jobs:
         run: xvfb-run -a -s "-screen 0 1400x900x24" node tests/audit3-app.mjs
         env:
           SHOTS: linux-audit3-shots
+      - name: Run Audit-4 solo HAZOP usability E2E checks (Linux)
+        run: xvfb-run -a -s "-screen 0 1400x900x24" node tests/audit4-app.mjs
+        env:
+          SHOTS: linux-audit4-shots
       - name: Run LAN Guest real-browser E2E checks (Linux)
         run: xvfb-run -a -s "-screen 0 1400x900x24" node tests/lan-guest.mjs
         env:
@@ -103,6 +107,12 @@ jobs:
         with:
           name: linux-audit3-shots
           path: linux-audit3-shots
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-audit4-shots
+          path: linux-audit4-shots
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: always()
@@ -152,6 +162,10 @@ jobs:
         run: node tests/audit3-app.mjs
         env:
           SHOTS: win-audit3-shots
+      - name: Run Audit-4 solo HAZOP usability E2E checks (Windows WebView2)
+        run: node tests/audit4-app.mjs
+        env:
+          SHOTS: win-audit4-shots
       - name: Run LAN Guest real-browser E2E checks (Windows WebView2)
         run: node tests/lan-guest.mjs
         env:
@@ -167,6 +181,12 @@ jobs:
         with:
           name: win-audit3-shots
           path: win-audit3-shots
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: win-audit4-shots
+          path: win-audit4-shots
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: always()

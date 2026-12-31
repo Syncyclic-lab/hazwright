@@ -12,7 +12,7 @@ const setOf = (s: string) => new Set(s.split(' '));
 const REJECTED = setOf('SIL LOPA HAZOP PHA ISO IEC API ASME OSHA NFPA ANSI ASTM IEEE NACE EPA DOT REV VER NODE CASE STEP LINE AREA UNIT TIER PART ITEM PAGE FIG TAB SEC REF DOC CAT ZONE RISK PFD RRF MAWP PSIG PSIA BARG BARA KPA MPA GPM SCFM RPM DEG VOL PH NO ID JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC MON TUE WED THU FRI SAT SUN FY QTR');
 const RELIEF = setOf('PSV PRV PSE PVRV TSV ERV VRV RD RV');
 const SIS = setOf('SIS SIF ESD ESDV SDV HS UZ XZ');
-const VALVE = setOf('XV FV LV PV TV AV CV HV ZV UV KV BV GV DV SV MOV SOV AOV POV FCV LCV PCV TCV ACV BDV CKV NRV');
+const VALVE = setOf('XV FV LV PV TV AV CV HV ZV UV KV BV GV DV SV MOV SOV AOV POV FCV LCV PCV TCV ACV BDV CKV NRV EFV');
 const EQ1 = setOf('P R E V T C K D H B F M S G A W');
 const EQN = setOf('TK HX HE EX RX PU CP BL FN AG MX FL SEP COL DR VS ST EQ COMP PUMP');
 const OTHER = setOf('BPCS DCS PLC UPS MCC SWG GEN PKG SKD UTL FLR INC');
@@ -80,7 +80,48 @@ export function extractTags(text: string): string[] {
   return out ?? [];
 }
 
-type Slots = { t?: string[]; td?: string[]; lopa?: string[]; full?: string[] };
+const PROTECTIVE_CATEGORIES = new Set<TagCategory>(['Relief/PSV', 'Valve', 'SIS/Interlock', 'Alarm', 'BPCS/Control']);
+const LOCATION_PREP_RE = /\b(?:on|at|in|of)\s+(?:the\s+)?$/i;
+
+/**
+ * Extracts credited safeguard / IPL device tags from a safeguard or LOPA layer description.
+ * When the text names at least one valve, instrument, or relief tag, equipment tags that
+ * only appear after location prepositions ("on", "at", "in", "of") are excluded so the
+ * protected vessel/equipment (e.g. "PSV-101 relief on V-101") is not credited as a safeguard.
+ */
+export function extractSafeguardTags(text: string): string[] {
+  if (!text) return [];
+  const occurrences: { tag: string; parsed: ParsedTag; afterPrep: boolean }[] = [];
+  let hasProtective = false;
+  let m: RegExpExecArray | null;
+  TAG_RE.lastIndex = 0;
+  while ((m = TAG_RE.exec(text)) !== null) {
+    const [, rp, sep, num, rs] = m, ex = sep === '-' || sep === '_';
+    if (!ex && rp !== rp.toUpperCase()) continue;
+    const p = rp.toUpperCase();
+    if (!isKnown(p, ex)) continue;
+    const s = rs.toUpperCase();
+    if (!ex && rs && rs !== s) continue;
+    const afterPrep = LOCATION_PREP_RE.test(text.slice(0, m.index));
+    for (const part of s.includes('/') ? s.split('/').filter(Boolean) : [s]) {
+      const tag = `${p}-${num}${part}`;
+      const parsed = parseTagLoop(tag);
+      if (PROTECTIVE_CATEGORIES.has(parsed.category)) hasProtective = true;
+      occurrences.push({ tag, parsed, afterPrep });
+    }
+  }
+  if (!occurrences.length) return [];
+  const unprefixed = new Set<string>();
+  for (const o of occurrences) if (!o.afterPrep) unprefixed.add(o.tag);
+  const seen = new Set<string>(), out: string[] = [];
+  for (const o of occurrences) {
+    if (hasProtective && o.parsed.category === 'Rotating/Fixed Equipment' && !unprefixed.has(o.tag)) continue;
+    if (!seen.has(o.tag)) { seen.add(o.tag); out.push(o.tag); }
+  }
+  return out;
+}
+
+type Slots = { t?: string[]; sg?: string[]; td?: string[]; lopa?: string[]; full?: string[] };
 const entrySlots = new WeakMap<object, Slots>();
 const pidSlots = new WeakMap<object, string[]>();
 const pidRecCache = new WeakMap<object, PidStudioData>();
@@ -93,7 +134,7 @@ const bag = (...ps: (string | undefined)[]) => {
 function slotOf(e: Entry, k: keyof Slots): string[] {
   let s = entrySlots.get(e);
   if (!s) entrySlots.set(e, (s = {}));
-  return (s[k] ??= k === 't' ? bag(e.text) : k === 'td' ? bag(e.text, e.detail) : k === 'lopa' ? bag(e.text, e.detail, e.values[KEY.event]) : bag(e.text, e.detail, ...Object.values(e.values)));
+  return (s[k] ??= k === 't' ? bag(e.text) : k === 'sg' ? (extractSafeguardTags(e.text).length ? extractSafeguardTags(e.text) : NO_TAGS) : k === 'td' ? bag(e.text, e.detail) : k === 'lopa' ? bag(e.text, e.detail, e.values[KEY.event]) : bag(e.text, e.detail, ...Object.values(e.values)));
 }
 const pidTags = (o: object, a?: string, b?: string) => { let h = pidSlots.get(o); if (!h) pidSlots.set(o, (h = bag(a, b))); return h; };
 function getPid(entries: Entries, st?: PidStudioData): PidStudioData {
@@ -174,7 +215,7 @@ export type TagIndependenceWarning = { id: string; kind: IndependenceWarningKind
 export function auditLopaSheetTagIndependence(sheet: Entry, causeText: string, index: Index, setup: LopaSetup = EMPTY_SETUP): TagIndependenceWarning[] {
   const out: TagIndependenceWarning[] = [], sheetTitle = sheet.text.trim() || 'Untitled LOPA sheet';
   const cSet = new Set<string>(), cLoops = new Map<string, ParsedTag[]>();
-  for (const t of extractTags([causeText, sheet.values[KEY.event] ?? '', sheet.text].filter(Boolean).join(' '))) {
+  for (const t of extractTags([causeText, sheet.values[KEY.event] ?? ''].filter(Boolean).join(' '))) {
     const p = parseTagLoop(t); cSet.add(p.normalized);
     if (p.isInstrumentLoop) cLoops.set(p.family, [...(cLoops.get(p.family) ?? []), p]);
   }
@@ -182,7 +223,7 @@ export function auditLopaSheetTagIndependence(sheet: Entry, causeText: string, i
   const byTag = new Map<string, [Entry, ParsedTag][]>(), byLoop = new Map<string, [Entry, ParsedTag][]>();
   for (const l of index.childrenOf(sheet.id)) {
     if (l.kind !== 'layer' || notCounted(layerInput(l, setup), setup) !== null) continue;
-    const ts = slotOf(l, 't').map(parseTagLoop);
+    const ts = slotOf(l, 'sg').map(parseTagLoop);
     counted.push([l, ts]); names.set(l.id, l.text.trim());
     for (const p of ts) {
       byTag.set(p.normalized, [...(byTag.get(p.normalized) ?? []), [l, p]]);
@@ -267,7 +308,7 @@ export function buildSceRegister(entries: Entries, index: Index, pidState?: PidS
   for (const slot of walkScenarios(entries, index)) {
     const nf = nMeta.get(slot.node.id)!;
     for (const { link, item } of linkedItems(entries, index, slot.scenario.id, 'safeguard')) {
-      for (const tag of slotOf(item, 't')) {
+      for (const tag of slotOf(item, 'sg')) {
         const a = get(tag); a.nodes.set(slot.node.id, nf); a.sg++;
         const ck = `${slot.scenario.id}:${link.id}`;
         if (!a.cks.has(ck)) {
@@ -292,7 +333,7 @@ export function buildSceRegister(entries: Entries, index: Index, pidState?: PidS
     const sn = si + 1, st = sh.text.trim() || `LOPA-${String(sn).padStart(2, '0')}`, ln = nMeta.get(causeOf(entries, sh)?.node.id ?? '');
     for (const l of index.childrenOf(sh.id)) {
       if (l.kind !== 'layer') continue;
-      const ts = slotOf(l, 't');
+      const ts = slotOf(l, 'sg');
       if (!ts.length) continue;
       const inp = layerInput(l, setup), reason = notCounted(inp, setup), pv = asChance(inp.pfd);
       const rrf = pv !== null && pv > 0 ? Number((1 / pv).toPrecision(4)) : null;

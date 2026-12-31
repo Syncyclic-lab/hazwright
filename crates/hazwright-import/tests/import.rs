@@ -1085,3 +1085,159 @@ fn openpha_cause_with_multiple_consequences_emits_one_cause_and_multiple_scenari
     assert_eq!(scenarios[0].detail, "Relief valve lifts");
     assert_eq!(scenarios[1].detail, "Vessel rupture");
 }
+
+#[test]
+fn real_hazwright_excel_export_round_trips_categories_node_fields_empty_deviations_and_subrows() {
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hazwright-roundtrip.xlsx");
+    let plan = hazwright_import::Plan { review_column: false, ..Default::default() };
+
+    let p = preview(&fixture, Some(plan.clone()), None).unwrap();
+    assert_eq!(p.report.counts.nodes, 1, "expected 1 node, got {:?}", p.report.counts);
+    assert_eq!(p.report.counts.deviations, 2, "expected 2 deviations, got {:?}", p.report.counts);
+    assert_eq!(
+        p.report.counts.causes, 1,
+        "expected 1 cause (empty deviation must not create a cause), got {:?}",
+        p.report.counts
+    );
+    assert_eq!(p.report.counts.consequences, 2, "expected 2 consequences, got {:?}", p.report.counts);
+
+    let dir = tempfile::tempdir().unwrap();
+    let done = create(&fixture, Some(plan), None, &dir.path().join("Roundtrip.hazw"), "Roundtrip").unwrap();
+    let records = &done.opened.records;
+
+    let matrix: hazwright_core::Matrix =
+        records.iter().find(|r| r.id == "setup:matrix").map(|r| serde_json::from_str(&r.detail).unwrap()).unwrap();
+    assert_eq!(
+        matrix.categories.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
+        vec!["People", "Environment"],
+        "missing Environment category should be added to matrix"
+    );
+    let people_id = &matrix.categories[0].id;
+    let env_id = &matrix.categories[1].id;
+
+    let hazop: hazwright_core::HazopSetup =
+        records.iter().find(|r| r.id == "setup:hazop").map(|r| serde_json::from_str(&r.detail).unwrap()).unwrap();
+    let pid_field = hazop.node_fields.iter().find(|f| f.name == "P&ID").expect("P&ID should be a node field");
+    let cond_field = hazop
+        .node_fields
+        .iter()
+        .find(|f| f.name == "Design Conditions")
+        .expect("Design Conditions should be a node field");
+    let row_col_names: Vec<&str> = hazop.columns.iter().map(|c| c.name.as_str()).collect();
+    assert!(!row_col_names.contains(&"P&ID"), "P&ID leaked into row columns: {row_col_names:?}");
+    assert!(
+        !row_col_names.contains(&"Design Conditions"),
+        "Design Conditions leaked into row columns: {row_col_names:?}"
+    );
+    assert!(
+        !row_col_names.iter().any(|n| n.contains("as written")),
+        "unexpected 'as written' fallback column: {row_col_names:?}"
+    );
+
+    let nodes: Vec<_> = records.iter().filter(|r| r.kind == Kind::Node).collect();
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(nodes[0].text, "Truck unloading: transfer hose to V-101 inlet");
+    assert_eq!(nodes[0].detail, "Transfer liquid propane from road tanker to V-101 at 150 gpm");
+    assert_eq!(nodes[0].values.get(&format!("col.{}", pid_field.id)).map(String::as_str), Some("PID-100 rev C"));
+    assert_eq!(
+        nodes[0].values.get(&format!("col.{}", cond_field.id)).map(String::as_str),
+        Some("250 psig / -20 to 130 F")
+    );
+
+    let devs: Vec<_> = records.iter().filter(|r| r.kind == Kind::Deviation).collect();
+    assert_eq!(devs.len(), 2);
+    let dev_no_flow = devs.iter().find(|d| d.text == "No flow").expect("No flow deviation");
+    let dev_less_flow = devs.iter().find(|d| d.text == "Less flow").expect("Less flow deviation");
+
+    let causes: Vec<_> = records.iter().filter(|r| r.kind == Kind::Cause).collect();
+    assert_eq!(causes.len(), 1);
+    assert_eq!(causes[0].parent.as_deref(), Some(dev_no_flow.id.as_str()));
+    assert_eq!(causes[0].text, "XV-101 closes during transfer (instrument air failure)");
+    assert!(
+        !records.iter().any(|r| r.parent.as_deref() == Some(dev_less_flow.id.as_str())),
+        "empty deviation Less flow must have no causes or scenarios"
+    );
+
+    let scenarios: Vec<_> = records.iter().filter(|r| r.kind == Kind::Scenario).collect();
+    assert_eq!(scenarios.len(), 2);
+    assert_eq!(scenarios[0].detail, "P-101 deadheads; seal failure releases LPG, flash fire");
+    assert_eq!(scenarios[0].values.get(&format!("risk.before.s.{people_id}")).map(String::as_str), Some("s4"));
+    assert_eq!(scenarios[0].values.get(&format!("risk.before.s.{env_id}")).map(String::as_str), Some("s2"));
+    assert_eq!(scenarios[0].values.get("risk.before.l").map(String::as_str), Some("l3"));
+    assert_eq!(scenarios[0].values.get(&format!("risk.after.s.{people_id}")).map(String::as_str), Some("s4"));
+    assert_eq!(scenarios[0].values.get(&format!("risk.after.s.{env_id}")).map(String::as_str), Some("s2"));
+    assert_eq!(scenarios[0].values.get("risk.after.l").map(String::as_str), Some("l2"));
+
+    assert_eq!(scenarios[1].detail, "Hose over-pressured between P-101 and closed XV-101; hose rupture, pool fire");
+    assert_eq!(scenarios[1].values.get(&format!("risk.before.s.{people_id}")).map(String::as_str), Some("s5"));
+    assert_eq!(scenarios[1].values.get(&format!("risk.before.s.{env_id}")).map(String::as_str), Some("s3"));
+    assert_eq!(scenarios[1].values.get("risk.before.l").map(String::as_str), Some("l2"));
+    assert!(!scenarios[1].values.contains_key("risk.after.l"));
+}
+
+#[test]
+fn hazwright_excel_unknown_rating_code_keeps_text_and_warns_in_report() {
+    let sheets = vec![
+        (
+            "Summary",
+            vec![vec!["Custom Matrix Study"], vec!["Study details", "Value"], vec!["Exported by", "Hazwright"]],
+        ),
+        (
+            "HAZOP",
+            vec![
+                vec![
+                    "Node",
+                    "Deviation",
+                    "No.",
+                    "Cause",
+                    "Consequence",
+                    "Before safeguards",
+                    "Safeguards",
+                    "After safeguards",
+                ],
+                vec![
+                    "1. Reactor R-101",
+                    "1.1 High pressure",
+                    "1.1.1",
+                    "Cooling fails",
+                    "Overpressure",
+                    "People: 9Z Extreme\nEnvironment: 2C Medium",
+                    "S1  PSV-101",
+                    "People: 4B Medium",
+                ],
+            ],
+        ),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let xlsx = dir.path().join("unknown-code.xlsx");
+    std::fs::write(&xlsx, build_test_xlsx(&sheets, true)).unwrap();
+
+    let p = preview(&xlsx, None, None).unwrap();
+    assert!(
+        p.report.warnings.iter().any(|w| w.to_lowercase().contains("rating") || w.to_lowercase().contains("matrix")),
+        "expected import report warning for unknown rating code, got: {:?}",
+        p.report.warnings
+    );
+
+    let done = create(&xlsx, None, None, &dir.path().join("Unknown.hazw"), "Unknown").unwrap();
+    let hazop: hazwright_core::HazopSetup = done
+        .opened
+        .records
+        .iter()
+        .find(|r| r.id == "setup:hazop")
+        .map(|r| serde_json::from_str(&r.detail).unwrap())
+        .unwrap();
+    let kept_col = hazop
+        .columns
+        .iter()
+        .find(|c| c.name == "Risk rank before, as written")
+        .expect("unknown rating code should be kept as text");
+    let scenario = done.opened.records.iter().find(|r| r.kind == Kind::Scenario).unwrap();
+    assert_eq!(
+        scenario.values.get(&format!("col.{}", kept_col.id)).map(String::as_str),
+        Some("People: 9Z Extreme Environment: 2C Medium")
+    );
+    // The valid after-safeguards rating still imported cleanly.
+    assert_eq!(scenario.values.get("risk.after.s.people").map(String::as_str), Some("s4"));
+    assert_eq!(scenario.values.get("risk.after.l").map(String::as_str), Some("l2"));
+}

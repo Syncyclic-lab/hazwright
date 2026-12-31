@@ -64,6 +64,19 @@ export function PsiDrawer({
     }
   }, [open, activeNodeId, activeDeviationId]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (document.querySelector('dialog[open], [role="dialog"]')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
   const { counts, items } = useMemo(() => {
     const c: Record<CatFilter, number> = {
       all: 0, question: 0, 'psi-gap': 0, action: 0, 'follow-up': 0, assumption: 0, redline: 0, 'off-topic': 0,

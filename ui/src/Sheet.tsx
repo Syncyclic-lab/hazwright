@@ -44,6 +44,7 @@ import { CauseGroupRows, placeItems, subRowContextMenu } from './sheet/CauseGrou
 import {
   HEAD_WIDTH,
   hold,
+  MULTI_RATING_WIDTHS,
   NARROWEST,
   plural,
   RATING_WIDTHS,
@@ -290,20 +291,21 @@ export function Sheet(props: Props) {
   const consequenceUsage = useMemo(() => ({ get: (id: string) => ctxRef.current.consequenceCatalog.usage.get(id) }), []);
 
   const { colWidths, tableWidth, stageByCol } = useMemo(() => {
+    const riskWidths = matrix.categories.length > 1 && matrix.categories.length <= 3 ? MULTI_RATING_WIDTHS : RATING_WIDTHS;
     const words = columns.filter((c) => c.type !== 'risk');
     const wordShares = shares(words);
     const shareByCol = new Map<string, number>();
     words.forEach((c, i) => shareByCol.set(c.id, wordShares[i]!));
-    const widths = columns.map((c) => (c.type === 'risk' ? RATING_WIDTHS[c.width] : `${shareByCol.get(c.id) ?? 0}%`));
-    const fixed = HEAD_WIDTH + columns.reduce((s, c) => s + (c.type === 'risk' ? RATING_WIDTHS[c.width] : 0), 0);
+    const widths = columns.map((c) => (c.type === 'risk' ? riskWidths[c.width] : `${shareByCol.get(c.id) ?? 0}%`));
+    const fixed = HEAD_WIDTH + columns.reduce((s, c) => s + (c.type === 'risk' ? riskWidths[c.width] : 0), 0);
     let foot = 0;
     let share = 0;
     for (const c of columns.slice(stripColIndex, stripColIndex + 2)) {
-      if (c.type === 'risk') foot += RATING_WIDTHS[c.width];
+      if (c.type === 'risk') foot += riskWidths[c.width];
       else share += shareByCol.get(c.id) ?? 0;
     }
     const forStrip = share && foot < STRIP_WIDTH ? fixed + ((STRIP_WIDTH - foot) * 100) / share : 0;
-    const minCols = HEAD_WIDTH + columns.reduce((s, c) => s + (c.type === 'risk' ? RATING_WIDTHS : NARROWEST)[c.width], 0);
+    const minCols = HEAD_WIDTH + columns.reduce((s, c) => s + (c.type === 'risk' ? riskWidths : NARROWEST)[c.width], 0);
     const stages = new Map<string, Stage>();
     for (const c of columns) {
       if (c.type === 'risk') {
@@ -312,7 +314,7 @@ export function Sheet(props: Props) {
       }
     }
     return { colWidths: widths, tableWidth: Math.ceil(Math.max(forStrip, minCols)), stageByCol: stages };
-  }, [columns, matrix.stages, stripColIndex]);
+  }, [columns, matrix.categories.length, matrix.stages, stripColIndex]);
 
   const lopaEntry = entries.get('setup:lopa');
   const lopaSetup = useMemo(() => setupOf(entries), [lopaEntry]);

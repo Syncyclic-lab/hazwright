@@ -489,3 +489,88 @@ describe('buildSceRegister, exportSceCsv & exportSceXlsx', () => {
     expect(lah?.causes.find((c) => c.ref === '1.2.1')?.text).toBe('Legacy cause wording');
   });
 });
+
+describe('Card 3: independence check precision and EFV valve classification', () => {
+  it('does not treat tags in the LOPA sheet title (node name) as initiating-event tags', () => {
+    const lopaSetup: LopaSetup = {
+      events: [], layers: [], modifiers: [],
+      checks: [{ id: 'indep', name: 'Independent' }],
+      requireChecks: true, showModifiers: false, numbers: 'probability',
+      names: { modifiers: 'Modifiers', layers: 'Protection layers' }, targets: {}, columns: [],
+    };
+    const entries = toEntries([
+      fixtureEntry(LOPA_ID, 'setup', { detail: JSON.stringify(lopaSetup) }),
+      fixtureEntry('n1', 'node', { text: 'Truck unloading: transfer hose to V-101 inlet' }),
+      fixtureEntry('d1', 'deviation', { parent: 'n1', text: 'No flow' }),
+      fixtureEntry('c1', 'cause', { parent: 'd1', text: 'Road tanker runs empty' }),
+      fixtureEntry('s1', 'scenario', { parent: 'c1', detail: 'Hose rupture, pool fire' }),
+      fixtureEntry('lopa1', 'lopa', {
+        text: 'Truck unloading: transfer hose to V-101 inlet: No flow',
+        values: { [KEY.from]: 's1', [KEY.event]: 'Road tanker runs empty', [KEY.frequency]: '0.1', [KEY.severity]: 's5' },
+      }),
+      fixtureEntry('lay1', 'layer', {
+        parent: 'lopa1',
+        text: 'V-101 full-vacuum rating',
+        values: { [KEY.pfd]: '0.01', [KEY.check('indep')]: 'true' },
+      }),
+    ]);
+    const index = buildIndex(entries);
+    expect(auditTagIndependence(entries, index)).toEqual([]);
+  });
+
+  it('does not credit protected equipment tags following on/at/in/of when a valve, instrument, or relief tag is named', () => {
+    const lopaSetup: LopaSetup = {
+      events: [], layers: [], modifiers: [],
+      checks: [{ id: 'indep', name: 'Independent' }],
+      requireChecks: true, showModifiers: false, numbers: 'probability',
+      names: { modifiers: 'Modifiers', layers: 'Protection layers' }, targets: {}, columns: [],
+    };
+    const entries = toEntries([
+      fixtureEntry(LOPA_ID, 'setup', { detail: JSON.stringify(lopaSetup) }),
+      fixtureEntry('n1', 'node', { text: 'Truck unloading to V-101' }),
+      fixtureEntry('d1', 'deviation', { parent: 'n1', text: 'No flow' }),
+      fixtureEntry('c1', 'cause', { parent: 'd1', text: 'Overpressure in V-101 inlet' }),
+      fixtureEntry('s1', 'scenario', { parent: 'c1', detail: 'Hose rupture' }),
+      fixtureEntry('sg1', 'safeguard', { text: 'PSV-101 relief on V-101' }),
+      fixtureEntry('sg2', 'safeguard', { text: 'LAH-201 alarm in TK-201' }),
+      fixtureEntry('sg3', 'safeguard', { text: 'XV-101 isolation at P-101' }),
+      fixtureEntry('sg4', 'safeguard', { text: 'PSH-301 switch of R-301' }),
+      fixtureEntry('sg5', 'safeguard', { text: 'Vessel V-999 rated for full pressure' }),
+      fixtureEntry('k1', 'link', { parent: 's1', item: 'sg1' }),
+      fixtureEntry('k2', 'link', { parent: 's1', item: 'sg2' }),
+      fixtureEntry('k3', 'link', { parent: 's1', item: 'sg3' }),
+      fixtureEntry('k4', 'link', { parent: 's1', item: 'sg4' }),
+      fixtureEntry('k5', 'link', { parent: 's1', item: 'sg5' }),
+      fixtureEntry('lopa1', 'lopa', {
+        text: 'Truck unloading to V-101: No flow',
+        values: { [KEY.from]: 's1', [KEY.event]: 'Overpressure in V-101 inlet', [KEY.frequency]: '0.1', [KEY.severity]: 's5' },
+      }),
+      fixtureEntry('lay1', 'layer', {
+        parent: 'lopa1',
+        text: 'PSV-101 relief on V-101',
+        values: { [KEY.pfd]: '0.01', [KEY.check('indep')]: 'true' },
+      }),
+    ]);
+    const index = buildIndex(entries);
+
+    expect(auditTagIndependence(entries, index)).toEqual([]);
+    const sceTags = buildSceRegister(entries, index).map((r) => r.tag);
+    expect(sceTags).toContain('PSV-101');
+    expect(sceTags).toContain('LAH-201');
+    expect(sceTags).toContain('XV-101');
+    expect(sceTags).toContain('PSH-301');
+    expect(sceTags).toContain('V-999');
+    expect(sceTags).not.toContain('V-101');
+    expect(sceTags).not.toContain('TK-201');
+    expect(sceTags).not.toContain('P-101');
+    expect(sceTags).not.toContain('R-301');
+  });
+
+  it('classifies EFV as a non-instrument Valve so EFV-101 keeps loop family EFV-101', () => {
+    const parsed = parseTagLoop('EFV-101');
+    expect(parsed.category).toBe('Valve');
+    expect(parsed.isInstrumentLoop).toBe(false);
+    expect(parsed.family).toBe('EFV-101');
+    expect(extractTags('Excess flow valve EFV-101')).toEqual(['EFV-101']);
+  });
+});

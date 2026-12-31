@@ -190,6 +190,7 @@ fn convert(path: &Path, plan: Option<Plan>, setup: Option<&str>) -> Result<Conve
             for note in notes {
                 outcome.report.warn(note);
             }
+            let matrix = outcome.imported.matrix.clone().unwrap_or(matrix);
             let views = tabular::view(&tables, &plan.tables);
             Converted { format, plan, tables: views, ratings, outcome, matrix }
         }
