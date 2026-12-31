@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildIndex, toEntries, type Entry, type Kind } from './model';
-import { studyProgress, studyTree } from './tree';
+import { studyProgress, studyTree, withoutLeadingNumber } from './tree';
 
 const entry = (id: string, kind: Kind, parent: string | null, position: number, text = ''): Entry => ({
   id,
@@ -79,5 +79,18 @@ describe('the study tree', () => {
     );
     expect(studyProgress(idx)).toEqual({ started: 1, total: 2 });
     expect(studyTree(idx, '')[0]).toMatchObject({ started: 1, total: 2 });
+  });
+});
+
+describe('withoutLeadingNumber', () => {
+  it('drops the number a node name starts with, so a heading shows it once', () => {
+    expect(withoutLeadingNumber('1. Out from Pump Island')).toBe('Out from Pump Island');
+    expect(withoutLeadingNumber(' 12) Overhead condenser ')).toBe('Overhead condenser');
+  });
+
+  it('keeps numbers that are part of the name', () => {
+    expect(withoutLeadingNumber('10.5 bar header')).toBe('10.5 bar header');
+    expect(withoutLeadingNumber('2 inch drain')).toBe('2 inch drain');
+    expect(withoutLeadingNumber('')).toBe('');
   });
 });

@@ -3,6 +3,12 @@
 import type { Entry, Index } from './model';
 import { filledCauseGroups } from './study-walk';
 
+/** A number the team typed at the start of a node's name, such as "1. " or "2) ". */
+export const LEADING_NUM_RE = /^\d+[.)]\s/;
+
+/** The node's name on its own, for headings that already show the node's number. */
+export const withoutLeadingNumber = (name: string) => name.trim().replace(LEADING_NUM_RE, '').trim();
+
 export type Branch = {
   node: Entry;
   /** Where the node comes in the whole study, so filtering never renumbers it. */
