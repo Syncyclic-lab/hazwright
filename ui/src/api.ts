@@ -19,6 +19,9 @@ export type ScenarioItemInput = {
   kind: ItemKind;
   text: string;
   values?: Record<string, string>;
+  /** Ids the item and its link had before a cut. Used only for what the paste creates, and only if nothing has them now. */
+  id?: string;
+  linkId?: string;
 };
 
 /** One more consequence of a cause: its wording, its own values (ratings, right-hand columns) and links. */

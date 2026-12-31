@@ -219,12 +219,16 @@ fn main() -> hazwright_core::Result<()> {
         values: values(&[("risk.before.l", "l4"), ("risk.before.s.saf_emp", "s4"), ("risk.before.s.env", "s3")]),
         items: vec![
             ScenarioItem {
+                id: None,
+                link_id: None,
                 kind: Kind::Safeguard,
                 text: "PAH-401 high pressure alarm in central control room prompts operator to cut reboiler duty"
                     .into(),
                 values: Values::new(),
             },
             ScenarioItem {
+                id: None,
+                link_id: None,
                 kind: Kind::Safeguard,
                 text: "PSV-401A/B dual full-capacity relief valves set at 275 psig discharging to flare header".into(),
                 values: Values::new(),
@@ -251,7 +255,7 @@ scenario_id: None,
             ("risk.before.l", "l4"),
             ("risk.before.s.saf_emp", "s4"),
         ]),
-        items: vec![ScenarioItem {
+        items: vec![ScenarioItem { id: None, link_id: None,
             kind: Kind::Safeguard,
             text: "PV-401 configured fail-open on loss of instrument air supply".into(),
             values: Values::new(),

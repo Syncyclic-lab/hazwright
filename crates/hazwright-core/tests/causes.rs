@@ -175,7 +175,13 @@ fn adding_a_cause_stores_it_once_with_its_first_consequence() {
         cause: "  Level transmitter   reads low ".into(),
         consequence: Some("Drum overfills".into()),
         values: values(&[("risk.before.l", "l4"), ("col.note", "  ")]),
-        items: vec![ScenarioItem { kind: Kind::Safeguard, text: "High level alarm".into(), values: Values::new() }],
+        items: vec![ScenarioItem {
+            id: None,
+            link_id: None,
+            kind: Kind::Safeguard,
+            text: "High level alarm".into(),
+            values: Values::new(),
+        }],
         cause_values: values(&[("col.ref", "C-1"), ("col.empty", "")]),
         more: Vec::new(),
     });
@@ -215,7 +221,13 @@ fn more_consequences_come_with_the_new_cause_in_one_step() {
                 id: None,
                 consequence: Some("Relief valve lifts".into()),
                 values: values(&[("risk.before.l", "l3")]),
-                items: vec![ScenarioItem { kind: Kind::Safeguard, text: "Trip".into(), values: Values::new() }],
+                items: vec![ScenarioItem {
+                    id: None,
+                    link_id: None,
+                    kind: Kind::Safeguard,
+                    text: "Trip".into(),
+                    values: Values::new(),
+                }],
             },
             ConsequenceSpec { consequence: Some("Carry-over".into()), ..Default::default() },
         ],
@@ -282,7 +294,13 @@ fn adding_a_consequence_starts_unrated_and_goes_where_asked() {
         after: None,
         consequence: Some("pasted".into()),
         values: values(&[("risk.before.l", "l2")]),
-        items: vec![ScenarioItem { kind: Kind::Recommendation, text: "Add trip".into(), values: Values::new() }],
+        items: vec![ScenarioItem {
+            id: None,
+            link_id: None,
+            kind: Kind::Recommendation,
+            text: "Add trip".into(),
+            values: Values::new(),
+        }],
     });
     assert_eq!(b.consequences(&cause).last().unwrap(), "pasted");
     let pasted = b.scenario_id("pasted");
@@ -739,7 +757,13 @@ fn move_consequence_reorders_and_moves_between_causes_with_undo() {
         cause: "Cause A".into(),
         consequence: Some("Cons A1".into()),
         values: values(&[("risk.before.l", "l3")]),
-        items: vec![ScenarioItem { kind: Kind::Safeguard, text: "PSV-1".into(), values: Values::new() }],
+        items: vec![ScenarioItem {
+            id: None,
+            link_id: None,
+            kind: Kind::Safeguard,
+            text: "PSV-1".into(),
+            values: Values::new(),
+        }],
         cause_values: Values::new(),
         more: vec![ConsequenceSpec {
             id: None,
@@ -810,7 +834,13 @@ fn copy_scenario_to_copies_into_another_cause_and_deviation() {
         cause: "Valve fails open".into(),
         consequence: Some("Drum overfills".into()),
         values: values(&[("risk.before.l", "l4")]),
-        items: vec![ScenarioItem { kind: Kind::Safeguard, text: "LSHH-101".into(), values: Values::new() }],
+        items: vec![ScenarioItem {
+            id: None,
+            link_id: None,
+            kind: Kind::Safeguard,
+            text: "LSHH-101".into(),
+            values: Values::new(),
+        }],
         cause_values: Values::new(),
         more: Vec::new(),
     });
@@ -845,7 +875,13 @@ fn paste_with_recommendation(deviation: &str, cause: &str, captured: Values) -> 
         cause: cause.into(),
         consequence: None,
         values: Values::new(),
-        items: vec![ScenarioItem { kind: Kind::Recommendation, text: "Add trip".into(), values: captured }],
+        items: vec![ScenarioItem {
+            id: None,
+            link_id: None,
+            kind: Kind::Recommendation,
+            text: "Add trip".into(),
+            values: captured,
+        }],
         cause_values: Values::new(),
         more: Vec::new(),
     }
@@ -984,4 +1020,61 @@ fn an_original_id_is_not_reused_when_it_is_taken_or_malformed() {
     assert_eq!(cause, same);
     assert!(ids[0] != ids[1] && !ids.contains(&same));
     b.undo_redo(&before);
+}
+
+#[test]
+fn cut_then_paste_gives_deleted_items_and_links_their_ids_back() {
+    let mut b = Bench::new();
+    let d = b.deviation("High level");
+    let (cause, ids) = b.cause(&d, "Pump stops", &["first"]);
+    let (_, other) = b.cause(&d, "Other", &["other"]);
+    b.guard(&ids[0], "PSV-101");
+    b.guard(&ids[0], "Shared alarm");
+    b.guard(&other[0], "Shared alarm");
+    b.run(Action::AddLopa { from: Some(ids[0].clone()) });
+    let links = b.children(&ids[0]);
+    let paste = |links: &[Record], psv: &str, link: &str| -> Action {
+        serde_json::from_value(serde_json::json!({
+            "do": "addScenario", "deviation": d, "cause": "Pump stops", "consequence": "first",
+            "causeId": cause, "scenarioId": ids[0],
+            "items": [
+                { "kind": "safeguard", "text": "PSV-101", "id": psv, "linkId": link },
+                { "kind": "safeguard", "text": "Shared alarm", "id": "0a1b2c3d-0000-4000-8000-000000000001", "linkId": links[1].id },
+            ],
+        }))
+        .unwrap()
+    };
+    let (psv, alarm) = (links[0].item.clone().unwrap(), links[1].item.clone().unwrap());
+    b.run(Action::Delete { id: cause.clone() });
+    assert!(b.all().iter().all(|r| r.id != psv), "its last link went, so the item went");
+    let cut = b.sorted();
+
+    b.run(paste(&links, &psv, &links[0].id));
+    assert_eq!(b.children(&ids[0]), links, "same links to the same items");
+    assert_eq!(b.get(&psv).text, "PSV-101");
+    assert_eq!(b.get(&alarm).text, "Shared alarm", "an item found by its wording keeps its own id");
+    assert_eq!(b.of(Kind::Safeguard).len(), 2);
+    let sheet = b.of(Kind::Lopa)[0].id.clone();
+    assert_eq!(b.children(&sheet)[0].values["lopa.from"], psv);
+    b.undo_redo(&cut);
+
+    // A second paste is a copy: the items are shared, the links are new.
+    let pasted = b.sorted();
+    let patch = b.run(paste(&links, &psv, &links[0].id));
+    let copy = patch.changes[0].id.clone();
+    assert_eq!(b.guards(&copy), ["PSV-101", "Shared alarm"]);
+    assert!(b.children(&copy).iter().all(|l| links.iter().all(|old| old.id != l.id)));
+    b.undo_redo(&pasted);
+    b.study.undo().unwrap();
+    b.study.undo().unwrap();
+
+    // Malformed, or the id of the cause that is being pasted with it: a new id instead.
+    for bad in ["setup:lopa", "s1", cause.as_str()] {
+        b.run(paste(&links, bad, bad));
+        assert_eq!(b.guards(&ids[0]), ["PSV-101", "Shared alarm"]);
+        assert_eq!(b.get(&cause).kind, Kind::Cause);
+        b.check();
+        b.study.undo().unwrap();
+        assert_eq!(b.sorted(), cut);
+    }
 }

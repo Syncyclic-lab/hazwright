@@ -32,6 +32,12 @@ pub struct ScenarioItem {
     pub text: String,
     #[serde(default)]
     pub values: Values,
+    /// The id the item had before a cut deleted it. Used only if this creates the item. See `AddScenario`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// The id of the scenario's link to it, which a note parked on that cell points at.
+    #[serde(default, rename = "linkId", skip_serializing_if = "Option::is_none")]
+    pub link_id: Option<String>,
 }
 
 /// One more consequence (scenario) created together with a new cause by `AddScenario`.
@@ -67,7 +73,7 @@ pub enum Action {
     /// the cause, and each entry of `more` becomes one more scenario of the same cause,
     /// in order. All of it is one step. The new scenario is always `changes[0]` of the
     /// patch; the new cause record (kind `cause`) is in the same patch.
-    /// `causeId`, `scenarioId` and the `id` of each `more` are the ids a cut cause had.
+    /// `causeId`, `scenarioId`, the `id` of each `more` and the ids in `items` are the ids a cut cause had.
     /// Each is reused only when nothing in the study has it, so LOPA sheets, pins and other
     /// links to it work again. Otherwise the record gets a new id.
     AddScenario {
@@ -342,7 +348,7 @@ fn apply_in_step(step: &mut Step, action: Action) -> Result<()> {
             expect_kind(step, &deviation, Kind::Deviation)?;
             let mut cause_record = Record::new(Kind::Cause, Some(&deviation), &clean(&cause));
             cause_record.values = cleaned_values(cause_values);
-            if let Some(id) = reusable_id(step, cause_id)? {
+            if let Some(id) = reusable_id(step, cause_id, None)? {
                 cause_record.id = id;
             }
             let cause_id = cause_record.id.clone();
@@ -442,7 +448,7 @@ fn apply_in_step(step: &mut Step, action: Action) -> Result<()> {
             if cleaned.is_empty() {
                 return Ok(());
             }
-            let item = find_or_add_item(step, kind, &cleaned, values)?;
+            let item = find_or_add_item(step, kind, &cleaned, values, None)?;
             if step.is_linked(&scenario, &item)? {
                 return Ok(());
             }
@@ -543,11 +549,12 @@ fn cause_after(step: &Step, after: Option<&str>) -> Result<Option<String>> {
 }
 
 /// The id a cut record had, when it has the shape `Record::new` makes and no record of any kind uses it now.
-fn reusable_id(step: &Step, original: Option<String>) -> Result<Option<String>> {
+/// `cause` is the cause being added, which may not be saved yet, so its id is compared by name.
+fn reusable_id(step: &Step, original: Option<String>, cause: Option<&str>) -> Result<Option<String>> {
     let Some(id) = original else { return Ok(None) };
     let well_formed =
         uuid::Uuid::parse_str(&id).is_ok_and(|uuid| uuid.get_version_num() == 4 && uuid.to_string() == id);
-    if !well_formed {
+    if !well_formed || cause == Some(id.as_str()) {
         return Ok(None);
     }
     match step.kind_of(&id) {
@@ -568,8 +575,7 @@ fn add_consequence(
     original_id: Option<String>,
 ) -> Result<String> {
     let mut scenario = Record::new(Kind::Scenario, Some(cause), "");
-    // The cause may not be saved yet, so its id is checked by name.
-    if let Some(id) = reusable_id(step, original_id)?.filter(|id| id != cause) {
+    if let Some(id) = reusable_id(step, original_id, Some(cause))? {
         scenario.id = id;
     }
     if let Some(detail) = consequence {
@@ -578,11 +584,11 @@ fn add_consequence(
     scenario.values = cleaned_values(values);
     let scenario_id = scenario.id.clone();
     insert_new(step, scenario, after)?;
-    link_items(step, &scenario_id, items)?;
+    link_items(step, cause, &scenario_id, items)?;
     Ok(scenario_id)
 }
 
-fn link_items(step: &mut Step, scenario_id: &str, items: Vec<ScenarioItem>) -> Result<()> {
+fn link_items(step: &mut Step, cause: &str, scenario_id: &str, items: Vec<ScenarioItem>) -> Result<()> {
     for item_spec in items {
         if !item_spec.kind.is_item() {
             return Err(Error::WrongKind);
@@ -591,10 +597,14 @@ fn link_items(step: &mut Step, scenario_id: &str, items: Vec<ScenarioItem>) -> R
         if cleaned.is_empty() {
             continue;
         }
-        let item_id = find_or_add_item(step, item_spec.kind, &cleaned, item_spec.values)?;
+        let original_id = reusable_id(step, item_spec.id, Some(cause))?;
+        let item_id = find_or_add_item(step, item_spec.kind, &cleaned, item_spec.values, original_id)?;
         if !step.is_linked(scenario_id, &item_id)? {
             let mut link = Record::new(Kind::Link, Some(scenario_id), "");
             link.item = Some(item_id);
+            if let Some(id) = reusable_id(step, item_spec.link_id, Some(cause))? {
+                link.id = id;
+            }
             insert_new(step, link, None)?;
         }
     }
@@ -718,13 +728,22 @@ fn find_item(step: &Step, kind: Kind, cleaned: &str) -> Result<Option<String>> {
     step.find_item_id(kind.as_str(), cleaned, &key)
 }
 
-/// `values` go on a new item only. An item that already exists keeps its own, so pasting
-/// an old copy never undoes its status, owner or due date.
-fn find_or_add_item(step: &mut Step, kind: Kind, cleaned: &str, values: Values) -> Result<String> {
+/// `values` and `original_id` (already checked to be free) go on a new item only. An item that
+/// already exists keeps its own, so pasting an old copy never undoes its status, owner or due date.
+fn find_or_add_item(
+    step: &mut Step,
+    kind: Kind,
+    cleaned: &str,
+    values: Values,
+    original_id: Option<String>,
+) -> Result<String> {
     if let Some(id) = find_item(step, kind, cleaned)? {
         return Ok(id);
     }
     let mut item = Record::new(kind, None, cleaned);
+    if let Some(id) = original_id {
+        item.id = id;
+    }
     if kind == Kind::Recommendation {
         item.values.insert("status".into(), "Open".into());
     }

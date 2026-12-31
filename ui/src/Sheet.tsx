@@ -273,7 +273,7 @@ export function Sheet(props: Props) {
         afterEntry && afterEntry.parent === targetDeviationId ? afterCauseId : null;
       const action = buildPasteCauseAction(copiedCause, targetDeviationId, validAfter);
       if (ctxRef.current.edits.pasteCause) {
-        ctxRef.current.edits.pasteCause(action, copiedCause.mode);
+        ctxRef.current.edits.pasteCause(action);
       } else {
         ctxRef.current.edits.batch('paste cause', [action]);
       }

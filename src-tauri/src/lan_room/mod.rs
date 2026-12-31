@@ -682,6 +682,19 @@ mod tests {
         let mut action = base.clone();
         action["more"][0]["id"] = id;
         assert!(!allowed(&action), "id in more");
+        for key in ["id", "linkId"] {
+            let mut item = json!({ "kind": "safeguard", "text": "PSV-101" });
+            let with = |item: &Value| {
+                let mut nested = base.clone();
+                nested["more"][0]["items"] = json!([item]);
+                let mut first = base.clone();
+                first["items"] = json!([item]);
+                [first, nested, json!({ "do": "addConsequence", "cause": "c1", "items": [item] })]
+            };
+            assert!(with(&item).iter().all(allowed));
+            item[key] = json!("0a1b2c3d-0000-4000-8000-000000000001");
+            assert!(!with(&item).iter().any(allowed), "{key} on an item");
+        }
     }
 
     #[test]

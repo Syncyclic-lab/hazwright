@@ -52,7 +52,7 @@ import {
 } from './session-log';
 import { SessionStampBar } from './SessionStampBar';
 import { Setup, TABS } from './Setup';
-import type { CellClipboard, CopiedCause, ProceedingSlice } from './scenario-copy';
+import { pasteCauseNote, type CellClipboard, type CopiedCause, type ProceedingSlice } from './scenario-copy';
 import { Sheet, type CopiedConsequence, type Edits, type ParkCellTarget } from './Sheet';
 import {
   buildMergeAction, computeDeleteImpact, cutCauseNote, planDuplicateCauseMerges, resolveActiveRowTarget,
@@ -1431,7 +1431,7 @@ export function App() {
         setNoteUndo(true);
       });
     },
-    pasteCause: (action, mode) => {
+    pasteCause: (action) => {
       flush();
       send(action, (patch) => {
         const addedCause = created(patch, 'cause');
@@ -1439,7 +1439,7 @@ export function App() {
         if (addedScenario) setActiveScenarioId(addedScenario.id);
         const target = addedCause?.id ?? addedScenario?.id;
         if (target) focusNext.current = `${target}:text`;
-        setNote(mode === 'cut' ? 'Moved cause into deviation.' : 'Pasted cause into deviation.');
+        setNote(pasteCauseNote(action, addedCause?.id));
         setNoteUndo(true);
       });
     },

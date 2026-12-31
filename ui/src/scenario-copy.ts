@@ -380,11 +380,13 @@ export function captureFullCause(
       kind: 'safeguard',
       text: x.item.text,
       ...(Object.keys(x.item.values).length ? { values: { ...x.item.values } } : {}),
+      ...(mode === 'cut' ? { id: x.item.id, linkId: x.link.id } : {}),
     }));
     const recs = linkedItems(entries, index, scenarioId, 'recommendation').map((x): ScenarioItemInput => ({
       kind: 'recommendation',
       text: x.item.text,
       ...(Object.keys(x.item.values).length ? { values: { ...x.item.values } } : {}),
+      ...(mode === 'cut' ? { id: x.item.id, linkId: x.link.id } : {}),
     }));
     return [...sgs, ...recs];
   };
@@ -456,6 +458,12 @@ export function buildPasteCauseAction(
     ...(copied.originalCauseId ? { causeId: copied.originalCauseId } : {}),
     ...(first?.id ? { scenarioId: first.id } : {}),
   };
+}
+
+/** A cause that got its own id back was moved. Otherwise, such as after Undo of the cut, it is a copy. */
+export function pasteCauseNote(action: Action, addedCauseId: string | undefined): string {
+  const moved = action.do === 'addScenario' && action.causeId !== undefined && action.causeId === addedCauseId;
+  return moved ? 'Moved cause into deviation.' : 'Pasted cause into deviation.';
 }
 
 export function captureProceedingSlice(

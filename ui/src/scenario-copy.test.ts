@@ -10,6 +10,7 @@ import {
   captureFullCause,
   captureProceedingSlice,
   columnIdFromCell,
+  pasteCauseNote,
 } from './scenario-copy';
 
 const entry = (kind: Entry['kind'], id: string, more: Partial<Entry> = {}): Entry => ({
@@ -514,5 +515,33 @@ describe('full-cause copy/cut/paste across deviations & nodes', () => {
     const legacy = paste('old', 'cut');
     expect(legacy).toMatchObject({ scenarioId: 'old' });
     expect(legacy).not.toHaveProperty('causeId');
+  });
+
+  test('a cut cause carries the ids of its items and links, and a copied one never does', () => {
+    const entries = toEntries([
+      entry('cause', 'c1', { parent: 'd1', text: 'Pump stops' }),
+      entry('scenario', 's1', { parent: 'c1' }),
+      entry('safeguard', 'sg1', { text: 'PSV-101' }),
+      entry('recommendation', 'rec1', { text: 'Add trip', values: { status: 'Open' } }),
+      entry('link', 'lk1', { parent: 's1', item: 'sg1' }),
+      entry('link', 'lk2', { parent: 's1', item: 'rec1', position: 1 }),
+    ]);
+    const items = (mode: 'copy' | 'cut') =>
+      captureFullCause(entries, buildIndex(entries), 'c1', '1.1.1', mode)!.consequences[0]!.items;
+    const sg = { kind: 'safeguard', text: 'PSV-101' };
+    const rec = { kind: 'recommendation', text: 'Add trip', values: { status: 'Open' } };
+    expect(items('copy')).toEqual([sg, rec]);
+    expect(items('cut')).toEqual([
+      { ...sg, id: 'sg1', linkId: 'lk1' },
+      { ...rec, id: 'rec1', linkId: 'lk2' },
+    ]);
+  });
+
+  test('the note says Moved only when the cause got its own id back', () => {
+    const paste = { do: 'addScenario', deviation: 'd1', after: null, cause: 'Pump stops' } as const;
+    expect(pasteCauseNote({ ...paste, causeId: 'c1' }, 'c1')).toBe('Moved cause into deviation.');
+    expect(pasteCauseNote({ ...paste, causeId: 'c1' }, 'new')).toBe('Pasted cause into deviation.');
+    expect(pasteCauseNote(paste, 'new')).toBe('Pasted cause into deviation.');
+    expect(pasteCauseNote(paste, undefined)).toBe('Pasted cause into deviation.');
   });
 });

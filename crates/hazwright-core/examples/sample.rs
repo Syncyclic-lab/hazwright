@@ -28,9 +28,11 @@ fn main() -> hazwright_core::Result<()> {
         consequence: Some("Drum overfills and liquid carries over to compressor K-101".into()),
         values: values(&[("risk.before.l", "l4"), ("risk.before.s.people", "s4")]),
         items: vec![
-            ScenarioItem { kind: Kind::Safeguard, text: alarm.into(), values: Values::new() },
-            ScenarioItem { kind: Kind::Safeguard, text: trip.into(), values: Values::new() },
+            ScenarioItem { id: None, link_id: None, kind: Kind::Safeguard, text: alarm.into(), values: Values::new() },
+            ScenarioItem { id: None, link_id: None, kind: Kind::Safeguard, text: trip.into(), values: Values::new() },
             ScenarioItem {
+                id: None,
+                link_id: None,
                 kind: Kind::Recommendation,
                 text: "Add an independent layer with a risk reduction of at least 10".into(),
                 values: Values::new(),
@@ -41,7 +43,13 @@ fn main() -> hazwright_core::Result<()> {
             id: None,
             consequence: Some("Relief valve PSV-101 lifts to flare".into()),
             values: values(&[("risk.before.l", "l3"), ("risk.before.s.people", "s3")]),
-            items: vec![ScenarioItem { kind: Kind::Safeguard, text: trip.into(), values: Values::new() }],
+            items: vec![ScenarioItem {
+                id: None,
+                link_id: None,
+                kind: Kind::Safeguard,
+                text: trip.into(),
+                values: Values::new(),
+            }],
         }],
     })?;
 
@@ -54,7 +62,13 @@ fn main() -> hazwright_core::Result<()> {
         cause: "Outlet valve LV-101 fails closed".into(),
         consequence: Some("Drum overfills if feed continues".into()),
         values: values(&[("risk.before.l", "l3"), ("risk.before.s.people", "s4")]),
-        items: vec![ScenarioItem { kind: Kind::Safeguard, text: alarm.into(), values: Values::new() }],
+        items: vec![ScenarioItem {
+            id: None,
+            link_id: None,
+            kind: Kind::Safeguard,
+            text: alarm.into(),
+            values: Values::new(),
+        }],
         cause_values: Values::new(),
         more: Vec::new(),
     })?;
