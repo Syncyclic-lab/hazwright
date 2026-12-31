@@ -29,6 +29,7 @@
 .chk-standard-tag{font-size:12px;font-weight:600;padding:2px 8px;border-radius:var(--hw-radius);background:var(--hw-selected);color:var(--hw-accent)}
 .chk-header-controls,.chk-footer-left,.chk-builder-actions,.chk-question-badges,.chk-answer-row{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
 .chk-header-controls,.chk-answer-row{gap:8px}
+.chk-footer-left select{max-width:320px}
 .chk-mode-toggle{display:inline-flex;padding:2px;border-radius:var(--hw-radius);border:1px solid var(--hw-stroke);background:var(--hw-shell);gap:2px;button{min-height:calc(var(--hw-control-h) - 2px);padding:0 12px;border-color:transparent;border-radius:calc(var(--hw-radius) - 1px);background:transparent;font-size:13px;font-weight:500;color:var(--hw-ink-2);&:hover:not([aria-pressed='true']){background:var(--hw-hover);color:var(--hw-ink)}&[aria-pressed='true']{background:var(--hw-surface);border-color:var(--hw-stroke);color:var(--hw-accent);font-weight:600}}}
 .chk-stats-strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px}
 .chk-stat-card{padding:8px 12px;gap:2px;.chk-stat-label{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.03em;color:var(--hw-ink-2)}.chk-stat-value{font-size:20px;font-weight:600}&.is-compliant .chk-stat-value{color:var(--hw-success)}&.is-gap .chk-stat-value{color:var(--hw-danger)}&.is-promoted .chk-stat-value{color:var(--hw-accent)}}

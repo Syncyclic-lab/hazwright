@@ -171,6 +171,7 @@
     flex-direction: column;
     align-items: flex-start;
     gap: $spacing-03;
+    position: relative; // holds the hidden file boxes, which would otherwise lengthen the page
     padding: $spacing-04 $spacing-05;
     border-bottom: 1px solid var(--hw-stroke);
   }

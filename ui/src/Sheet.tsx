@@ -22,7 +22,7 @@ import { frequencyWords, setupOf, summarize, targetFor } from './lopa';
 import { ContextMenu, Menu, type MenuItem } from './Menu';
 import { causeCountLabel, type Draft, type Entries, type Entry, type Index } from './model';
 import { NodeBanner } from './NodeBanner';
-import { isMultiCellPaste, planCausePaste, type CausePastePlan } from './paste';
+import { isGridPasteWhileTyping, planCausePaste, type CausePastePlan } from './paste';
 import {
   DEVIATION_STATUS_KEY,
   DEVIATION_STATUS_LABELS,
@@ -748,7 +748,7 @@ export function Sheet(props: Props) {
   const handlePaste = (event: ReactClipboardEvent<HTMLDivElement>) => {
     if (!typingState().inEditableText) return;
     const text = event.clipboardData?.getData('text/plain') ?? '';
-    if (!isMultiCellPaste(text)) return;
+    if (!isGridPasteWhileTyping(text)) return;
     event.preventDefault();
     openGridPaste(text, event.target as HTMLElement | null);
   };
