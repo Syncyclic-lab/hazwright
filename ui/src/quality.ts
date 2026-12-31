@@ -5,6 +5,7 @@ import {consequenceLetter,sameWording,type Entries,type Entry,type Index} from '
 import {evaluateSimpleRule,parseAndEvalFormula,qualityConfigOf,type ScenarioRuleContext} from './quality-rules';
 import {matrixOf,rankRequiresLopa,rankRequiresOwnerDueDate,rankRequiresRecommendation,ratingOf,type Level,type Rating} from './risk';
 import {filledCauseGroups,isBlankCauseGroup,locate} from './study-walk';
+import {unresolvedIndependenceWarnings} from './tags';
 export const DEVIATION_STATUS_KEY='dev.status';
 export type DeviationStatus=''|'reviewed-none'|'not-applicable';
 export const DEVIATION_STATUS_OPTIONS:DeviationStatus[]=['','reviewed-none','not-applicable'];
@@ -18,7 +19,7 @@ export const CATEGORY_ORDER:FindingCategory[]=['hazop','risk','lopa','revalidati
 export const SEVERITY_LABELS:Record<FindingSeverity,string>={error:'Error',warning:'Warning',info:'Info'};
 export const CATEGORY_LABELS:Record<FindingCategory,string>={hazop:'HAZOP',risk:'Risk',lopa:'LOPA',revalidation:'Revalidation'};
 export type JumpTarget={view:'hazop'|'lopa';nodeId?:string;deviationId?:string;scenarioId?:string;sheetId?:string;cell?:string};
-export type FindingRule='empty-deviation'|'missing-consequence'|'missing-safeguard'|'orphan-recommendation'|'missing-risk'|'risk-increased'|'high-risk-unmitigated'|'matrix-requires-lopa'|'missing-owner-due'|'unreviewed-row'|'repeated-cause'|'lopa-unlisted-safeguard'|'lopa-unchecked-ipl'|'lopa-severity-mismatch'|'lopa-no-recommendation'|'lopa-bpcs-double-count'|'lopa-aggressive-alarm-pfd'|'custom-rule';
+export type FindingRule='empty-deviation'|'missing-consequence'|'missing-safeguard'|'orphan-recommendation'|'missing-risk'|'risk-increased'|'high-risk-unmitigated'|'matrix-requires-lopa'|'missing-owner-due'|'unreviewed-row'|'repeated-cause'|'lopa-unlisted-safeguard'|'lopa-unchecked-ipl'|'lopa-severity-mismatch'|'lopa-no-recommendation'|'lopa-bpcs-double-count'|'lopa-open-independence'|'lopa-aggressive-alarm-pfd'|'custom-rule';
 export type Finding={id:string;rule:FindingRule;customRuleId?:string;severity:FindingSeverity;category:FindingCategory;title:string;detail:string;location:string;target:JumpTarget};
 export type QualityCounts={total:number;error:number;warning:number;info:number;byCategory:Record<FindingCategory,number>};
 /**
@@ -26,7 +27,7 @@ export type QualityCounts={total:number;error:number;warning:number;info:number;
  * counts its sub-rows (scenarios). A cause has a consequence when every sub-row has
  * wording, and is fully rated when every sub-row is.
  */
-export type HealthBreakdown={nodes:number;deviations:number;deviationsWithCauses:number;deviationsResolved:number;deviationsEmpty:number;causes:number;causesWithConsequence:number;causesFullyRated:number;consequences:number;consequencesWithText:number;consequencesFullyRated:number;lopaSheets:number;lopaMet:number;lopaShort:number;lopaIncomplete:number;score:number};
+export type HealthBreakdown={nodes:number;deviations:number;deviationsWithCauses:number;deviationsResolved:number;deviationsEmpty:number;causes:number;causesWithConsequence:number;causesFullyRated:number;consequences:number;consequencesWithText:number;consequencesFullyRated:number;lopaSheets:number;lopaMet:number;lopaCheck:number;lopaShort:number;lopaIncomplete:number;score:number};
 export type QualityAudit={findings:Finding[];counts:QualityCounts;health:HealthBreakdown};
 export type QualityFilter={severity?:FindingSeverity|'all';category?:FindingCategory|'all';rule?:FindingRule|'all';query?:string;hideBulkNoise?:boolean};
 export type RuleCount={rule:FindingRule;severity:FindingSeverity;count:number;label:string};
@@ -73,6 +74,7 @@ const RULE_LABELS:Record<FindingRule,[string,string]>={
 'lopa-severity-mismatch':['HAZOP/LOPA severity mismatch','HAZOP/LOPA severity mismatches'],
 'lopa-no-recommendation':['LOPA gap without recommendation','LOPA gaps without recommendation'],
 'lopa-bpcs-double-count':['BPCS independence issue','BPCS independence issues'],
+'lopa-open-independence':['LOPA sheet with an open independence warning','LOPA sheets with an open independence warning'],
 'lopa-aggressive-alarm-pfd':['aggressive alarm PFD','aggressive alarm PFDs'],
 'custom-rule':['custom check finding','custom check findings'],
 };
@@ -94,6 +96,7 @@ export const BUILTIN_RULES:readonly BuiltinRuleMeta[]=[
 {rule:'lopa-severity-mismatch',label:'HAZOP/LOPA severity mismatch',category:'lopa',description:'Flags LOPA sheets whose severity disagrees with the linked HAZOP scenario.'},
 {rule:'lopa-no-recommendation',label:'Short/incomplete LOPA without recommendation',category:'lopa',description:'Flags short or incomplete LOPA sheets whose source HAZOP scenario has no recommendation.'},
 {rule:'lopa-bpcs-double-count',label:'BPCS independence rule',category:'lopa',description:'Flags BPCS credited both as initiating event and IPL, or multiple BPCS IPLs.'},
+{rule:'lopa-open-independence',label:'Open LOPA independence warning',category:'lopa',description:'Flags LOPA sheets that credit the same tag, loop or layer name twice, or share one with the initiating event, with no justification written.'},
 {rule:'lopa-aggressive-alarm-pfd',label:'Aggressive operator/alarm PFD',category:'lopa',description:'Flags operator/alarm layers claiming PFD below 0.1 (RRF > 10).'},
 ];
 export function ruleSummaryCounts(findings:Finding[]):RuleCount[]{
@@ -277,12 +280,17 @@ const at=locate(entries,live.id),dev=at?.deviation,n=at?.node,lt=at?(at.cause.ki
 wn('hazop','orphan-recommendation',`empty:${rec.id}`,'Recommendation has empty wording',`A recommendation linked to ${qt(lt.trim()||UN_C)} has no wording.`,n&&dev?`${lbl(n,UN_N)} · ${lbl(dev,UN_D)}`:RECS,n&&dev?hz(n.id,dev.id,live.id,`add:recommendation:${live.id}`):hz());
 }
 }
-let lMet=0,lShort=0,lInc=0;
-for(const {sheet,input,verdict} of ls){
-if(verdict.state==='met')lMet++;else if(verdict.state==='short')lShort++;else if(verdict.state==='incomplete')lInc++;
+let lMet=0,lCheck=0,lShort=0,lInc=0;
+for(const {sheet,input,verdict,independenceWarnings} of ls){
+if(verdict.state==='met')lMet++;else if(verdict.state==='check')lCheck++;else if(verdict.state==='short')lShort++;else if(verdict.state==='incomplete')lInc++;
 const from=causeOf(entries,sheet),st=lbl(sheet,un('LOPA sheet')),qSt=qt(st);
 const loc=from?`LOPA · ${lbl(from.node,UN_N)} · ${lbl(from.deviation,UN_D)}`:`LOPA · ${st}`;
 const baseT:JumpTarget=from?{view:'lopa',sheetId:sheet.id,nodeId:from.node.id,deviationId:from.deviation.id,scenarioId:from.cause.id}:{view:'lopa',sheetId:sheet.id};
+const open=unresolvedIndependenceWarnings(independenceWarnings);
+if(open.length){
+const at=open[0]!.layerIds.find((id)=>!entries.get(id)?.values[KEY.independentNote]?.trim());
+wn('lopa','lopa-open-independence',sheet.id,`LOPA sheet has ${open.length} open independence ${open.length===1?'warning':'warnings'}`,`${qSt}: ${open.map((w)=>w.message).join(' ')} Stop crediting the layer or record why it is independent.`,loc,at?{...baseT,cell:`${at}:${KEY.independentNote}`}:baseT);
+}
 const miss=unlisted(entries,index,sheet);
 if(miss.length)wn('lopa','lopa-unlisted-safeguard',sheet.id,`LOPA missing ${miss.length} linked ${miss.length===1?'safeguard':'safeguards'}`,`Safeguards on the HAZOP cause not listed on ${qSt}: ${miss.map((s)=>lbl(s,un('safeguard'))).join(', ')}.`,loc,baseT);
 if(from){
@@ -318,7 +326,7 @@ if(pfd!==null&&pfd<0.1-1e-12)wn('lopa','lopa-aggressive-alarm-pfd',`${sheet.id}:
 fs.sort((a,b)=>RANK[a.severity]-RANK[b.severity]);
 const cs:QualityCounts={total:fs.length,error:0,warning:0,info:0,byCategory:{hazop:0,risk:0,lopa:0,revalidation:0}};
 for(const f of fs){cs[f.severity]++;cs.byCategory[f.category]++;}
-const res:QualityAudit={findings:fs,counts:cs,health:{nodes:index.nodes.length,deviations:devs,deviationsWithCauses:devsC,deviationsResolved:devsR,deviationsEmpty:devsE,causes,causesWithConsequence:cCons,causesFullyRated:cRated,consequences:cons,consequencesWithText:consText,consequencesFullyRated:consRated,lopaSheets:ls.length,lopaMet:lMet,lopaShort:lShort,lopaIncomplete:lInc,score:Math.max(0,Math.min(100,100-(cs.error*12+cs.warning*5+cs.info)))}};
+const res:QualityAudit={findings:fs,counts:cs,health:{nodes:index.nodes.length,deviations:devs,deviationsWithCauses:devsC,deviationsResolved:devsR,deviationsEmpty:devsE,causes,causesWithConsequence:cCons,causesFullyRated:cRated,consequences:cons,consequencesWithText:consText,consequencesFullyRated:consRated,lopaSheets:ls.length,lopaMet:lMet,lopaCheck:lCheck,lopaShort:lShort,lopaIncomplete:lInc,score:Math.max(0,Math.min(100,100-(cs.error*12+cs.warning*5+cs.info)))}};
 if(!slot){slot={size:entries.size,byI:new WeakMap()};aCache.set(entries,slot);}
 let byAllow=slot.byI.get(index);
 if(!byAllow){byAllow=new Map();slot.byI.set(index,byAllow);}

@@ -96,7 +96,7 @@ export function SceScreen({ entries, index: idxProp, pidState, studyTitle, onJum
             {r.warnings.map((w) => (
               <div key={w.id} className={`sce-detail-item ${w.severity === 'error' ? 'error' : 'warn'}`}>
                 <div className="sce-detail-item-head">
-                  <strong>{w.kind === 'duplicate-tag' ? 'Double-counted tag' : w.kind === 'shared-loop' ? `Shared ISA loop (${w.family ?? w.tagOrFamily})` : 'Common-cause with initiating event'}</strong>
+                  <strong>{w.kind === 'duplicate-tag' ? 'Double-counted tag' : w.kind === 'duplicate-name' ? 'Same layer counted more than once' : w.kind === 'shared-loop' ? `Shared ISA loop (${w.family ?? w.tagOrFamily})` : 'Common-cause with initiating event'}</strong>
                   {onJump && <button type="button" className="sce-jump-btn" onClick={() => onJump({ view: 'lopa', sheetId: w.sheetId })}>Open {w.sheetTitle}</button>}
                 </div>
                 <div>{w.message}</div>

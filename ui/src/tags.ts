@@ -213,7 +213,7 @@ export function suggestTags(query: string, catalog: TagCatalogEntry[], preferred
   return out.sort((a, b) => a.r - b.r || a.l - b.l || b.e.count - a.e.count || a.e.tag.localeCompare(b.e.tag)).slice(0, Math.max(0, limit)).map((s) => s.e);
 }
 
-export type IndependenceWarningKind = 'duplicate-tag' | 'shared-loop' | 'cause-ipl-common-cause';
+export type IndependenceWarningKind = 'duplicate-tag' | 'duplicate-name' | 'shared-loop' | 'cause-ipl-common-cause';
 export type IndependenceJustification = { layerId: string; layerName: string; note: string };
 export type TagIndependenceWarning = {
   id: string;
@@ -235,6 +235,9 @@ export const unresolvedIndependenceWarnings = (warnings: readonly TagIndependenc
 
 export const formatIndependenceJustification = (w: TagIndependenceWarning): string =>
   w.justifications.map((j) => (j.layerName ? `${j.layerName}: ${j.note}` : j.note)).join('; ');
+
+/** Two layers with the same key are the same layer: spaces around the name and letter case do not matter. */
+export const layerNameKey = (name: string): string => name.trim().toLowerCase();
 
 export function auditLopaSheetTagIndependence(sheet: Entry, causeText: string, index: Index, setup: LopaSetup = EMPTY_SETUP): TagIndependenceWarning[] {
   const out: TagIndependenceWarning[] = [], sheetTitle = sheet.text.trim() || 'Untitled LOPA sheet';
@@ -268,6 +271,22 @@ export function auditLopaSheetTagIndependence(sheet: Entry, causeText: string, i
       id: `${sheet.id}:dup:${tag}`, kind: 'duplicate-tag', severity: 'error', sheetId: sheet.id, sheetTitle, tagOrFamily: tag, tags: [tag],
       family: us[0][1].isInstrumentLoop ? us[0][1].family : undefined, layerIds,
       message: `Tag ${tag} is credited in ${us.length} counted IPLs (${us.map((u) => `“${u[0].text.trim()}”`).join(', ')}). A single device cannot be double-counted.`,
+      ...statusOf(layerIds),
+    });
+  }
+  // The same name twice is the same double count, unless a tag warning above already names those layers.
+  const byName = new Map<string, [Entry, ParsedTag[]][]>();
+  for (const c of counted) {
+    const name = layerNameKey(c[0].text);
+    if (name) byName.set(name, [...(byName.get(name) ?? []), c]);
+  }
+  for (const [key, us] of byName) if (us.length >= 2) {
+    const layerIds = us.map(([l]) => l.id), name = us[0][0].text.trim();
+    if (out.some((w) => layerIds.every((id) => w.layerIds.includes(id)))) continue;
+    out.push({
+      id: `${sheet.id}:name:${key}`, kind: 'duplicate-name', severity: 'error', sheetId: sheet.id, sheetTitle, tagOrFamily: name,
+      tags: [...new Set(us.flatMap(([, ts]) => ts.map((p) => p.normalized)))], layerIds,
+      message: `“${name}” is counted ${us.length === 2 ? 'twice' : `${us.length} times`} on this sheet. One protection layer cannot be credited more than once.`,
       ...statusOf(layerIds),
     });
   }

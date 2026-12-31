@@ -72,6 +72,7 @@ export function ProjectsScreen(p: ProjectsScreenProps) {
     const lopaSheets = summarize(p.entries, p.index);
     const met = lopaSheets.filter((s) => s.verdict.state === 'met').length;
     const short = lopaSheets.filter((s) => s.verdict.state === 'short').length;
+    const check = lopaSheets.filter((s) => s.verdict.state === 'check').length;
     const livePath = p.currentStudyPath || '__current__';
     const liveRef: P.ProjectStudyRef = {
       path: livePath,
@@ -82,6 +83,7 @@ export function ProjectsScreen(p: ProjectsScreenProps) {
       sheets: lopaSheets.length,
       met,
       short,
+      check,
       openActions: p.index.items.recommendation.length,
     };
     const rest = p.currentStudyPath ? base.filter((s) => s.path !== p.currentStudyPath) : base;
@@ -117,6 +119,7 @@ export function ProjectsScreen(p: ProjectsScreenProps) {
     [r.studyCount, r.studyCount === 1 ? 'Study' : 'Studies', ''], [r.totalNodes, 'HAZOP Nodes', ''], [r.totalSheets, 'LOPA Sheets', ''],
     [r.totalOpenActions, 'Recommendations', ''],
     [r.totalShort > 0 ? `${r.totalShort} gaps` : `${r.completionPct}%`, r.totalShort > 0 ? 'LOPA Gaps' : 'Targets Met', r.totalShort > 0 ? ' is-warn' : r.totalMet > 0 ? ' is-success' : ''],
+    ...(r.totalCheck ? [[r.totalCheck, 'LOPA Independence Checks', ' is-warn'] as const] : []),
     [r.linkedFileCount, 'Linked Files', ''],
   ] as const;
 

@@ -20,9 +20,9 @@ export type ProjectEdit =
   | { change: 'updateLinkedFile'; id: string; patch: Partial<Omit<LinkedFile, 'id'>> } | { change: 'removeLinkedFile'; id: string }
   | { change: 'replace'; config: ProjectConfig };
 
-export type ProjectStudyRef = { path: string; title: string; studyMode: StudyMode; updatedAt: string; nodes: number; sheets: number; met: number; short: number; openActions?: number };
+export type ProjectStudyRef = { path: string; title: string; studyMode: StudyMode; updatedAt: string; nodes: number; sheets: number; met: number; short: number; check?: number; openActions?: number };
 export type ProjectSummary = Omit<ProjectConfig, 'projectId'> & { id: string; studies: ProjectStudyRef[]; updatedAt: string };
-export type ProjectRollup = { studyCount: number; totalNodes: number; totalSheets: number; totalMet: number; totalShort: number; totalIncomplete: number; totalOpenActions: number; linkedFileCount: number; completionPct: number; status: 'empty' | 'gaps' | 'complete' | 'in-progress' };
+export type ProjectRollup = { studyCount: number; totalNodes: number; totalSheets: number; totalMet: number; totalShort: number; totalCheck?: number; totalIncomplete: number; totalOpenActions: number; linkedFileCount: number; completionPct: number; status: 'empty' | 'gaps' | 'complete' | 'in-progress' };
 export type StorageLike = { getItem: (key: string) => string | null; setItem: (key: string, value: string) => void };
 export type StudyModeMeta = { id: StudyMode; label: string; description: string };
 export type ModuleMeta = { key: ModuleKey; label: string; shortLabel: string; description: string };
@@ -159,10 +159,10 @@ const getStore = (s?: StorageLike): StorageLike | null => { if (s) return s; try
 
 function normRef(raw: unknown): ProjectStudyRef | null {
   if (!isObj(raw) || !str(raw.path).trim()) return null;
-  const path = str(raw.path), t = str(raw.title), oa = raw.openActions;
+  const path = str(raw.path), t = str(raw.title), oa = raw.openActions, check = num(raw.check);
   return {
     path, title: t.trim() ? t : fileName(path), studyMode: normMode(raw.studyMode), updatedAt: str(raw.updatedAt, EPOCH),
-    nodes: num(raw.nodes), sheets: num(raw.sheets), met: num(raw.met), short: num(raw.short),
+    nodes: num(raw.nodes), sheets: num(raw.sheets), met: num(raw.met), short: num(raw.short), ...(check ? { check } : {}),
     ...(typeof oa === 'number' && Number.isFinite(oa) ? { openActions: oa } : {}),
   };
 }
@@ -213,10 +213,10 @@ export const summaryFromConfig = ({ projectId, ...c }: ProjectConfig, studies: P
 
 export function projectProgressRollup(p: Pick<ProjectSummary, 'studies' | 'linkedFiles'>): ProjectRollup {
   const xs = p.studies ?? [], fc = (p.linkedFiles ?? []).length;
-  let n = 0, sh = 0, met = 0, short = 0, acts = 0;
-  for (const s of xs) { n += s.nodes; sh += s.sheets; met += s.met; short += s.short; acts += s.openActions ?? 0; }
+  let n = 0, sh = 0, met = 0, short = 0, check = 0, acts = 0;
+  for (const s of xs) { n += s.nodes; sh += s.sheets; met += s.met; short += s.short; check += s.check ?? 0; acts += s.openActions ?? 0; }
   const status: ProjectRollup['status'] = !xs.length && !fc ? 'empty' : short > 0 ? 'gaps' : sh > 0 && met === sh ? 'complete' : 'in-progress';
-  return { studyCount: xs.length, totalNodes: n, totalSheets: sh, totalMet: met, totalShort: short, totalIncomplete: Math.max(0, sh - met - short), totalOpenActions: acts, linkedFileCount: fc, completionPct: sh > 0 ? Math.round((met / sh) * 100) : n > 0 ? 50 : 0, status };
+  return { studyCount: xs.length, totalNodes: n, totalSheets: sh, totalMet: met, totalShort: short, ...(check ? { totalCheck: check } : {}), totalIncomplete: Math.max(0, sh - met - short - check), totalOpenActions: acts, linkedFileCount: fc, completionPct: sh > 0 ? Math.round((met / sh) * 100) : n > 0 ? 50 : 0, status };
 }
 
 export function studyCountsFromEntries(entries: Entries, index: Index): Partial<Record<ModuleKey, number>> {
