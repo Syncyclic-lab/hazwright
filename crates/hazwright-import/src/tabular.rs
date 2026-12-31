@@ -701,12 +701,15 @@ fn hazwright_node_field_range(hazwright: bool, roles: &[Role]) -> Option<std::op
 /// Parses a combined Hazwright risk cell such as `"4D High"`, `"4D"`, or
 /// `"People: 4D High\nEnvironment: 3D Medium"` into `(record_value_key, level_id)` pairs.
 /// When `allow_add_category` is true, missing categories named before `:` are added to `matrix`
-/// only after every line's severity+likelihood code is verified against the matrix.
+/// only after every line's severity+likelihood code and written rank are verified against the matrix.
+/// If any line writes a rank name that differs from what `matrix` gives for those codes, returns
+/// `None` and records a short explanation in `rank_mismatch` when provided.
 fn parse_combined_rating_mut(
     matrix: &mut Matrix,
     text: &str,
     stage_id: &str,
     allow_add_category: bool,
+    mut rank_mismatch: Option<&mut Option<String>>,
 ) -> Option<(Vec<(String, String)>, bool)> {
     let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     if lines.is_empty() {
@@ -730,15 +733,9 @@ fn parse_combined_rating_mut(
         let code_lower = code_token.to_lowercase();
         let rank_key = match_key(&rank_tail);
 
-        if !allow_add_category {
-            let known_rank = rank_key.is_empty() || matrix.risks.iter().any(|r| match_key(&r.name) == rank_key);
-            if !known_rank {
-                return None;
-            }
-        }
-        let mut matched: Option<(&str, &str)> = None;
-        for lik in &matrix.likelihoods {
-            for sev in &matrix.severities {
+        let mut matched: Option<(usize, usize, &str, &str)> = None;
+        for (lik_idx, lik) in matrix.likelihoods.iter().enumerate() {
+            for (sev_idx, sev) in matrix.severities.iter().enumerate() {
                 let combined = format!("{}{}", sev.code.trim(), lik.code.trim()).to_lowercase();
                 if combined != code_lower {
                     continue;
@@ -746,10 +743,26 @@ fn parse_combined_rating_mut(
                 if matched.is_some() {
                     return None; // ambiguous
                 }
-                matched = Some((sev.id.as_str(), lik.id.as_str()));
+                matched = Some((sev_idx, lik_idx, sev.id.as_str(), lik.id.as_str()));
             }
         }
-        let (sev_id, lik_id) = matched?;
+        let (sev_idx, lik_idx, sev_id, lik_id) = matched?;
+        if !rank_key.is_empty() {
+            let matrix_rank = matrix
+                .cells
+                .get(lik_idx)
+                .and_then(|row| row.get(sev_idx))
+                .and_then(|risk_id| matrix.risks.iter().find(|r| r.id == *risk_id))
+                .map(|r| r.name.as_str());
+            let agrees = matrix_rank.is_some_and(|name| match_key(name) == rank_key);
+            if !agrees {
+                if let Some(slot) = rank_mismatch.as_deref_mut() {
+                    let expected = matrix_rank.unwrap_or("none");
+                    *slot = Some(format!("{code_token} written as “{rank_tail}”, this matrix says “{expected}”"));
+                }
+                return None;
+            }
+        }
         parsed_lines.push((cat_name, sev_id.to_owned(), lik_id.to_owned()));
     }
 
@@ -786,7 +799,7 @@ fn parse_combined_rating_mut(
 #[cfg(test)]
 fn parse_combined_rating(matrix: &Matrix, text: &str, stage_id: &str) -> Option<Vec<(String, String)>> {
     let mut copy = matrix.clone();
-    parse_combined_rating_mut(&mut copy, text, stage_id, false).map(|(ratings, _)| ratings)
+    parse_combined_rating_mut(&mut copy, text, stage_id, false, None).map(|(ratings, _)| ratings)
 }
 
 struct Reader<'a> {
@@ -807,6 +820,7 @@ struct Reader<'a> {
     long_causes: usize,
     no_deviation: usize,
     ranks_differ: Vec<String>,
+    combined_ranks_differ: Vec<String>,
     unmatched_combined: Vec<String>,
     /// Cause, column heading, the rank written, and whether the matrix says the same.
     ranks: Vec<(String, String, String, bool)>,
@@ -1007,9 +1021,15 @@ impl Reader<'_> {
                 }
                 Role::RiskBefore | Role::Risk => {
                     let before = role == Role::RiskBefore;
+                    let mut rank_mismatch = None;
                     if let Some(stage_id) = self.stage_id(before)
-                        && let Some((parsed, added_cat)) =
-                            parse_combined_rating_mut(&mut self.matrix, words, &stage_id, self.hazwright)
+                        && let Some((parsed, added_cat)) = parse_combined_rating_mut(
+                            &mut self.matrix,
+                            words,
+                            &stage_id,
+                            self.hazwright,
+                            Some(&mut rank_mismatch),
+                        )
                     {
                         if added_cat {
                             self.matrix_changed = true;
@@ -1022,7 +1042,11 @@ impl Reader<'_> {
                         let name = if before { "Risk rank before, as written" } else { "Risk rank, as written" };
                         row.rank.push((name.into(), words.into(), before));
                         if self.hazwright {
-                            self.unmatched_combined.push(format!("{place} ({heading}): {}", clean(words)));
+                            if let Some(detail) = rank_mismatch {
+                                self.combined_ranks_differ.push(format!("{place} ({heading}): {detail}"));
+                            } else {
+                                self.unmatched_combined.push(format!("{place} ({heading}): {}", clean(words)));
+                            }
                         }
                     }
                 }
@@ -1232,6 +1256,7 @@ pub fn convert(input: Input) -> (Outcome, Vec<RatingValue>) {
         long_causes: 0,
         no_deviation: 0,
         ranks_differ: Vec::new(),
+        combined_ranks_differ: Vec::new(),
         unmatched_combined: Vec::new(),
         ranks: Vec::new(),
         lettered: Vec::new(),
@@ -1402,6 +1427,20 @@ impl Reader<'_> {
                 ),
             });
             report.notes.append(&mut self.ranks_differ);
+        }
+        if !self.combined_ranks_differ.is_empty() {
+            report.warn(match self.combined_ranks_differ.len() {
+                1 => "1 rating cell has a written rank that differs from this study's matrix. \
+                      It is kept as written so the rank is not changed — choose your own setup file (.hazsetup) \
+                      to apply those company ranks."
+                    .to_owned(),
+                n => format!(
+                    "{n} rating cells have written ranks that differ from this study's matrix. \
+                     They are kept as written so the ranks are not changed — choose your own setup file (.hazsetup) \
+                     to apply those company ranks."
+                ),
+            });
+            report.notes.append(&mut self.combined_ranks_differ);
         }
         if !self.unmatched_combined.is_empty() {
             report.warn(match self.unmatched_combined.len() {
@@ -1664,5 +1703,27 @@ mod tests {
         assert!(multi.contains(&("risk.after.s.people".into(), "s4".into())));
         assert!(multi.contains(&("risk.after.s.env".into(), "s2".into())));
         assert!(multi.contains(&("risk.after.l".into(), "l2".into())));
+
+        // Code-only and case/whitespace-varying matching ranks parse cleanly.
+        assert!(parse_combined_rating(&matrix, "4C", "before").is_some());
+        assert!(parse_combined_rating(&matrix, "4C  high ", "before").is_some());
+
+        // Stricter or custom rank names that disagree with the matrix cell are rejected with a mismatch note.
+        let mut mismatch = None;
+        assert!(parse_combined_rating_mut(&mut matrix, "4C Extreme", "before", true, Some(&mut mismatch)).is_none());
+        assert!(mismatch.as_deref().is_some_and(|m| m.contains("Extreme") && m.contains("High")));
+
+        let mut custom_mismatch = None;
+        assert!(
+            parse_combined_rating_mut(
+                &mut matrix,
+                "People: 4C Undesirable",
+                "before",
+                true,
+                Some(&mut custom_mismatch),
+            )
+            .is_none()
+        );
+        assert!(custom_mismatch.as_deref().is_some_and(|m| m.contains("Undesirable") && m.contains("High")));
     }
 }
