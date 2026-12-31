@@ -956,6 +956,13 @@ table.sheet tbody tr.is-selected td {
     font-size: 12px;
   }
 
+  .lan-empty-slot {
+    padding: 6px 10px;
+    border: 1px dashed var(--hw-line);
+    border-radius: var(--hw-radius);
+    line-height: 1.45;
+  }
+
   .lan-trust-banner {
     padding: 7px 10px;
     border-radius: var(--hw-radius);
