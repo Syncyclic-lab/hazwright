@@ -6,10 +6,14 @@ import {
   buildCellPasteActions,
   buildPasteCauseAction,
   buildProceedingPasteActions,
+  buildTextPasteActions,
   captureCellClipboard,
   captureFullCause,
   captureProceedingSlice,
+  cellCopyText,
   columnIdFromCell,
+  pasteCauseNote,
+  proceedingCopyText,
 } from './scenario-copy';
 
 const entry = (kind: Entry['kind'], id: string, more: Partial<Entry> = {}): Entry => ({
@@ -330,6 +334,79 @@ describe('single-cell copy/cut/paste', () => {
     expect(appendActions).toEqual([{ do: 'addItem', scenario: 's2', kind: 'safeguard', text: 'High level alarm LAH-101' }]);
   });
 
+  test('a cut recommendation carries its status, owner and due date to the paste', () => {
+    const tracked = { status: 'Closed', owner: 'Ann', due: '2027-01-31' };
+    const entries = toEntries([
+      entry('cause', 'c1', { text: 'Pump stops' }),
+      entry('scenario', 's1', { parent: 'c1' }),
+      entry('scenario', 's2', { parent: 'c1', position: 1 }),
+      entry('recommendation', 'blank', { text: ' ', values: { status: 'Open' } }),
+      entry('recommendation', 'rec1', { text: 'Add trip', values: tracked }),
+      entry('safeguard', 'sg1', { text: 'PSV-101' }),
+      entry('link', 'lk0', { parent: 's1', item: 'blank' }),
+      entry('link', 'lk1', { parent: 's1', item: 'rec1', position: 1 }),
+      entry('link', 'lk2', { parent: 's1', item: 'sg1', position: 2 }),
+    ]);
+    const index = buildIndex(entries);
+    const cut = (cell: string, columnId: string) =>
+      captureCellClipboard(entries, index, columns, matrix, { cell, causeId: 'c1', scenarioId: 's1', columnId }, 'cut')!
+        .payload;
+    const paste = (clip: ReturnType<typeof cut>, kind: string, columnId: string) =>
+      buildCellPasteActions(
+        clip,
+        { cell: `add:${kind}:s2`, causeId: 'c1', scenarioId: 's2', columnId },
+        entries,
+        index,
+        columns,
+        matrix,
+      );
+    const added = { do: 'addItem', scenario: 's2', kind: 'recommendation', text: 'Add trip', values: tracked };
+
+    const single = cut('lk1:rec1', 'recommendations');
+    expect(paste(single, 'recommendation', 'recommendations')).toEqual([added]);
+    const whole = cut('add:recommendation:s1', 'recommendations');
+    expect(paste(whole, 'recommendation', 'recommendations')).toEqual([added]);
+
+    // Action tracking means nothing on a safeguard, and an item without values sends none.
+    expect(paste(single, 'safeguard', 'safeguards')).toEqual([
+      { do: 'addItem', scenario: 's2', kind: 'safeguard', text: 'Add trip' },
+    ]);
+    expect(paste(cut('lk2:sg1', 'safeguards'), 'safeguard', 'safeguards')).toEqual([
+      { do: 'addItem', scenario: 's2', kind: 'safeguard', text: 'PSV-101' },
+    ]);
+  });
+
+  test('a single value from another program goes into the selected cell', () => {
+    const { entries, index } = buildStudy();
+    const paste = (columnId: string, text: string, cell = '') =>
+      buildTextPasteActions(text, { cell, causeId: 'c1', scenarioId: 's1', columnId }, entries, index, columns, matrix);
+    expect(paste('cause', ' Valve\nfails ')).toEqual([{ do: 'setText', id: 'c1', field: 'text', value: 'Valve fails' }]);
+    expect(paste('consequence', 'High level')).toEqual([{ do: 'setText', id: 's1', field: 'detail', value: 'High level' }]);
+    expect(paste('safeguards', 'New trip\nNew alarm', 'add:safeguard:s1')).toEqual([
+      { do: 'addItem', scenario: 's1', kind: 'safeguard', text: 'New trip' },
+      { do: 'addItem', scenario: 's1', kind: 'safeguard', text: 'New alarm' },
+    ]);
+    expect(paste('risk:after', '4C High')).toEqual([
+      { do: 'setValues', id: 's1', values: { 'risk.after.l': 'l3', 'risk.after.s.people': 's4' } },
+    ]);
+    expect(paste('risk:after', 'not a rating')).toEqual([]);
+    expect(paste('status', 'nonsense')).toEqual([]);
+  });
+
+  test('the text put on the system clipboard is what the cell shows', () => {
+    const { entries, index } = buildStudy();
+    const text = (columnId: string) =>
+      cellCopyText(
+        captureCellClipboard(entries, index, columns, matrix, { cell: '', causeId: 'c1', scenarioId: 's1', columnId }, 'copy')!
+          .payload,
+      );
+    expect(text('cause')).toBe(entries.get('c1')!.text);
+    expect(text('risk:before')).toBe('4C High');
+    expect(text('risk:after')).toBe('');
+    const slice = captureProceedingSlice(entries, index, columns, matrix, 'c1', 's1', 'cause', '1.1.1')!;
+    expect(proceedingCopyText(slice).startsWith(`${entries.get('c1')!.text}; ${entries.get('s1')!.detail}`)).toBe(true);
+  });
+
   test('copies/cuts a risk cell and remaps stage keys when pasting Before -> After', () => {
     const { entries, index } = buildStudy();
     const res = captureCellClipboard(
@@ -447,5 +524,58 @@ describe('full-cause copy/cut/paste across deviations & nodes', () => {
         },
       ],
     });
+  });
+
+  test('a cut cause carries its original ids to the paste, and a copied one never does', () => {
+    const entries = toEntries([
+      entry('cause', 'c1', { parent: 'd1', text: 'Pump stops' }),
+      entry('scenario', 's1', { parent: 'c1', detail: 'No flow' }),
+      entry('scenario', 's2', { parent: 'c1', position: 1, detail: 'Overheats' }),
+      entry('scenario', 'old', { parent: 'd2', text: 'Legacy cause', detail: 'Legacy' }),
+    ]);
+    const index = buildIndex(entries);
+    const paste = (id: string, mode: 'copy' | 'cut') =>
+      buildPasteCauseAction(captureFullCause(entries, index, id, '1.1.1', mode)!, 'd3');
+
+    const copy = { do: 'addScenario', deviation: 'd3', after: null, cause: 'Pump stops', consequence: 'No flow' };
+    expect(paste('c1', 'copy')).toEqual({ ...copy, more: [{ consequence: 'Overheats' }] });
+    expect(paste('c1', 'cut')).toEqual({
+      ...copy,
+      causeId: 'c1',
+      scenarioId: 's1',
+      more: [{ consequence: 'Overheats', id: 's2' }],
+    });
+    // A scenario from before causes had their own record gives back only its own id.
+    const legacy = paste('old', 'cut');
+    expect(legacy).toMatchObject({ scenarioId: 'old' });
+    expect(legacy).not.toHaveProperty('causeId');
+  });
+
+  test('a cut cause carries the ids of its items and links, and a copied one never does', () => {
+    const entries = toEntries([
+      entry('cause', 'c1', { parent: 'd1', text: 'Pump stops' }),
+      entry('scenario', 's1', { parent: 'c1' }),
+      entry('safeguard', 'sg1', { text: 'PSV-101' }),
+      entry('recommendation', 'rec1', { text: 'Add trip', values: { status: 'Open' } }),
+      entry('link', 'lk1', { parent: 's1', item: 'sg1' }),
+      entry('link', 'lk2', { parent: 's1', item: 'rec1', position: 1 }),
+    ]);
+    const items = (mode: 'copy' | 'cut') =>
+      captureFullCause(entries, buildIndex(entries), 'c1', '1.1.1', mode)!.consequences[0]!.items;
+    const sg = { kind: 'safeguard', text: 'PSV-101' };
+    const rec = { kind: 'recommendation', text: 'Add trip', values: { status: 'Open' } };
+    expect(items('copy')).toEqual([sg, rec]);
+    expect(items('cut')).toEqual([
+      { ...sg, id: 'sg1', linkId: 'lk1' },
+      { ...rec, id: 'rec1', linkId: 'lk2' },
+    ]);
+  });
+
+  test('the note says Moved only when the cause got its own id back', () => {
+    const paste = { do: 'addScenario', deviation: 'd1', after: null, cause: 'Pump stops' } as const;
+    expect(pasteCauseNote({ ...paste, causeId: 'c1' }, 'c1')).toBe('Moved cause into deviation.');
+    expect(pasteCauseNote({ ...paste, causeId: 'c1' }, 'new')).toBe('Pasted cause into deviation.');
+    expect(pasteCauseNote(paste, 'new')).toBe('Pasted cause into deviation.');
+    expect(pasteCauseNote(paste, undefined)).toBe('Pasted cause into deviation.');
   });
 });

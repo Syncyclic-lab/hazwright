@@ -275,12 +275,14 @@
   min-height: 0;
   padding: 0;
   overflow: hidden;
+  outline: none; // it takes the focus only after a cut, so that Ctrl+V still works
 }
 
 .sheet-scroll {
   flex: 1;
   min-height: 0;
   overflow: auto;
+  container-type: inline-size; // lets the band headings be as wide as what is visible
   padding-bottom: $spacing-13;
   // Keeps a box reached with Shift+Tab clear of the column titles.
   scroll-padding-top: $spacing-08;

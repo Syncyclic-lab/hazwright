@@ -90,6 +90,17 @@ export function isMultiCellPaste(text: string, options?: ParseGridOptions): bool
   return rows.length > 1 || rows.some((r) => r.length > 1);
 }
 
+/**
+ * Does text pasted into a box that is being edited open the spreadsheet paste? A tab does. Commas do
+ * only as real CSV: two or more rows, all with the same two or more columns. The rest is plain wording.
+ */
+export function isGridPasteWhileTyping(text: string): boolean {
+  const all = { maxRows: Infinity, maxCells: Infinity };
+  if (parseGrid(text, { ...all, delimiter: '\t' }).some((r) => r.length > 1)) return true;
+  const rows = parseGrid(text, { ...all, delimiter: ',' });
+  return rows.length > 1 && rows[0]!.length > 1 && rows.every((r) => r.length === rows[0]!.length);
+}
+
 export function splitListCell(text: string): string[] {
   const out: string[] = [];
   for (const raw of text.replace(/\r\n?/g, '\n').split('\n')) {
@@ -118,7 +129,7 @@ function matchHeader(heading: string, columns: Column[]): Omit<PasteColumnMappin
   return null;
 }
 
-function parseRisk(t: string, col: Column, matrix?: Matrix): { values: Record<string, string>; warning?: string } {
+export function parseRisk(t: string, col: Column, matrix?: Matrix): { values: Record<string, string>; warning?: string } {
   if (!matrix) return { values: {}, warning: `Skipped risk rating "${t}" for ${col.name} (no risk matrix provided).` };
   const stage = stageOf(col);
   if (!matrix.stages.some((s) => s.id === stage)) return { values: {}, warning: `Skipped risk rating "${t}" for unknown stage "${col.name}".` };

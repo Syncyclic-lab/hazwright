@@ -39,6 +39,8 @@ fn crash_child() {
     for number in start..1_000_000 {
         study
             .apply(Action::AddScenario {
+                cause_id: None,
+                scenario_id: None,
                 deviation: deviation.clone(),
                 after: None,
                 cause: format!("cause {number}"),
@@ -93,6 +95,8 @@ fn saved_then_idle_child() {
     let deviation = records.iter().find(|r| r.kind == Kind::Deviation).unwrap().id.clone();
     for number in 0..200 {
         let action = Action::AddScenario {
+            cause_id: None,
+            scenario_id: None,
             deviation: deviation.clone(),
             after: None,
             cause: format!("cause {number}"),
@@ -201,6 +205,8 @@ fn a_backup_put_back_over_a_full_side_file_is_what_opens() {
     study = Study::open(&path).unwrap();
     study
         .apply(Action::AddScenario {
+            cause_id: None,
+            scenario_id: None,
             deviation: deviation.clone(),
             after: None,
             cause: "after the plain copy".into(),
@@ -221,6 +227,8 @@ fn a_backup_put_back_over_a_full_side_file_is_what_opens() {
     let mut elsewhere = Study::open(&changed).unwrap();
     elsewhere
         .apply(Action::AddScenario {
+            cause_id: None,
+            scenario_id: None,
             deviation,
             after: None,
             cause: "elsewhere".into(),
@@ -271,7 +279,12 @@ fn an_edit_in_a_ten_thousand_row_study_takes_under_50_ms() {
     let mut study = Study::open(&path).unwrap();
     let mut times: Vec<Duration> = (0..20)
         .map(|i| {
-            let action = Action::AddItem { scenario: format!("s{i}"), kind: Kind::Safeguard, text: format!("New {i}") };
+            let action = Action::AddItem {
+                scenario: format!("s{i}"),
+                kind: Kind::Safeguard,
+                text: format!("New {i}"),
+                values: Default::default(),
+            };
             let start = Instant::now();
             study.apply(action).unwrap();
             start.elapsed()

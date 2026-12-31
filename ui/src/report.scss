@@ -109,7 +109,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   padding: $spacing-03 $spacing-04;
   border-bottom: 1px solid var(--hw-stroke);
   background: var(--hw-surface-2);
@@ -120,12 +120,14 @@
   align-items: center;
   gap: 5px;
   min-height: 26px;
-  padding: 2px 10px;
+  padding: 2px 8px;
   border-radius: 999px;
   border: 1px solid var(--hw-stroke);
   background: var(--hw-surface);
   color: var(--hw-ink-2);
-  font: 500 12px/1.2 inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
   cursor: pointer;
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 
@@ -169,6 +171,7 @@
     flex-direction: column;
     align-items: flex-start;
     gap: $spacing-03;
+    position: relative; // holds the hidden file boxes, which would otherwise lengthen the page
     padding: $spacing-04 $spacing-05;
     border-bottom: 1px solid var(--hw-stroke);
   }
@@ -318,6 +321,17 @@
 }
 
 // ---- Card-like section rows ----
+// These rows are cards, so they replace the flat row edges and padding of .drag-list (setup.scss).
+.report-sections.drag-list > li {
+  padding: 4px 8px;
+  border-top: 1px solid var(--hw-stroke);
+
+  // The card edge is thinner than a flat row's, so the landing line gets its second pixel here.
+  &[data-drop='before'] {
+    box-shadow: 0 -1px 0 var(--hw-accent);
+  }
+}
+
 .report-sections {
   align-self: stretch;
   display: flex;
@@ -328,7 +342,6 @@
     display: flex;
     align-items: flex-start;
     gap: $spacing-02;
-    padding: 4px 8px;
     border: 1px solid var(--hw-stroke);
     border-radius: var(--hw-radius);
     background: var(--hw-surface);

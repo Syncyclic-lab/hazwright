@@ -8,20 +8,21 @@ import {
   useMemo,
   useRef,
   useState,
-  type ClipboardEvent,
+  type ClipboardEvent as ReactClipboardEvent,
   type KeyboardEvent,
   type MouseEvent,
 } from 'react';
 import type { Action, LanCellLock } from './api';
 import { planBulkCopy, planBulkMove, planBulkReview, selectRange, toggleSelect } from './bulk';
 import { Cell } from './Cell';
+import { choosePaste, writeSystemClipboard, writtenText } from './clipboard';
 import { shares, type Column } from './columns';
 import { boxAfterCause, isCauseSide, isMergedColumn, layout, ownText, stageOf, valueKey, type HazopSetup } from './hazop';
 import { frequencyWords, setupOf, summarize, targetFor } from './lopa';
 import { ContextMenu, Menu, type MenuItem } from './Menu';
 import { causeCountLabel, type Draft, type Entries, type Entry, type Index } from './model';
 import { NodeBanner } from './NodeBanner';
-import { isMultiCellPaste, planCausePaste, type CausePastePlan } from './paste';
+import { isGridPasteWhileTyping, planCausePaste, type CausePastePlan } from './paste';
 import {
   DEVIATION_STATUS_KEY,
   DEVIATION_STATUS_LABELS,
@@ -34,17 +35,21 @@ import {
   buildCellPasteActions,
   buildPasteCauseAction,
   buildProceedingPasteActions,
+  buildTextPasteActions,
   captureCellClipboard,
   captureFullCause,
   captureProceedingSlice,
+  cellCopyText,
   columnIdFromCell,
+  proceedingCopyText,
   type CellClipboard,
   type CopiedCause,
   type ProceedingSlice,
 } from './scenario-copy';
 import type { ParkingLotItem } from './session-log';
-import { buildConsequenceCatalog, buildSheetRows } from './sheet-model';
+import { buildConsequenceCatalog, buildSheetRows, neighbourCause } from './sheet-model';
 import type { TagCatalogEntry } from './tags';
+import { withoutLeadingNumber } from './tree';
 import { Button, Dialog } from './ui';
 import { CauseGroupRows, placeItems, subRowContextMenu } from './sheet/CauseGroupRows';
 import {
@@ -127,6 +132,25 @@ export function Sheet(props: Props) {
   const copiedCause = props.onCopyCause ? (props.copiedCause ?? null) : localCopiedCause;
   const setCopiedCause = props.onCopyCause ?? setLocalCopiedCause;
 
+  // The app holds one copy at a time, so an older one can never win over a newer one.
+  const holdCopy = useCallback(
+    (
+      copy: { cell?: CellClipboard; cause?: CopiedCause; slice?: ProceedingSlice; consequence?: CopiedConsequence },
+      text: string,
+    ) => {
+      setCopiedCell(copy.cell ?? null);
+      setCopiedCause(copy.cause ?? null);
+      setCopiedSlice(copy.slice ?? null);
+      setCopiedConsequence(copy.consequence ?? null);
+      writeSystemClipboard(text);
+    },
+    [setCopiedCell, setCopiedCause, setCopiedSlice, setCopiedConsequence],
+  );
+  const copyConsequence = useCallback(
+    (item: CopiedConsequence | null) => (item ? holdCopy({ consequence: item }, item.label) : setCopiedConsequence(null)),
+    [holdCopy, setCopiedConsequence],
+  );
+
   const [selectedCell, setSelectedCell] = useState<SelectedSheetCell | null>(null);
   const [editingCell, setEditingCell] = useState<string | null>(null);
   const [moveDialog, setMoveDialog] = useState<{
@@ -142,6 +166,7 @@ export function Sheet(props: Props) {
   } | null>(null);
 
   const tableRef = useRef<HTMLTableElement | null>(null);
+  const workbenchRef = useRef<HTMLElement | null>(null);
   const consequenceCatalog = useMemo(() => buildConsequenceCatalog(entries), [entries]);
 
   const all = useMemo(() => layout(setup, matrix.stages), [setup, matrix.stages]);
@@ -209,28 +234,17 @@ export function Sheet(props: Props) {
         mode,
       );
       if (!captured) return;
-      setCopiedCell(captured.payload);
-      setCopiedCause(null);
+      holdCopy({ cell: captured.payload }, cellCopyText(captured.payload));
       if (mode === 'cut' && captured.cutActions.length) {
         ctxRef.current.edits.batch(`cut ${captured.payload.columnName.toLowerCase()}`, captured.cutActions);
       }
     },
-    [columns, matrix, setCopiedCell, setCopiedCause],
+    [columns, matrix, holdCopy],
   );
 
-  const pasteCell = useCallback(
-    (target: SelectedSheetCell) => {
-      if (!copiedCell) return;
-      const actions = buildCellPasteActions(
-        copiedCell,
-        target,
-        ctxRef.current.entries,
-        ctxRef.current.index,
-        columns,
-        matrix,
-      );
+  const applyCellPaste = useCallback(
+    (target: SelectedSheetCell, label: string, actions: Action[]) => {
       if (!actions.length) return;
-      const label = `paste ${copiedCell.columnName.toLowerCase()}`;
       const targetCause = ctxRef.current.entries.get(target.causeId);
       const siblingCount = ctxRef.current.index
         .childrenOf(target.causeId)
@@ -244,22 +258,39 @@ export function Sheet(props: Props) {
       }
       ctxRef.current.edits.batch(label, actions);
     },
-    [copiedCell, columns, matrix],
+    [],
   );
 
+  const pasteCell = useCallback(
+    (target: SelectedSheetCell) => {
+      if (!copiedCell) return;
+      const { entries, index } = ctxRef.current;
+      applyCellPaste(
+        target,
+        `paste ${copiedCell.columnName.toLowerCase()}`,
+        buildCellPasteActions(copiedCell, target, entries, index, columns, matrix),
+      );
+    },
+    [copiedCell, columns, matrix, applyCellPaste],
+  );
+
+  const focusBeforeCutRef = useRef<(causeId: string) => void>(() => {});
   const copyFullCause = useCallback(
     (causeId: string, sourceRef: string, mode: 'copy' | 'cut') => {
       const captured = captureFullCause(ctxRef.current.entries, ctxRef.current.index, causeId, sourceRef, mode);
       if (!captured) return;
-      setCopiedCause(captured);
-      setCopiedCell(null);
+      holdCopy({ cause: captured }, captured.causeText);
       if (mode === 'cut') {
-        setSelectedCell((prev) => (prev?.causeId === causeId ? null : prev));
         setEditingCell(null);
-        ctxRef.current.edits.batch('cut cause', [{ do: 'delete', id: causeId }]);
+        focusBeforeCutRef.current(causeId);
+        const focused = document.activeElement as HTMLElement | null;
+        if (ctxRef.current.edits.cutCause) ctxRef.current.edits.cutCause(causeId);
+        else ctxRef.current.edits.batch('cut cause', [{ do: 'delete', id: causeId }]);
+        // Saving what was typed before the cut takes the focus off the box again.
+        if (document.activeElement === document.body) focused?.focus();
       }
     },
-    [setCopiedCause, setCopiedCell],
+    [holdCopy],
   );
 
   const pasteFullCause = useCallback(
@@ -270,7 +301,7 @@ export function Sheet(props: Props) {
         afterEntry && afterEntry.parent === targetDeviationId ? afterCauseId : null;
       const action = buildPasteCauseAction(copiedCause, targetDeviationId, validAfter);
       if (ctxRef.current.edits.pasteCause) {
-        ctxRef.current.edits.pasteCause(action, copiedCause.mode);
+        ctxRef.current.edits.pasteCause(action);
       } else {
         ctxRef.current.edits.batch('paste cause', [action]);
       }
@@ -290,9 +321,9 @@ export function Sheet(props: Props) {
         columnId,
         refLabel,
       );
-      if (slice) setCopiedSlice(slice);
+      if (slice) holdCopy({ slice }, proceedingCopyText(slice));
     },
-    [columns, matrix, setCopiedSlice],
+    [columns, matrix, holdCopy],
   );
 
   const pasteProceeding = useCallback(
@@ -373,7 +404,7 @@ export function Sheet(props: Props) {
     onParkCell: props.onParkCell,
     onOpenParkingLot: props.onOpenParkingLot,
     copiedConsequence,
-    setCopiedConsequence,
+    setCopiedConsequence: copyConsequence,
     copiedSlice,
     copyProceeding,
     pasteProceeding,
@@ -397,7 +428,7 @@ export function Sheet(props: Props) {
     onParkCell: props.onParkCell,
     onOpenParkingLot: props.onOpenParkingLot,
     copiedConsequence,
-    setCopiedConsequence,
+    setCopiedConsequence: copyConsequence,
     copiedSlice,
     copyProceeding,
     pasteProceeding,
@@ -545,6 +576,29 @@ export function Sheet(props: Props) {
     el.focus();
   }, [selectCell]);
 
+  // The cut row is about to vanish and would take the focus with it, and then Ctrl+V would do nothing.
+  focusBeforeCutRef.current = (causeId) => {
+    const row = (id: string) => tableRef.current?.querySelector<HTMLElement>(`tr[data-cause="${CSS.escape(id)}"]`);
+    if (!selectedCell || selectedCell.causeId === causeId) {
+      const next = neighbourCause(entries, index, causeId);
+      const box = next ? row(next)?.querySelector<HTMLElement>('[data-cell-box]') : null;
+      if (box) return focusCellTarget(box);
+      setSelectedCell(null);
+      // With every deviation in view, a paste must still go where the cause was cut.
+      const from = row(causeId)?.dataset;
+      if (from?.deviation && from.deviation !== deviation.id) edits.selectScenario?.(null, from.deviation, null, from.node);
+    }
+    workbenchRef.current?.focus();
+  };
+
+  // A row above that goes or comes changes the numbers below it.
+  useEffect(() => {
+    setSelectedCell((prev) => {
+      const now = prev && groupEntryById.get(prev.causeId)?.group.rows.find((r) => r.scenario.id === prev.scenarioId);
+      return now && now.ref !== prev.ref ? { ...prev, ref: now.ref } : prev;
+    });
+  }, [groupEntryById]);
+
   const navigateGrid = useCallback(
     (fromCell: string, dir: 'up' | 'down' | 'left' | 'right') => {
       const table = tableRef.current;
@@ -634,6 +688,20 @@ export function Sheet(props: Props) {
     [],
   );
 
+  const typingState = () => {
+    const active = document.activeElement as HTMLElement | null;
+    const isCleanRiskInput = Boolean(active?.matches('input.level-entry') && !active.dataset.dirty);
+    const inEditableText = Boolean(
+      editingCell ||
+        (active &&
+          !isCleanRiskInput &&
+          ((active.matches('textarea') && !(active as HTMLTextAreaElement).readOnly) ||
+            (active.matches('input') && !active.matches('[type="checkbox"]')) ||
+            active.isContentEditable)),
+    );
+    return { active, isCleanRiskInput, inEditableText };
+  };
+
   const handleSheetKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
     const key = event.key.toLowerCase();
@@ -659,21 +727,13 @@ export function Sheet(props: Props) {
       return;
     }
 
-    // Standard Ctrl+C / Ctrl+X / Ctrl+V when a worksheet cell is selected and NOT actively typing in an editor
-    if (key !== 'c' && key !== 'x' && key !== 'v') return;
-    const active = document.activeElement as HTMLElement | null;
-    const isCleanRiskInput = Boolean(active?.matches('input.level-entry') && !active.dataset.dirty);
-    const inEditableText = Boolean(
-      editingCell ||
-        (active &&
-          !isCleanRiskInput &&
-          ((active.matches('textarea') && !(active as HTMLTextAreaElement).readOnly) ||
-            (active.matches('input') && !active.matches('[type="checkbox"]')) ||
-            active.isContentEditable)),
-    );
+    // Standard Ctrl+C / Ctrl+X when a worksheet cell is selected and NOT actively typing in an editor
+    // (Ctrl+V is left alone, so the paste event brings the system text to handleCellPaste).
+    if (key !== 'c' && key !== 'x') return;
+    const { isCleanRiskInput, inEditableText } = typingState();
     if (inEditableText) return;
     const selectedText = window.getSelection()?.toString() ?? '';
-    if (!isCleanRiskInput && selectedText && (key === 'c' || key === 'x')) return;
+    if (!isCleanRiskInput && selectedText) return;
 
     if (key === 'c' && selectedCell) {
       event.preventDefault();
@@ -681,28 +741,19 @@ export function Sheet(props: Props) {
     } else if (key === 'x' && selectedCell) {
       event.preventDefault();
       copyCell(selectedCell, 'cut');
-    } else if (key === 'v') {
-      if (copiedCell && selectedCell) {
-        event.preventDefault();
-        pasteCell(selectedCell);
-      } else if (copiedCause) {
-        event.preventDefault();
-        pasteFullCause(selectedCell?.deviationId ?? deviation.id, selectedCell?.causeId ?? null);
-      } else if (copiedSlice && selectedCell) {
-        event.preventDefault();
-        pasteProceeding(selectedCell.causeId, selectedCell.scenarioId);
-      } else if (copiedConsequence && selectedCell && edits.copyScenarioTo) {
-        event.preventDefault();
-        edits.copyScenarioTo(copiedConsequence.id, selectedCell.causeId, selectedCell.scenarioId);
-      }
     }
   };
 
-  const handlePaste = (event: ClipboardEvent<HTMLDivElement>) => {
+  // Pasting into a box that is being edited. Every other paste goes to handleCellPaste.
+  const handlePaste = (event: ReactClipboardEvent<HTMLDivElement>) => {
+    if (!typingState().inEditableText) return;
     const text = event.clipboardData?.getData('text/plain') ?? '';
-    if (!isMultiCellPaste(text)) return;
+    if (!isGridPasteWhileTyping(text)) return;
     event.preventDefault();
-    const targetEl = event.target as HTMLElement | null;
+    openGridPaste(text, event.target as HTMLElement | null);
+  };
+
+  const openGridPaste = (text: string, targetEl: HTMLElement | null) => {
     const cellAttr = targetEl?.closest<HTMLElement>('[data-cell]')?.dataset.cell ?? '';
     const anchorCauseId = targetEl?.closest<HTMLElement>('[data-cause]')?.dataset.cause ?? null;
     const anchorScenarioId = targetEl?.closest<HTMLElement>('[data-scenario]')?.dataset.scenario ?? null;
@@ -726,6 +777,48 @@ export function Sheet(props: Props) {
     });
     if (plan.rows.length > 0) setPastePlan(plan);
   };
+
+  // On the document, because with no text box in focus browsers differ on where the paste event lands.
+  const handleCellPasteRef = useRef<(event: ClipboardEvent) => void>(() => {});
+  handleCellPasteRef.current = (event) => {
+    if (event.defaultPrevented || document.querySelector('dialog[open]')) return;
+    const { active, isCleanRiskInput, inEditableText } = typingState();
+    if (inEditableText || !active || !(isCleanRiskInput || workbenchRef.current?.contains(active))) return;
+    const choice = choosePaste({
+      system: event.clipboardData?.getData('text/plain') ?? '',
+      written: writtenText(),
+      copied: copiedCell ? 'cell' : copiedCause ? 'cause' : copiedSlice ? 'proceeding' : copiedConsequence ? 'consequence' : null,
+    });
+    // Text from elsewhere still goes into the empty rating box that has the cursor.
+    if (!choice || (choice.use === 'text' && isCleanRiskInput)) return;
+    event.preventDefault();
+    if (choice.use === 'grid') {
+      const row = active.closest<HTMLElement>('[data-cause]');
+      const box = selectedCell && tableRef.current?.querySelector<HTMLElement>(`[data-cell-box="${CSS.escape(selectedCell.cell)}"]`);
+      openGridPaste(choice.text, row ? active : (box ?? active));
+    } else if (choice.use === 'cause') {
+      pasteFullCause(selectedCell?.deviationId ?? deviation.id, selectedCell?.causeId ?? null);
+    } else if (!selectedCell) {
+      return;
+    } else if (choice.use === 'text') {
+      applyCellPaste(
+        selectedCell,
+        `paste ${selectedColName.toLowerCase()}`,
+        buildTextPasteActions(choice.text, selectedCell, entries, index, columns, matrix),
+      );
+    } else if (choice.use === 'cell') {
+      pasteCell(selectedCell);
+    } else if (choice.use === 'proceeding') {
+      pasteProceeding(selectedCell.causeId, selectedCell.scenarioId);
+    } else if (copiedConsequence) {
+      edits.copyScenarioTo?.(copiedConsequence.id, selectedCell.causeId, selectedCell.scenarioId);
+    }
+  };
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => handleCellPasteRef.current(event);
+    document.addEventListener('paste', onPaste);
+    return () => document.removeEventListener('paste', onPaste);
+  }, []);
 
   const clearSelection = () => {
     setSelected(new Set());
@@ -862,7 +955,7 @@ export function Sheet(props: Props) {
   };
 
   return (
-    <main className="workbench" onKeyDown={handleSheetKeyDown}>
+    <main ref={workbenchRef} className="workbench" tabIndex={-1} onKeyDown={handleSheetKeyDown}>
       <NodeBanner
         number={nodeAt + 1}
         count={index.nodes.length}
@@ -1128,7 +1221,7 @@ export function Sheet(props: Props) {
                     <td colSpan={columns.length + 2}>
                       <div className="node-band-row">
                         <strong className="node-band-title">
-                          Node {sec.nodeIndex + 1}: {secNode.text || 'Unnamed node'}
+                          Node {sec.nodeIndex + 1}: {withoutLeadingNumber(secNode.text) || 'Unnamed node'}
                         </strong>
                         {secNode.detail && <span className="node-band-intent">{secNode.detail}</span>}
                       </div>
@@ -1145,7 +1238,9 @@ export function Sheet(props: Props) {
                           {sec.nodeIndex + 1}.{sec.devIndex + 1} {secDev.text || 'Unnamed deviation'}
                         </strong>
                         {index.nodes.length > 1 && (
-                          <span className="dev-band-node">{secNode.text || `Node ${sec.nodeIndex + 1}`}</span>
+                          <span className="dev-band-node" title={secNode.text || undefined}>
+                            {withoutLeadingNumber(secNode.text) || `Node ${sec.nodeIndex + 1}`}
+                          </span>
                         )}
                         <span className="dev-band-meta">
                           {secStatus

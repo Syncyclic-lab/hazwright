@@ -659,6 +659,45 @@ mod tests {
     }
 
     #[test]
+    fn lan_guests_cannot_send_values_with_add_item() {
+        let mut action = json!({ "do": "addItem", "scenario": "s1", "kind": "recommendation", "text": "Add trip" });
+        let allowed = |v: &Value| http::is_allowed_remote_action(&serde_json::from_value(v.clone()).unwrap());
+        assert!(allowed(&action));
+        action["values"] = json!({ "status": "Closed", "owner": "Guest" });
+        assert!(!allowed(&action));
+    }
+
+    #[test]
+    fn lan_guests_cannot_send_original_ids_with_add_scenario() {
+        let base =
+            json!({ "do": "addScenario", "deviation": "d1", "cause": "Pump stops", "more": [{ "consequence": "x" }] });
+        let allowed = |v: &Value| http::is_allowed_remote_action(&serde_json::from_value(v.clone()).unwrap());
+        assert!(allowed(&base));
+        let id = json!("0a1b2c3d-0000-4000-8000-000000000001");
+        for path in ["causeId", "scenarioId"] {
+            let mut action = base.clone();
+            action[path] = id.clone();
+            assert!(!allowed(&action), "{path}");
+        }
+        let mut action = base.clone();
+        action["more"][0]["id"] = id;
+        assert!(!allowed(&action), "id in more");
+        for key in ["id", "linkId"] {
+            let mut item = json!({ "kind": "safeguard", "text": "PSV-101" });
+            let with = |item: &Value| {
+                let mut nested = base.clone();
+                nested["more"][0]["items"] = json!([item]);
+                let mut first = base.clone();
+                first["items"] = json!([item]);
+                [first, nested, json!({ "do": "addConsequence", "cause": "c1", "items": [item] })]
+            };
+            assert!(with(&item).iter().all(allowed));
+            item[key] = json!("0a1b2c3d-0000-4000-8000-000000000001");
+            assert!(!with(&item).iter().any(allowed), "{key} on an item");
+        }
+    }
+
+    #[test]
     fn lan_room_single_controller_scribe_lock_and_cell_key_validation() {
         let hub = LanRoomHub::default();
         hub.push_room_data(json!({ "title": "Unit 100 HAZOP" }));

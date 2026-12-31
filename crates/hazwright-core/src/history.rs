@@ -140,7 +140,7 @@ impl Step<'_> {
         Ok(None)
     }
 
-    /// Inserts a newly generated record whose UUID cannot already exist in `record`.
+    /// Inserts a record whose id is a new UUID, or one already checked to be unused in `record`.
     pub fn insert_new(&mut self, record: Record) -> Result<()> {
         self.note(record.id.clone(), None, Some(record))
     }

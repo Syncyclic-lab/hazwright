@@ -306,6 +306,26 @@ export function computeDeleteImpact(entries: Entries, index: Index, ids: readonl
   };
 }
 
+/** What to say after a cut that took the scenario away from LOPA sheets, or null when it took none. */
+export function cutCauseNote({ lopaSheets }: Pick<DeleteImpact, 'lopaSheets'>): string | null {
+  if (!lopaSheets.length) return null;
+  const quoted = lopaSheets.map((name) => `“${name}”`);
+  if (quoted.length === 1) {
+    return `The cut cause has LOPA sheet ${quoted[0]}. It has no scenario now. Pasting the cause links it again.`;
+  }
+  const names = `${quoted.slice(0, -1).join(', ')} and ${quoted[quoted.length - 1]}`;
+  return `The cut cause has LOPA sheets ${names}. They have no scenario now. Pasting the cause links them again.`;
+}
+
+/** The cause above `causeId` in its deviation, else the one below, else null. */
+export function neighbourCause(entries: Entries, index: Index, causeId: string): string | null {
+  const parent = entries.get(causeId)?.parent;
+  if (!parent) return null;
+  const siblings = index.childrenOf(parent);
+  const at = siblings.findIndex((e) => e.id === causeId);
+  return (siblings[at - 1] ?? siblings[at + 1])?.id ?? null;
+}
+
 /**
  * Resolves the focused cause and sub-row (scenario) from DOM data attributes so
  * keyboard shortcuts work whether focus is in the merged Cause cell or a sub-row.

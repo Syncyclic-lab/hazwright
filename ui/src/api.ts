@@ -19,6 +19,9 @@ export type ScenarioItemInput = {
   kind: ItemKind;
   text: string;
   values?: Record<string, string>;
+  /** Ids the item and its link had before a cut. Used only for what the paste creates, and only if nothing has them now. */
+  id?: string;
+  linkId?: string;
 };
 
 /** One more consequence of a cause: its wording, its own values (ratings, right-hand columns) and links. */
@@ -27,6 +30,9 @@ export type ConsequenceInput = {
   values?: Record<string, string>;
   items?: ScenarioItemInput[];
 };
+
+/** A consequence pasted with its cause. `id` is the one it had before a cut, reused only if nothing has it now. */
+export type PastedConsequenceInput = ConsequenceInput & { id?: string };
 
 export type Action =
   | { do: 'addNode'; name: string; intent: string; deviations: string[] }
@@ -44,7 +50,10 @@ export type Action =
       /** Cause-side values, kept on the cause record. */
       causeValues?: Record<string, string>;
       /** Further consequences of the same new cause, in order, in the same step. */
-      more?: ConsequenceInput[];
+      more?: PastedConsequenceInput[];
+      /** Ids the cause and its first scenario had before a cut, reused only if nothing has them now. */
+      causeId?: string;
+      scenarioId?: string;
     }
   | ({ do: 'addConsequence'; cause: string; after?: string | null } & ConsequenceInput)
   | { do: 'copyScenario'; id: string }
@@ -79,7 +88,8 @@ export type Action =
     }
   | { do: 'batch'; label: string; actions: Action[] }
   | { do: 'useSetup'; json: string }
-  | { do: 'addItem'; scenario: string; kind: ItemKind; text: string }
+  /** `values` go on a newly created item only; one that already exists keeps its own. */
+  | { do: 'addItem'; scenario: string; kind: ItemKind; text: string; values?: Record<string, string> }
   | { do: 'editItem'; link: string; text: string; everywhere: boolean }
   | { do: 'delete'; id: string }
   | { do: 'move'; id: string; by: number }

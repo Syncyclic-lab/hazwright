@@ -28,6 +28,8 @@ fn cause(study: &mut Study) -> String {
     let deviation = all(study, Kind::Deviation)[0].id.clone();
     study
         .apply(Action::AddScenario {
+            cause_id: None,
+            scenario_id: None,
             deviation,
             after: None,
             cause: "Valve sticks".into(),
@@ -46,7 +48,14 @@ fn cause(study: &mut Study) -> String {
         values(&[("risk.before.s.people", "s4"), ("risk.before.s.assets", "s2"), ("risk.after.s.people", "s5")]);
     study.apply(Action::SetValues { id: id.clone(), values: rating }).unwrap();
     for text in ["Relief valve or rupture disc", "High level trip"] {
-        study.apply(Action::AddItem { scenario: id.clone(), kind: Kind::Safeguard, text: text.into() }).unwrap();
+        study
+            .apply(Action::AddItem {
+                scenario: id.clone(),
+                kind: Kind::Safeguard,
+                text: text.into(),
+                values: Default::default(),
+            })
+            .unwrap();
     }
     id
 }

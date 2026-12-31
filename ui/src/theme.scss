@@ -156,6 +156,27 @@ body {
   background-size: 5px 5px;
   background-repeat: no-repeat;
 }
+// Lists of node, deviation and cause names can be very long. The box stays inside its parent and clips its
+// own text, because WebKit otherwise lays the whole name out past the box and widens the page.
+:where(
+    .bowtie-gen-field,
+    .chk-field,
+    .chk-footer-left,
+    .fr-select-inline,
+    .gov-field,
+    .passphrase-dialog,
+    .pid-popover,
+    .pid-split-sheet-bar,
+    .pid-toolbar,
+    .prep-inline-add,
+    .psi-quick-add,
+    .reg-toolbar
+  )
+  :where(select) {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 :where(input, select, textarea):disabled {
   border-color: var(--hw-stroke);
   color: var(--hw-ink-2);

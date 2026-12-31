@@ -35,6 +35,8 @@ fn filled() -> (tempfile::TempDir, Study, String) {
     let deviation = records(&study, Kind::Deviation)[0].id.clone();
     study
         .apply(Action::AddScenario {
+            cause_id: None,
+            scenario_id: None,
             deviation,
             after: None,
             cause: "Pump stops".into(),

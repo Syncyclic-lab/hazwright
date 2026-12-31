@@ -1,9 +1,10 @@
 // Copy a selected worksheet cell, a full cause, or a cell together with every column
 // to its right in that scenario, and paste into any target scenario, deviation, or node.
-import type { Action, ConsequenceInput, ScenarioItemInput } from './api';
+import type { Action, PastedConsequenceInput, ScenarioItemInput } from './api';
 import type { Column } from './columns';
 import { isCauseSide, ownText, stageOf, valueKey } from './hazop';
 import { linkedItems, type Entries, type Index, type ItemKind } from './model';
+import { parseRisk, splitListCell } from './paste';
 import { likelihoodKey, ratingOf, ratingText, severityKey, type Matrix } from './risk';
 
 export type ProceedingSlice = {
@@ -31,6 +32,8 @@ export type CellClipboard = {
   /** Human-readable text for custom list columns when pasted into text columns. */
   displayText?: string;
   items?: string[];
+  /** Status, owner, due date and so on of each entry in `items`, in the same order. */
+  itemValues?: Record<string, string>[];
   singleItem?: boolean;
   riskStageId?: string;
   riskValues?: Record<string, string>;
@@ -43,7 +46,9 @@ export type CopiedCause = {
   sourceRef: string;
   causeText: string;
   causeValues: Record<string, string>;
-  consequences: ConsequenceInput[];
+  /** Set for a cut only, like the `id` of each consequence, so links to them work again after the paste. */
+  originalCauseId?: string;
+  consequences: PastedConsequenceInput[];
   preview: string;
 };
 
@@ -61,7 +66,7 @@ const shortPreview = (raw: string, max = 32) => {
   return clean.length > max ? `${clean.slice(0, max)}…` : clean;
 };
 
-function resolveLinkedCell(entries: Entries, cell: string): { linkId: string; itemId: string; kind: ItemKind; text: string } | null {
+function resolveLinkedCell(entries: Entries, cell: string): { linkId: string; itemId: string; kind: ItemKind; text: string; values: Record<string, string> } | null {
   if (!cell || cell.startsWith('add:') || cell.includes(':col:') || cell.includes(':risk:')) return null;
   const colon = cell.indexOf(':');
   if (colon <= 0) return null;
@@ -70,7 +75,7 @@ function resolveLinkedCell(entries: Entries, cell: string): { linkId: string; it
   const link = entries.get(linkId);
   const item = entries.get(itemId);
   if (link?.kind === 'link' && item && (item.kind === 'safeguard' || item.kind === 'recommendation')) {
-    return { linkId: link.id, itemId: item.id, kind: item.kind, text: item.text };
+    return { linkId: link.id, itemId: item.id, kind: item.kind, text: item.text, values: item.values };
   }
   return null;
 }
@@ -162,6 +167,7 @@ export function captureCellClipboard(
           sourceRef,
           text: linkedCell.text,
           items: [linkedCell.text],
+          itemValues: [{ ...linkedCell.values }],
           singleItem: true,
           preview: shortPreview(linkedCell.text),
         },
@@ -169,7 +175,8 @@ export function captureCellClipboard(
       };
     }
     const linked = linkedItems(entries, index, scenario.id, itemKind);
-    const items = linked.map((x) => x.item.text).filter((t) => t.trim() !== '');
+    const worded = linked.filter((x) => x.item.text.trim() !== '');
+    const items = worded.map((x) => x.item.text);
     const preview =
       items.length === 0
         ? '(empty)'
@@ -185,6 +192,7 @@ export function captureCellClipboard(
         sourceRef,
         text: items.join('; '),
         items,
+        itemValues: worded.map((x) => ({ ...x.item.values })),
         singleItem: false,
         preview,
       },
@@ -294,11 +302,23 @@ export function buildCellPasteActions(
     const existing = new Set(
       linkedItems(entries, index, target.scenarioId, itemKind).map((x) => x.item.text.trim().toLowerCase()),
     );
+    // Used only if the item is gone (cut from its last scenario); one that still exists keeps its own.
+    const valuesOf = new Map<string, Record<string, string>>();
+    if (clip.kind === target.columnId) {
+      clip.items?.forEach((text, i) => valuesOf.set(text.trim(), clip.itemValues?.[i] ?? {}));
+    }
     const actions: Action[] = [];
     for (const text of texts) {
       if (!existing.has(text.toLowerCase())) {
         existing.add(text.toLowerCase());
-        actions.push({ do: 'addItem', scenario: target.scenarioId, kind: itemKind, text });
+        const values = valuesOf.get(text) ?? {};
+        actions.push({
+          do: 'addItem',
+          scenario: target.scenarioId,
+          kind: itemKind,
+          text,
+          ...(Object.keys(values).length ? { values: { ...values } } : {}),
+        });
       }
     }
     return actions;
@@ -346,6 +366,46 @@ export function buildCellPasteActions(
   return [{ do: 'setValues', id: owner.id, values: { [key]: textValue } }];
 }
 
+/** Puts one value copied in another program into the selected cell, worded the way typing it would be. */
+export function buildTextPasteActions(
+  text: string,
+  target: CellTarget,
+  entries: Entries,
+  index: Index,
+  columns: Column[],
+  matrix: Matrix,
+): Action[] {
+  const value = text.trim().replace(/\s+/g, ' ');
+  if (!value) return [];
+  const col = columns.find((c) => c.id === target.columnId);
+  if (col?.type === 'risk') {
+    const { values, warning } = parseRisk(value, col, matrix);
+    return warning || !entries.has(target.scenarioId) ? [] : [{ do: 'setValues', id: target.scenarioId, values }];
+  }
+  const isList = target.columnId === 'safeguards' || target.columnId === 'recommendations';
+  const clip: CellClipboard = {
+    mode: 'copy',
+    kind: 'custom',
+    columnId: '',
+    columnName: '',
+    sourceRef: '',
+    text: value,
+    ...(isList ? { items: splitListCell(text) } : {}),
+    preview: shortPreview(value),
+  };
+  return buildCellPasteActions(clip, target, entries, index, columns, matrix);
+}
+
+/** What a copied cell puts on the system clipboard. */
+export const cellCopyText = (clip: CellClipboard): string =>
+  clip.kind === 'risk' ? (clip.preview === '(unrated)' ? '' : clip.preview) : (clip.displayText ?? clip.text ?? '');
+
+/** One line, so pasting it into a box that is being edited stays plain text. */
+export const proceedingCopyText = (slice: ProceedingSlice): string =>
+  [slice.causeText, slice.consequenceText, ...(slice.safeguards ?? []), ...(slice.recommendations ?? [])]
+    .filter((t) => t?.trim())
+    .join('; ');
+
 export function captureFullCause(
   entries: Entries,
   index: Index,
@@ -361,24 +421,27 @@ export function captureFullCause(
       kind: 'safeguard',
       text: x.item.text,
       ...(Object.keys(x.item.values).length ? { values: { ...x.item.values } } : {}),
+      ...(mode === 'cut' ? { id: x.item.id, linkId: x.link.id } : {}),
     }));
     const recs = linkedItems(entries, index, scenarioId, 'recommendation').map((x): ScenarioItemInput => ({
       kind: 'recommendation',
       text: x.item.text,
       ...(Object.keys(x.item.values).length ? { values: { ...x.item.values } } : {}),
+      ...(mode === 'cut' ? { id: x.item.id, linkId: x.link.id } : {}),
     }));
     return [...sgs, ...recs];
   };
 
   if (cause.kind === 'cause') {
     const scenarios = index.childrenOf(cause.id).filter((e) => e.kind === 'scenario');
-    const consequences: ConsequenceInput[] = scenarios.length
+    const consequences: PastedConsequenceInput[] = scenarios.length
       ? scenarios.map((s) => {
           const items = collectItems(s.id);
           return {
             consequence: s.detail,
             ...(Object.keys(s.values).length ? { values: { ...s.values } } : {}),
             ...(items.length ? { items } : {}),
+            ...(mode === 'cut' ? { id: s.id } : {}),
           };
         })
       : [{ consequence: '' }];
@@ -388,6 +451,7 @@ export function captureFullCause(
       sourceRef,
       causeText: cause.text,
       causeValues: { ...cause.values },
+      ...(mode === 'cut' ? { originalCauseId: cause.id } : {}),
       consequences,
       preview: shortPreview(cause.text || sourceRef),
     };
@@ -406,6 +470,7 @@ export function captureFullCause(
           consequence: cause.detail,
           ...(Object.keys(cause.values).length ? { values: { ...cause.values } } : {}),
           ...(items.length ? { items } : {}),
+          ...(mode === 'cut' ? { id: cause.id } : {}),
         },
       ],
       preview: shortPreview(cause.text || cause.detail || sourceRef),
@@ -431,7 +496,15 @@ export function buildPasteCauseAction(
     ...(first?.values && Object.keys(first.values).length ? { values: { ...first.values } } : {}),
     ...(first?.items?.length ? { items: first.items } : {}),
     ...(more.length ? { more } : {}),
+    ...(copied.originalCauseId ? { causeId: copied.originalCauseId } : {}),
+    ...(first?.id ? { scenarioId: first.id } : {}),
   };
+}
+
+/** A cause that got its own id back was moved. Otherwise, such as after Undo of the cut, it is a copy. */
+export function pasteCauseNote(action: Action, addedCauseId: string | undefined): string {
+  const moved = action.do === 'addScenario' && action.causeId !== undefined && action.causeId === addedCauseId;
+  return moved ? 'Moved cause into deviation.' : 'Pasted cause into deviation.';
 }
 
 export function captureProceedingSlice(

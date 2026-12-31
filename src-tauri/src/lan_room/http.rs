@@ -3,7 +3,7 @@
 use std::io::{BufRead, Read, Write};
 use std::net::TcpStream;
 
-use hazwright_core::{Action, Field, Kind};
+use hazwright_core::{Action, Field, Kind, ScenarioItem};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -31,6 +31,25 @@ pub(super) struct EditBody {
 }
 
 pub(super) fn is_allowed_remote_action(action: &Action) -> bool {
+    // `values` would let a guest set a status, owner or due date. Only the scribe's paste sends them.
+    if matches!(action, Action::AddItem { values, .. } if !values.is_empty()) {
+        return false;
+    }
+    // Original ids decide which LOPA sheets and pins a new row belongs to. Only the scribe's paste sends them.
+    let item_ids = |items: &[ScenarioItem]| items.iter().any(|item| item.id.is_some() || item.link_id.is_some());
+    let sends_ids = match action {
+        Action::AddScenario { cause_id, scenario_id, items, more, .. } => {
+            cause_id.is_some()
+                || scenario_id.is_some()
+                || item_ids(items)
+                || more.iter().any(|spec| spec.id.is_some() || item_ids(&spec.items))
+        }
+        Action::AddConsequence { items, .. } => item_ids(items),
+        _ => false,
+    };
+    if sends_ids {
+        return false;
+    }
     matches!(
         action,
         Action::SetText { .. }

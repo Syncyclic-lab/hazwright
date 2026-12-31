@@ -8,6 +8,7 @@ import {
   MAX_PASTE_ROWS,
   buildCauseActions,
   detectDelimiter,
+  isGridPasteWhileTyping,
   isMultiCellPaste,
   parseClipboardGrid,
   parseGrid,
@@ -134,6 +135,26 @@ describe('detectDelimiter and parseGrid', () => {
     expect(isMultiCellPaste('Pump trips\tNo flow')).toBe(true);
     expect(isMultiCellPaste('Cause 1\nCause 2')).toBe(true);
     expect(isMultiCellPaste('a,b')).toBe(true);
+  });
+
+  it('opens the grid from a box being edited only for a tab or real rows and columns of CSV', () => {
+    for (const plain of [
+      '',
+      'Pump trips',
+      'Pump trips, low flow',
+      'Pump trips, low flow\r\n',
+      'Cause 1\nCause 2',
+      'Pump trips, low flow, high level.\nOperator responds, then closes XV-101.',
+      'Pump trips, low flow.\n\nValve sticks, high level.',
+      '"Pump trips, low flow\nTank drains"',
+    ]) expect(isGridPasteWhileTyping(plain), plain).toBe(false);
+    for (const grid of [
+      'Pump trips\tNo flow',
+      'Pump trips, losing head\tTank drains, slowly',
+      'Cause,Consequence\nPump trips,No flow\r\n',
+      'Cause,Consequence,Owner\n"Pump trips, seal fails",No flow,Sam',
+      Array.from({ length: 3000 }, (_, i) => `Cause ${i},Consequence ${i}`).join('\n'),
+    ]) expect(isGridPasteWhileTyping(grid), grid.slice(0, 60)).toBe(true);
   });
 });
 

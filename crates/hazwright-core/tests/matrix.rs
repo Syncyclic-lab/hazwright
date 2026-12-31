@@ -23,6 +23,8 @@ fn a_cause(study: &mut Study) -> Record {
     let deviation = study.load().unwrap().records.into_iter().find(|r| r.kind == Kind::Deviation).unwrap().id;
     let added = study
         .apply(Action::AddScenario {
+            cause_id: None,
+            scenario_id: None,
             deviation,
             after: None,
             cause: "Valve shuts".into(),

@@ -270,7 +270,7 @@ export function QualityScreen({
   const stats: [string, string, string, boolean][] = [
     ['Deviations', `${done}/${h.deviations}`, h.deviationsResolved > 0 ? `${h.deviationsResolved} marked` : `${h.deviationsEmpty} empty`, h.deviations > 0 && !h.deviationsEmpty],
     ['Consequences rated', `${h.consequencesFullyRated}/${h.consequences}`, causeCountLabel(h.causes, h.consequences), h.consequences > 0 && h.consequencesFullyRated === h.consequences],
-    ['LOPA met', `${h.lopaMet}/${h.lopaSheets}`, `${h.lopaShort} short · ${h.lopaIncomplete} incomplete`, h.lopaSheets > 0 && h.lopaMet === h.lopaSheets],
+    ['LOPA met', `${h.lopaMet}/${h.lopaSheets}`, `${h.lopaShort} short · ${h.lopaCheck} to check · ${h.lopaIncomplete} incomplete`, h.lopaSheets > 0 && h.lopaMet === h.lopaSheets],
   ];
 
   const simpleRules = config.rules.filter((r) => r.mode === 'simple');

@@ -24,6 +24,8 @@ fn setup_node_with_causes(study: &mut Study, causes: &[&str]) -> Vec<String> {
     for cause in causes {
         let patch = study
             .apply(Action::AddScenario {
+                cause_id: None,
+                scenario_id: None,
                 deviation: dev.clone(),
                 after: None,
                 cause: (*cause).into(),
@@ -117,13 +119,28 @@ fn edit_item_merge_copies_non_conflicting_values_only_when_old_is_dropped() {
     let (_folder, mut study) = new_study();
     let causes = setup_node_with_causes(&mut study, &["A", "B"]);
     study
-        .apply(Action::AddItem { scenario: causes[0].clone(), kind: Kind::Safeguard, text: "Old guard".into() })
+        .apply(Action::AddItem {
+            scenario: causes[0].clone(),
+            kind: Kind::Safeguard,
+            text: "Old guard".into(),
+            values: Default::default(),
+        })
         .unwrap();
     study
-        .apply(Action::AddItem { scenario: causes[1].clone(), kind: Kind::Safeguard, text: "Old guard".into() })
+        .apply(Action::AddItem {
+            scenario: causes[1].clone(),
+            kind: Kind::Safeguard,
+            text: "Old guard".into(),
+            values: Default::default(),
+        })
         .unwrap();
     study
-        .apply(Action::AddItem { scenario: causes[1].clone(), kind: Kind::Safeguard, text: "New guard".into() })
+        .apply(Action::AddItem {
+            scenario: causes[1].clone(),
+            kind: Kind::Safeguard,
+            text: "New guard".into(),
+            values: Default::default(),
+        })
         .unwrap();
 
     let records = study.load().unwrap().records;

@@ -498,6 +498,32 @@ describe('Filtering, stats, and CSV export', () => {
     expect(csv).toContain(',180,');
   });
 
+  it('keeps typed cells and headings from running as spreadsheet formulas in the CSV', () => {
+    const a = newAssessmentFromStandard('fmea', 'Pump FMEA');
+    const [first, second, third, fourth] = a.schema.columns.filter((c) => c.type === 'text');
+    a.schema.columns[0] = { ...a.schema.columns[0]!, name: '=1+1' };
+    a.groups[0]!.name = '@SUM(A1)';
+    a.groups[0]!.rows = [
+      {
+        id: 'row-1',
+        riskValues: {},
+        cells: {
+          [first!.id]: '=HYPERLINK("http://x","y")',
+          [second!.id]: '+cmd',
+          [third!.id]: '-2+3',
+          [fourth!.id]: 'P-101 = main pump',
+        },
+      },
+    ];
+    const csv = assessmentToCsv(a, SAMPLE_MATRIX);
+    expect(csv).toContain(",'=1+1,");
+    expect(csv).toContain("\r\n'@SUM(A1),");
+    expect(csv).toContain(`"'=HYPERLINK(""http://x"",""y"")"`);
+    expect(csv).toContain(",'+cmd");
+    expect(csv).toContain(",'-2+3");
+    expect(csv).toContain(',P-101 = main pump');
+  });
+
   it('preserves spaces during renameAssessment while rejecting all-whitespace titles (B1)', () => {
     const a = newAssessmentFromStandard('what-if', 'Initial Title');
     let data: MethodologiesData = { studyMode: 'risk-assessment', assessments: [a] };
