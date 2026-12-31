@@ -13,14 +13,17 @@ import {
   ROOM_LAYOUT_KEY,
   ROOM_SECTION_SCALES_KEY,
   THEME_KEY,
+  activeRoomFieldId,
   applyLiveEdit,
   clampRoomScale,
   estimateScenarioWords,
+  matchesRoomField,
   nextScreen,
   readRoomFontScale,
   readRoomLayout,
   readRoomSectionScales,
   readTheme,
+  resolveRoomView,
   type RoomLayout,
 } from './projector';
 import type { RoomChecklistScreen, RoomData, RoomField, RoomLopaScreen } from './model';
@@ -124,16 +127,30 @@ export function Room() {
 
   useEffect(() => void room.frozen(frozen), [frozen]);
 
-  // Follow the scribe's active field in Spotlight mode and auto-scroll it into view (A11, A15b).
-  const activeLiveFieldId = data?.liveEdit?.fieldId ?? null;
+  // Follow the scribe's active or selected field in Spotlight mode and auto-scroll it into view (A11, A15b).
+  const activeFieldId = activeRoomFieldId(data);
+  const matchedSpotlightFieldId = useMemo(() => {
+    if (!data || !activeFieldId) return null;
+    const match = data.fields.find((f) => f.type !== 'risk' && matchesRoomField(f, activeFieldId));
+    return match?.id ?? null;
+  }, [data, activeFieldId]);
+
   useEffect(() => {
-    if (!activeLiveFieldId) return;
-    if (activeLiveFieldId === 'cause' || activeLiveFieldId === 'consequence' || activeLiveFieldId === 'safeguards' || activeLiveFieldId === 'recommendations') {
-      setSpotlightField(activeLiveFieldId);
+    if (matchedSpotlightFieldId) {
+      setSpotlightField(matchedSpotlightFieldId);
     }
-    const el = document.querySelector<HTMLElement>('.room [data-live-field="true"]');
+    if (!activeFieldId) return;
+    const el =
+      document.querySelector<HTMLElement>('.room [data-live-field="true"]') ??
+      document.querySelector<HTMLElement>('.room [data-selected-field="true"]');
     el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  }, [activeLiveFieldId, data?.causeId]);
+  }, [activeFieldId, matchedSpotlightFieldId, data?.causeId]);
+
+  // Keep the active scenario row in "Recorded so far" scrolled into view when switching rows or deviations.
+  useEffect(() => {
+    if (!data?.causeId) return;
+    document.querySelector<HTMLElement>('.recorded tr[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [data?.causeId, data?.deviationId, history]);
 
   // Keyboard shortcuts: F11 fullscreen, Escape exit fullscreen, Ctrl+Shift+P freeze, Ctrl+=/-/0 text zoom.
   useEffect(() => {
@@ -188,9 +205,10 @@ export function Room() {
     );
   }
 
-  const isSplit = layout === 'split-pid' || layout === 'split-matrix';
-  const isFullSide = layout === 'pid' || layout === 'matrix';
-  const showHistory = drawer && layout === 'sheet';
+  const plan = resolveRoomView(layout, data, drawer);
+  const isSplit = plan.splitPanel !== null;
+  const isFullSide = plan.fullPanel !== null;
+  const showHistory = plan.showHistory;
   const wordCount = estimateScenarioWords(data);
   const showTypingBanner = Boolean(
     data.typing && (!data.liveEdit || data.liveEdit.fieldId === 'add-cause'),
@@ -207,18 +225,11 @@ export function Room() {
     .join(' ');
 
   const renderPrimary = () => {
-    if (data.activeView === 'lopa' && data.lopaScreen) {
+    if (plan.primary === 'lopa' && data.lopaScreen) {
       return <LopaRoomView screen={data.lopaScreen} />;
     }
-    if (data.activeView === 'checklists' && data.checklistScreen) {
+    if (plan.primary === 'checklists' && data.checklistScreen) {
       return <ChecklistRoomView screen={data.checklistScreen} />;
-    }
-    if (data.activeView === 'setup') {
-      return (
-        <div className="room-setup-view">
-          <RoomMatrixPanel context={data.matrixContext} />
-        </div>
-      );
     }
     return (
       <HazopRoomView
@@ -242,6 +253,7 @@ export function Room() {
       data-theme={theme}
       data-layout={layout}
       data-view={data.activeView ?? 'hazop'}
+      data-selected-field={activeFieldId ?? undefined}
       data-badge-style={data.appearance?.badgeStyle}
       style={{
         ['--room-scale' as string]: String(fontScale),
@@ -294,7 +306,7 @@ export function Room() {
           {fullscreen ? 'Exit full screen' : 'Full screen'}
         </Button>
         <Button onClick={switchTheme}>{theme === 'light' ? 'Dark' : 'Light'}</Button>
-        {layout === 'sheet' && (
+        {plan.canToggleHistory && (
           <Button aria-expanded={drawer} onClick={() => setDrawer(!drawer)}>
             {drawer ? 'Hide history' : 'Show history'}
           </Button>
@@ -305,19 +317,19 @@ export function Room() {
           <strong>Scribe</strong> {data.typing}
         </p>
       )}
-      {layout === 'pid' ? (
+      {plan.fullPanel === 'pid' ? (
         <div className="room-full-pane">
           <RoomPidPanel context={data.pidContext} />
         </div>
-      ) : layout === 'matrix' ? (
+      ) : plan.fullPanel === 'matrix' ? (
         <div className="room-full-pane">
           <RoomMatrixPanel context={data.matrixContext} />
         </div>
-      ) : isSplit ? (
+      ) : plan.splitPanel !== null ? (
         <div className="room-split-body">
           <div className="room-split-left">{renderPrimary()}</div>
           <div className="room-split-right">
-            {layout === 'split-pid' ? (
+            {plan.splitPanel === 'pid' ? (
               <RoomPidPanel context={data.pidContext} compact />
             ) : (
               <RoomMatrixPanel context={data.matrixContext} compact />
@@ -399,6 +411,9 @@ function HazopRoomView({
   const own = words.filter((f) => !BUILT_IN.includes(f.id));
   const percent = data.deviationCount ? Math.round((100 * data.deviationsDone) / data.deviationCount) : 0;
   const liveFieldId = data.liveEdit?.fieldId ?? null;
+  const activeFieldId = activeRoomFieldId(data);
+  const causeLive = Boolean(cause && matchesRoomField(cause, liveFieldId));
+  const causeSelected = Boolean(cause && matchesRoomField(cause, activeFieldId));
   const causeScale = sectionScales.cause ?? 1;
   const detailScale = sectionScales.details ?? 1;
 
@@ -407,61 +422,99 @@ function HazopRoomView({
     const focused = focusable.find((f) => f.id === spotlightField) ?? focusable[0];
     const focusScale = focused ? (sectionScales[focused.id] ?? 1) : 1;
     const numbered = focused && (focused.id === 'safeguards' || focused.id === 'recommendations');
+    const focusedLive = Boolean(focused && matchesRoomField(focused, liveFieldId));
+    const focusedSelected = Boolean(focused && matchesRoomField(focused, activeFieldId));
     return (
       <div className="now spotlight-now">
         <div className="spotlight-header">
           <div className="headline">
             <h2>
               {cause?.name ?? 'Cause'} {data.causeCount > 0 && `${data.causeNumber} of ${data.causeCount}`}
+              {causeLive ? (
+                <span className="live-badge">Live</span>
+              ) : causeSelected ? (
+                <span className="selected-badge">Selected</span>
+              ) : null}
             </h2>
             {ratings.length > 0 && (
               <ul className="ratings">
-                {ratings.map((rating) => (
-                  <li key={rating.id}>
-                    {rating.name}
-                    <strong style={{ background: rating.color, color: rating.ink }}>{rating.lines[0] ?? 'Not rated'}</strong>
-                  </li>
-                ))}
+                {ratings.map((rating) => {
+                  const ratingLive = matchesRoomField(rating, liveFieldId);
+                  const ratingSelected = matchesRoomField(rating, activeFieldId);
+                  const ratingClass = [ratingLive ? 'is-live' : '', ratingSelected ? 'is-selected' : '']
+                    .filter(Boolean)
+                    .join(' ');
+                  return (
+                    <li
+                      key={rating.id}
+                      data-field={rating.id}
+                      data-live-field={ratingLive ? 'true' : undefined}
+                      data-selected-field={ratingSelected ? 'true' : undefined}
+                      className={ratingClass || undefined}
+                    >
+                      {rating.name}
+                      <strong style={{ background: rating.color, color: rating.ink }}>{rating.lines[0] ?? 'Not rated'}</strong>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>
           {cause && (
             <p
-              className="big spotlight-cause"
-              data-live-field={liveFieldId === 'cause' ? 'true' : undefined}
+              className={['big', 'spotlight-cause', causeLive ? 'is-live' : '', causeSelected ? 'is-selected' : '']
+                .filter(Boolean)
+                .join(' ')}
+              data-field="cause"
+              data-live-field={causeLive ? 'true' : undefined}
+              data-selected-field={causeSelected ? 'true' : undefined}
               style={causeScale !== 1 ? { fontSize: `${1.25 * causeScale}em` } : undefined}
             >
               {cause.lines[0] ?? '—'}
-              {liveFieldId === 'cause' && <span className="live-dot" aria-label="Editing live" />}
+              {causeLive && <span className="live-dot" aria-label="Editing live" />}
             </p>
           )}
           <div className="spotlight-tabs" role="tablist" aria-label="Scenario sections">
-            {focusable.map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                role="tab"
-                aria-selected={focused?.id === f.id}
-                data-live-field={liveFieldId === f.id ? 'true' : undefined}
-                onClick={() => onPickSpotlight(f.id)}
-              >
-                <span>{f.name}</span>
-                {f.lines.length > 0 && <small>{f.lines.length}</small>}
-              </button>
-            ))}
+            {focusable.map((f) => {
+              const tabLive = matchesRoomField(f, liveFieldId);
+              const tabSelected = matchesRoomField(f, activeFieldId);
+              return (
+                <button
+                  key={f.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={focused?.id === f.id}
+                  className={tabSelected ? 'is-selected' : undefined}
+                  data-field={f.id}
+                  data-live-field={tabLive ? 'true' : undefined}
+                  data-selected-field={tabSelected ? 'true' : undefined}
+                  onClick={() => onPickSpotlight(f.id)}
+                >
+                  <span>{f.name}</span>
+                  {f.lines.length > 0 && <small>{f.lines.length}</small>}
+                </button>
+              );
+            })}
           </div>
         </div>
         {focused && (
           <section
-            className="spotlight-stage"
+            className={['spotlight-stage', focusedLive ? 'is-live' : '', focusedSelected ? 'is-selected' : '']
+              .filter(Boolean)
+              .join(' ')}
             data-field={focused.id}
-            data-live-field={liveFieldId === focused.id ? 'true' : undefined}
+            data-live-field={focusedLive ? 'true' : undefined}
+            data-selected-field={focusedSelected ? 'true' : undefined}
             style={focusScale !== 1 ? { fontSize: `${focusScale}em` } : undefined}
           >
             <div className="card-head">
               <h2>
                 {focused.name}
-                {liveFieldId === focused.id && <span className="live-badge">Live</span>}
+                {focusedLive ? (
+                  <span className="live-badge">Live</span>
+                ) : focusedSelected ? (
+                  <span className="selected-badge">Selected</span>
+                ) : null}
               </h2>
               <SectionSizer
                 label={focused.name}
@@ -500,7 +553,11 @@ function HazopRoomView({
           <div className="headline-left">
             <h2>
               {cause?.name ?? 'Cause'} {data.causeCount > 0 && `${data.causeNumber} of ${data.causeCount}`}
-              {liveFieldId === 'cause' && <span className="live-badge">Live</span>}
+              {causeLive ? (
+                <span className="live-badge">Live</span>
+              ) : causeSelected ? (
+                <span className="selected-badge">Selected</span>
+              ) : null}
             </h2>
             <SectionSizer
               label="Cause"
@@ -511,20 +568,34 @@ function HazopRoomView({
           </div>
           {ratings.length > 0 && (
             <ul className="ratings">
-              {ratings.map((rating) => (
-                <li key={rating.id}>
-                  {rating.name}
-                  <strong style={{ background: rating.color, color: rating.ink }}>{rating.lines[0] ?? 'Not rated'}</strong>
-                </li>
-              ))}
+              {ratings.map((rating) => {
+                const ratingLive = matchesRoomField(rating, liveFieldId);
+                const ratingSelected = matchesRoomField(rating, activeFieldId);
+                const ratingClass = [ratingLive ? 'is-live' : '', ratingSelected ? 'is-selected' : '']
+                  .filter(Boolean)
+                  .join(' ');
+                return (
+                  <li
+                    key={rating.id}
+                    data-field={rating.id}
+                    data-live-field={ratingLive ? 'true' : undefined}
+                    data-selected-field={ratingSelected ? 'true' : undefined}
+                    className={ratingClass || undefined}
+                  >
+                    {rating.name}
+                    <strong style={{ background: rating.color, color: rating.ink }}>{rating.lines[0] ?? 'Not rated'}</strong>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
         {cause && (
           <p
-            className={liveFieldId === 'cause' ? 'big is-live' : 'big'}
+            className={['big', causeLive ? 'is-live' : '', causeSelected ? 'is-selected' : ''].filter(Boolean).join(' ')}
             data-field="cause"
-            data-live-field={liveFieldId === 'cause' ? 'true' : undefined}
+            data-live-field={causeLive ? 'true' : undefined}
+            data-selected-field={causeSelected ? 'true' : undefined}
             style={causeScale !== 1 ? { fontSize: `${1.3 * causeScale}em` } : undefined}
           >
             {cause.lines[0] ?? '—'}
@@ -558,7 +629,8 @@ function HazopRoomView({
             <Card
               key={field.id}
               field={field}
-              isLive={liveFieldId === field.id}
+              isLive={matchesRoomField(field, liveFieldId)}
+              isSelected={matchesRoomField(field, activeFieldId)}
               scale={sectionScales[field.id] ?? 1}
               onStep={(d) => onStepSection(field.id, d)}
               onReset={() => onResetSection(field.id)}
@@ -567,12 +639,23 @@ function HazopRoomView({
         </div>
         {own.length > 0 && (
           <dl className="own">
-            {own.map((field) => (
-              <div key={field.id} data-field={field.id} data-live-field={liveFieldId === field.id ? 'true' : undefined}>
-                <dt>{field.name}</dt>
-                <dd>{field.lines[0] ?? '—'}</dd>
-              </div>
-            ))}
+            {own.map((field) => {
+              const ownLive = matchesRoomField(field, liveFieldId);
+              const ownSelected = matchesRoomField(field, activeFieldId);
+              const ownClass = [ownLive ? 'is-live' : '', ownSelected ? 'is-selected' : ''].filter(Boolean).join(' ');
+              return (
+                <div
+                  key={field.id}
+                  className={ownClass || undefined}
+                  data-field={field.id}
+                  data-live-field={ownLive ? 'true' : undefined}
+                  data-selected-field={ownSelected ? 'true' : undefined}
+                >
+                  <dt>{field.name}</dt>
+                  <dd>{field.lines[0] ?? '—'}</dd>
+                </div>
+              );
+            })}
           </dl>
         )}
       </div>
@@ -587,7 +670,12 @@ function HazopRoomView({
               onReset={() => onResetSection('details')}
             />
           </div>
-          <p data-live-field={liveFieldId === 'intent' ? 'true' : undefined}>{data.intent || '—'}</p>
+          <p
+            data-live-field={liveFieldId === 'intent' ? 'true' : undefined}
+            data-selected-field={activeFieldId === 'intent' ? 'true' : undefined}
+          >
+            {data.intent || '—'}
+          </p>
           {data.nodeFields.map((field, i) => (
             <div key={i}>
               <h2>{field.name}</h2>
@@ -609,12 +697,14 @@ function HazopRoomView({
 function Card({
   field,
   isLive,
+  isSelected,
   scale,
   onStep,
   onReset,
 }: {
   field: RoomField;
   isLive: boolean;
+  isSelected: boolean;
   scale: number;
   onStep: (delta: number) => void;
   onReset: () => void;
@@ -624,6 +714,7 @@ function Card({
     'card',
     field.id === 'consequence' ? 'wide' : '',
     isLive ? 'is-live' : '',
+    isSelected ? 'is-selected' : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -632,12 +723,13 @@ function Card({
       className={cls}
       data-field={field.id}
       data-live-field={isLive ? 'true' : undefined}
+      data-selected-field={isSelected ? 'true' : undefined}
       style={scale !== 1 ? { fontSize: `${scale}em` } : undefined}
     >
       <div className="card-head">
         <h2>
           {field.name} {numbered && field.lines.length > 0 && `(${field.lines.length})`}
-          {isLive && <span className="live-badge">Live</span>}
+          {isLive ? <span className="live-badge">Live</span> : isSelected ? <span className="selected-badge">Selected</span> : null}
         </h2>
         <SectionSizer label={field.name} scale={scale} onStep={onStep} onReset={onReset} />
       </div>

@@ -42,11 +42,41 @@ import { causeGroups, filledCauseGroups } from './study-walk';
 /** An unrated chip is grey. */
 const NO_RANK = '#e0e0e0';
 
+export type { RoomData } from './model';
+
 export type DiscussingExtra = {
   activeView?: RoomViewMode;
   activeViewLabel?: string;
   activeSheetId?: string;
+  selectedFieldId?: string | null;
 };
+
+/** Checks whether a selected or live field id matches a RoomField (handles both `risk:before` and `before`). */
+export function matchesRoomField(
+  field: Pick<RoomField, 'id' | 'type'>,
+  fieldId: string | null | undefined,
+): boolean {
+  if (!fieldId) return false;
+  if (field.id === fieldId) return true;
+  if (field.type === 'risk' && field.id === `risk:${fieldId}`) return true;
+  return false;
+}
+
+/** Normalizes a workbook column/stage id against the room's visible fields (e.g. `before` -> `risk:before`). */
+export function normalizeSelectedFieldId(
+  fields: readonly Pick<RoomField, 'id' | 'type'>[],
+  fieldId: string | null | undefined,
+): string | null {
+  if (!fieldId) return null;
+  const matched = fields.find((f) => matchesRoomField(f, fieldId));
+  return matched ? matched.id : fieldId;
+}
+
+/** Resolves the active highlighted field id for Room View (live typing takes precedence over single-click selection). */
+export function activeRoomFieldId(data: Pick<RoomData, 'liveEdit' | 'selectedFieldId'> | null | undefined): string | null {
+  if (!data) return null;
+  return data.liveEdit?.fieldId ?? data.selectedFieldId ?? null;
+}
 
 function buildMatrixContext(matrix: Matrix, current: Entry | undefined): RoomMatrixContext {
   const pins: RoomMatrixStagePin[] = [];
@@ -260,6 +290,7 @@ export function discussing(
     deviationCount: deviations.length,
     typing: '',
     liveEdit: null,
+    selectedFieldId: normalizeSelectedFieldId(fields, extra?.selectedFieldId),
     activeView,
     activeViewLabel: extra?.activeViewLabel,
     allConsequences,
@@ -443,4 +474,42 @@ export function readRoomSectionScales(stored: string | null): Record<string, num
 
 export function readRoomLayout(stored: string | null): RoomLayout {
   return stored && VALID_LAYOUTS.has(stored as RoomLayout) ? (stored as RoomLayout) : 'sheet';
+}
+
+export type RoomPrimaryKind = 'hazop' | 'lopa' | 'checklists';
+
+export type RoomRenderPlan = {
+  /** Primary pane content for sheet / spotlight / split-left. Never a Risk Matrix so `setup` cannot hijack Sheet or duplicate Split + Matrix. */
+  primary: RoomPrimaryKind;
+  /** Full-screen side panel when layout is `pid` or `matrix`. */
+  fullPanel: 'pid' | 'matrix' | null;
+  /** Secondary right-hand panel when layout is `split-pid` or `split-matrix`. */
+  splitPanel: 'pid' | 'matrix' | null;
+  /** Whether the lower "Recorded so far" drawer is shown (strictly sheet + HAZOP). */
+  showHistory: boolean;
+  /** Whether the header Hide/Show history toggle applies to the active render plan. */
+  canToggleHistory: boolean;
+};
+
+/**
+ * Resolves what Room View renders for a given layout, active main-window screen, and history drawer state.
+ * Keeps `Sheet`, `Spotlight`, `Split + Matrix`, and `Matrix` strictly deterministic and prevents
+ * `activeView === 'setup'` from hijacking `Sheet` with a stuck Risk Matrix or duplicating `Split + Matrix`.
+ */
+export function resolveRoomView(
+  layout: RoomLayout,
+  data: Pick<RoomData, 'activeView' | 'lopaScreen' | 'checklistScreen'>,
+  drawer: boolean,
+): RoomRenderPlan {
+  const primary: RoomPrimaryKind =
+    data.activeView === 'lopa' && data.lopaScreen
+      ? 'lopa'
+      : data.activeView === 'checklists' && data.checklistScreen
+        ? 'checklists'
+        : 'hazop';
+  const fullPanel = layout === 'pid' ? 'pid' : layout === 'matrix' ? 'matrix' : null;
+  const splitPanel = layout === 'split-pid' ? 'pid' : layout === 'split-matrix' ? 'matrix' : null;
+  const canToggleHistory = layout === 'sheet' && primary === 'hazop';
+  const showHistory = drawer && canToggleHistory;
+  return { primary, fullPanel, splitPanel, showHistory, canToggleHistory };
 }
