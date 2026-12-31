@@ -43,10 +43,8 @@ jobs:
             ~/.cargo/git/db/
             ~/AppData/Local/tauri/
             target/
-          key: win-installer-v3-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml', 'src-tauri/Cargo.toml') }}
-          restore-keys: |
-            win-installer-v3-
-            win-installer-v2-
+          key: win-installer-v4-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml', 'src-tauri/Cargo.toml') }}
+          restore-keys: win-installer-v4-
       - run: npm ci
       - run: npm run build:exe
       - uses: actions/upload-artifact@v4
@@ -113,8 +111,8 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             target/
-          key: win-checks-v2-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml', 'src-tauri/Cargo.toml') }}
-          restore-keys: win-checks-v2-
+          key: win-checks-v4-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml', 'src-tauri/Cargo.toml') }}
+          restore-keys: win-checks-v4-
       - run: npm ci
       - run: npm test
       - run: cargo clippy --workspace --all-targets -- -D warnings
@@ -140,8 +138,8 @@ jobs:
             ~/.cargo/git/db/
             ~/.cargo/bin/tauri-driver
             target/
-          key: linux-v2-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml', 'src-tauri/Cargo.toml') }}
-          restore-keys: linux-v2-
+          key: linux-v4-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml', 'src-tauri/Cargo.toml') }}
+          restore-keys: linux-v4-
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev xvfb webkit2gtk-driver poppler-utils xdotool
       - run: command -v tauri-driver || cargo install tauri-driver --locked
       - run: npm ci

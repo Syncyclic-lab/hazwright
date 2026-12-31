@@ -26,13 +26,17 @@ What Hazwright is held to. The first part is the product owner's direction from
 ## The build
 
 **The whole GitHub `build` run stays under 5 minutes, and no check is dropped to get there.**
+This is a goal for the code, not a time limit on the run: nothing is cut off. When a run gets
+slower, find the work that is wasted and remove it.
 
 1. **Build a thing once.** The Windows app tests drive the same exe people download. There is no special test build.
 2. **Run independent work side by side.** Jobs run in parallel, and so do the app tests inside a job.
 3. **App tests share nothing.** Each has its own ports, settings, screen and folder, so any of them can run beside any other.
-4. **Fewer, larger Rust test programs.** Each file directly in `crates/*/tests` becomes a program that has to be linked. Add new tests to `tests/study/` instead.
-5. **Test at the lowest level that can fail.** A rule gets a unit test that takes milliseconds. An app test is for what only the real window can show.
-6. **When the run passes 5 minutes, fix that first.** The time of each app test is printed at the end of its log.
+4. **App tests wait for the program, never for the clock.** `app.pause()` lasts until every save has finished. A fixed wait fails as soon as a machine is busy.
+5. **Fewer, larger Rust test programs.** Each file directly in `crates/*/tests` becomes a program that has to be linked. Add new tests to `tests/study/` instead.
+6. **Test at the lowest level that can fail.** A rule gets a unit test that takes milliseconds. An app test is for what only the real window can show.
+7. **Keep `src-tauri/src/main.rs` empty.** The shell is in `lib.rs`, which compiles beside the other crates. `main.rs` has to wait for all of them.
+8. **When the run passes 5 minutes, fix that first.** The time of each app test is printed at the end of its log, and `npm run tauri build -- --no-bundle -- --timings` shows what the compiler spends its time on. A run is slower, at 10 to 15 minutes, only after a dependency or build setting changes, while it refills its cache.
 
 ## Reviewing a change
 

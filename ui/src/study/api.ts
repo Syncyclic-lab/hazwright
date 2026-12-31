@@ -305,7 +305,7 @@ export const room = {
   onHistory: (handle: (history: History) => void) => listen<History>('room-history', (event) => handle(event.payload)),
   ready: () => emit('room-ready'),
   onReady: (handle: () => void) => listen('room-ready', handle),
-  onClosed: (handle: () => void) => listen('room-closed', handle), // sent by main.rs
+  onClosed: (handle: () => void) => listen('room-closed', handle), // sent by src-tauri/src/lib.rs
   // Freeze: the scribe's window asks, the projector window says how it stands.
   toggleFreeze: () => emit('room-freeze'),
   onToggleFreeze: (handle: () => void) => listen('room-freeze', handle),
