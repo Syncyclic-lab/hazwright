@@ -126,11 +126,34 @@ try {
   await driver.wait(until.elementLocated(By.css('table.sheet')), 10000);
   console.log('PASS A24: Checklists is directly accessible in top navigation');
 
-  // ---- A09: Top bar uniform height & single-row at 1093x768 (1366x768 @ 125% scaling) ----
+  // ---- A09: Top bar uniform & constant height across Compact/Comfortable + tidy brand/title/File spacing ----
   await driver.manage().window().setRect({ width: 1093, height: 768 }).catch(() => {});
   await pause(400);
   await shot('01-topbar-compact-1093');
   const compactBar = await measureTopBar('A09 compact @ 1093px');
+  const compactRowMin = await js(() =>
+    parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hw-row-min')) || 0,
+  );
+  const brandSpacing = await js(() => {
+    const strong = document.querySelector('header.bar > strong');
+    const titleSpan = document.querySelector('header.bar > span[title]');
+    const fileBtn = [...document.querySelectorAll('header.bar button')].find((b) => b.textContent.trim().startsWith('File'));
+    if (!strong || !titleSpan || !fileBtn) return null;
+    const rs = strong.getBoundingClientRect();
+    const rt = titleSpan.getBoundingClientRect();
+    const rf = fileBtn.getBoundingClientRect();
+    return {
+      dividerWidth: parseFloat(getComputedStyle(strong).borderRightWidth) || 0,
+      brandToTitleGap: Math.round(rt.left - rs.right),
+      titleToFileGap: Math.round(rf.left - rt.right),
+    };
+  });
+  assert.ok(brandSpacing, 'A09: header brand, title, and File button must be present');
+  assert.ok(brandSpacing.dividerWidth >= 1, `A09: Hazwright brand must have a clean divider before study title (${JSON.stringify(brandSpacing)})`);
+  assert.ok(
+    brandSpacing.titleToFileGap >= 2 && brandSpacing.titleToFileGap <= 32,
+    `A09: study title to File gap must be tidy without empty void (${JSON.stringify(brandSpacing)})`,
+  );
 
   // Switch to Comfortable density
   await driver.findElement(By.css('.statusbar button[title*="Ctrl+Shift+D"], .statusbar button.density, .statusbar button[aria-label*="spacing"]'))
@@ -141,9 +164,20 @@ try {
   assert.equal(densityAfter, 'comfortable', 'A09: density switched to comfortable');
   await shot('02-topbar-comfortable-1093');
   const comfortBar = await measureTopBar('A09 comfortable @ 1093px');
+  const comfortRowMin = await js(() =>
+    parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hw-row-min')) || 0,
+  );
   assert.ok(
-    comfortBar.items[0].height > compactBar.items[0].height,
-    `A09: comfortable height (${comfortBar.items[0].height}) should grow uniformly over compact (${compactBar.items[0].height})`,
+    Math.abs(comfortBar.barHeight - compactBar.barHeight) <= 1,
+    `A09: header bar height must stay constant across Compact (${compactBar.barHeight}px) and Comfortable (${comfortBar.barHeight}px)`,
+  );
+  assert.ok(
+    Math.abs(comfortBar.items[0].height - compactBar.items[0].height) <= 1,
+    `A09: header control height must stay constant across Compact (${compactBar.items[0].height}px) and Comfortable (${comfortBar.items[0].height}px)`,
+  );
+  assert.ok(
+    comfortRowMin > compactRowMin,
+    `A09: worksheet row min-height must grow in Comfortable (${comfortRowMin}px > ${compactRowMin}px)`,
   );
 
   // Switch back to Compact and capture 1366x768 sheet check (A29)
@@ -441,6 +475,13 @@ try {
   );
   await driver.actions().move({ origin: cause2ConsEl }).click().perform();
   await pause(450);
+  const selectedTdCons = await js(() => ({
+    count: document.querySelectorAll('table.sheet td.td-selected').length,
+    col: document.querySelector('table.sheet td.td-selected')?.getAttribute('data-col') ?? '',
+  }));
+  assert.equal(selectedTdCons.count, 1, 'A03: exactly one td must have .td-selected highlight');
+  assert.equal(selectedTdCons.col, 'consequence', 'A03: clicking Consequence selects the consequence td');
+
   const handlesRoom = await driver.getAllWindowHandles();
   if (handlesRoom.length >= 2) {
     const roomHandle2 = handlesRoom.find((h) => h !== mainHandle);
@@ -448,10 +489,35 @@ try {
     await driver.wait(
       async () => {
         const big = await js(() => document.querySelector('.room .big')?.textContent ?? '');
-        return cause2Text && big.includes(cause2Text.slice(0, 15));
+        const selField = await js(
+          () => document.querySelector('main.room [data-selected-field="true"]')?.getAttribute('data-field') ?? '',
+        );
+        return Boolean(cause2Text && big.includes(cause2Text.slice(0, 15)) && selField === 'consequence');
       },
       10000,
-      `A03: Room view must update immediately when single-clicking another row (expected "${cause2Text}")`,
+      `A03: Room view must update immediately with both row ("${cause2Text}") and selected Consequence cell`,
+    );
+    // Now click the Cause cell on the SAME scenario row and verify Room View immediately shifts focus to Cause
+    await driver.switchTo().window(mainHandle);
+    await pause(200);
+    const cause2CauseEl = await driver.findElement(
+      By.css('tbody:nth-of-type(2) tr[data-scenario] textarea[aria-label="Cause"]'),
+    );
+    await driver.actions().move({ origin: cause2CauseEl }).click().perform();
+    await pause(400);
+    const selectedTdCause = await js(() =>
+      document.querySelector('table.sheet td.td-selected')?.getAttribute('data-col') ?? '',
+    );
+    assert.equal(selectedTdCause, 'cause', 'A03: clicking Cause moves .td-selected to cause td');
+    await driver.switchTo().window(roomHandle2);
+    await driver.wait(
+      () =>
+        js(
+          () =>
+            document.querySelector('main.room [data-selected-field="true"]')?.getAttribute('data-field') === 'cause',
+        ),
+      10000,
+      'A03: Room view must live-update selected field highlight when clicking Cause vs Consequence on the same row',
     );
     await driver.switchTo().window(mainHandle);
     await pause(250);
@@ -674,29 +740,127 @@ try {
   await shot('11-proceeding-pasted');
   console.log('PASS A06: Copy cell & proceeding pastes across deviations');
 
-  // ---- A07: View all deviations at once from the main page ----
+  // ---- UX-1: Persistent Copy/Cut Cause across DIFFERENT empty deviation AND DIFFERENT node ----
+  const lowCauseEl = await driver.findElement(By.css('tbody tr[data-scenario] textarea[aria-label="Cause"]'));
+  await driver.actions().move({ origin: lowCauseEl }).click().perform();
+  await pause(200);
+  await driver.findElement(By.xpath('//div[contains(@class,"cell-action-bar")]//button[normalize-space()="Copy cause"]')).click();
+  await pause(250);
+
+  // Switch to the 3rd (empty) deviation of Node 1 and paste cause directly into the empty deviation
+  const thirdDevBtn = await driver.findElement(By.css('nav ul li:first-child ul li:nth-child(3) button.tree-deviation'));
+  await thirdDevBtn.click();
+  await pause(300);
+  const pasteCauseEmptyBtn = await driver.wait(
+    until.elementLocated(By.xpath('//div[contains(@class,"cell-action-bar")]//button[normalize-space()="Paste cause here"]')),
+    10000,
+    'UX-1: persistent clipboard must offer "Paste cause here" on an empty deviation',
+  );
+  await pasteCauseEmptyBtn.click();
+  await driver.wait(
+    () =>
+      js(() =>
+        [...document.querySelectorAll('tbody tr[data-scenario] textarea[aria-label="Cause"]')].some((t) =>
+          t.value.includes('Pump P-101 trips'),
+        ),
+      ),
+    10000,
+    'UX-1: copied cause must paste cleanly into an empty deviation',
+  );
+  const pastedDev3 = await js(() => {
+    const row = document.querySelector('tbody tr[data-scenario]');
+    return {
+      cause: row?.querySelector('textarea[aria-label="Cause"]')?.value ?? '',
+      consequence: row?.querySelector('textarea[aria-label="Consequence"]')?.value ?? '',
+      rating: row?.querySelector('.rating')?.textContent?.trim() ?? '',
+    };
+  });
+  assert.equal(pastedDev3.cause, 'Pump P-101 trips', 'UX-1: pasted cause text matches source');
+  assert.equal(pastedDev3.consequence, origConsText, 'UX-1: pasted cause preserves consequence');
+  assert.equal(pastedDev3.rating, '4D High', 'UX-1: pasted cause preserves risk rating');
+
+  // Now CUT that cause, add a second Node, and paste into Node 2's empty deviation
+  const dev3CauseEl = await driver.findElement(By.css('tbody tr[data-scenario] textarea[aria-label="Cause"]'));
+  await driver.actions().move({ origin: dev3CauseEl }).click().perform();
+  await pause(200);
+  await driver.findElement(By.xpath('//div[contains(@class,"cell-action-bar")]//button[normalize-space()="Cut cause"]')).click();
+  await driver.wait(
+    () => js(() => document.querySelectorAll('tbody tr[data-scenario]').length === 0),
+    10000,
+    'UX-1: Cut cause must remove the source cause from deviation 3',
+  );
+
+  // Add Node 2 via StudyTree "Add node" menu
+  await driver.findElement(By.xpath('//nav//div[contains(@class,"tree-foot")]//button[starts-with(normalize-space(),"Add node")]')).click();
+  await pause(200);
+  await driver.findElement(By.css('[role="menu"] button[role="menuitem"]')).click();
+  await driver.wait(
+    () => js(() => document.querySelectorAll('nav .tree-node').length >= 2),
+    10000,
+    'UX-1: Add node must create Node 2',
+  );
+  await pause(300);
+
+  // Paste the cut cause into Node 2's empty deviation
+  const pasteNode2Btn = await driver.wait(
+    until.elementLocated(By.xpath('//div[contains(@class,"cell-action-bar")]//button[normalize-space()="Paste cause here"]')),
+    10000,
+    'UX-1: cut cause must persist across nodes and offer "Paste cause here" in Node 2',
+  );
+  await pasteNode2Btn.click();
+  await driver.wait(
+    () =>
+      js(() =>
+        [...document.querySelectorAll('tbody tr[data-scenario] textarea[aria-label="Cause"]')].some((t) =>
+          t.value.includes('Pump P-101 trips'),
+        ),
+      ),
+    10000,
+    'UX-1: cut cause must paste cleanly into Node 2',
+  );
+  await driver.findElement(By.xpath('//div[contains(@class,"cell-action-bar")]//button[normalize-space()="Clear clipboard"]')).click().catch(() => {});
+  console.log('PASS UX-1: Persistent Copy/Cut/Paste cause works across empty deviations and different nodes');
+
+  // ---- A07: Prominent "View all deviations" shows all deviations across the entire workbook ----
+  const treeAllBtnVisible = await js(() => {
+    const b = document.querySelector('nav button.tree-all-devs');
+    return Boolean(b && b.offsetParent !== null && /view all deviations/i.test(b.textContent ?? ''));
+  });
+  assert.equal(treeAllBtnVisible, true, 'A07: StudyTree must display a prominent "View all deviations" button');
+
   const allDevsBtn = await driver.findElement(By.css('button.all-devs-toggle'));
   await allDevsBtn.click();
   await pause(450);
   const allDevsState = await js(() => ({
     pressed: document.querySelector('button.all-devs-toggle')?.getAttribute('aria-pressed'),
+    treePressed: document.querySelector('nav button.tree-all-devs')?.getAttribute('aria-pressed'),
+    nodeBands: [...document.querySelectorAll('tbody.node-band strong')].map((el) => el.textContent.trim()),
     bands: [...document.querySelectorAll('tbody.deviation-band strong')].map((el) => el.textContent.trim()),
     causeValues: [...document.querySelectorAll('tbody tr[data-scenario] textarea[aria-label="Cause"]')].map((t) => t.value),
   }));
   assert.equal(allDevsState.pressed, 'true', 'A07: All deviations toggle is pressed');
-  assert.ok(allDevsState.bands.length >= 3, `A07: expected all 3 deviation bands, got ${JSON.stringify(allDevsState.bands)}`);
+  assert.equal(allDevsState.treePressed, 'true', 'A07: StudyTree all-deviations toggle reflects active state');
+  assert.ok(allDevsState.nodeBands.length >= 2, `A07: workbook-wide view must show node bands for all nodes (got ${JSON.stringify(allDevsState.nodeBands)})`);
+  assert.ok(allDevsState.bands.length >= 4, `A07: expected deviation bands across both nodes, got ${JSON.stringify(allDevsState.bands)}`);
   assert.ok(
     allDevsState.causeValues.some((v) => v.includes('Pump P-101 trips')) &&
       allDevsState.causeValues.some((v) => v.includes('Outlet valve') || v.includes('Level transmitter')),
-    `A07: causes from multiple deviations must render together (got ${JSON.stringify(allDevsState.causeValues)})`,
+    `A07: causes from multiple deviations & nodes must render together (got ${JSON.stringify(allDevsState.causeValues)})`,
   );
   await shot('12-all-deviations-view');
-  console.log('PASS A07: All deviations view renders every deviation together on the main sheet');
+  console.log('PASS A07: Prominent View all deviations renders every deviation across all nodes in the workbook');
+
+  // Return to single deviation & undo temporary Node 2 + dev 3 copy/cut so downstream gates start on clean 1-node study
+  await driver.findElement(By.css('button.all-devs-toggle')).click();
+  await pause(300);
+  for (let u = 0; u < 4; u++) {
+    await chord(Key.CONTROL, 'z');
+    await pause(250);
+  }
+  await driver.wait(() => js(() => document.querySelectorAll('nav .tree-node').length === 1), 10000);
 
   // ==================== GATE 2 ACCEPTANCE CHECKS (A11 - A15b) ====================
   // Return to single deviation (High level) so Room view starts on multi-consequence Cause 1.1.1
-  await driver.findElement(By.css('button.all-devs-toggle')).click();
-  await pause(300);
   await driver.findElement(By.xpath('//nav//button[contains(@class,"tree-deviation")][.//span[normalize-space()="High level"]]')).click();
   await pause(350);
 
@@ -787,13 +951,51 @@ try {
   await pause(250);
   console.log('PASS A14 & A15b: Global & per-section text sizing and Spotlight mode work in Room view');
 
-  // Verify A11 multi-screen awareness (switching main window to Checklists updates Room view)
+  // Verify Room View regression (image_5): Study setup + Split + Matrix / Matrix -> Sheet MUST NOT leave Risk Matrix stuck on top
   await driver.switchTo().window(mainHandle);
   await pause(200);
   await driver.actions().sendKeys(Key.ESCAPE).perform();
   await pause(300);
   await chord(Key.CONTROL, 'z');
   await pause(300);
+  await driver.findElement(By.xpath('//header//button[normalize-space()="Study setup"]')).click();
+  await driver.wait(until.elementLocated(By.css('nav[aria-label="Study setup"] button')), 10000);
+  await pause(400);
+
+  await driver.switchTo().window(roomHandleG2);
+  await driver.wait(
+    () => js(() => document.querySelector('main.room')?.getAttribute('data-view') === 'setup'),
+    10000,
+    'Room view must reflect Study setup badge when scribe opens Study setup',
+  );
+  // In Split + Matrix on Study setup: must render exactly ONE matrix (never two!)
+  await driver.findElement(By.xpath('//div[@aria-label="Room view layout"]//button[normalize-space()="Split + Matrix"]')).click();
+  await pause(250);
+  const splitOnSetup = await js(() => ({
+    matrices: document.querySelectorAll('.room-matrix-panel').length,
+    setupViews: document.querySelectorAll('.room-setup-view').length,
+  }));
+  assert.equal(splitOnSetup.matrices, 1, `Room Split + Matrix on Study setup must render 1 matrix (got ${JSON.stringify(splitOnSetup)})`);
+  assert.equal(splitOnSetup.setupViews, 0, 'Room Split + Matrix must not render .room-setup-view');
+  // Switch to Matrix, then back to Sheet: Risk Matrix MUST unmount completely
+  await driver.findElement(By.xpath('//div[@aria-label="Room view layout"]//button[normalize-space()="Matrix"]')).click();
+  await pause(200);
+  assert.equal(await js(() => document.querySelectorAll('.room-matrix-panel').length), 1, 'Room Matrix layout renders 1 matrix');
+  await driver.findElement(By.xpath('//div[@aria-label="Room view layout"]//button[normalize-space()="Sheet"]')).click();
+  await pause(250);
+  const sheetOnSetup = await js(() => ({
+    matrices: document.querySelectorAll('.room-matrix-panel').length,
+    setupViews: document.querySelectorAll('.room-setup-view').length,
+    hasHazopFields: document.querySelectorAll('main.room section[data-field]').length > 0,
+  }));
+  assert.equal(sheetOnSetup.matrices, 0, `Room Sheet layout must NOT leave Risk Matrix stuck on top when main window is on Study setup (${JSON.stringify(sheetOnSetup)})`);
+  assert.equal(sheetOnSetup.setupViews, 0, 'Room Sheet layout must NOT render .room-setup-view');
+  assert.equal(sheetOnSetup.hasHazopFields, true, 'Room Sheet layout must render HAZOP fields');
+  console.log('PASS UX-4: Room view Matrix/Split+Matrix -> Sheet never leaves Risk Matrix stuck on Study setup');
+
+  // Verify A11 multi-screen awareness (switching main window to Checklists updates Room view)
+  await driver.switchTo().window(mainHandle);
+  await pause(200);
   await driver.findElement(By.xpath('//header//button[normalize-space()="Checklists"]')).click();
   await driver.wait(until.elementLocated(By.css('.chk-screen')), 10000);
   await pause(450);
@@ -1189,6 +1391,34 @@ try {
   await shot('18-report-highlighted-pid');
   console.log('PASS A20: Highlighted P&IDs embed cleanly into the Report Builder and preview');
 
+  // ---- UX-6: Report Appendices directly accessible in Report Builder (without Revalidation & MOC) ----
+  const appxJumpBtn = await driver.findElement(
+    By.xpath('//nav[@aria-label="Report builder sections"]//button[contains(normalize-space(),"Appendices")]'),
+  );
+  await appxJumpBtn.click();
+  await pause(250);
+  const starterBtn = await driver.wait(
+    until.elementLocated(By.xpath('//section[@id="report-pane-appendices"]//button[normalize-space()="+ Chemical Inventory"]')),
+    10000,
+    'UX-6: Report Appendices must be directly accessible inside Report Builder',
+  );
+  await scrollCenter(starterBtn);
+  await starterBtn.click();
+  const appxContentBox = await driver.wait(until.elementLocated(By.css('#att-content')), 10000);
+  await appxContentBox.sendKeys('Chemical,CAS #,Max Inventory (lb)\nPropane,74-98-6,25000');
+  await driver.findElement(By.xpath('//dialog[contains(@class,"dialog")]//button[normalize-space()="Add Appendix"]')).click();
+  await driver.wait(
+    () =>
+      js(() =>
+        [...document.querySelectorAll('#report-pane-appendices .appx-card h3')].some((h) =>
+          /chemical inventory/i.test(h.textContent ?? ''),
+        ),
+      ),
+    10000,
+    'UX-6: Newly added appendix must appear immediately inside Report Builder Appendices panel',
+  );
+  console.log('PASS UX-6: Report Appendices are directly accessible and editable inside Report Builder');
+
   // ========================================================================
   // GATE 4 — Connected PHA Logic (A28b, A25, A26, A27, A08)
   // ========================================================================
@@ -1475,6 +1705,21 @@ try {
   await driver.wait(until.elementLocated(By.css('nav[aria-label="Study setup"] button')), 10000);
   await driver.findElement(By.xpath('//nav[@aria-label="Study setup"]//button[normalize-space()="Look & feel"]')).click();
   await driver.wait(until.elementLocated(By.css('.appearance-preset-card')), 10000);
+  const presetThumbs = await js(() =>
+    [...document.querySelectorAll('.appearance-preset-card .preset-thumb')].map((el) => {
+      const r = el.getBoundingClientRect();
+      return {
+        width: Math.round(r.width),
+        height: Math.round(r.height),
+        rows: el.querySelectorAll('.preset-thumb-row').length,
+      };
+    }),
+  );
+  assert.equal(presetThumbs.length, 4, `A22: all 4 Look & feel preset cards must render miniature worksheet thumbnails (got ${JSON.stringify(presetThumbs)})`);
+  assert.ok(
+    presetThumbs.every((t) => t.width >= 150 && t.height >= 64 && t.rows === 3),
+    `A22: each preset thumbnail must show a full-width 3-row worksheet preview (got ${JSON.stringify(presetThumbs)})`,
+  );
 
   // Pick High-Contrast Scribe preset and verify live CSS variables & preview update
   await driver.findElement(By.xpath('//button[contains(@class,"appearance-preset-card")][.//strong[normalize-space()="High-Contrast Scribe"]]')).click();
