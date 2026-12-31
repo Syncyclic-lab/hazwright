@@ -35,6 +35,12 @@ pub(super) fn is_allowed_remote_action(action: &Action) -> bool {
     if matches!(action, Action::AddItem { values, .. } if !values.is_empty()) {
         return false;
     }
+    // Original ids decide which LOPA sheets and pins a new row belongs to. Only the scribe's paste sends them.
+    if let Action::AddScenario { cause_id, scenario_id, more, .. } = action
+        && (cause_id.is_some() || scenario_id.is_some() || more.iter().any(|spec| spec.id.is_some()))
+    {
+        return false;
+    }
     matches!(
         action,
         Action::SetText { .. }

@@ -490,4 +490,29 @@ describe('full-cause copy/cut/paste across deviations & nodes', () => {
       ],
     });
   });
+
+  test('a cut cause carries its original ids to the paste, and a copied one never does', () => {
+    const entries = toEntries([
+      entry('cause', 'c1', { parent: 'd1', text: 'Pump stops' }),
+      entry('scenario', 's1', { parent: 'c1', detail: 'No flow' }),
+      entry('scenario', 's2', { parent: 'c1', position: 1, detail: 'Overheats' }),
+      entry('scenario', 'old', { parent: 'd2', text: 'Legacy cause', detail: 'Legacy' }),
+    ]);
+    const index = buildIndex(entries);
+    const paste = (id: string, mode: 'copy' | 'cut') =>
+      buildPasteCauseAction(captureFullCause(entries, index, id, '1.1.1', mode)!, 'd3');
+
+    const copy = { do: 'addScenario', deviation: 'd3', after: null, cause: 'Pump stops', consequence: 'No flow' };
+    expect(paste('c1', 'copy')).toEqual({ ...copy, more: [{ consequence: 'Overheats' }] });
+    expect(paste('c1', 'cut')).toEqual({
+      ...copy,
+      causeId: 'c1',
+      scenarioId: 's1',
+      more: [{ consequence: 'Overheats', id: 's2' }],
+    });
+    // A scenario from before causes had their own record gives back only its own id.
+    const legacy = paste('old', 'cut');
+    expect(legacy).toMatchObject({ scenarioId: 'old' });
+    expect(legacy).not.toHaveProperty('causeId');
+  });
 });

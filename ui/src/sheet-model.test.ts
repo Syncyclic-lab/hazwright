@@ -6,6 +6,8 @@ import {
   buildMergeAction,
   buildSheetRows,
   computeDeleteImpact,
+  cutCauseNote,
+  neighbourCause,
   planDuplicateCauseMerges,
   resolveActiveRowTarget,
   sameSafeguardsActions,
@@ -182,6 +184,30 @@ describe('planDuplicateCauseMerges and buildMergeAction', () => {
         { do: 'mergeCauses', into: 'c3', from: ['c4'] },
       ],
     });
+  });
+});
+
+describe('cutting a cause', () => {
+  it('names the LOPA sheets that lose their scenario, and says nothing when there are none', () => {
+    const entries = sampleEntries();
+    const index = buildIndex(entries);
+    expect(cutCauseNote(computeDeleteImpact(entries, index, ['c1']))).toBe(
+      'The cut cause has LOPA sheets “Overfill LOPA” and “Carryover LOPA”. They have no scenario now. Pasting the cause links them again.',
+    );
+    expect(cutCauseNote({ ...computeDeleteImpact(entries, index, ['c1']), lopaSheets: ['Overfill LOPA'] })).toBe(
+      'The cut cause has LOPA sheet “Overfill LOPA”. It has no scenario now. Pasting the cause links it again.',
+    );
+    expect(cutCauseNote(computeDeleteImpact(entries, index, ['c2']))).toBeNull();
+  });
+
+  it('moves to the cause above, else the one below, in the same deviation only', () => {
+    const entries = sampleEntries();
+    const index = buildIndex(entries);
+    expect(neighbourCause(entries, index, 'c2')).toBe('cBlank');
+    expect(neighbourCause(entries, index, 'c1')).toBe('cBlank');
+    expect(neighbourCause(entries, index, 'c2dup')).toBe('c2');
+    expect(neighbourCause(entries, index, 'cOtherDev')).toBeNull();
+    expect(neighbourCause(entries, index, 'gone')).toBeNull();
   });
 });
 

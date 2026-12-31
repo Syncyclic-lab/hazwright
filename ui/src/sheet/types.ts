@@ -42,6 +42,7 @@ export type Edits = {
   copyScenarioTo?: (scenarioId: string, targetCause: string, after?: string | null) => void;
   moveConsequence?: (scenarioId: string, targetCause: string, position: number) => void;
   selectScenario?: (scenarioId: string | null, deviationId?: string, fieldId?: string | null, nodeId?: string) => void;
+  cutCause?: (causeId: string) => void;
   pasteCause?: (action: Action, mode: 'copy' | 'cut') => void;
   lopa: (scenarioId: string) => void;
   move: (id: string, by: number) => void;

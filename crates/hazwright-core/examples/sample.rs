@@ -20,6 +20,8 @@ fn main() -> hazwright_core::Result<()> {
 
     // Cause 1: two consequences under one cause.
     study.apply(Action::AddScenario {
+        cause_id: None,
+        scenario_id: None,
         deviation: deviation.clone(),
         after: None,
         cause: "Level transmitter LT-101 reads low, so valve LV-101 stays closed".into(),
@@ -36,6 +38,7 @@ fn main() -> hazwright_core::Result<()> {
         ],
         cause_values: Values::new(),
         more: vec![ConsequenceSpec {
+            id: None,
             consequence: Some("Relief valve PSV-101 lifts to flare".into()),
             values: values(&[("risk.before.l", "l3"), ("risk.before.s.people", "s3")]),
             items: vec![ScenarioItem { kind: Kind::Safeguard, text: trip.into(), values: Values::new() }],
@@ -44,6 +47,8 @@ fn main() -> hazwright_core::Result<()> {
 
     // Cause 2: a single-consequence cause.
     study.apply(Action::AddScenario {
+        cause_id: None,
+        scenario_id: None,
         deviation,
         after: None,
         cause: "Outlet valve LV-101 fails closed".into(),

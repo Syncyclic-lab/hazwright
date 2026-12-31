@@ -174,6 +174,8 @@ fn timings(rows: usize, causes: usize, nodes: Option<usize>, label: &str) {
     run(
         "add a cause at the end",
         Action::AddScenario {
+            cause_id: None,
+            scenario_id: None,
             deviation: "d0".into(),
             after: None,
             cause: text(),
@@ -187,6 +189,8 @@ fn timings(rows: usize, causes: usize, nodes: Option<usize>, label: &str) {
     run(
         "add a cause below the first",
         Action::AddScenario {
+            cause_id: None,
+            scenario_id: None,
             deviation: "d0".into(),
             after: Some("s0".into()),
             cause: text(),
@@ -274,6 +278,8 @@ fn a_long_meeting_of_5000_entries() {
     for i in 0..5_000 {
         let action = match i % 4 {
             0 => Action::AddScenario {
+                cause_id: None,
+                scenario_id: None,
                 deviation: deviation.clone(),
                 after: None,
                 cause: format!("Cause {i} pump stops on low suction"),
@@ -391,6 +397,8 @@ fn random_action(state: &State, rng: &mut Rng) -> Action {
         2 | 3 => {
             let after = (rng.below(2) == 0).then(|| pick(state, rng, Kind::Scenario));
             Action::AddScenario {
+                cause_id: None,
+                scenario_id: None,
                 deviation: pick(state, rng, Kind::Deviation),
                 after,
                 cause: text,
@@ -479,6 +487,8 @@ fn changing_capitals_in_one_place_only() {
     for cause in ["one", "two"] {
         let patch = study
             .apply(Action::AddScenario {
+                cause_id: None,
+                scenario_id: None,
                 deviation: deviation.clone(),
                 after: None,
                 cause: cause.into(),
@@ -721,6 +731,8 @@ fn saving_when_the_disk_is_full() {
     let error = loop {
         let cause = format!("{saved} {}", "long wording ".repeat(200));
         match study.apply(Action::AddScenario {
+            cause_id: None,
+            scenario_id: None,
             deviation: deviation.clone(),
             after: None,
             cause,

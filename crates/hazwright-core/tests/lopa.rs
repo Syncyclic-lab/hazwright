@@ -28,6 +28,8 @@ fn cause(study: &mut Study) -> String {
     let deviation = all(study, Kind::Deviation)[0].id.clone();
     study
         .apply(Action::AddScenario {
+            cause_id: None,
+            scenario_id: None,
             deviation,
             after: None,
             cause: "Valve sticks".into(),

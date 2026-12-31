@@ -209,6 +209,8 @@ fn main() -> hazwright_core::Result<()> {
 
     // Cause 1: two 80-word consequences (row a rated B, row b completely unrated).
     study.apply(Action::AddScenario {
+        cause_id: None,
+        scenario_id: None,
         deviation: deviation.clone(),
         after: None,
         cause: "Cooling water supply header pressure drops due to main cooling pump trip or header block valve closure"
@@ -229,11 +231,18 @@ fn main() -> hazwright_core::Result<()> {
             },
         ],
         cause_values: Values::new(),
-        more: vec![ConsequenceSpec { consequence: Some(cons_b.into()), values: Values::new(), items: Vec::new() }],
+        more: vec![ConsequenceSpec {
+            id: None,
+            consequence: Some(cons_b.into()),
+            values: Values::new(),
+            items: Vec::new(),
+        }],
     })?;
 
     // Cause 2: one rated consequence (rank B).
     study.apply(Action::AddScenario {
+cause_id: None,
+scenario_id: None,
         deviation,
         after: None,
         cause: "Overhead pressure control valve PV-401 fails closed due to instrument air regulator failure".into(),

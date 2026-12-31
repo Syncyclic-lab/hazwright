@@ -21,6 +21,8 @@ impl Bench {
         for cause in causes {
             let deviation = bench.id("High level");
             bench.run(Action::AddScenario {
+                cause_id: None,
+                scenario_id: None,
                 deviation,
                 after: None,
                 cause: (*cause).into(),
@@ -82,6 +84,8 @@ fn a_new_cause_goes_below_the_current_one() {
     let mut b = Bench::new(&["A", "C"]);
     let (deviation, after) = (b.id("High level"), Some(b.id("A")));
     b.run(Action::AddScenario {
+        cause_id: None,
+        scenario_id: None,
         deviation,
         after,
         cause: "B".into(),
@@ -240,6 +244,8 @@ fn a_new_action_after_undo_clears_redo() {
     assert_eq!(b.study.undo().unwrap().redo.as_deref(), Some("add cause"));
     let deviation = b.id("High level");
     b.run(Action::AddScenario {
+        cause_id: None,
+        scenario_id: None,
         deviation,
         after: None,
         cause: "B".into(),

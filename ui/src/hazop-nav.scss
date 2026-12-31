@@ -275,6 +275,7 @@
   min-height: 0;
   padding: 0;
   overflow: hidden;
+  outline: none; // it takes the focus only after a cut, so that Ctrl+V still works
 }
 
 .sheet-scroll {

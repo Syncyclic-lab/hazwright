@@ -43,7 +43,7 @@ import {
   type ProceedingSlice,
 } from './scenario-copy';
 import type { ParkingLotItem } from './session-log';
-import { buildConsequenceCatalog, buildSheetRows } from './sheet-model';
+import { buildConsequenceCatalog, buildSheetRows, neighbourCause } from './sheet-model';
 import type { TagCatalogEntry } from './tags';
 import { Button, Dialog } from './ui';
 import { CauseGroupRows, placeItems, subRowContextMenu } from './sheet/CauseGroupRows';
@@ -142,6 +142,7 @@ export function Sheet(props: Props) {
   } | null>(null);
 
   const tableRef = useRef<HTMLTableElement | null>(null);
+  const workbenchRef = useRef<HTMLElement | null>(null);
   const consequenceCatalog = useMemo(() => buildConsequenceCatalog(entries), [entries]);
 
   const all = useMemo(() => layout(setup, matrix.stages), [setup, matrix.stages]);
@@ -247,6 +248,7 @@ export function Sheet(props: Props) {
     [copiedCell, columns, matrix],
   );
 
+  const focusBeforeCutRef = useRef<(causeId: string) => void>(() => {});
   const copyFullCause = useCallback(
     (causeId: string, sourceRef: string, mode: 'copy' | 'cut') => {
       const captured = captureFullCause(ctxRef.current.entries, ctxRef.current.index, causeId, sourceRef, mode);
@@ -254,9 +256,10 @@ export function Sheet(props: Props) {
       setCopiedCause(captured);
       setCopiedCell(null);
       if (mode === 'cut') {
-        setSelectedCell((prev) => (prev?.causeId === causeId ? null : prev));
         setEditingCell(null);
-        ctxRef.current.edits.batch('cut cause', [{ do: 'delete', id: causeId }]);
+        focusBeforeCutRef.current(causeId);
+        if (ctxRef.current.edits.cutCause) ctxRef.current.edits.cutCause(causeId);
+        else ctxRef.current.edits.batch('cut cause', [{ do: 'delete', id: causeId }]);
       }
     },
     [setCopiedCause, setCopiedCell],
@@ -544,6 +547,29 @@ export function Sheet(props: Props) {
     }
     el.focus();
   }, [selectCell]);
+
+  // The cut row is about to vanish and would take the focus with it, and then Ctrl+V would do nothing.
+  focusBeforeCutRef.current = (causeId) => {
+    const row = (id: string) => tableRef.current?.querySelector<HTMLElement>(`tr[data-cause="${CSS.escape(id)}"]`);
+    if (!selectedCell || selectedCell.causeId === causeId) {
+      const next = neighbourCause(entries, index, causeId);
+      const box = next ? row(next)?.querySelector<HTMLElement>('[data-cell-box]') : null;
+      if (box) return focusCellTarget(box);
+      setSelectedCell(null);
+      // With every deviation in view, a paste must still go where the cause was cut.
+      const from = row(causeId)?.dataset;
+      if (from?.deviation && from.deviation !== deviation.id) edits.selectScenario?.(null, from.deviation, null, from.node);
+    }
+    workbenchRef.current?.focus();
+  };
+
+  // A row above that goes or comes changes the numbers below it.
+  useEffect(() => {
+    setSelectedCell((prev) => {
+      const now = prev && groupEntryById.get(prev.causeId)?.group.rows.find((r) => r.scenario.id === prev.scenarioId);
+      return now && now.ref !== prev.ref ? { ...prev, ref: now.ref } : prev;
+    });
+  }, [groupEntryById]);
 
   const navigateGrid = useCallback(
     (fromCell: string, dir: 'up' | 'down' | 'left' | 'right') => {
@@ -862,7 +888,7 @@ export function Sheet(props: Props) {
   };
 
   return (
-    <main className="workbench" onKeyDown={handleSheetKeyDown}>
+    <main ref={workbenchRef} className="workbench" tabIndex={-1} onKeyDown={handleSheetKeyDown}>
       <NodeBanner
         number={nodeAt + 1}
         count={index.nodes.length}

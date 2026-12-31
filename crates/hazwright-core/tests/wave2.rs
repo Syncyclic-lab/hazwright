@@ -24,6 +24,8 @@ fn setup_node_with_causes(study: &mut Study, causes: &[&str]) -> Vec<String> {
     for cause in causes {
         let patch = study
             .apply(Action::AddScenario {
+                cause_id: None,
+                scenario_id: None,
                 deviation: dev.clone(),
                 after: None,
                 cause: (*cause).into(),

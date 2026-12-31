@@ -28,6 +28,9 @@ export type ConsequenceInput = {
   items?: ScenarioItemInput[];
 };
 
+/** A consequence pasted with its cause. `id` is the one it had before a cut, reused only if nothing has it now. */
+export type PastedConsequenceInput = ConsequenceInput & { id?: string };
+
 export type Action =
   | { do: 'addNode'; name: string; intent: string; deviations: string[] }
   | { do: 'addDeviation'; node: string; name: string }
@@ -44,7 +47,10 @@ export type Action =
       /** Cause-side values, kept on the cause record. */
       causeValues?: Record<string, string>;
       /** Further consequences of the same new cause, in order, in the same step. */
-      more?: ConsequenceInput[];
+      more?: PastedConsequenceInput[];
+      /** Ids the cause and its first scenario had before a cut, reused only if nothing has them now. */
+      causeId?: string;
+      scenarioId?: string;
     }
   | ({ do: 'addConsequence'; cause: string; after?: string | null } & ConsequenceInput)
   | { do: 'copyScenario'; id: string }

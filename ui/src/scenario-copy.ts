@@ -1,6 +1,6 @@
 // Copy a selected worksheet cell, a full cause, or a cell together with every column
 // to its right in that scenario, and paste into any target scenario, deviation, or node.
-import type { Action, ConsequenceInput, ScenarioItemInput } from './api';
+import type { Action, PastedConsequenceInput, ScenarioItemInput } from './api';
 import type { Column } from './columns';
 import { isCauseSide, ownText, stageOf, valueKey } from './hazop';
 import { linkedItems, type Entries, type Index, type ItemKind } from './model';
@@ -45,7 +45,9 @@ export type CopiedCause = {
   sourceRef: string;
   causeText: string;
   causeValues: Record<string, string>;
-  consequences: ConsequenceInput[];
+  /** Set for a cut only, like the `id` of each consequence, so links to them work again after the paste. */
+  originalCauseId?: string;
+  consequences: PastedConsequenceInput[];
   preview: string;
 };
 
@@ -389,13 +391,14 @@ export function captureFullCause(
 
   if (cause.kind === 'cause') {
     const scenarios = index.childrenOf(cause.id).filter((e) => e.kind === 'scenario');
-    const consequences: ConsequenceInput[] = scenarios.length
+    const consequences: PastedConsequenceInput[] = scenarios.length
       ? scenarios.map((s) => {
           const items = collectItems(s.id);
           return {
             consequence: s.detail,
             ...(Object.keys(s.values).length ? { values: { ...s.values } } : {}),
             ...(items.length ? { items } : {}),
+            ...(mode === 'cut' ? { id: s.id } : {}),
           };
         })
       : [{ consequence: '' }];
@@ -405,6 +408,7 @@ export function captureFullCause(
       sourceRef,
       causeText: cause.text,
       causeValues: { ...cause.values },
+      ...(mode === 'cut' ? { originalCauseId: cause.id } : {}),
       consequences,
       preview: shortPreview(cause.text || sourceRef),
     };
@@ -423,6 +427,7 @@ export function captureFullCause(
           consequence: cause.detail,
           ...(Object.keys(cause.values).length ? { values: { ...cause.values } } : {}),
           ...(items.length ? { items } : {}),
+          ...(mode === 'cut' ? { id: cause.id } : {}),
         },
       ],
       preview: shortPreview(cause.text || cause.detail || sourceRef),
@@ -448,6 +453,8 @@ export function buildPasteCauseAction(
     ...(first?.values && Object.keys(first.values).length ? { values: { ...first.values } } : {}),
     ...(first?.items?.length ? { items: first.items } : {}),
     ...(more.length ? { more } : {}),
+    ...(copied.originalCauseId ? { causeId: copied.originalCauseId } : {}),
+    ...(first?.id ? { scenarioId: first.id } : {}),
   };
 }
 

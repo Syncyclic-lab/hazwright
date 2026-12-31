@@ -19,6 +19,8 @@ fn values(pairs: &[(&str, &str)]) -> Values {
 
 fn add(deviation: &str, after: Option<String>, cause: &str) -> Action {
     Action::AddScenario {
+        cause_id: None,
+        scenario_id: None,
         deviation: deviation.into(),
         after,
         cause: cause.into(),
@@ -83,6 +85,8 @@ impl Bench {
             .map(|c| ConsequenceSpec { consequence: Some((*c).into()), ..Default::default() })
             .collect();
         let patch = self.run(Action::AddScenario {
+            cause_id: None,
+            scenario_id: None,
             deviation: deviation.into(),
             after: None,
             cause: cause.into(),
@@ -164,6 +168,8 @@ fn adding_a_cause_stores_it_once_with_its_first_consequence() {
     let deviation = b.deviation("High level");
     let before = b.sorted();
     let patch = b.run(Action::AddScenario {
+        cause_id: None,
+        scenario_id: None,
         deviation: deviation.clone(),
         after: None,
         cause: "  Level transmitter   reads low ".into(),
@@ -195,6 +201,8 @@ fn more_consequences_come_with_the_new_cause_in_one_step() {
     let deviation = b.deviation("High level");
     let before = b.sorted();
     let patch = b.run(Action::AddScenario {
+        cause_id: None,
+        scenario_id: None,
         deviation: deviation.clone(),
         after: None,
         cause: "LT reads low".into(),
@@ -204,6 +212,7 @@ fn more_consequences_come_with_the_new_cause_in_one_step() {
         cause_values: Values::new(),
         more: vec![
             ConsequenceSpec {
+                id: None,
                 consequence: Some("Relief valve lifts".into()),
                 values: values(&[("risk.before.l", "l3")]),
                 items: vec![ScenarioItem { kind: Kind::Safeguard, text: "Trip".into(), values: Values::new() }],
@@ -648,6 +657,8 @@ fn random_cause_actions_keep_every_cause_with_a_consequence() {
         let action = if causes.is_empty() || roll == 0 {
             let dev = devs[r % 2].clone();
             Action::AddScenario {
+                cause_id: None,
+                scenario_id: None,
                 deviation: dev,
                 after: None,
                 cause: format!("Cause {turn}"),
@@ -721,6 +732,8 @@ fn move_consequence_reorders_and_moves_between_causes_with_undo() {
     let mut b = Bench::new();
     let high = b.deviation("High level");
     let p1 = b.run(Action::AddScenario {
+        cause_id: None,
+        scenario_id: None,
         deviation: high.clone(),
         after: None,
         cause: "Cause A".into(),
@@ -728,11 +741,18 @@ fn move_consequence_reorders_and_moves_between_causes_with_undo() {
         values: values(&[("risk.before.l", "l3")]),
         items: vec![ScenarioItem { kind: Kind::Safeguard, text: "PSV-1".into(), values: Values::new() }],
         cause_values: Values::new(),
-        more: vec![ConsequenceSpec { consequence: Some("Cons A2".into()), values: Values::new(), items: Vec::new() }],
+        more: vec![ConsequenceSpec {
+            id: None,
+            consequence: Some("Cons A2".into()),
+            values: Values::new(),
+            items: Vec::new(),
+        }],
     });
     let cause_a =
         p1.changes.iter().find_map(|c| c.after.as_ref().filter(|r| r.kind == Kind::Cause)).unwrap().id.clone();
     let p2 = b.run(Action::AddScenario {
+        cause_id: None,
+        scenario_id: None,
         deviation: high,
         after: Some(cause_a.clone()),
         cause: "Cause B".into(),
@@ -783,6 +803,8 @@ fn copy_scenario_to_copies_into_another_cause_and_deviation() {
     let high = b.deviation("High level");
     let low = b.deviation("Low level");
     let p1 = b.run(Action::AddScenario {
+        cause_id: None,
+        scenario_id: None,
         deviation: high,
         after: None,
         cause: "Valve fails open".into(),
@@ -816,6 +838,8 @@ fn recommendation(b: &Bench, text: &str) -> Record {
 /// A cause as the clipboard sends it, with one recommendation and its captured values.
 fn paste_with_recommendation(deviation: &str, cause: &str, captured: Values) -> Action {
     Action::AddScenario {
+        cause_id: None,
+        scenario_id: None,
         deviation: deviation.into(),
         after: None,
         cause: cause.into(),
@@ -866,4 +890,98 @@ fn add_item_uses_values_only_for_a_new_item() {
     let json = serde_json::json!({"do": "addItem", "scenario": ids[0], "kind": "recommendation", "text": "Add alarm"});
     b.run(serde_json::from_value(json).unwrap());
     assert_eq!(recommendation(&b, "Add alarm").values, values(&[("status", "Open")]));
+}
+
+/// Pastes a cut cause the way the screen sends it, asking for the original ids back.
+fn paste_cut(b: &mut Bench, deviation: &str, cause: &str, scenarios: &[&str]) -> (String, Vec<String>) {
+    let more: Vec<_> = scenarios[1..].iter().map(|id| serde_json::json!({ "consequence": "more", "id": id })).collect();
+    let patch = b.run(
+        serde_json::from_value(serde_json::json!({
+            "do": "addScenario", "deviation": deviation, "after": null, "cause": "Pump stops",
+            "consequence": "first", "causeId": cause, "scenarioId": scenarios[0], "more": more,
+        }))
+        .unwrap(),
+    );
+    let first = patch.changes[0].after.clone().unwrap();
+    assert_eq!((first.kind, first.detail.as_str()), (Kind::Scenario, "first"), "the new scenario is changes[0]");
+    let cause_id = first.parent.unwrap();
+    let ids = b.children(&cause_id).into_iter().map(|r| r.id).collect();
+    b.check();
+    (cause_id, ids)
+}
+
+#[test]
+fn cut_then_paste_keeps_the_ids_so_a_lopa_sheet_is_linked_again() {
+    let mut b = Bench::new();
+    let (high, low) = (b.deviation("High level"), b.deviation("Low level"));
+    let (cause, ids) = b.cause(&high, "Pump stops", &["first", "more"]);
+    b.run(Action::AddLopa { from: Some(ids[1].clone()) });
+    let whole = b.sorted();
+    b.run(Action::Delete { id: cause.clone() });
+    let cut = b.sorted();
+    assert_eq!(b.of(Kind::Lopa)[0].values["lopa.from"], ids[1], "a cut leaves the link on the sheet");
+
+    let ids_ref: Vec<&str> = ids.iter().map(String::as_str).collect();
+    assert_eq!(paste_cut(&mut b, &low, &cause, &ids_ref), (cause.clone(), ids.clone()));
+    assert_eq!(b.get(&cause).parent.as_deref(), Some(low.as_str()));
+    let from = b.of(Kind::Lopa)[0].values["lopa.from"].clone();
+    assert_eq!(b.get(&from).kind, Kind::Scenario);
+    b.undo_redo(&cut);
+    let pasted = b.sorted();
+
+    // A second paste is a copy with ids of its own.
+    let (copy, copy_ids) = paste_cut(&mut b, &low, &cause, &ids_ref);
+    assert_ne!(copy, cause);
+    assert!(copy_ids.iter().all(|id| !ids.contains(id)));
+    b.undo_redo(&pasted);
+
+    // Undo all the way back to before the cut, then forward again.
+    for expected in [&pasted, &cut, &whole] {
+        b.study.undo().unwrap();
+        assert_eq!(&b.sorted(), expected);
+    }
+    b.study.redo().unwrap();
+    b.study.redo().unwrap();
+    assert_eq!(b.sorted(), pasted);
+
+    // After Undo of the cut the ids are in use again, so a paste is a copy.
+    b.study.undo().unwrap();
+    b.study.undo().unwrap();
+    let (copy, copy_ids) = paste_cut(&mut b, &low, &cause, &ids_ref);
+    assert!(copy != cause && copy_ids.iter().all(|id| !ids.contains(id)));
+    assert_eq!(b.get(&cause).parent.as_deref(), Some(high.as_str()), "the original is untouched");
+}
+
+#[test]
+fn an_original_id_is_not_reused_when_it_is_taken_or_malformed() {
+    let mut b = Bench::new();
+    let d = b.deviation("High level");
+    let free = |n: u32| format!("0a1b2c3d-0000-4000-8000-{n:012}");
+    b.run(Action::AddLopa { from: None });
+    let sheet = b.of(Kind::Lopa)[0].id.clone();
+    let node = b.of(Kind::Node)[0].id.clone();
+    let before = b.sorted();
+
+    // Taken by a record of any other kind, settings included.
+    let (cause, ids) = paste_cut(&mut b, &d, &sheet, &[&node, "setup:lopa", &free(1)]);
+    assert!(cause != sheet && ids[0] != node && ids[1] != "setup:lopa");
+    assert_eq!(ids[2], free(1), "each id is judged on its own");
+    b.undo_redo(&before);
+    b.study.undo().unwrap();
+
+    // Not the shape the app itself makes.
+    let (upper, braces, version) =
+        (free(2).replace('a', "A"), format!("{{{}}}", free(3)), free(4).replace("-4000-", "-1000-"));
+    let plain = free(5).replace('-', "");
+    let bad = ["", "s1", &upper, &braces, &version, &plain];
+    let (cause, ids) = paste_cut(&mut b, &d, "c1:text", &bad);
+    assert!(cause != "c1:text" && ids.iter().all(|id| !bad.contains(&id.as_str())));
+    b.study.undo().unwrap();
+
+    // The same id asked for twice is given once.
+    let same = free(6);
+    let (cause, ids) = paste_cut(&mut b, &d, &same, &[&same, &same]);
+    assert_eq!(cause, same);
+    assert!(ids[0] != ids[1] && !ids.contains(&same));
+    b.undo_redo(&before);
 }

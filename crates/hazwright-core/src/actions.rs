@@ -41,6 +41,9 @@ pub struct ConsequenceSpec {
     pub consequence: Option<String>,
     pub values: Values,
     pub items: Vec<ScenarioItem>,
+    /// The id this scenario had before it was cut. See `AddScenario`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
 }
 
 /// Everything a person can do to a study. The screen sends one of these as JSON,
@@ -64,6 +67,9 @@ pub enum Action {
     /// the cause, and each entry of `more` becomes one more scenario of the same cause,
     /// in order. All of it is one step. The new scenario is always `changes[0]` of the
     /// patch; the new cause record (kind `cause`) is in the same patch.
+    /// `causeId`, `scenarioId` and the `id` of each `more` are the ids a cut cause had.
+    /// Each is reused only when nothing in the study has it, so LOPA sheets, pins and other
+    /// links to it work again. Otherwise the record gets a new id.
     AddScenario {
         deviation: String,
         #[serde(default)]
@@ -79,6 +85,10 @@ pub enum Action {
         cause_values: Values,
         #[serde(default)]
         more: Vec<ConsequenceSpec>,
+        #[serde(default, rename = "causeId", skip_serializing_if = "Option::is_none")]
+        cause_id: Option<String>,
+        #[serde(default, rename = "scenarioId", skip_serializing_if = "Option::is_none")]
+        scenario_id: Option<String>,
     },
     /// Adds a consequence (scenario) to an existing cause, below the scenario `after`,
     /// or last. It starts unrated: ratings are never copied.
@@ -317,23 +327,37 @@ fn apply_in_step(step: &mut Step, action: Action) -> Result<()> {
             let deviation = Record::new(Kind::Deviation, Some(&node), &clean(&name));
             insert_new(step, deviation, None)
         }
-        Action::AddScenario { deviation, after, cause, consequence, values, items, cause_values, more } => {
+        Action::AddScenario {
+            deviation,
+            after,
+            cause,
+            consequence,
+            values,
+            items,
+            cause_values,
+            more,
+            cause_id,
+            scenario_id,
+        } => {
             expect_kind(step, &deviation, Kind::Deviation)?;
             let mut cause_record = Record::new(Kind::Cause, Some(&deviation), &clean(&cause));
             cause_record.values = cleaned_values(cause_values);
+            if let Some(id) = reusable_id(step, cause_id)? {
+                cause_record.id = id;
+            }
             let cause_id = cause_record.id.clone();
             // The first consequence goes in first, so `changes[0]` is still the new scenario.
-            add_consequence(step, &cause_id, None, consequence, values, items)?;
+            add_consequence(step, &cause_id, None, consequence, values, items, scenario_id)?;
             let after = cause_after(step, after.as_deref())?;
             insert_new(step, cause_record, after.as_deref())?;
             for spec in more {
-                add_consequence(step, &cause_id, None, spec.consequence, spec.values, spec.items)?;
+                add_consequence(step, &cause_id, None, spec.consequence, spec.values, spec.items, spec.id)?;
             }
             Ok(())
         }
         Action::AddConsequence { cause, after, consequence, values, items } => {
             expect_kind(step, &cause, Kind::Cause)?;
-            add_consequence(step, &cause, after.as_deref(), consequence, values, items)?;
+            add_consequence(step, &cause, after.as_deref(), consequence, values, items, None)?;
             Ok(())
         }
         Action::CopyScenario { id } => {
@@ -518,6 +542,21 @@ fn cause_after(step: &Step, after: Option<&str>) -> Result<Option<String>> {
     Ok(Some(record.id))
 }
 
+/// The id a cut record had, when it has the shape `Record::new` makes and no record of any kind uses it now.
+fn reusable_id(step: &Step, original: Option<String>) -> Result<Option<String>> {
+    let Some(id) = original else { return Ok(None) };
+    let well_formed =
+        uuid::Uuid::parse_str(&id).is_ok_and(|uuid| uuid.get_version_num() == 4 && uuid.to_string() == id);
+    if !well_formed {
+        return Ok(None);
+    }
+    match step.kind_of(&id) {
+        Err(Error::MissingRecord) => Ok(Some(id)),
+        Ok(_) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// Adds one consequence (scenario) under `cause` with its safeguards and recommendations.
 fn add_consequence(
     step: &mut Step,
@@ -526,8 +565,13 @@ fn add_consequence(
     consequence: Option<String>,
     values: Values,
     items: Vec<ScenarioItem>,
+    original_id: Option<String>,
 ) -> Result<String> {
     let mut scenario = Record::new(Kind::Scenario, Some(cause), "");
+    // The cause may not be saved yet, so its id is checked by name.
+    if let Some(id) = reusable_id(step, original_id)?.filter(|id| id != cause) {
+        scenario.id = id;
+    }
     if let Some(detail) = consequence {
         scenario.detail = clean(&detail);
     }

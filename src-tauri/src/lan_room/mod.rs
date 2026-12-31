@@ -668,6 +668,23 @@ mod tests {
     }
 
     #[test]
+    fn lan_guests_cannot_send_original_ids_with_add_scenario() {
+        let base =
+            json!({ "do": "addScenario", "deviation": "d1", "cause": "Pump stops", "more": [{ "consequence": "x" }] });
+        let allowed = |v: &Value| http::is_allowed_remote_action(&serde_json::from_value(v.clone()).unwrap());
+        assert!(allowed(&base));
+        let id = json!("0a1b2c3d-0000-4000-8000-000000000001");
+        for path in ["causeId", "scenarioId"] {
+            let mut action = base.clone();
+            action[path] = id.clone();
+            assert!(!allowed(&action), "{path}");
+        }
+        let mut action = base.clone();
+        action["more"][0]["id"] = id;
+        assert!(!allowed(&action), "id in more");
+    }
+
+    #[test]
     fn lan_room_single_controller_scribe_lock_and_cell_key_validation() {
         let hub = LanRoomHub::default();
         hub.push_room_data(json!({ "title": "Unit 100 HAZOP" }));

@@ -55,7 +55,7 @@ import { Setup, TABS } from './Setup';
 import type { CellClipboard, CopiedCause, ProceedingSlice } from './scenario-copy';
 import { Sheet, type CopiedConsequence, type Edits, type ParkCellTarget } from './Sheet';
 import {
-  buildMergeAction, computeDeleteImpact, planDuplicateCauseMerges, resolveActiveRowTarget,
+  buildMergeAction, computeDeleteImpact, cutCauseNote, planDuplicateCauseMerges, resolveActiveRowTarget,
 } from './sheet-model';
 import { withNumbers } from './standard';
 import { StatusBar } from './StatusBar';
@@ -1420,6 +1420,16 @@ export function App() {
       setSelectedFieldId(fieldId ?? null);
       if (nextNodeId) setNodeId((prev) => (prev === nextNodeId ? prev : nextNodeId));
       if (devId && devId !== deviationRef.current?.id) setDeviationId(devId);
+    },
+    cutCause: (id) => {
+      flush();
+      const curEntries = studyRef.current?.entries ?? entriesRef.current;
+      const cutNote = cutCauseNote(computeDeleteImpact(curEntries, buildIndex(curEntries), [id]));
+      send({ do: 'batch', label: 'cut cause', actions: [{ do: 'delete', id }] }, () => {
+        if (!cutNote) return;
+        setNote(cutNote);
+        setNoteUndo(true);
+      });
     },
     pasteCause: (action, mode) => {
       flush();
