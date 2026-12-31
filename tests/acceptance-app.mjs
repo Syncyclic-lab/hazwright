@@ -1668,8 +1668,18 @@ try {
   await scrollCenter(minSevSel);
   const sevOpts = await minSevSel.findElements(By.css('option'));
   assert.ok(sevOpts.length > 1, 'A08: Minimum severity selector must list severity options');
+  const chosenSevVal = await sevOpts[1].getAttribute('value');
   await sevOpts[1].click();
-  await pause(300);
+  await driver.wait(
+    () =>
+      js(
+        (v) => document.querySelector('select[aria-label="Minimum severity for auto-LOPA"]')?.value === v,
+        chosenSevVal,
+      ),
+    5000,
+    'A08: Minimum severity selection must persist',
+  );
+  await pause(400);
 
   // Return to HAZOP sheet, find a Cause Category dropdown on a scenario without LOPA, and pick the first linked IE option
   await driver.findElement(By.xpath('//header//button[normalize-space()="HAZOP"]')).click();
@@ -1706,12 +1716,11 @@ try {
   await scrollCenter(targetSel);
   const opts = await targetSel.findElements(By.css('option'));
   await opts[1].click();
-  await pause(700);
 
-  // Verify status toast or newly created LOPA sheet with pre-filled initiating event
-  const statusBanner = await js(() => document.body.textContent ?? '');
-  assert.ok(
-    statusBanner.includes('Auto-brought to LOPA:'),
+  // Wait deterministically for both setValues and addLopa IPC round-trips to display the Auto-brought toast
+  await driver.wait(
+    () => js(() => (document.body.textContent ?? '').includes('Auto-brought to LOPA:')),
+    15000,
     `A08: Selecting a LOPA-linked Cause Category on a qualifying scenario must auto-bring it to LOPA (lopaBefore=${lopaBefore})`,
   );
   await shot('22-auto-lopa-dropdown');
