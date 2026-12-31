@@ -579,165 +579,6 @@ try {
   await pause(300);
   console.log(`PASS Task 11 (H7, M1, M2): Room header ${roomHeaderHeight}px (<60px), 8-row matrix & 100% P&ID fit at 1280x720`);
 
-  // Task 6 (C6): Two-way cell locking between Scribe & Guest + strict cellKey validation
-  await driver.wait(until.elementLocated(By.css('footer.statusbar button.lan-share-btn')), 10000);
-  await driver.findElement(By.css('footer.statusbar button.lan-share-btn')).click();
-  await driver.wait(until.elementLocated(By.css('[data-testid="lan-share-dialog"]')), 10000);
-  const trustBanner = await driver.findElement(By.css('.lan-trust-banner')).getText();
-  assert.ok(
-    trustBanner.includes('Use on a trusted network. Traffic is not encrypted.'),
-    `Task 5 (M7): LAN dialog must display trust notice (got "${trustBanner}")`,
-  );
-  await driver.findElement(By.xpath('//dialog[@open]//button[normalize-space()="Start hosting on LAN"]')).click();
-  await driver.wait(until.elementLocated(By.css('[data-testid="lan-pin"]')), 10000);
-  const localUrl = (await driver.findElement(By.css('[data-testid="lan-local-url"]')).getText()).trim();
-  const pin = (await driver.findElement(By.css('[data-testid="lan-pin"]')).getText()).trim();
-
-  const joinResp = await fetch(`${localUrl}/api/join`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: 'Remote Lead', pin }),
-  });
-  assert.equal(joinResp.status, 200, 'Task 6: guest join must succeed');
-  const { token: guestTok } = await joinResp.json();
-
-  await driver.wait(
-    () => js(() => (document.querySelector('[data-testid="lan-clients"]')?.textContent ?? '').includes('Remote Lead')),
-    10000,
-    'Task 6: Remote Lead must appear in LAN clients list',
-  );
-  await driver
-    .findElement(
-      By.xpath('//div[@data-testid="lan-clients"]//li[.//strong[normalize-space()="Remote Lead"]]//button[normalize-space()="Give control"]'),
-    )
-    .click();
-  await driver.wait(
-    () => js(() => (document.querySelector('[data-testid="lan-control-badge"]')?.textContent ?? '').includes('Control: Remote Lead')),
-    10000,
-    'Task 6: Remote Lead must become active controller',
-  );
-  await driver.findElement(By.xpath('//dialog[@open]//button[normalize-space()="Close"]')).click();
-  await pause(250);
-
-  // Discover row 1 scenario ID from DOM
-  const row1ScenarioId = await js(
-    () => document.querySelector('tbody.cause-group:nth-of-type(1) tr[data-scenario]:nth-of-type(1)')?.getAttribute('data-scenario') ?? '',
-  );
-  assert.ok(row1ScenarioId, 'Task 6: row 1 scenario ID must be present');
-  const consCellKey = `${row1ScenarioId}:detail`;
-
-  // 6a: Guest locks row 1 consequence -> Scribe sees lock indicator and cannot enter edit mode
-  const guestLock = await fetch(`${localUrl}/api/lock`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${guestTok}` },
-    body: JSON.stringify({ cellKey: consCellKey }),
-  });
-  assert.equal(guestLock.status, 200, 'Task 6 (C6): guest must acquire lock on row 1 consequence');
-
-  await driver.wait(
-    () =>
-      js(
-        () =>
-          document.querySelector(
-            'tbody.cause-group:nth-of-type(1) tr[data-scenario]:nth-of-type(1) td[data-col="consequence"] .cell-lan-lock',
-          )?.textContent ?? '',
-      ).then((txt) => txt.includes('Remote Lead')),
-    10000,
-    'Task 6 (C6): Scribe worksheet must show lock badge for guest-locked cell',
-  );
-  await shot('03-task6-guest-lock-on-scribe');
-
-  const lockedConsBox = await driver.findElement(
-    By.css('tbody.cause-group:nth-of-type(1) tr[data-scenario]:nth-of-type(1) td[data-col="consequence"] [data-cell-box]'),
-  );
-  await js((el) => el.scrollIntoView({ block: 'center' }), lockedConsBox);
-  await pause(120);
-  await driver.actions().doubleClick(lockedConsBox).perform();
-  await driver.wait(
-    () => js(() => (document.body.textContent ?? '').includes('Being edited by Remote Lead')),
-    10000,
-    'Task 6 (C6): Scribe must be informed who holds the cell lock',
-  );
-  const blockedState = await js(() => {
-    const td = document.querySelector('tbody.cause-group:nth-of-type(1) tr[data-scenario]:nth-of-type(1) td[data-col="consequence"]');
-    return {
-      focusedTag: document.activeElement?.tagName ?? '',
-      isTextareaFocused: document.activeElement === td?.querySelector('textarea'),
-      bodyText: document.body.textContent ?? '',
-    };
-  });
-  assert.equal(blockedState.isTextareaFocused, false, 'Task 6 (C6): Scribe double-click on guest-locked cell must NOT enter edit mode');
-  assert.ok(
-    blockedState.bodyText.includes('Being edited by Remote Lead'),
-    'Task 6 (C6): Scribe must be informed who holds the cell lock',
-  );
-
-  // Guest releases lock
-  const guestUnlock = await fetch(`${localUrl}/api/unlock`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${guestTok}` },
-    body: JSON.stringify({ cellKey: consCellKey }),
-  });
-  assert.equal(guestUnlock.status, 200, 'Task 6 (C6): guest unlock must succeed');
-  await driver.wait(
-    () =>
-      js(
-        () =>
-          !document.querySelector(
-            'tbody.cause-group:nth-of-type(1) tr[data-scenario]:nth-of-type(1) td[data-col="consequence"] .cell-lan-lock',
-          ),
-      ),
-    10000,
-    'Task 6 (C6): lock badge must clear after guest unlocks cell',
-  );
-
-  // 6b: Scribe starts editing row 1 consequence -> Guest /api/lock & /api/edit must return 409 Conflict!
-  await driver.actions().doubleClick(lockedConsBox).perform();
-  await pause(300);
-  let scribeLockSeen = false;
-  for (let i = 0; i < 15; i++) {
-    const st = await fetch(`${localUrl}/api/state`, { headers: { Authorization: `Bearer ${guestTok}` } }).then((r) => r.json());
-    if (st.scribeCell === consCellKey) {
-      scribeLockSeen = true;
-      break;
-    }
-    await pause(150);
-  }
-  assert.ok(scribeLockSeen, `Task 6 (C6): LAN hub must receive scribeCell=${consCellKey} while Scribe edits`);
-
-  const conflictLock = await fetch(`${localUrl}/api/lock`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${guestTok}` },
-    body: JSON.stringify({ cellKey: consCellKey }),
-  });
-  assert.equal(conflictLock.status, 409, 'Task 6 (C6): Guest /api/lock on scribe-edited cell must return 409 Conflict');
-
-  const conflictEdit = await fetch(`${localUrl}/api/edit`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${guestTok}` },
-    body: JSON.stringify({
-      cellKey: consCellKey,
-      action: { do: 'setText', id: row1ScenarioId, field: 'detail', value: 'Should be blocked by scribe lock' },
-    }),
-  });
-  assert.equal(conflictEdit.status, 409, 'Task 6 (C6): Guest /api/edit on scribe-edited cell must return 409 Conflict');
-
-  // 6c: Mismatched cellKey must return 400 Bad Request
-  const badKeyEdit = await fetch(`${localUrl}/api/edit`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${guestTok}` },
-    body: JSON.stringify({
-      cellKey: 'wrong:cell',
-      action: { do: 'setText', id: row1ScenarioId, field: 'detail', value: 'Should fail cellKey validation' },
-    }),
-  });
-  assert.equal(badKeyEdit.status, 400, 'Task 6 (C6): Mismatched cellKey must be rejected with 400 Bad Request');
-
-  // Scribe exits cell cleanly
-  await driver.actions().sendKeys(Key.ESCAPE).perform();
-  await pause(200);
-  console.log('PASS Task 6 (C6): Two-way Scribe/Guest cell locking and strict cellKey matching verified');
-
   // Task 13 (M3): Report Builder inserts new block immediately after currently open section, opens it, and scrolls it into view
   await driver.findElement(By.xpath('//header//button[normalize-space()="Report"]')).click();
   await driver.wait(until.elementLocated(By.css('li[data-section-id="matrix"]')), 10000);
@@ -828,7 +669,6 @@ try {
   const bannerAfterAuthor = await js(() => Boolean(document.querySelector('.quality-trust-banner')));
   assert.equal(bannerAfterAuthor, false, 'Task 14 (M5): Locally authored formula rule must be approved without a trust banner');
 
-  // Task 4 (C4): Closing the study (File -> Start screen) must stop LAN Share and invalidate old tokens
   const goStartScreen = async () => {
     const fileBtn = await driver.wait(
       until.elementLocated(By.xpath('//header[contains(@class,"bar")]//button[starts-with(normalize-space(),"File")]')),
@@ -844,24 +684,6 @@ try {
     await pause(300);
   };
   await goStartScreen();
-
-  let closedBlocked = false;
-  await driver.wait(
-    async () => {
-      try {
-        const afterClose = await fetch(`${localUrl}/api/state`, { headers: { Authorization: `Bearer ${guestTok}` } });
-        closedBlocked = afterClose.status === 401;
-      } catch {
-        // Connection refused because LAN HTTP server shut down cleanly on study close
-        closedBlocked = true;
-      }
-      return closedBlocked;
-    },
-    10000,
-    'Task 4 (C4): Closing study must stop LAN Share so old guest tokens fail/401',
-  );
-  assert.ok(closedBlocked, 'Task 4 (C4): Closing study must stop LAN Share so old guest tokens fail/401');
-  console.log('PASS Task 4 (C4): Closing study stops LAN Share and invalidates guest sessions');
 
   // Task 14 (M5) part 2: Reopening the study remembers the approved formula fingerprint (no banner)
   await (await driver.wait(until.elementLocated(By.css('button.study')), 10000)).click();

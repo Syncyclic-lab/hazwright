@@ -1,6 +1,5 @@
 // The strip along the bottom of the window, as in other Windows programs: is my work
 // saved, how far have we got, and is the projector window open.
-import type { LanStatus } from './api';
 import { loadAiConfig, providerMeta } from './ai';
 import { CMMS_STORAGE_KEY, loadCmmsConfig } from './cmms';
 import type { Density } from './density';
@@ -22,9 +21,6 @@ type Props = {
   /** The projector is holding one picture, whatever the scribe does. */
   frozen: boolean;
   onFreeze: () => void;
-  /** Offline LAN Shared Room View status and dialog trigger (Gate 6 A18). */
-  lanStatus?: LanStatus | null;
-  onOpenLanShare?: () => void;
   /** True while a workshop session is actively running (so SessionStampBar is visible). */
   sessionActive?: boolean;
   sessionCount?: number;
@@ -71,8 +67,6 @@ export function StatusBar({
   roomOpen,
   frozen,
   onFreeze,
-  lanStatus,
-  onOpenLanShare,
   sessionActive,
   sessionCount = 0,
   parkingCount = 0,
@@ -82,16 +76,6 @@ export function StatusBar({
   onOpenPsi,
 }: Props) {
   const remoteConfigured = hasRemoteIntegration();
-  const lanRunning = Boolean(lanStatus?.running);
-  const lanClients = lanStatus?.clients.length ?? 0;
-  const lanController = lanStatus?.clients.find((c) => c.hasControl);
-  const lanLabel = lanRunning
-    ? lanController
-      ? `LAN Live · ${lanController.name} (${lanClients})`
-      : lanStatus?.controlGranted
-        ? `LAN Live · Control (${lanClients})`
-        : `LAN Live (${lanClients})`
-    : 'LAN Share';
   return (
     <footer className="statusbar">
       <span className={save === 'saved' ? 'saved' : 'saved bad'} role="status">
@@ -157,16 +141,6 @@ export function StatusBar({
       {roomOpen && (
         <button type="button" title="Freeze or release the projector (Ctrl+Shift+P)" onClick={onFreeze}>
           {frozen ? 'Unfreeze' : 'Freeze'}
-        </button>
-      )}
-      {onOpenLanShare && (
-        <button
-          type="button"
-          className={`lan-share-btn${lanRunning ? ' is-live' : ''}${lanStatus?.controlGranted ? ' has-control' : ''}`}
-          title="Share Room View over Local Network (LAN) & manage Facilitator Control"
-          onClick={onOpenLanShare}
-        >
-          {lanLabel}
         </button>
       )}
       <button type="button" title="Change row spacing (Ctrl+Shift+D)" onClick={onDensity}>

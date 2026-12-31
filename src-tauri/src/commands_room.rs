@@ -1,9 +1,8 @@
-//! Tauri commands for the native Room View projector window and LAN Shared Room View hub.
+//! Tauri commands for the native Room View projector window.
 
-use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
 use crate::Answer;
-use crate::lan_room::{LanRoomHub, LanStatus};
 
 #[tauri::command]
 pub fn backdrop(window: tauri::WebviewWindow) -> bool {
@@ -73,49 +72,4 @@ pub async fn get_room_fullscreen(app: AppHandle) -> Answer<bool> {
         return Ok(false);
     };
     room.is_fullscreen().map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-pub fn lan_room_start(app: AppHandle, hub: State<LanRoomHub>) -> Answer<LanStatus> {
-    hub.start(app)
-}
-
-#[tauri::command]
-pub fn lan_room_stop(app: AppHandle, hub: State<LanRoomHub>) -> LanStatus {
-    hub.stop(Some(&app))
-}
-
-#[tauri::command]
-pub fn lan_room_status(hub: State<LanRoomHub>) -> LanStatus {
-    hub.status()
-}
-
-#[tauri::command]
-pub fn lan_room_set_control(app: AppHandle, hub: State<LanRoomHub>, client_id: Option<String>) -> LanStatus {
-    hub.set_control_client(client_id, Some(&app))
-}
-
-#[tauri::command]
-pub fn lan_room_kick_client(app: AppHandle, hub: State<LanRoomHub>, client_id: String) -> LanStatus {
-    hub.kick_client(&client_id, Some(&app))
-}
-
-#[tauri::command]
-pub fn lan_room_set_scribe_cell(app: AppHandle, hub: State<LanRoomHub>, cell: Option<String>) -> LanStatus {
-    hub.set_scribe_cell(cell, Some(&app))
-}
-
-#[tauri::command]
-pub fn lan_room_push_data(hub: State<LanRoomHub>, data: serde_json::Value) {
-    hub.push_room_data(data);
-}
-
-#[tauri::command]
-pub fn lan_room_push_history(hub: State<LanRoomHub>, history: serde_json::Value) {
-    hub.push_room_history(history);
-}
-
-#[tauri::command]
-pub fn lan_room_push_pid_image(hub: State<LanRoomHub>, name: Option<String>, data_url: Option<String>) {
-    hub.push_pid_image(name, data_url);
 }

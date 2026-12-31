@@ -3,12 +3,11 @@ import { strFromU8, unzipSync } from 'fflate';
 import { makeInteractiveHtmlReport } from './export-html';
 import { makeWorkbook } from './export-xlsx';
 import { EMPTY_SETUP, KEY, summarize } from './lopa';
-import { buildIndex, toEntries, type Entry, type RoomLopaScreen } from './model';
+import { buildIndex, toEntries, type Entry } from './model';
 import { projectProgressRollup } from './projects';
 import { discussing } from './projector';
 import { auditStudy } from './quality';
 import { blocksOf } from './report-content';
-import clientHtml from '../../src-tauri/src/lan_room_client.html?raw';
 
 const entry = (id: string, kind: Entry['kind'], more: Partial<Entry> = {}): Entry => ({
   id,
@@ -172,29 +171,7 @@ describe('open independence warnings are counted', () => {
   });
 });
 
-describe('the guest page', () => {
-  /** Runs the page's own renderLopaCard with the least DOM it needs, and gives back the markup it wrote. */
-  const render = (screen: Partial<RoomLopaScreen>) => {
-    const cut = (from: string, to: string) => clientHtml.slice(clientHtml.indexOf(from), clientHtml.indexOf(to));
-    const code = `${cut('const esc =', 'async function apiPost')}${cut('function renderLopaCard', 'function renderChecklistCard')}return renderLopaCard(screen);`;
-    type Node = { style: object; innerHTML: string; textContent: string; kids: Node[]; appendChild: (kid: Node) => void };
-    const createElement = (): Node => {
-      const kids: Node[] = [];
-      return { style: {}, innerHTML: '', textContent: '', kids, appendChild: (kid) => void kids.push(kid) };
-    };
-    const markup = (node: Node): string => node.innerHTML + node.kids.map(markup).join('');
-    return markup(new Function('document', 'screen', code)({ createElement }, screen) as Node);
-  };
-
-  it('shows the verdict note and each warning, escaped', () => {
-    const html = render({ verdictText: 'Check independence', verdictNote: 'Note <b>', independenceWarnings: ['One <img>', 'Two'] });
-    expect(html).toContain('Note &lt;b&gt;');
-    expect(html).toContain('One &lt;img&gt;');
-    expect(html).toContain('Two');
-    expect(html).toContain('role="status"');
-    expect(render({ verdictText: 'Meets target' })).not.toContain('role="status"');
-  });
-
+describe('the Room view', () => {
   it('is sent both for a sheet with two layers of the same name', () => {
     const { entries } = study([{ name: 'Alarm' }, { name: 'alarm' }]);
     entries.set('n', entry('n', 'node', { text: 'Tank' })).set('d', entry('d', 'deviation', { parent: 'n', text: 'High level' }));
@@ -204,6 +181,6 @@ describe('the guest page', () => {
     });
     expect(room.lopaScreen?.verdictNote).toBeTruthy();
     expect(room.lopaScreen?.independenceWarnings).toHaveLength(1);
-    expect(render(room.lopaScreen!)).toContain('Alarm');
+    expect(room.lopaScreen?.independenceWarnings?.[0]).toContain('Alarm');
   });
 });

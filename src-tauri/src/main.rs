@@ -3,11 +3,10 @@
 
 //! The thin layer between the screen and the study file.
 //! Study lifecycle & edit commands live here; file/asset/secret/AI commands live
-//! in `commands_io`, and Room View / LAN Shared Room commands live in `commands_room`.
+//! in `commands_io`, and Room View commands live in `commands_room`.
 
 mod commands_io;
 mod commands_room;
-mod lan_room;
 mod secrets;
 
 use std::collections::HashSet;
@@ -16,7 +15,6 @@ use std::sync::{Mutex, MutexGuard};
 
 use hazwright_core::{Action, Error, Opened, Patch, Record, Study};
 use hazwright_import::{Plan, Preview};
-use lan_room::LanRoomHub;
 use secrets::SecretVault;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -122,26 +120,19 @@ fn start(current: State<Current>) -> Answer<Option<Opened>> {
 
 #[tauri::command]
 fn create_study(
-    app: AppHandle,
     current: State<Current>,
-    hub: State<LanRoomHub>,
     path: PathBuf,
     title: String,
     setup: Option<String>,
     passphrase: Option<String>,
 ) -> Answer<Opened> {
-    let switching = !current.lock().as_ref().is_some_and(|study| same_path(study.path(), &path));
     let key = passphrase.as_deref().filter(|secret| !secret.is_empty());
-    let opened = current.switch(|| match (&setup, key) {
+    current.switch(|| match (&setup, key) {
         (Some(setup), Some(key)) => Study::create_encrypted_with_setup(&path, &title, setup, key),
         (Some(setup), None) => Study::create_with_setup(&path, &title, setup),
         (None, Some(key)) => Study::create_encrypted(&path, &title, key),
         (None, None) => Study::create(&path, &title),
-    })?;
-    if switching {
-        hub.stop(Some(&app));
-    }
-    Ok(opened)
+    })
 }
 
 #[tauri::command]
@@ -155,19 +146,11 @@ async fn missing_files(paths: Vec<String>) -> Vec<String> {
 }
 
 #[tauri::command]
-fn open_study(
-    app: AppHandle,
-    current: State<Current>,
-    hub: State<LanRoomHub>,
-    path: PathBuf,
-    passphrase: Option<String>,
-) -> Answer<Opened> {
+fn open_study(current: State<Current>, path: PathBuf, passphrase: Option<String>) -> Answer<Opened> {
     if current.lock().as_ref().is_some_and(|study| same_path(study.path(), &path)) {
         return current.with(|study| study.load());
     }
-    let opened = current.switch(|| Study::open_with_key(&path, passphrase.as_deref()))?;
-    hub.stop(Some(&app));
-    Ok(opened)
+    current.switch(|| Study::open_with_key(&path, passphrase.as_deref()))
 }
 
 #[tauri::command]
@@ -299,7 +282,6 @@ async fn import_create(
         }
         let made = hazwright_import::create(&source, plan, setup.as_deref(), &path, &title)?;
         *current.lock() = Some(made.study);
-        app.state::<LanRoomHub>().stop(Some(&app));
         Ok(made.opened)
     })
     .await
@@ -326,7 +308,6 @@ fn main() {
         .manage(Current(Mutex::new(None)))
         .manage(PickedFiles::default())
         .manage(SecretVault::default())
-        .manage(LanRoomHub::default())
         .setup(|app| {
             #[cfg(target_os = "windows")]
             if let Some(window) = app.get_webview_window("main") {
@@ -369,15 +350,6 @@ fn main() {
             commands_room::toggle_room,
             commands_room::set_room_fullscreen,
             commands_room::get_room_fullscreen,
-            commands_room::lan_room_start,
-            commands_room::lan_room_stop,
-            commands_room::lan_room_status,
-            commands_room::lan_room_set_control,
-            commands_room::lan_room_kick_client,
-            commands_room::lan_room_set_scribe_cell,
-            commands_room::lan_room_push_data,
-            commands_room::lan_room_push_history,
-            commands_room::lan_room_push_pid_image,
             commands_room::backdrop,
             missing_files,
             standard_setup,
@@ -387,10 +359,7 @@ fn main() {
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 match window.label() {
-                    "main" => {
-                        window.app_handle().state::<LanRoomHub>().stop(None);
-                        window.app_handle().exit(0);
-                    }
+                    "main" => window.app_handle().exit(0),
                     "room" => _ = window.app_handle().emit("room-closed", ()),
                     _ => {}
                 }

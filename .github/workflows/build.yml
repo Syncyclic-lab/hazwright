@@ -72,7 +72,6 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev xvfb webkit2gtk-driver poppler-utils xdotool
       - run: command -v tauri-driver || cargo install tauri-driver --locked
       - run: npm ci
-      - run: npx playwright install --with-deps chromium
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: npm run tauri build -- --no-bundle
@@ -92,10 +91,6 @@ jobs:
         run: xvfb-run -a -s "-screen 0 1400x900x24" node tests/audit4-app.mjs
         env:
           SHOTS: linux-audit4-shots
-      - name: Run LAN Guest real-browser E2E checks (Linux)
-        run: xvfb-run -a -s "-screen 0 1400x900x24" node tests/lan-guest.mjs
-        env:
-          SHOTS: linux-lan-guest-shots
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -113,12 +108,6 @@ jobs:
         with:
           name: linux-audit4-shots
           path: linux-audit4-shots
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: linux-lan-guest-shots
-          path: linux-lan-guest-shots
           if-no-files-found: ignore
 
   windows-app-test:
@@ -142,7 +131,6 @@ jobs:
             cargo-win-app-
             cargo-win-
       - run: npm ci
-      - run: npx playwright install chromium
       - name: Build Windows test binary with WebView2 debug port
         run: npm run tauri build -- --no-bundle --config tests/windows-debug-port.json
       - name: Get matching Edge driver for installed WebView2 runtime
@@ -166,10 +154,6 @@ jobs:
         run: node tests/audit4-app.mjs
         env:
           SHOTS: win-audit4-shots
-      - name: Run LAN Guest real-browser E2E checks (Windows WebView2)
-        run: node tests/lan-guest.mjs
-        env:
-          SHOTS: win-lan-guest-shots
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -187,10 +171,4 @@ jobs:
         with:
           name: win-audit4-shots
           path: win-audit4-shots
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: win-lan-guest-shots
-          path: win-lan-guest-shots
           if-no-files-found: ignore

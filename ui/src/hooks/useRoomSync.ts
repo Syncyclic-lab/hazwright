@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
-import { api, lanRoom, room } from '../api';
+import { api, room } from '../api';
 import { NOTHING, recorded } from '../lookback';
 import type { Entries, Entry, Index, RoomData, RoomViewMode } from '../model';
 import { discussing, normalizeSelectedFieldId, parseLiveEdit } from '../projector';
@@ -31,7 +31,6 @@ export interface UseRoomSyncOptions {
   selectedFieldId?: string | null;
   view: string;
   sheetId: string;
-  lanRunning: boolean;
   entriesRef: MutableRefObject<Entries>;
   typing: TypingRef;
   run: (work: () => Promise<void>) => void;
@@ -41,13 +40,12 @@ export interface RoomSyncController {
   roomOpen: boolean;
   roomFrozen: boolean;
   publishRoom: () => void;
-  bumpRoom: () => void;
   toggleRoom: () => void;
 }
 
 /**
  * Coordinates the native projector Room View window and broadcasts live
- * discussion snapshots + keystroke previews to both Room View and LAN guests.
+ * discussion snapshots + keystroke previews to it.
  */
 export function useRoomSync({
   study,
@@ -58,7 +56,6 @@ export function useRoomSync({
   selectedFieldId = null,
   view,
   sheetId,
-  lanRunning,
   entriesRef,
   typing,
   run,
@@ -70,10 +67,9 @@ export function useRoomSync({
   const selectedFieldRef = useRef<string | null>(selectedFieldId);
   selectedFieldRef.current = selectedFieldId;
 
-  const bumpRoom = useCallback(() => setRoomTick((t) => t + 1), []);
 
   const publishRoom = useCallback(() => {
-    if ((roomOpen || lanRunning) && roomData.current) {
+    if (roomOpen && roomData.current) {
       const liveEdit = parseLiveEdit(typing.current.cell, typing.current.text, entriesRef.current);
       const payload: RoomData = {
         ...roomData.current,
@@ -82,20 +78,18 @@ export function useRoomSync({
         liveEdit,
       };
       roomData.current = payload;
-      if (roomOpen) void room.show(payload);
-      if (lanRunning) void lanRoom.pushData(payload);
+      void room.show(payload);
     }
-  }, [entriesRef, lanRunning, roomOpen, typing]);
+  }, [entriesRef, roomOpen, typing]);
 
   useEffect(() => {
-    if (!roomOpen && !lanRunning) return;
+    if (!roomOpen) return;
     const historySnapshot = study ? recorded(study.entries, index) : NOTHING;
-    if (roomOpen) void room.showHistory(historySnapshot);
-    if (lanRunning) void lanRoom.pushHistory(historySnapshot);
-  }, [roomOpen, lanRunning, roomTick, study, index]);
+    void room.showHistory(historySnapshot);
+  }, [roomOpen, roomTick, study, index]);
 
   useEffect(() => {
-    if (!roomOpen && !lanRunning) return;
+    if (!roomOpen) return;
     if (study && node && deviation) {
       const targetScenario = activeScenarioId ?? typing.current.scenario;
       let targetNode = node;
@@ -130,12 +124,10 @@ export function useRoomSync({
       const liveEdit = parseLiveEdit(typing.current.cell, typing.current.text, study.entries);
       const payload: RoomData = { ...roomData.current, typing: typing.current.text, liveEdit };
       roomData.current = payload;
-      if (roomOpen) void room.show(payload);
-      if (lanRunning) void lanRoom.pushData(payload);
+      void room.show(payload);
     }
   }, [
     roomOpen,
-    lanRunning,
     roomTick,
     study,
     index,
@@ -173,5 +165,5 @@ export function useRoomSync({
     [run],
   );
 
-  return { roomOpen, roomFrozen, publishRoom, bumpRoom, toggleRoom };
+  return { roomOpen, roomFrozen, publishRoom, toggleRoom };
 }

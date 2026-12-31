@@ -5,7 +5,6 @@ import {
   type MutableRefObject,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import type { LanCellLock } from '../api';
 import { Cell } from '../Cell';
 import type { Column } from '../columns';
 import { isCauseSide, ownText, stageOf, valueKey } from '../hazop';
@@ -227,7 +226,6 @@ export type CauseGroupProps = {
   pillsByScenario: Map<string, Pill>;
   linkedByScenario: Map<string, SubRowLinked>;
   parkedByCell: Map<string, ParkingLotItem[]>;
-  lanLockByCell: Map<string, LanCellLock>;
   restored: Draft | null;
   columns: Column[];
   mergedColIds: Set<string>;
@@ -304,7 +302,6 @@ function sameCauseGroupProps(a: CauseGroupProps, b: CauseGroupProps): boolean {
       cellInGroup(b.editingCellId, b.group, b.linkedByScenario) ||
     a.restored !== b.restored ||
     a.parkedByCell !== b.parkedByCell ||
-    a.lanLockByCell !== b.lanLockByCell ||
     a.columns !== b.columns ||
     a.mergedColIds !== b.mergedColIds ||
     a.stripColIndex !== b.stripColIndex ||
@@ -346,7 +343,6 @@ export const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
     pillsByScenario,
     linkedByScenario,
     parkedByCell,
-    lanLockByCell,
     restored,
     columns,
     mergedColIds,
@@ -935,18 +931,10 @@ export const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
                   </button>
                 ) : null;
 
-              const renderLockBadge = (lock: LanCellLock | undefined) =>
-                lock ? (
-                  <span className="cell-lan-lock" title={`Being edited by ${lock.name}`}>
-                    🔒 {lock.name}
-                  </span>
-                ) : null;
-
               if (mergedColIds.has(col.id)) {
                 if (k > 0) return null;
                 const cellKey = cellKeyForColumn(cause.id, s.id, col, true);
                 const parked = parkedByCell.get(cellKey);
-                const lock = lanLockByCell.get(cellKey);
                 const isTdSel = selectedCellId === cellKey;
                 const mergedSel: SelectedSheetCell = {
                   cell: cellKey,
@@ -969,13 +957,11 @@ export const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
                       col.id === 'cause' ? 'cause-cell' : 'cause-side-cell',
                       isTdSel ? 'td-selected' : '',
                       parked?.length ? 'has-parked' : '',
-                      lock ? 'is-lan-locked' : '',
                     ]
                       .filter(Boolean)
                       .join(' ')}
                     onMouseDown={(e) => handleTdMouseDown(e, mergedSel, col.type !== 'list')}
                   >
-                    {renderLockBadge(lock)}
                     {renderParkBadge(parked)}
                     {renderMergedBox(col)}
                   </td>
@@ -985,21 +971,17 @@ export const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
               const isUnderStrip = colIdx === stripColIndex || colIdx === stripColIndex + 1;
               const cellKey = cellKeyForColumn(cause.id, s.id, col, false);
               let parked = parkedByCell.get(cellKey);
-              let lock = lanLockByCell.get(cellKey);
               let isTdSel = selectedCellId === cellKey;
               if (col.type === 'risk') {
                 const stage = stageByCol.get(col.id);
                 const prefix = stage ? `${s.id}:risk:${stage.id}` : '';
                 isTdSel = Boolean(prefix && selectedCellId && (selectedCellId === prefix || selectedCellId.startsWith(`${prefix}:`)));
               } else if (col.id === 'safeguards' || col.id === 'recommendations') {
-                const kindPrefix = col.id === 'safeguards' ? 'add:safeguard:' : 'add:recommendation:';
-                if (!lock) lock = lanLockByCell.get(`${kindPrefix}${s.id}`) ?? lanLockByCell.get(`${s.id}:${col.id}`);
                 const extra: ParkingLotItem[] = parked ? [...parked] : [];
                 const itemList = col.id === 'safeguards' ? linked.safeguards : linked.recommendations;
                 for (const { link, item } of itemList) {
                   const hit = parkedByCell.get(`${link.id}:${item.id}`);
                   if (hit) extra.push(...hit);
-                  if (!lock) lock = lanLockByCell.get(`${link.id}:${item.id}`);
                   if (selectedCellId === `${link.id}:${item.id}` || selectedCellId?.startsWith(`${link.id}:`)) {
                     isTdSel = true;
                   }
@@ -1023,7 +1005,6 @@ export const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
                   isStripCol ? 'sub-strip-cell' : '',
                   isUnderStrip ? 'under-strip' : '',
                   parked?.length ? 'has-parked' : '',
-                  lock ? 'is-lan-locked' : '',
                 ]
                   .filter(Boolean)
                   .join(' ') || undefined;
@@ -1037,7 +1018,6 @@ export const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
                   className={tdClass}
                   onMouseDown={(e) => handleTdMouseDown(e, subSel, isTextCol)}
                 >
-                  {renderLockBadge(lock)}
                   {renderParkBadge(parked)}
                   {renderSubBox(col)}
                   {isStripCol && (

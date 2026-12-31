@@ -14,7 +14,6 @@ import { DropHint, useFileDrop } from './drop';
 import { fit } from './fit';
 import { governanceOf } from './governance';
 import { setupOf } from './hazop';
-import { LanShareDialog } from './LanShareDialog';
 import { formatNumber, KEY as LOPA_KEY, summarize } from './lopa';
 import { Lopa } from './LopaScreen';
 import { Menu } from './Menu';
@@ -75,7 +74,6 @@ import {
   undoLabelForAction, withSessionStamp,
 } from './app/study-actions';
 import { useFormulaTrust } from './hooks/useFormulaTrust';
-import { useLanShare } from './hooks/useLanShare';
 import { useRoomSync } from './hooks/useRoomSync';
 import './session-log.scss';
 
@@ -544,47 +542,8 @@ export function App() {
     return () => clearTimeout(timer);
   }, [study?.path, study?.entries, index]);
 
-  // ---- projector window & LAN Shared Room View ----
-  const bumpRoomRef = useRef<() => void>(() => {});
-  const onRemotePatch = useCallback(() => {
-    setNote('Updated by remote facilitator over LAN.');
-    setNoteUndo(true);
-  }, []);
-  const onSelectRemoteScenario = useCallback(
-    (target: { nodeId?: string; deviationId?: string; scenarioId: string }) => {
-      if (target.nodeId) setNodeId(target.nodeId);
-      if (target.deviationId) setDeviationId(target.deviationId);
-      setActiveScenarioId(target.scenarioId);
-      setView('hazop');
-    },
-    [],
-  );
-  const onLanStarted = useCallback(() => bumpRoomRef.current(), []);
-  const {
-    lanShareOpen,
-    setLanShareOpen,
-    lanStatus,
-    lanBusy,
-    lanError,
-    lanRunning,
-    openLanShare,
-    startLanShare,
-    stopLanShare,
-    setLanControl,
-    kickLanClient,
-    handleScribeCellChange,
-  } = useLanShare({
-    study,
-    node,
-    pidEntry,
-    entriesRef,
-    receive,
-    onRemotePatch,
-    onSelectRemoteScenario,
-    onStarted: onLanStarted,
-  });
-
-  const { roomOpen, roomFrozen, publishRoom, bumpRoom, toggleRoom } = useRoomSync({
+  // ---- projector window ----
+  const { roomOpen, roomFrozen, publishRoom, toggleRoom } = useRoomSync({
     study,
     index,
     node,
@@ -593,12 +552,10 @@ export function App() {
     selectedFieldId,
     view,
     sheetId,
-    lanRunning,
     entriesRef,
     typing,
     run,
   });
-  bumpRoomRef.current = bumpRoom;
 
   // ---- actions ----
   const flush = () => {
@@ -1020,8 +977,6 @@ export function App() {
   const closeStudy = () => whenClean(() => run(async () => {
     const cur = studyRef.current;
     if (cur) remember(cur.path, tally(cur.entries, buildIndex(cur.entries)));
-    await stopLanShare();
-    setLanShareOpen(false);
     studyRef.current = null;
     entriesRef.current = EMPTY_MAP;
     setNote(''); setError(''); setDamagedStudy(null); resetTransient(); setStudy(null);
@@ -1582,13 +1537,6 @@ export function App() {
         cmd('Workshop and projector', 'Toggle Parking lot drawer', openPanel(() => setPsiDrawerOpen((o) => !o)), 'Ctrl+Shift+Q', 'psi gap parking lot assumption redline drawer'),
         cmd('Workshop and projector', 'Daily summary', openPanel(() => setWrapUpOpen(true)), undefined, '4:30 pm wrap up daily summary brief plant manager email attendance'),
         cmd('Workshop and projector', roomOpen ? 'Close Room view' : 'Open Room view', toggleRoom, undefined, 'projector'),
-        cmd(
-          'Workshop and projector',
-          lanRunning ? 'Manage LAN Shared Room View…' : 'Share Room View on LAN…',
-          openPanel(openLanShare),
-          undefined,
-          'remote facilitator network lan pin control handoff',
-        ),
         cmd('Workshop and projector', 'Freeze or unfreeze the Room view', () => room.toggleFreeze(), 'Ctrl+Shift+P'),
         cmd('Workshop and projector', 'Switch row spacing: compact or comfortable', switchDensity, 'Ctrl+Shift+D', 'density'),
         ...TABS.map((tab) => cmd('Study setup', `Study setup: ${tab.name}`, () => openSetup(tab.id))),
@@ -1993,10 +1941,6 @@ export function App() {
                   goView(item.view);
                 },
               })),
-              {
-                name: lanRunning ? 'Share Room View (LAN · Live)' : 'Share Room View (LAN)',
-                run: openLanShare,
-              },
             ]}
           />
         </span>
@@ -2103,9 +2047,6 @@ export function App() {
                   onOpenBowtieFromScenario={handleOpenBowtieFromScenario}
                   onSetDeviationStatus={handleSetDeviationStatus}
                   onOpenMergeDuplicates={openMergeDuplicates}
-                  lanLocks={lanStatus?.locks}
-                  onEditingCellChange={handleScribeCellChange}
-                  onBlockedEdit={(msg) => { setNote(msg); setNoteUndo(false); }}
                 />
               ) : (
                 <main className="welcome">
@@ -2178,9 +2119,6 @@ export function App() {
                       onOpenBowtieFromScenario={handleOpenBowtieFromScenario}
                       onSetDeviationStatus={handleSetDeviationStatus}
                       onOpenMergeDuplicates={openMergeDuplicates}
-                      lanLocks={lanStatus?.locks}
-                      onEditingCellChange={handleScribeCellChange}
-                      onBlockedEdit={(msg) => { setNote(msg); setNoteUndo(false); }}
                     />
                   </div>
                 );
@@ -2327,8 +2265,6 @@ export function App() {
         save={unsaved.length ? 'unsaved' : error ? 'error' : 'saved'} encrypted={study.encrypted}
         progress={progress} lopa={lopaTally} quality={qualityBadge} density={density} onDensity={switchDensity}
         roomOpen={roomOpen} frozen={roomFrozen} onFreeze={() => room.toggleFreeze()}
-        lanStatus={lanStatus}
-        onOpenLanShare={openLanShare}
         sessionActive={Boolean(activeSession)}
         sessionCount={sessionsData.sessions.length}
         parkingCount={parkingCount}
@@ -2337,18 +2273,6 @@ export function App() {
         onOpenWrapUp={() => setWrapUpOpen(true)}
         onOpenPsi={() => setPsiDrawerOpen((o) => !o)}
       />
-      {lanShareOpen && (
-        <LanShareDialog
-          status={lanStatus}
-          busy={lanBusy}
-          error={lanError}
-          onStart={() => void startLanShare()}
-          onStop={() => void stopLanShare()}
-          onSetControl={(clientId) => void setLanControl(clientId)}
-          onKickClient={(clientId) => void kickLanClient(clientId)}
-          onClose={() => setLanShareOpen(false)}
-        />
-      )}
       {newStudyDialog}
       {unlockDialog}
       {encryptCopyDialog}

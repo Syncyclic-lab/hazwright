@@ -12,7 +12,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
 } from 'react';
-import type { Action, LanCellLock } from './api';
+import type { Action } from './api';
 import { planBulkCopy, planBulkMove, planBulkReview, selectRange, toggleSelect } from './bulk';
 import { Cell } from './Cell';
 import { choosePaste, writeSystemClipboard, writtenText } from './clipboard';
@@ -100,9 +100,6 @@ type Props = {
   onOpenBowtieFromScenario?: (scenarioId: string) => void;
   onSetDeviationStatus?: (deviationId: string, status: DeviationStatus) => void;
   onOpenMergeDuplicates?: () => void;
-  lanLocks?: LanCellLock[];
-  onEditingCellChange?: (cell: string | null) => void;
-  onBlockedEdit?: (message: string) => void;
 };
 
 export function Sheet(props: Props) {
@@ -519,26 +516,6 @@ export function Sheet(props: Props) {
   const causeIdsRef = useRef(causeIds);
   causeIdsRef.current = causeIds;
 
-  const lanLockByCell = useMemo(() => {
-    const map = new Map<string, LanCellLock>();
-    if (!props.lanLocks?.length) return map;
-    for (const lock of props.lanLocks) {
-      map.set(lock.cellKey, lock);
-    }
-    return map;
-  }, [props.lanLocks]);
-
-  const lanLockByCellRef = useRef(lanLockByCell);
-  lanLockByCellRef.current = lanLockByCell;
-  const onBlockedEditRef = useRef(props.onBlockedEdit);
-  onBlockedEditRef.current = props.onBlockedEdit;
-  const onEditingCellChangeRef = useRef(props.onEditingCellChange);
-  onEditingCellChangeRef.current = props.onEditingCellChange;
-
-  useEffect(() => {
-    onEditingCellChangeRef.current?.(editingCell);
-  }, [editingCell]);
-
   const selectCell = useCallback((sel: SelectedSheetCell) => {
     setSelectedCell(sel);
     setEditingCell((prev) => (prev === sel.cell ? prev : null));
@@ -546,11 +523,6 @@ export function Sheet(props: Props) {
   }, []);
 
   const startEdit = useCallback((cell: string): boolean => {
-    const lock = lanLockByCellRef.current.get(cell);
-    if (lock) {
-      onBlockedEditRef.current?.(`Being edited by ${lock.name}`);
-      return false;
-    }
     setEditingCell(cell);
     return true;
   }, []);
@@ -1295,7 +1267,6 @@ export function Sheet(props: Props) {
                     pillsByScenario={pills}
                     linkedByScenario={linkedByScenario}
                     parkedByCell={parkedByCell}
-                    lanLockByCell={lanLockByCell}
                     restored={groupRestored}
                     columns={columns}
                     mergedColIds={mergedColIds}
