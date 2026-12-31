@@ -1,30 +1,15 @@
 // Exercises the newer v2/v2.2 screens and release-audit fixes (B1, B4, B5, L1)
 // in the compiled desktop app through tauri-driver.
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { Builder, By, Key, until } from 'selenium-webdriver';
+import { By, Key, until } from 'selenium-webdriver';
+import { appTest } from './harness.mjs';
 
-const exe = resolve(process.argv[2] ?? 'target/release/hazwright');
-const shots = process.env.SHOTS ?? '';
-const folder = mkdtempSync(join(tmpdir(), 'hazwright-new-screens-'));
-const sample = (name) => {
-  const file = join(folder, name);
-  execFileSync('cargo', ['run', '-q', '-p', 'hazwright-core', '--example', 'sample', '--', file]);
-  return file;
-};
+const app = await appTest('new-screens');
+const { shot } = app;
+const sample = app.sample;
 const study = sample('new-screens.hazw');
-
-const driverProcess = spawn(join(homedir(), '.cargo/bin/tauri-driver'), [], { stdio: 'ignore' });
 let driver;
 
-const shot = async (name) => {
-  if (!shots) return;
-  mkdirSync(shots, { recursive: true });
-  writeFileSync(join(shots, `${name}.png`), await driver.takeScreenshot(), 'base64');
-};
 const pause = (ms = 400) => driver.sleep(ms);
 const findCss = (css, timeout = 20000) => driver.wait(until.elementLocated(By.css(css)), timeout);
 const findXpath = (xpath, timeout = 20000) => driver.wait(until.elementLocated(By.xpath(xpath)), timeout);
@@ -97,11 +82,7 @@ const midWordInsertAndVerify = async (css, label) => {
 };
 
 try {
-  await new Promise((r) => setTimeout(r, 1000));
-  driver = await new Builder()
-    .usingServer('http://127.0.0.1:4444')
-    .withCapabilities({ browserName: 'wry', 'tauri:options': { application: exe, args: [study] } })
-    .build();
+  driver = await app.open(study);
   await driver.manage().window().setRect({ width: 1360, height: 860 });
   await findCss('tbody textarea');
   await pause(400);
@@ -241,7 +222,5 @@ try {
   console.error((text ?? '').slice(0, 2000));
   throw error;
 } finally {
-  await driver?.quit().catch(() => {});
-  driverProcess.kill();
-  rmSync(folder, { recursive: true, force: true });
+  await app.close();
 }

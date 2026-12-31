@@ -4,64 +4,27 @@
 // attaches to it.
 //   node tests/stress-app.mjs [path to hazwright] [check names...]
 // Lines starting with RESULT are observations. See tests/STRESS.md.
-import { execFileSync, spawn } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { copyFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { Builder, By, Key, until } from 'selenium-webdriver';
+import { By, Key, until } from 'selenium-webdriver';
+import { appTest, sleep } from './harness.mjs';
 
-const windows = process.platform === 'win32';
-const exe = resolve(process.argv[2] ?? (windows ? 'target/release/hazwright.exe' : 'target/release/hazwright'));
 const only = process.argv.slice(3);
-const shots = process.env.SHOTS ?? '';
-const folder = mkdtempSync(join(tmpdir(), 'hazwright-stress-'));
-const sample = join(folder, 'sample.hazw');
-execFileSync('cargo', ['run', '-q', '-p', 'hazwright-core', '--example', 'sample', '--', sample]);
-
-const driverProcess = windows
-  ? spawn(process.env.NATIVE_DRIVER ?? 'msedgedriver.exe', ['--port=4444'], { stdio: 'ignore' })
-  : spawn(join(homedir(), '.cargo/bin/tauri-driver'), [], { stdio: 'ignore' });
+const app = await appTest('stress');
+const { folder, shot, kill } = app;
+const sample = app.sample('sample.hazw');
 let driver;
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const kill = () => {
-  try {
-    if (windows) execFileSync('taskkill', ['/F', '/IM', 'hazwright.exe'], { stdio: 'ignore' });
-    else execFileSync('pkill', ['-9', '-x', 'hazwright']);
-  } catch {
-    // it had already closed
-  }
-};
 const stop = async () => {
   kill();
   await driver?.quit().catch(() => {});
   driver = undefined;
   await sleep(500);
 };
-/** Starts the program with a remote debugging port and waits until it answers. */
-const launch = async (study) => {
-  spawn(exe, [study], { stdio: 'ignore' }); // built with tests/windows-debug-port.json
-  for (let waited = 0; waited < 60000; waited += 50) {
-    const pages = await fetch('http://127.0.0.1:9222/json/list')
-      .then((r) => r.json())
-      .catch(() => []);
-    if (pages.some((p) => p.type === 'page')) return;
-    await sleep(50);
-  }
-  throw new Error('the program did not open its debugging port');
-};
 const start = async (study, selector = 'tbody textarea') => {
   const began = Date.now();
-  if (windows) await launch(study);
-  driver = await new Builder()
-    .usingServer('http://127.0.0.1:4444')
-    .withCapabilities(
-      windows
-        ? { browserName: 'webview2', 'ms:edgeOptions': { debuggerAddress: '127.0.0.1:9222' } }
-        : { browserName: 'wry', 'tauri:options': { application: exe, args: [study] } },
-    )
-    .build();
+  driver = await app.open(study);
   await driver.wait(until.elementLocated(By.css(selector)), 120000, undefined, 20);
   await driver.manage().setTimeouts({ script: 120000 });
   return Date.now() - began;
@@ -76,11 +39,6 @@ const chord = (modifier, key) => driver.actions().keyDown(modifier).sendKeys(key
 const focusLabel = (label) => js((l) => document.querySelector(`[aria-label="${l}"]`).focus(), label);
 const values = (label) => js((l) => [...document.querySelectorAll(`[aria-label="${l}"]`)].map((t) => t.value), label);
 const banner = () => js(() => document.querySelector('.message')?.textContent ?? '');
-const shot = async (name) => {
-  if (!shots) return;
-  mkdirSync(shots, { recursive: true });
-  writeFileSync(join(shots, `${name}.png`), await driver.takeScreenshot(), 'base64');
-};
 const fresh = (name) => {
   const path = join(folder, `${name}.hazw`);
   copyFileSync(sample, path);
@@ -346,7 +304,6 @@ const checks = {
 };
 
 try {
-  await sleep(1000);
   for (const [name, check] of Object.entries(checks)) {
     if (only.length && !only.includes(name)) continue;
     console.log(`--- ${name}`);
@@ -359,6 +316,5 @@ try {
     }
   }
 } finally {
-  await stop();
-  driverProcess.kill();
+  await app.close();
 }

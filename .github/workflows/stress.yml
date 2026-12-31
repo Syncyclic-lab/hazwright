@@ -25,9 +25,9 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             target/
-          key: cargo-win-stress-${{ hashFiles('Cargo.lock', 'crates/**/Cargo.toml', 'src-tauri/Cargo.toml') }}
+          key: win-stress-v2-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml', 'src-tauri/Cargo.toml') }}
           restore-keys: |
-            cargo-win-stress-
+            win-stress-v2-
       - run: cargo test --release -p hazwright-core --test stress -- --ignored --nocapture --test-threads=1
 
   app-windows:
@@ -48,13 +48,11 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             target/
-          key: cargo-win-stress-${{ hashFiles('Cargo.lock', 'crates/**/Cargo.toml', 'src-tauri/Cargo.toml') }}
+          key: win-stress-v2-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml', 'src-tauri/Cargo.toml') }}
           restore-keys: |
-            cargo-win-stress-
+            win-stress-v2-
       - run: npm ci
-      # This test build opens a debugging port so that the checks can drive it.
-      # The program people download does not.
-      - run: npm run tauri build -- --no-bundle --config tests/windows-debug-port.json
+      - run: npm run tauri build -- --no-bundle
       # The browser driver must be the same version as the WebView2 the program uses.
       - name: Get the matching Edge driver
         shell: pwsh

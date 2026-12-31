@@ -5,66 +5,23 @@
 // Usage:
 //   node tests/audit3-app.mjs [path-to-hazwright]
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
-import { Builder, By, Key, until } from 'selenium-webdriver';
+import { By, Key, until } from 'selenium-webdriver';
+import { appTest } from './harness.mjs';
 
-const windows = process.platform === 'win32';
-const exe = resolve(process.argv[2] ?? (windows ? 'target/release/hazwright.exe' : 'target/release/hazwright'));
-const shots = process.env.SHOTS ?? '';
-const folder = mkdtempSync(join(tmpdir(), 'hazwright-audit3-'));
-const study = join(folder, 'wide.hazw');
-execFileSync('cargo', ['run', '-q', '-p', 'hazwright-core', '--example', 'wide', '--', study]);
-
-const driverProcess = windows
-  ? spawn(process.env.NATIVE_DRIVER ?? 'msedgedriver.exe', ['--port=4444'], { stdio: 'ignore' })
-  : spawn(join(homedir(), '.cargo/bin/tauri-driver'), [], { stdio: 'ignore' });
+const app = await appTest('audit3');
+const { folder, shot } = app;
+const study = app.sample('wide.hazw', 'wide');
 let driver;
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const pause = (ms = 300) => driver.sleep(ms);
-const kill = () => {
-  try {
-    if (windows) execFileSync('taskkill', ['/F', '/IM', 'hazwright.exe'], { stdio: 'ignore' });
-    else execFileSync('pkill', ['-9', '-x', 'hazwright']);
-  } catch {
-    // already closed
-  }
-};
-
-const launchWindows = async (file) => {
-  spawn(exe, [file], { stdio: 'ignore' });
-  for (let waited = 0; waited < 60000; waited += 100) {
-    const pages = await fetch('http://127.0.0.1:9222/json/list')
-      .then((r) => r.json())
-      .catch(() => []);
-    if (pages.some((p) => p.type === 'page')) return;
-    await sleep(100);
-  }
-  throw new Error('Hazwright did not open its WebView2 debugging port on 127.0.0.1:9222');
-};
 
 const start = async (file = study) => {
-  if (windows) await launchWindows(file);
-  driver = await new Builder()
-    .usingServer('http://127.0.0.1:4444')
-    .withCapabilities(
-      windows
-        ? { browserName: 'webview2', 'ms:edgeOptions': { debuggerAddress: '127.0.0.1:9222' } }
-        : { browserName: 'wry', 'tauri:options': { application: exe, args: [file] } },
-    )
-    .build();
+  driver = await app.open(file);
   await driver.wait(until.elementLocated(By.css('header.bar')), 30000);
   await driver.wait(until.elementLocated(By.css('tbody.cause-group tr[data-scenario]')), 30000);
-};
-
-const shot = async (name) => {
-  if (!shots) return;
-  mkdirSync(shots, { recursive: true });
-  writeFileSync(join(shots, `${name}.png`), await driver.takeScreenshot(), 'base64');
 };
 
 const js = (fn, ...args) => driver.executeScript(fn, ...args);
@@ -722,12 +679,5 @@ try {
   console.error('AUDIT-3 E2E ERROR:', err);
   throw err;
 } finally {
-  kill();
-  await driver?.quit().catch(() => {});
-  driverProcess.kill();
-  try {
-    rmSync(folder, { recursive: true, force: true });
-  } catch {
-    // Windows may briefly keep SQLite handle open while exiting.
-  }
+  await app.close();
 }

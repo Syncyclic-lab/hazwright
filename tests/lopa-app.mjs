@@ -1,34 +1,19 @@
 // Drives the LOPA screen in the real program: from a HAZOP cause to a result.
 // Runs like tests/app.mjs: node tests/lopa-app.mjs
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { Builder, By, Key, until } from 'selenium-webdriver';
+import { By, Key, until } from 'selenium-webdriver';
+import { appTest } from './harness.mjs';
 
-const exe = resolve(process.argv[2] ?? 'target/release/hazwright');
-const shots = process.env.SHOTS ?? '';
-const folder = mkdtempSync(join(tmpdir(), 'hazwright-'));
-const study = join(folder, 'test.hazw');
-execFileSync('cargo', ['run', '-q', '-p', 'hazwright-core', '--example', 'sample', '--', study]);
-
-const driverProcess = spawn(join(homedir(), '.cargo/bin/tauri-driver'), [], { stdio: 'ignore' });
+const app = await appTest('lopa');
+const { shot, kill } = app;
+const study = app.sample('test.hazw');
 let driver;
 
 const start = async () => {
-  driver = await new Builder()
-    .usingServer('http://127.0.0.1:4444')
-    .withCapabilities({ browserName: 'wry', 'tauri:options': { application: exe, args: [study] } })
-    .build();
+  driver = await app.open(study);
   await driver.wait(until.elementLocated(By.css('header .views')), 20000);
 };
 const pause = () => driver.sleep(500);
-const shot = async (name) => {
-  if (!shots) return;
-  mkdirSync(shots, { recursive: true });
-  writeFileSync(join(shots, `${name}.png`), await driver.takeScreenshot(), 'base64');
-};
 const button = (name) => driver.findElement(By.xpath(`//button[normalize-space()="${name}"]`));
 const click = async (name) => {
   await button(name).click();
@@ -82,7 +67,6 @@ const tickLast = async () => {
 const page = () => driver.findElement(By.css('.app')).getText();
 
 try {
-  await new Promise((r) => setTimeout(r, 1000));
   await start();
   await click('LOPA');
   await shot('lopa-empty');
@@ -190,7 +174,7 @@ try {
   driver = undefined;
   if (process.platform === 'linux') {
     try {
-      execFileSync('pkill', ['-9', '-x', 'hazwright']);
+      kill();
     } catch {
       // Already exited cleanly.
     }
@@ -255,7 +239,5 @@ try {
   if (driver) console.log(await page().catch(() => ''));
   throw error;
 } finally {
-  await driver?.quit().catch(() => {});
-  driverProcess.kill();
-  rmSync(folder, { recursive: true, force: true });
+  await app.close();
 }

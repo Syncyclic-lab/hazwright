@@ -2,32 +2,22 @@
 // compiled program through tauri-driver (keyboard first, the way a scribe works).
 // Runs on Linux under xvfb: xvfb-run -a -s "-screen 0 1400x900x24" node tests/subrows-app.mjs
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { strFromU8, unzipSync } from 'fflate';
-import { Builder, By, Key, until } from 'selenium-webdriver';
+import { By, Key, until } from 'selenium-webdriver';
+import { appTest } from './harness.mjs';
 
-const exe = resolve(process.argv[2] ?? 'target/release/hazwright');
-const shots = process.env.SHOTS ?? '';
-const folder = mkdtempSync(join(tmpdir(), 'hazwright-subrows-'));
-const sample = (name) => {
-  const file = join(folder, name);
-  execFileSync('cargo', ['run', '-q', '-p', 'hazwright-core', '--example', 'sample', '--', file]);
-  return file;
-};
-
-const driverProcess = spawn(join(homedir(), '.cargo/bin/tauri-driver'), [], { stdio: 'ignore' });
+const app = await appTest('subrows');
+const { folder, shots, shot } = app;
+const sample = app.sample;
 let driver;
 
 // ---------------------------------------------------------------- helpers
 const start = async (file, size = { width: 1360, height: 860 }) => {
-  driver = await new Builder()
-    .usingServer('http://127.0.0.1:4444')
-    .withCapabilities({ browserName: 'wry', 'tauri:options': { application: exe, args: [file] } })
-    .build();
+  driver = await app.open(file);
   await driver.manage().window().setRect(size);
   await driver.wait(until.elementLocated(By.css('header .views')), 20000);
   await driver.sleep(600);
@@ -37,11 +27,6 @@ const stop = async () => {
   driver = undefined;
 };
 const pause = (ms = 450) => driver.sleep(ms);
-const shot = async (name) => {
-  if (!shots) return;
-  mkdirSync(shots, { recursive: true });
-  writeFileSync(join(shots, `${name}.png`), await driver.takeScreenshot(), 'base64');
-};
 const type = (...keys) =>
   driver
     .actions()
@@ -221,7 +206,6 @@ const noSuchLevel = () =>
   );
 
 try {
-  await new Promise((r) => setTimeout(r, 1000));
 
   // =======================================================================
   // 1. A cause with three consequences, typed and rated without the mouse.
@@ -767,7 +751,5 @@ try {
   console.error(((await words().catch(() => '')) ?? '').slice(0, 2000));
   throw error;
 } finally {
-  await driver?.quit().catch(() => {});
-  driverProcess.kill();
-  if (!process.env.KEEP) rmSync(folder, { recursive: true, force: true });
+  await app.close();
 }

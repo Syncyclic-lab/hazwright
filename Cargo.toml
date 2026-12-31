@@ -7,11 +7,12 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
-# Make the released exe small and fast.
+# Make the released exe fast without a slow build: full LTO in one unit took
+# three times as long to build and made no difference to save times.
 [profile.release]
 opt-level = 3
-lto = true
-codegen-units = 1
+lto = "thin"
+codegen-units = 16
 strip = true
 
 # Tests use a debug build. Optimising SQLite keeps their speed
