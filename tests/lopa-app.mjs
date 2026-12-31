@@ -214,6 +214,41 @@ try {
   await pick('select[aria-label="Use a usual value"]', 'Relief valve opens early');
   assert.equal(await (await box('What starts it')).getAttribute('value'), 'Relief valve opens early');
   assert.equal(await (await box('How often, per year')).getAttribute('value'), '0.01');
+
+  // Double-counted tag blocks "Target met" without changing LOPA math until justified (and Undo/Redo works).
+  await pick('select.severity', 'Catastrophic');
+  const addTaggedLayer = async (preset, label) => {
+    const beforeCount = (await driver.findElements(By.css('main [aria-label="Layer"]'))).length;
+    await pick('select[aria-label="Add a layer"]', preset);
+    await driver.wait(
+      async () => (await driver.findElements(By.css('main [aria-label="Layer"]'))).length === beforeCount + 1,
+      5000,
+    );
+    const nameBoxes = await driver.findElements(By.css('main [aria-label="Layer"]'));
+    await retype(nameBoxes.at(-1), label);
+    await tickLast();
+  };
+  await addTaggedLayer('Relief valve', 'Primary relief PSV-101');
+  await addTaggedLayer('Dike or bund', 'Backup relief PSV-101');
+  // 0.01 * 0.01 * 0.01 = 1.00E-06 /yr <= 1.00E-05 /yr, but PSV-101 is double-counted:
+  assert.equal(await answer(), 'Check independence');
+  assert.match(await driver.executeScript(() => document.querySelector('.equation').textContent), /1\.00E-06 \/yr/);
+  const banner = await driver.findElement(By.css('.tag-independence-banner')).getText();
+  assert.match(banner, /PSV-101/);
+  assert.match(banner, /double-counted/i);
+  const noteInputs = await driver.findElements(By.css('main [aria-label="Why is this independent?"]'));
+  assert.ok(noteInputs.length >= 1, 'inline independence justification input appears on flagged layers');
+  await retype(noteInputs[0], 'Separate physical PSV-101B body on dedicated nozzle');
+  assert.equal(await answer(), 'Target met');
+  assert.match(
+    await driver.findElement(By.css('.tag-independence-banner')).getText(),
+    /Independence justified[\s\S]*Separate physical PSV-101B body on dedicated nozzle/,
+  );
+  // Undo removes the justification and re-blocks Target met; Redo restores Target met.
+  await click('Undo');
+  assert.equal(await answer(), 'Check independence');
+  await click('Redo');
+  assert.equal(await answer(), 'Target met');
   console.log('LOPA app test passed');
 } catch (error) {
   await shot('lopa-failed').catch(() => {});

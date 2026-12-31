@@ -1522,8 +1522,9 @@ export function App() {
           undefined,
           undefined,
           verdict.state === 'met' ? { text: 'Target met', tone: 'good' }
-            : verdict.state === 'short' ? { text: `Gap ${formatNumber(verdict.factor)}×`, tone: 'bad' }
-              : { text: 'Not finished', tone: 'plain' },
+            : verdict.state === 'check' ? { text: 'Check independence', tone: 'bad' }
+              : verdict.state === 'short' ? { text: `Gap ${formatNumber(verdict.factor)}×`, tone: 'bad' }
+                : { text: 'Not finished', tone: 'plain' },
         )),
         ...index.nodes.flatMap((n) => index.childrenOf(n.id).map((d): Command => ({
           group: 'Go to', name: `Go to deviation: ${n.text}, ${d.text}`, searchOnly: true, run: () => goDeviation(d.id, n.id),

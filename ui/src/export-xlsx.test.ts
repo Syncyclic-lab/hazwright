@@ -925,10 +925,34 @@ describe('makeWorkbook (.xlsx)', () => {
     const bytes = makeWorkbook(entries, 'LOPA Independence Export', '2026-12-30');
     const files = unzipSync(bytes);
     const shared = readSharedStrings(parseXmlStrict('xl/sharedStrings.xml', files['xl/sharedStrings.xml']!));
+    const summaryRows = readSheetRows(parseXmlStrict('xl/worksheets/sheet1.xml', files['xl/worksheets/sheet1.xml']!), shared);
     const lopaRows = readSheetRows(parseXmlStrict('xl/worksheets/sheet4.xml', files['xl/worksheets/sheet4.xml']!), shared);
     const warnIdx = lopaRows[0]!.indexOf('Warnings');
+    const verdictIdx = lopaRows[0]!.indexOf('Verdict / Gap');
+    const mitigatedIdx = lopaRows[0]!.indexOf('Mitigated Frequency (/yr)');
     expect(warnIdx).toBeGreaterThan(-1);
     expect(lopaRows[1]![warnIdx]).toContain('double-counted');
     expect(lopaRows[1]![warnIdx]).toContain('PSV-101');
+    // Must NOT report Target met while open, and math (0.1 * 0.01 * 0.01 = 1e-5) stays untouched
+    expect(lopaRows[1]![verdictIdx]).toBe('Check independence');
+    expect(Number(lopaRows[1]![mitigatedIdx])).toBeCloseTo(1e-5, 10);
+    const metSummaryRow = summaryRows.find((r) => r[0] === 'LOPA sheets meeting target');
+    expect(metSummaryRow?.[1]).toBe('0');
+
+    // Recording a written independence justification resolves the warning, restores Target met, and preserves audit trail
+    entries.set(lay2.id, {
+      ...lay2,
+      values: { ...lay2.values, 'lopa.independentNote': 'Independent relief device PSV-101B verified' },
+    });
+    const bytes2 = makeWorkbook(entries, 'LOPA Independence Export', '2026-12-30');
+    const files2 = unzipSync(bytes2);
+    const shared2 = readSharedStrings(parseXmlStrict('xl/sharedStrings.xml', files2['xl/sharedStrings.xml']!));
+    const summaryRows2 = readSheetRows(parseXmlStrict('xl/worksheets/sheet1.xml', files2['xl/worksheets/sheet1.xml']!), shared2);
+    const lopaRows2 = readSheetRows(parseXmlStrict('xl/worksheets/sheet4.xml', files2['xl/worksheets/sheet4.xml']!), shared2);
+    expect(lopaRows2[1]![verdictIdx]).toBe('Target met');
+    expect(Number(lopaRows2[1]![mitigatedIdx])).toBeCloseTo(1e-5, 10);
+    expect(lopaRows2[1]![warnIdx]).toContain('Independent relief device PSV-101B verified');
+    expect(summaryRows2.find((r) => r[0] === 'LOPA sheets meeting target')?.[1]).toBe('1');
   });
 });
+

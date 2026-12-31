@@ -431,8 +431,10 @@ export type RoomLopaScreen = {
   initiatingFrequency: string;
   targetFrequency: string;
   mitigatedFrequency: string;
-  verdictState: 'met' | 'short' | 'incomplete';
+  verdictState: 'met' | 'check' | 'short' | 'incomplete';
   verdictText: string;
+  verdictNote?: string;
+  independenceWarnings?: string[];
   layers: { name: string; pfd: string; counted: boolean }[];
   modifiers: { name: string; pfd: string }[];
 };

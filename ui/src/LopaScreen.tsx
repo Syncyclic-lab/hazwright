@@ -37,7 +37,7 @@ import { Menu } from './Menu';
 import type { Draft, Entries, Entry, Index, Patch } from './model';
 import { matrixOf } from './risk';
 import { walkScenarios } from './study-walk';
-import { auditLopaSheetTagIndependence, type TagCatalogEntry } from './tags';
+import { formatIndependenceJustification, type TagCatalogEntry, type TagIndependenceWarning } from './tags';
 import { Button } from './ui';
 import './lopa.scss';
 
@@ -136,6 +136,7 @@ export function Lopa(props: Props) {
             sheet={current.sheet}
             input={current.input}
             verdict={current.verdict}
+            tagWarnings={current.independenceWarnings}
             number={numberOf(at)}
             first={at === 0}
             last={at === sheets.length - 1}
@@ -172,13 +173,14 @@ type SheetProps = Props & {
   sheet: Entry;
   input: LopaInput;
   verdict: Verdict;
+  tagWarnings: TagIndependenceWarning[];
   number: string;
   first: boolean;
   last: boolean;
 };
 
 function SheetView(props: SheetProps) {
-  const { entries, index, setup, sheet, input, verdict, send } = props;
+  const { entries, index, setup, sheet, input, verdict, tagWarnings, send } = props;
   const latest = useRef({ send, onDraft: props.onDraft, numbers: setup.numbers, sheetId: sheet.id });
   latest.current = { send, onDraft: props.onDraft, numbers: setup.numbers, sheetId: sheet.id };
 
@@ -188,10 +190,17 @@ function SheetView(props: SheetProps) {
   const layers = useMemo(() => rowsOf(index, sheet.id, 'layer'), [index, sheet.id]);
   const from = useMemo(() => causeOf(entries, sheet), [entries, sheet]);
   const missing = useMemo(() => unlisted(entries, index, sheet), [entries, index, sheet]);
-  const tagWarnings = useMemo(
-    () => auditLopaSheetTagIndependence(sheet, from?.text ?? '', index, setup),
-    [sheet, from?.text, index, setup],
-  );
+  const warningsByLayer = useMemo(() => {
+    const map = new Map<string, TagIndependenceWarning[]>();
+    for (const w of tagWarnings) {
+      for (const id of w.layerIds) {
+        const list = map.get(id);
+        if (list) list.push(w);
+        else map.set(id, [w]);
+      }
+    }
+    return map;
+  }, [tagWarnings]);
   const severity = matrix.severities.find((s) => s.id === sheet.values[KEY.severity]);
   const setValues = (id: string, values: Record<string, string>) => latest.current.send({ do: 'setValues', id, values });
   const byFactor = setup.numbers === 'factor';
@@ -448,17 +457,29 @@ function SheetView(props: SheetProps) {
         {tagWarnings.length > 0 && (
           <div className="tag-independence-banner" role="alert" aria-label="IPL tag independence warnings">
             {tagWarnings.map((w) => (
-              <div key={w.id} className={`tag-independence-item${w.severity === 'error' ? ' error' : ''}`}>
-                <span aria-hidden="true">{w.severity === 'error' ? '⛔' : '⚠'}</span>
+              <div
+                key={w.id}
+                className={`tag-independence-item${w.resolved ? ' resolved' : w.severity === 'error' ? ' error' : ''}`}
+              >
+                <span aria-hidden="true">{w.resolved ? '✓' : w.severity === 'error' ? '⛔' : '⚠'}</span>
                 <div>
-                  <strong>
-                    {w.kind === 'duplicate-tag'
-                      ? `Double-counted tag (${w.tagOrFamily}): `
-                      : w.kind === 'shared-loop'
-                        ? `Shared ISA loop (${w.family ?? w.tagOrFamily}): `
-                        : `Common-cause with initiating event (${w.tagOrFamily}): `}
-                  </strong>
-                  {w.message}
+                  {w.resolved ? (
+                    <>
+                      <strong>Independence justified ({w.tagOrFamily}): </strong>
+                      {formatIndependenceJustification(w)}
+                    </>
+                  ) : (
+                    <>
+                      <strong>
+                        {w.kind === 'duplicate-tag'
+                          ? `Double-counted tag (${w.tagOrFamily}): `
+                          : w.kind === 'shared-loop'
+                            ? `Shared ISA loop (${w.family ?? w.tagOrFamily}): `
+                            : `Common-cause with initiating event (${w.tagOrFamily}): `}
+                      </strong>
+                      {w.message} Stop crediting the layer or record why it is independent below.
+                    </>
+                  )}
                 </div>
               </div>
             ))}
@@ -513,9 +534,37 @@ function SheetView(props: SheetProps) {
             <tbody>
               {layers.map((layer, i) => {
                 const why = notCounted(layerInput(layer, setup), setup);
+                const layerWarnings = warningsByLayer.get(layer.id) ?? [];
+                const independentNote = layer.values[KEY.independentNote] ?? '';
+                const hasOpenWarning = layerWarnings.some((w) => !w.resolved);
+                const showNoteInput = layerWarnings.length > 0 || Boolean(independentNote.trim());
                 return (
-                  <tr key={layer.id} className={why ? 'uncounted' : 'counted'}>
-                    <td>{text(layer, 'Layer')}</td>
+                  <tr key={layer.id} className={why ? 'uncounted' : hasOpenWarning ? 'counted flagged' : 'counted'}>
+                    <td>
+                      {text(layer, 'Layer')}
+                      {showNoteInput && (
+                        <div className={`layer-independence-note${hasOpenWarning ? ' open' : ' resolved'}`}>
+                          <label>
+                            <span>{hasOpenWarning ? 'Why is this independent?' : 'Independence justification'}</span>
+                            <Cell
+                              key={`${layer.id}:${KEY.independentNote}`}
+                              cell={`${layer.id}:${KEY.independentNote}`}
+                              label="Why is this independent?"
+                              placeholder="Record why this layer is independent (clear to reopen warning)"
+                              value={independentNote}
+                              restored={
+                                props.restored?.cell === `${layer.id}:${KEY.independentNote}`
+                                  ? props.restored.text
+                                  : undefined
+                              }
+                              onCommit={(value) => setValues(layer.id, { [KEY.independentNote]: value.trim() })}
+                              onDraft={(c, draftText) => latest.current.onDraft(latest.current.sheetId, c, draftText)}
+                              onFocusText={noop}
+                            />
+                          </label>
+                        </div>
+                      )}
+                    </td>
                     <td data-title={words.pfd}>{number(layer, KEY.pfd, words.pfd, asChance)}</td>
                     {checks.length > 0 &&
                       (spread ? (
@@ -532,8 +581,14 @@ function SheetView(props: SheetProps) {
                         </td>
                       ))}
                     <td>
-                      <span className={why ? 'pill excluded' : 'pill met'}>{why ? 'Excluded' : 'Counted'}</span>
+                      <span className={why ? 'pill excluded' : hasOpenWarning ? 'pill check' : 'pill met'}>
+                        {why ? 'Excluded' : 'Counted'}
+                      </span>
                       {why && <small className="why">{why}</small>}
+                      {!why && hasOpenWarning && <small className="why">Check independence</small>}
+                      {!why && !hasOpenWarning && Boolean(independentNote.trim()) && (
+                        <small className="why">Independence justified</small>
+                      )}
                     </td>
                     <td>{rowMenu('layer', layers, i)}</td>
                   </tr>
@@ -597,9 +652,11 @@ function Badge({ verdict }: { verdict: Verdict }) {
   const words =
     verdict.state === 'met'
       ? 'Target met'
-      : verdict.state === 'short'
-        ? `Gap: ${times(verdict.factor)} RRF needed (${silFor(verdict.factor)})`
-        : 'Not finished';
+      : verdict.state === 'check'
+        ? 'Check independence'
+        : verdict.state === 'short'
+          ? `Gap: ${times(verdict.factor)} RRF needed (${silFor(verdict.factor)})`
+          : 'Not finished';
   return (
     <strong className={`verdict ${verdict.state}`} role="status">
       {words}
@@ -631,9 +688,11 @@ function Equation({ input, setup, verdict, event, severity }: EquationProps) {
       ? 'not finished'
       : verdict.state === 'short'
         ? `${times(verdict.factor)} short of target`
-        : verdict.mitigated === input.target
-          ? 'exactly on target'
-          : `${times(input.target! / verdict.mitigated)} better than target`;
+        : verdict.state === 'check'
+          ? 'numbers meet target — check independence'
+          : verdict.mitigated === input.target
+            ? 'exactly on target'
+            : `${times(input.target! / verdict.mitigated)} better than target`;
   const term = (label: string, value: string, note: string, className = '') => (
     <div className={`term ${className}`}>
       <span>{label}</span>
@@ -670,6 +729,7 @@ function Equation({ input, setup, verdict, event, severity }: EquationProps) {
       </div>
       {verdict.state === 'incomplete' && <p className="needs">{verdict.reason}.</p>}
       {verdict.state === 'short' && <p className="needs">Needs: {verdict.needs}.</p>}
+      {verdict.state === 'check' && <p className="warning">{verdict.reason}</p>}
       {verdict.state !== 'incomplete' &&
         verdict.warnings.map((warning) => (
           <p key={warning} className="warning">

@@ -40,5 +40,6 @@ tbody td.sce-num{white-space:nowrap}
 .sce-jump-btn{min-height:22px;padding:0 7px;font-size:12px;font-weight:600;color:var(--hw-accent);&:hover:not(:disabled){background:var(--hw-selected);border-color:var(--hw-accent)}}
 .sce-pill{padding:1px 6px;font-size:11px;font-weight:600;background:var(--hw-surface);color:var(--hw-ink-2);&.counted{border-color:var(--hw-success);background:var(--hw-success-tint);color:var(--hw-success)}}
 .sce-standard-note{line-height:1.45}
-.tag-independence-banner{margin-top:8px}
+.tag-independence-banner{margin-top:8px;margin-bottom:8px}
 .tag-independence-item{display:flex;align-items:flex-start;gap:8px;padding:6px 10px;line-height:1.4}
+.tag-independence-item.resolved{border-color:var(--hw-success);background:var(--hw-success-tint);color:var(--hw-success)}

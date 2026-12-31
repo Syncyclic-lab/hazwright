@@ -497,8 +497,8 @@ describe('the PDF', () => {
     expect(Math.round(p1.height)).toBe(612);
   });
 
-  test('LOPA report blocks include tag independence warnings when a tag is double-counted across two counted layers', () => {
-    const entries = study({ sections: [section('lopa')] });
+  test('LOPA report blocks block Target met while a tag independence warning is open, keep math untouched, and restore Target met with justification audit trail', () => {
+    const entries = study({ sections: [section('summary'), section('lopa')] });
     const sheet = entry('lopa', {
       text: 'Tank Overpressure',
       values: { 'lopa.event': 'Control valve fails open', 'lopa.frequency': '0.1', 'lopa.severity': 's1' },
@@ -531,10 +531,24 @@ describe('the PDF', () => {
         }),
       }),
     );
-    const made = texts(blocksOf(entries, 'Study', 'today'));
-    expect(made).toContain('Target met.');
-    expect(made).toContain('double-counted');
-    expect(made).toContain('PSV-101');
+    const openReport = texts(blocksOf(entries, 'Study', 'today'));
+    expect(openReport).not.toContain('Target met.');
+    expect(openReport).toContain('Check independence');
+    expect(openReport).toContain('1.00E-05 /yr');
+    expect(openReport).toContain('0 of 1');
+    expect(openReport).toContain('double-counted');
+    expect(openReport).toContain('PSV-101');
+
+    // Recording an independence justification resolves the warning, restores Target met, and preserves the audit trail
+    entries.set(lay2.id, {
+      ...lay2,
+      values: { ...lay2.values, 'lopa.independentNote': 'Separate relief valve PSV-101B on independent nozzle' },
+    });
+    const justifiedReport = texts(blocksOf(entries, 'Study', 'today'));
+    expect(justifiedReport).toContain('Target met.');
+    expect(justifiedReport).toContain('1.00E-05 /yr');
+    expect(justifiedReport).toContain('1 of 1');
+    expect(justifiedReport).toContain('Separate relief valve PSV-101B on independent nozzle');
   });
 
   test('recommendations register includes Owner, Due, and Status columns when filled and when blank, and fits portrait PDF', async () => {

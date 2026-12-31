@@ -279,7 +279,7 @@ wn('hazop','orphan-recommendation',`empty:${rec.id}`,'Recommendation has empty w
 }
 let lMet=0,lShort=0,lInc=0;
 for(const {sheet,input,verdict} of ls){
-if(verdict.state==='met')lMet++;else if(verdict.state==='short')lShort++;else lInc++;
+if(verdict.state==='met')lMet++;else if(verdict.state==='short')lShort++;else if(verdict.state==='incomplete')lInc++;
 const from=causeOf(entries,sheet),st=lbl(sheet,un('LOPA sheet')),qSt=qt(st);
 const loc=from?`LOPA · ${lbl(from.node,UN_N)} · ${lbl(from.deviation,UN_D)}`:`LOPA · ${st}`;
 const baseT:JumpTarget=from?{view:'lopa',sheetId:sheet.id,nodeId:from.node.id,deviationId:from.deviation.id,scenarioId:from.cause.id}:{view:'lopa',sheetId:sheet.id};
@@ -292,7 +292,7 @@ const bS=bSt?worstSev(sRank,ratingOf(m,from.cause,bSt.id)):undefined;
 const hSev=bS??(aSt?worstSev(sRank,ratingOf(m,from.cause,aSt.id)):undefined),hSt=bS?bSt:aSt;
 if(hSev&&hSt&&hSev.id!==lSev.id)er('lopa','lopa-severity-mismatch',sheet.id,'HAZOP and LOPA severity mismatch',`HAZOP rates ${hSev.code} ${hSev.name} (${hSt.name}), but ${qSt} uses ${lSev.code} ${lSev.name}.`,loc,baseT);
 }
-if(verdict.state!=='met'&&!hasRecOn(from.cause.id)){
+if((verdict.state==='short'||verdict.state==='incomplete')&&!hasRecOn(from.cause.id)){
 const sh=verdict.state==='short',why=verdict.state==='short'?verdict.needs:verdict.reason;
 add(sh?'error':'warning','lopa','lopa-no-recommendation',sheet.id,`${sh?'Short':'Incomplete'} LOPA sheet has no recommendation`,`${qSt} is ${shortAnswer(verdict).toLowerCase()} (${why}), and linked cause ${qt(from.text.trim()||UN_C)}${from.consequence.trim()&&from.cause!==from.causeEntry?` → ${qt(from.consequence.trim())}`:''} has no recommendation.`,loc,hz(from.node.id,from.deviation.id,from.cause.id,`add:recommendation:${from.cause.id}`,sheet.id));
 }

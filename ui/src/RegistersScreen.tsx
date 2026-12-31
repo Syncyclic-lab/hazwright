@@ -39,7 +39,7 @@ const plusDaysIso=(days:number)=>{const d=new Date();d.setDate(d.getDate()+days)
 const cT=(nodeId:string,deviationId:string,scenarioId:string):JumpTarget=>({view:'hazop',nodeId,deviationId,scenarioId,cell:`${scenarioId}:detail`});
 const Sel=(p:{l:string;v:string;opts:[string,string][];set:(v:string)=>void})=><select aria-label={p.l} value={p.v} onChange={(e)=>p.set(e.target.value)}>{p.opts.map(([k,t])=><option key={k} value={k}>{t}</option>)}</select>;
 const RiskBadge=({r}:{r:RiskSummary|null})=>r?<span className="reg-risk-chip" style={{backgroundColor:r.riskColor,color:textOn(r.riskColor)}} title={`${r.stageName}: ${r.severityCode} ${r.severityName} / ${r.likelihoodCode} ${r.likelihoodName}`}>{r.label}</span>:DASH;
-const LopaPill=({g,onJump}:{g:LopaGapSummary;onJump:(t:JumpTarget)=>void})=><button type="button" className={`reg-pill ${g.state==='short'?'danger':g.state==='met'?'success':'muted'}`} title={g.reason??g.title} onClick={()=>onJump({view:'lopa',sheetId:g.sheetId})}>LOPA {g.sheetNumber}: {g.shortAnswer}{g.sil?` (${g.sil})`:''}</button>;
+const LopaPill=({g,onJump}:{g:LopaGapSummary;onJump:(t:JumpTarget)=>void})=><button type="button" className={`reg-pill ${g.state==='short'?'danger':g.state==='met'?'success':g.state==='check'?'warn':'muted'}`} title={g.reason??g.title} onClick={()=>onJump({view:'lopa',sheetId:g.sheetId})}>LOPA {g.sheetNumber}: {g.shortAnswer}{g.sil?` (${g.sil})`:''}</button>;
 function RegTable<K extends string,R>(p:{c:[K,string,SortDirection?,string?][];s:[K,SortDirection];fn:(k:K,d?:SortDirection)=>void;ex?:{key:string;label:string;cls?:string}[];em:string;rs:R[];rd:(r:R)=>ReactNode}){
 return (
 <table className="reg-table">
