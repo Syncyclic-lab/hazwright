@@ -1241,3 +1241,169 @@ fn hazwright_excel_unknown_rating_code_keeps_text_and_warns_in_report() {
     assert_eq!(scenario.values.get("risk.after.s.people").map(String::as_str), Some("s4"));
     assert_eq!(scenario.values.get("risk.after.l").map(String::as_str), Some("l2"));
 }
+
+#[test]
+fn hazwright_excel_stricter_or_custom_rank_keeps_text_and_warns_without_setup() {
+    let sheets = vec![
+        (
+            "Summary",
+            vec![vec!["Strict Company Matrix Study"], vec!["Study details", "Value"], vec!["Exported by", "Hazwright"]],
+        ),
+        (
+            "HAZOP",
+            vec![
+                vec![
+                    "Node",
+                    "Deviation",
+                    "No.",
+                    "Cause",
+                    "Consequence",
+                    "Before safeguards",
+                    "Safeguards",
+                    "After safeguards",
+                ],
+                vec![
+                    "1. Reactor R-101",
+                    "1.1 High pressure",
+                    "1.1.1",
+                    "Cooling fails",
+                    "Overpressure",
+                    // Default 5x5 matrix ranks 4C as High, not Extreme.
+                    "4C Extreme",
+                    "S1  PSV-101",
+                    "4B Medium",
+                ],
+                vec![
+                    "1. Reactor R-101",
+                    "1.1 High pressure",
+                    "1.1.2",
+                    "Feed valve sticks open",
+                    "Runaway reaction",
+                    // Custom rank name "Undesirable" not in the default matrix.
+                    "People: 4C Undesirable\nEnvironment: 2C Medium",
+                    "S2  High pressure trip",
+                    // Code-only cell (no rank name) still parses normally.
+                    "3B",
+                ],
+                vec![
+                    "1. Reactor R-101",
+                    "1.1 High pressure",
+                    "1.1.3",
+                    "Outlet blocked",
+                    "Line overpressure",
+                    // Matching rank with different casing/whitespace still parses normally.
+                    " 4D  high ",
+                    "",
+                    "",
+                ],
+            ],
+        ),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let xlsx = dir.path().join("stricter-ranks.xlsx");
+    std::fs::write(&xlsx, build_test_xlsx(&sheets, true)).unwrap();
+
+    // Without a .hazsetup file (using the default matrix), stricter / custom ranks must NOT
+    // be silently downgraded to 4C High; they must be kept as written with a clear warning.
+    let p = preview(&xlsx, None, None).unwrap();
+    assert!(
+        p.report.warnings.iter().any(|w| {
+            let lower = w.to_lowercase();
+            lower.contains("rank") && lower.contains("differ") && lower.contains(".hazsetup")
+        }),
+        "expected warning about written rank differing from matrix and choosing .hazsetup, got: {:?}",
+        p.report.warnings
+    );
+
+    let done = create(&xlsx, None, None, &dir.path().join("Stricter.hazw"), "Stricter").unwrap();
+    let hazop: hazwright_core::HazopSetup = done
+        .opened
+        .records
+        .iter()
+        .find(|r| r.id == "setup:hazop")
+        .map(|r| serde_json::from_str(&r.detail).unwrap())
+        .unwrap();
+    let kept_col = hazop
+        .columns
+        .iter()
+        .find(|c| c.name == "Risk rank before, as written")
+        .expect("mismatched rank cells should be kept in 'Risk rank before, as written'");
+    let kept_key = format!("col.{}", kept_col.id);
+
+    let scenarios: Vec<_> = done.opened.records.iter().filter(|r| r.kind == Kind::Scenario).collect();
+    assert_eq!(scenarios.len(), 3);
+
+    // Row 1: "4C Extreme" kept as written, NOT silently stored as s4/l3 (which default matrix calls High).
+    assert_eq!(scenarios[0].values.get(&kept_key).map(String::as_str), Some("4C Extreme"));
+    assert!(!scenarios[0].values.contains_key("risk.before.s.people"));
+    assert!(!scenarios[0].values.contains_key("risk.before.l"));
+    // Row 1's valid after-safeguards rating still imported cleanly.
+    assert_eq!(scenarios[0].values.get("risk.after.s.people").map(String::as_str), Some("s4"));
+    assert_eq!(scenarios[0].values.get("risk.after.l").map(String::as_str), Some("l2"));
+
+    // Row 2: custom rank "Undesirable" kept as written, NOT silently renamed to High;
+    // Environment category is not added from a rejected cell; code-only "3B" after rating parses.
+    assert_eq!(
+        scenarios[1].values.get(&kept_key).map(String::as_str),
+        Some("People: 4C Undesirable Environment: 2C Medium")
+    );
+    assert!(!scenarios[1].values.contains_key("risk.before.s.people"));
+    assert!(!scenarios[1].values.contains_key("risk.before.l"));
+    assert_eq!(scenarios[1].values.get("risk.after.s.people").map(String::as_str), Some("s3"));
+    assert_eq!(scenarios[1].values.get("risk.after.l").map(String::as_str), Some("l2"));
+
+    // Row 3: matching rank with case/whitespace differences still parses cleanly.
+    assert!(!scenarios[2].values.contains_key(&kept_key));
+    assert_eq!(scenarios[2].values.get("risk.before.s.people").map(String::as_str), Some("s4"));
+    assert_eq!(scenarios[2].values.get("risk.before.l").map(String::as_str), Some("l4"));
+
+    // Rejected multi-category cell must not have mutated the study's matrix categories.
+    let matrix: hazwright_core::Matrix = done
+        .opened
+        .records
+        .iter()
+        .find(|r| r.id == "setup:matrix")
+        .map(|r| serde_json::from_str(&r.detail).unwrap())
+        .unwrap();
+    assert_eq!(matrix.categories.len(), 1);
+
+    // When the company's matching .hazsetup IS provided (where 4C is Extreme), 4C Extreme imports cleanly.
+    let strict_sheets = vec![
+        (
+            "Summary",
+            vec![vec!["Strict Company Matrix Study"], vec!["Study details", "Value"], vec!["Exported by", "Hazwright"]],
+        ),
+        (
+            "HAZOP",
+            vec![
+                vec!["Node", "Deviation", "No.", "Cause", "Consequence", "Before safeguards"],
+                vec!["1. Reactor R-101", "1.1 High pressure", "1.1.1", "Cooling fails", "Overpressure", "4C Extreme"],
+            ],
+        ),
+    ];
+    let strict_xlsx = dir.path().join("stricter-only.xlsx");
+    std::fs::write(&strict_xlsx, build_test_xlsx(&strict_sheets, true)).unwrap();
+
+    let mut base = Study::create(&dir.path().join("company.hazw"), "company").unwrap();
+    base.apply(hazwright_core::Action::Matrix {
+        edit: hazwright_core::MatrixEdit::SetCell {
+            likelihood: "l3".into(),
+            severity: "s4".into(),
+            risk: "extreme".into(),
+        },
+    })
+    .unwrap();
+    let company_setup = base.setup_file().unwrap();
+
+    let with_setup = preview(&strict_xlsx, None, Some(&company_setup)).unwrap();
+    assert!(
+        !with_setup.report.warnings.iter().any(|w| w.to_lowercase().contains(".hazsetup")),
+        "matching .hazsetup should not warn about rank mismatch: {:?}",
+        with_setup.report.warnings
+    );
+    let done_with_setup =
+        create(&strict_xlsx, None, Some(&company_setup), &dir.path().join("WithSetup.hazw"), "WithSetup").unwrap();
+    let scen = done_with_setup.opened.records.iter().find(|r| r.kind == Kind::Scenario).unwrap();
+    assert_eq!(scen.values.get("risk.before.s.people").map(String::as_str), Some("s4"));
+    assert_eq!(scen.values.get("risk.before.l").map(String::as_str), Some("l3"));
+}

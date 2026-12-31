@@ -81,13 +81,16 @@ export function extractTags(text: string): string[] {
 }
 
 const PROTECTIVE_CATEGORIES = new Set<TagCategory>(['Relief/PSV', 'Valve', 'SIS/Interlock', 'Alarm', 'BPCS/Control']);
-const LOCATION_PREP_RE = /\b(?:on|at|in|of)\s+(?:the\s+)?$/i;
+const LOCATION_PREP_RE = /\b(on|at|in|of)\s+(?:the\s+)?$/i;
+const ROTATING_EQ = setOf('P PU PUMP K CP COMP BL FN AG MX');
 
 /**
  * Extracts credited safeguard / IPL device tags from a safeguard or LOPA layer description.
  * When the text names at least one valve, instrument, or relief tag, equipment tags that
  * only appear after location prepositions ("on", "at", "in", "of") are excluded so the
  * protected vessel/equipment (e.g. "PSV-101 relief on V-101") is not credited as a safeguard.
+ * Rotating/agitation equipment tags (P, PU, PUMP, K, CP, COMP, BL, FN, AG, MX) after "of"
+ * or "of the" are retained because they commonly denote the actuated device (e.g. "stop of P-101").
  */
 export function extractSafeguardTags(text: string): string[] {
   if (!text) return [];
@@ -102,7 +105,8 @@ export function extractSafeguardTags(text: string): string[] {
     if (!isKnown(p, ex)) continue;
     const s = rs.toUpperCase();
     if (!ex && rs && rs !== s) continue;
-    const afterPrep = LOCATION_PREP_RE.test(text.slice(0, m.index));
+    const prep = LOCATION_PREP_RE.exec(text.slice(0, m.index));
+    const afterPrep = prep !== null && !(prep[1].toLowerCase() === 'of' && ROTATING_EQ.has(p));
     for (const part of s.includes('/') ? s.split('/').filter(Boolean) : [s]) {
       const tag = `${p}-${num}${part}`;
       const parsed = parseTagLoop(tag);

@@ -887,7 +887,18 @@ try {
   await waitReportReady();
 
   const scrollCenter = async (el) => {
-    await js((node) => node.scrollIntoView({ block: 'center' }), el);
+    await js((node) => {
+      node.scrollIntoView({ block: 'center' });
+      const aside = node.closest('.report-choices');
+      const sticky = aside?.querySelector('.report-actions');
+      if (aside && sticky) {
+        const nr = node.getBoundingClientRect();
+        const sr = sticky.getBoundingClientRect();
+        if (nr.top < sr.bottom + 8) {
+          aside.scrollTop -= sr.bottom + 8 - nr.top;
+        }
+      }
+    }, el);
     await pause(120);
   };
 
@@ -936,13 +947,24 @@ try {
   await waitReportReady();
 
   // Scroll through every preview page so pdf.js inspects each page's actual dimensions
+  // and wait for its canvas to draw before scrolling away (leaving mid-render cancels pdf.js renderTask).
   const sheetCount = await js(() => document.querySelectorAll('.report-sheet').length);
   for (let p = 0; p < sheetCount; p++) {
     await js((idx) => {
       const sheets = document.querySelectorAll('.report-sheet');
       sheets[idx]?.scrollIntoView({ block: 'center' });
     }, p);
-    await pause(220);
+    await driver.wait(
+      () =>
+        js((idx) => {
+          const el = document.querySelectorAll('.report-sheet')[idx];
+          const c = el?.querySelector('canvas');
+          if (!el || !c || !c.width || !c.height) return false;
+          const orient = el.getAttribute('data-orientation');
+          return orient === 'portrait' ? c.width < c.height : c.width > c.height;
+        }, p),
+      5000,
+    );
   }
   await driver.wait(
     () =>
@@ -1037,22 +1059,35 @@ try {
   assert.ok(linkedBannerText.includes('Linked to cell:'), `A28b: expected linked cell banner (got "${linkedBannerText}")`);
   await driver.findElement(By.css('#quick-pl-text')).sendKeys('Verify PSV-101 relief capacity');
   await driver.findElement(By.xpath('//dialog[@open]//button[normalize-space()="Add item"]')).click();
-  await pause(350);
+  await driver.wait(
+    () =>
+      js(
+        () =>
+          !document.querySelector('dialog[open]') &&
+          (document.querySelector('tbody.cause-group tr[data-scenario] td[data-col="consequence"] .cell-park-badge')?.textContent ?? '').includes('1'),
+      ),
+    10000,
+    'A28b: expected cell park badge count 1 after parking first item',
+  );
 
   // Park a second item on the same cell so we can test Disconnect independently from Convert to Rec
-  await firstConsCell.click();
-  await pause(200);
-  await driver.findElement(By.xpath('//div[contains(@class,"cell-action-bar")]//button[contains(normalize-space(),"Park cell")]')).click();
+  await driver.findElement(By.css('tbody.cause-group tr[data-scenario] td[data-col="consequence"] [data-cell-box]')).click();
+  const parkCellBtn2 = await driver.wait(
+    until.elementLocated(By.xpath('//div[contains(@class,"cell-action-bar")]//button[contains(normalize-space(),"Park cell")]')),
+    10000,
+  );
+  await parkCellBtn2.click();
   await driver.wait(until.elementLocated(By.css('#quick-pl-text')), 10000);
   await driver.findElement(By.css('#quick-pl-text')).sendKeys('Confirm P&ID Rev B tie-in');
   await driver.findElement(By.xpath('//dialog[@open]//button[normalize-space()="Add item"]')).click();
-  await pause(350);
 
   // Verify visible cell badge on the parked cell and click it to open Parking Lot drawer
   await driver.wait(
     () =>
-      js(() =>
-        (document.querySelector('tbody.cause-group tr[data-scenario] td[data-col="consequence"] .cell-park-badge')?.textContent ?? '').includes('2'),
+      js(
+        () =>
+          !document.querySelector('dialog[open]') &&
+          (document.querySelector('tbody.cause-group tr[data-scenario] td[data-col="consequence"] .cell-park-badge')?.textContent ?? '').includes('2'),
       ),
     10000,
     'A28b: expected cell park badge count 2',
@@ -1070,36 +1105,58 @@ try {
     By.xpath('//aside[contains(@class,"psi-drawer")]//article[.//h3[contains(normalize-space(),"Verify PSV-101 relief capacity")]]//button[normalize-space()="Convert to Rec"]'),
   );
   await convertBtn.click();
-  await pause(450);
-  const promotedVisible = await js(() =>
-    [...document.querySelectorAll('.psi-drawer .psi-promoted-badge')].some((el) => el.textContent?.includes('Converted to Rec')),
+  await driver.wait(
+    () =>
+      js(() =>
+        [...document.querySelectorAll('.psi-drawer .psi-promoted-badge')].some((el) =>
+          el.textContent?.includes('Converted to Rec'),
+        ),
+      ),
+    10000,
+    'A28b: Converted to Rec badge must appear after promoting a cell-linked parking lot item',
   );
-  assert.ok(promotedVisible, 'A28b: Converted to Rec badge must appear after promoting a cell-linked parking lot item');
-  const recOnSheet = await js(() =>
-    [...document.querySelectorAll('tbody.cause-group td[data-col="recommendations"]')].some((td) =>
-      (td.textContent ?? '').includes('Verify PSV-101 relief capacity'),
-    ),
+  await driver.wait(
+    () =>
+      js(() =>
+        [...document.querySelectorAll('tbody.cause-group td[data-col="recommendations"]')].some((td) =>
+          (td.textContent ?? '').includes('Verify PSV-101 relief capacity'),
+        ),
+      ),
+    10000,
+    'A28b: Converted parking lot item must appear as a recommendation on the linked scenario',
   );
-  assert.ok(recOnSheet, 'A28b: Converted parking lot item must appear as a recommendation on the linked scenario');
 
-  // Disconnect second item and verify its cell chip is removed
+  // Disconnect second item and verify its cell chip is removed and cell badge count updates
   const disconnectBtn = await driver.findElement(
     By.xpath('//aside[contains(@class,"psi-drawer")]//article[.//h3[contains(normalize-space(),"Confirm P&ID Rev B tie-in")]]//button[normalize-space()="Disconnect"]'),
   );
   await disconnectBtn.click();
-  await pause(350);
-  const secondHasChip = await js(() => {
-    const cards = [...document.querySelectorAll('.psi-drawer article.psi-item')];
-    const card = cards.find((c) => (c.textContent ?? '').includes('Confirm P&ID Rev B tie-in'));
-    return Boolean(card?.querySelector('.psi-node-chip'));
-  });
-  assert.equal(secondHasChip, false, 'A28b: Disconnect must remove the node/cell link chip from the parking lot item');
+  await driver.wait(
+    () =>
+      js(() => {
+        const cards = [...document.querySelectorAll('.psi-drawer article.psi-item')];
+        const card = cards.find((c) => (c.textContent ?? '').includes('Confirm P&ID Rev B tie-in'));
+        return Boolean(card) && !card.querySelector('.psi-node-chip');
+      }),
+    10000,
+    'A28b: Disconnect must remove the node/cell link chip from the parking lot item',
+  );
+  await driver.wait(
+    () =>
+      js(() =>
+        (document.querySelector('tbody.cause-group tr[data-scenario] td[data-col="consequence"] .cell-park-badge')?.textContent ?? '').includes('1'),
+      ),
+    10000,
+    'A28b: expected cell park badge count to update to 1 after disconnecting second item',
+  );
 
   // Jump back to cell from the first item's linked cell chip
   await driver.findElement(By.css('.psi-drawer .psi-cell-chip')).click();
-  await pause(300);
-  const drawerAfterJump = await js(() => Boolean(document.querySelector('.psi-drawer')));
-  assert.equal(drawerAfterJump, false, 'A28b: Clicking linked cell chip must jump back and close Parking Lot drawer');
+  await driver.wait(
+    () => js(() => !document.querySelector('.psi-drawer')),
+    10000,
+    'A28b: Clicking linked cell chip must jump back and close Parking Lot drawer',
+  );
   console.log('PASS A28b: Cell-linked Parking Lot pins cell, jumps back, converts to Recommendation, and disconnects cleanly');
 
   // ---- A25 + A26: Matrix-driven Quality Checks & Custom Rule Studio ----

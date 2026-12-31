@@ -11,6 +11,7 @@ import {
   buildTagCatalog,
   exportSceCsv,
   exportSceXlsx,
+  extractSafeguardTags,
   extractTags,
   parseTagLoop,
   suggestTags,
@@ -574,3 +575,119 @@ describe('Card 3: independence check precision and EFV valve classification', ()
     expect(extractTags('Excess flow valve EFV-101')).toEqual(['EFV-101']);
   });
 });
+
+describe('extractSafeguardTags & LOPA independence: rotating/agitation equipment after "of" / "of the"', () => {
+  function auditSheet(initiatingEvent: string, layers: string[]) {
+    const records: Entry[] = [
+      entry({
+        id: 's1',
+        kind: 'lopa',
+        text: 'Shared equipment check',
+        values: { [KEY.event]: initiatingEvent, [KEY.frequency]: '0.1' },
+      }),
+      ...layers.map((text, i) =>
+        entry({
+          id: `lay-${i + 1}`,
+          kind: 'layer',
+          parent: 's1',
+          position: i + 1,
+          text,
+          values: { [KEY.pfd]: '0.1' },
+        }),
+      ),
+    ];
+    const entries = toEntries(records);
+    const index = buildIndex(entries);
+    return auditLopaSheetTagIndependence(records[0], '', index);
+  }
+
+  it('flags cause-IPL common cause when counted layer stops initiating-event pump P-101 ("stop of P-101")', () => {
+    const warnings = auditSheet('P-101 starts when it should not', [
+      'High level trip LSHH-101 stop of P-101',
+    ]);
+    expect(warnings).toContainEqual(
+      expect.objectContaining({
+        kind: 'cause-ipl-common-cause',
+        severity: 'error',
+        tagOrFamily: 'P-101',
+      }),
+    );
+  });
+
+  it('flags duplicate tag when two counted layers both act on P-101 via "of P-101"', () => {
+    const warnings = auditSheet('Feed upset', [
+      'XV-101 trip of P-101',
+      'LAH-102 alarm, operator stop of P-101',
+    ]);
+    expect(warnings).toContainEqual(
+      expect.objectContaining({
+        kind: 'duplicate-tag',
+        severity: 'error',
+        tagOrFamily: 'P-101',
+      }),
+    );
+  });
+
+  it('flags cause-IPL common cause when counted layer restarts initiating-event agitator AG-101 ("restart of AG-101")', () => {
+    const warnings = auditSheet('Agitator AG-101 fails', [
+      'TSHH-101 restart of AG-101',
+    ]);
+    expect(warnings).toContainEqual(
+      expect.objectContaining({
+        kind: 'cause-ipl-common-cause',
+        severity: 'error',
+        tagOrFamily: 'AG-101',
+      }),
+    );
+  });
+
+  it('flags cause-IPL common cause when counted layer opens spare path of initiating-event compressor K-101 ("of K-101")', () => {
+    const warnings = auditSheet('Compressor K-101 surge', [
+      'XV-301 opens spare path of K-101',
+    ]);
+    expect(warnings).toContainEqual(
+      expect.objectContaining({
+        kind: 'cause-ipl-common-cause',
+        severity: 'error',
+        tagOrFamily: 'K-101',
+      }),
+    );
+  });
+
+  it('flags cause-IPL common cause when counted layer trips initiating-event pump via "of the P-101 motor"', () => {
+    const warnings = auditSheet('P-101 fails', [
+      'FSL-101 low flow trip of the P-101 motor',
+    ]);
+    expect(warnings).toContainEqual(
+      expect.objectContaining({
+        kind: 'cause-ipl-common-cause',
+        severity: 'error',
+        tagOrFamily: 'P-101',
+      }),
+    );
+  });
+
+  it('still shows no error for "PSV-101 relief on V-101" with "LSHH-103 trip closes inlet to V-101"', () => {
+    const warnings = auditSheet('Feed upset', [
+      'PSV-101 relief on V-101',
+      'LSHH-103 trip closes inlet to V-101',
+    ]);
+    expect(warnings).toEqual([]);
+  });
+
+  it('keeps all rotating/agitation prefixes after "of" / "of the" while preserving location-preposition filtering elsewhere', () => {
+    for (const prefix of ['P', 'PU', 'PUMP', 'K', 'CP', 'COMP', 'BL', 'FN', 'AG', 'MX']) {
+      const tag = `${prefix}-101`;
+      expect(extractSafeguardTags(`LSHH-101 trip of ${tag}`)).toEqual(['LSHH-101', tag]);
+      expect(extractSafeguardTags(`LSHH-101 trip of the ${tag} motor`)).toEqual(['LSHH-101', tag]);
+      // Still ignored after on / at / in
+      expect(extractSafeguardTags(`XV-101 isolation at ${tag}`)).toEqual(['XV-101']);
+      expect(extractSafeguardTags(`PSV-101 relief on ${tag}`)).toEqual(['PSV-101']);
+      expect(extractSafeguardTags(`LAH-101 alarm in ${tag}`)).toEqual(['LAH-101']);
+    }
+    // Fixed equipment after "of" / "of the" is still ignored
+    expect(extractSafeguardTags('PSH-301 switch of R-301')).toEqual(['PSH-301']);
+    expect(extractSafeguardTags('PSH-301 switch of the V-101 drum')).toEqual(['PSH-301']);
+  });
+});
+

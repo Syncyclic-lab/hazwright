@@ -201,12 +201,19 @@ try {
   assert.equal(await answer(), 'Target met');
   assert.equal(await (await box('Action owner')).getAttribute('value'), 'Sam');
 
-  // On a blank LOPA sheet, picking a usual value fills in both the event name and frequency.
+  // On a blank LOPA sheet, picking a usual value fills in both the event name and frequency,
+  // and picking another usual value right away updates both name and frequency.
   await click('New LOPA sheet');
   assert.equal(await (await box('What starts it')).getAttribute('value'), '');
   await pick('select[aria-label="Use a usual value"]', 'Pump or compressor stops');
   assert.equal(await (await box('What starts it')).getAttribute('value'), 'Pump or compressor stops');
   assert.equal(await (await box('How often, per year')).getAttribute('value'), '0.1');
+  await pick('select[aria-label="Use a usual value"]', 'Control system (BPCS) loop fails');
+  assert.equal(await (await box('What starts it')).getAttribute('value'), 'Control system (BPCS) loop fails');
+  assert.equal(await (await box('How often, per year')).getAttribute('value'), '0.1');
+  await pick('select[aria-label="Use a usual value"]', 'Relief valve opens early');
+  assert.equal(await (await box('What starts it')).getAttribute('value'), 'Relief valve opens early');
+  assert.equal(await (await box('How often, per year')).getAttribute('value'), '0.01');
   console.log('LOPA app test passed');
 } catch (error) {
   await shot('lopa-failed').catch(() => {});
