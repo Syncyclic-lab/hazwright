@@ -36,7 +36,7 @@ slower, find the work that is wasted and remove it.
 5. **Fewer, larger Rust test programs.** Each file directly in `crates/*/tests` becomes a program that has to be linked. Add new tests to `tests/study/` instead.
 6. **Test at the lowest level that can fail.** A rule gets a unit test that takes milliseconds. An app test is for what only the real window can show.
 7. **Keep `src-tauri/src/main.rs` empty.** The shell is in `lib.rs`, which compiles beside the other crates. `main.rs` has to wait for all of them.
-8. **When the run passes 5 minutes, fix that first.** The time of each app test is printed at the end of its log, and `npm run tauri build -- --no-bundle -- --timings` shows what the compiler spends its time on. A run is slower, at 10 to 15 minutes, only after a dependency or build setting changes, while it refills its cache.
+8. **When the run passes 5 minutes, fix that first.** The time of each app test is printed at the end of its log, and `npm run tauri build -- --no-bundle -- --timings` shows what the compiler spends its time on. A run is slower, at about 15 minutes, only after a dependency or build setting changes, while it refills its cache.
 
 ## Reviewing a change
 
