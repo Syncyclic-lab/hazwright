@@ -10,14 +10,13 @@ import { join } from 'node:path';
 
 const windows = process.platform === 'win32';
 // Longest first, so that no long one is left running alone at the end.
-const EVERYWHERE = ['acceptance-app', 'audit3-app', 'audit4-app'];
+const EVERYWHERE = ['acceptance-app', 'acceptance-report-app', 'audit3-app', 'audit4-app'];
 // These answer Linux file boxes with xdotool, or read PDFs with poppler.
-const LINUX_ONLY = ['app', 'subrows-app', 'report-app', 'lopa-app', 'new-screens-app', 'import-app'];
-const [first, ...rest] = EVERYWHERE;
-const all = windows ? EVERYWHERE : [first, ...LINUX_ONLY, ...rest];
+const LINUX_ONLY = ['report-app', 'lopa-app', 'new-screens-app', 'import-app'];
+const all = windows ? EVERYWHERE : ['app', 'subrows-app', ...EVERYWHERE, ...LINUX_ONLY];
 const chosen = process.argv.slice(2);
 const queue = chosen.length ? [...chosen] : all;
-const jobs = Math.min(queue.length, Number(process.env.JOBS) || (windows ? 2 : availableParallelism()));
+const jobs = Math.min(queue.length, Number(process.env.JOBS) || availableParallelism());
 
 // Built once here, so that the tests do not queue for cargo's lock, and in the same
 // optimised build as the program, so that its libraries are not compiled twice.

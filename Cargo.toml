@@ -7,11 +7,11 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
-# Make the released exe fast without a slow build: full LTO in one unit took
-# three times as long to build and made no difference to save times.
+# Full optimisation inside each crate, none across crates. Going across them (LTO) more
+# than doubled the time for our own crates and made no difference to save times.
 [profile.release]
 opt-level = 3
-lto = "thin"
+lto = false
 codegen-units = 16
 strip = true
 
@@ -19,3 +19,11 @@ strip = true
 # close to the real program, so the speed test means something.
 [profile.dev.package.libsqlite3-sys]
 opt-level = 3
+
+# The screens are compressed into the exe while it compiles. Unoptimised, that
+# compressor adds about 20 seconds.
+[profile.release.package]
+brotli.opt-level = 3
+brotli-decompressor.opt-level = 3
+alloc-no-stdlib.opt-level = 3
+alloc-stdlib.opt-level = 3

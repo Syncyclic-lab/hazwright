@@ -7,7 +7,7 @@ Every item below is written as a concrete **pass / fail** behaviour in the runni
 ## Systemic QA & Delivery Rules
 
 1. **Small delivery gates**: Ship one gate at a time, merge only after CI (including Windows E2E + screenshots) is green, and verify the built installer/artifacts before starting the next gate.
-2. **Real Windows E2E on every push/PR**: `.github/workflows/build.yml` runs `tests/acceptance-app.mjs` against the compiled Windows `hazwright.exe` via WebView2 + `msedgedriver`, capturing screenshots at real laptop sizes (`1093×768` for 1366×768 @ 125% scaling and `1366×768`).
+2. **Real Windows E2E on every push/PR**: `.github/workflows/build.yml` runs `tests/acceptance-app.mjs` and `tests/acceptance-report-app.mjs` against the compiled Windows `hazwright.exe` via WebView2 + `msedgedriver`, capturing screenshots at real laptop sizes (`1093×768` for 1366×768 @ 125% scaling and `1366×768`).
 3. **Tests verify user intent, never broken legacy behaviour**: When a user requirement changes a behaviour (e.g. Escape keeping text), update tests to protect the required behaviour.
 4. **No silent data loss or hidden forced sections**: Every user input persists faithfully and every report/UI section is user-controllable.
 
