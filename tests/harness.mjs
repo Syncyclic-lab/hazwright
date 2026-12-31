@@ -99,6 +99,17 @@ export async function appTest(name) {
       return test.driver;
     },
 
+    /** Waits a moment, and then for as long as the program is still saving. A busy machine
+     *  can take seconds over a save, so a fixed wait alone fails now and then. */
+    async pause(ms) {
+      await sleep(ms);
+      const working = () =>
+        test.driver.executeScript('return "working" in document.documentElement.dataset').catch(() => false);
+      const end = Date.now() + 15000;
+      // Twice in a row, because one save can start the next.
+      for (let quiet = 0; quiet < 2 && Date.now() < end; await sleep(25)) quiet = (await working()) ? 0 : quiet + 1;
+    },
+
     /** Stops this test's program as if the power had gone, and no one else's. */
     kill() {
       try {

@@ -225,8 +225,16 @@ export function App() {
   const deviationRef = useRef(deviation);
   deviationRef.current = deviation;
 
+  const waiting = useRef(0);
   const run = useCallback((work: () => Promise<void>) => {
-    queue.current = queue.current.then(work).catch((reason) => setError(String(reason)));
+    // Says on the page that something is still being saved or opened. The app tests wait for it.
+    const page = document.documentElement;
+    waiting.current++;
+    page.dataset.working = '';
+    queue.current = queue.current
+      .then(work)
+      .catch((reason) => setError(String(reason)))
+      .finally(() => { if (--waiting.current === 0) delete page.dataset.working; });
   }, []);
 
   const draftCopy = useMemo(() => latestEvery(250, (draft: Draft) => run(() => api.saveDraft(JSON.stringify(draft)))), [run]);

@@ -10,7 +10,7 @@ const sample = app.sample;
 const study = sample('new-screens.hazw');
 let driver;
 
-const pause = (ms = 400) => driver.sleep(ms);
+const pause = (ms = 400) => app.pause(ms);
 const findCss = (css, timeout = 20000) => driver.wait(until.elementLocated(By.css(css)), timeout);
 const findXpath = (xpath, timeout = 20000) => driver.wait(until.elementLocated(By.xpath(xpath)), timeout);
 const clickXpath = async (xpath) => (await findXpath(xpath)).click();

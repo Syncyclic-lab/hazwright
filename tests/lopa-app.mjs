@@ -13,7 +13,7 @@ const start = async () => {
   driver = await app.open(study);
   await driver.wait(until.elementLocated(By.css('header .views')), 20000);
 };
-const pause = () => driver.sleep(500);
+const pause = () => app.pause(500);
 const button = (name) => driver.findElement(By.xpath(`//button[normalize-space()="${name}"]`));
 const click = async (name) => {
   await button(name).click();

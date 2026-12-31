@@ -24,7 +24,7 @@ const type = (...keys) =>
 const chord = (modifier, key) => driver.actions().keyDown(modifier).sendKeys(key).keyUp(modifier).perform();
 const values = () => driver.executeScript(() => [...document.querySelectorAll('tbody textarea')].map((t) => t.value));
 const focused = () => driver.executeScript(() => document.activeElement.getAttribute('aria-label'));
-const pause = () => driver.sleep(500);
+const pause = () => app.pause(500);
 const has = async (text) => (await values()).includes(text);
 const click = (xpath) => driver.findElement(By.xpath(xpath)).click();
 const addCause = () => driver.executeScript(() => document.querySelector('[aria-label="Add cause"]').focus());
@@ -575,7 +575,7 @@ try {
   // Kill the program while a cell is half typed: the text comes back.
   await driver.executeScript(() => document.querySelector('[aria-label="Add cause"]').focus());
   await type('Half typed wor');
-  await driver.sleep(800);
+  await app.pause(800);
   await crash();
   await start();
   await pause();

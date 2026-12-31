@@ -71,7 +71,7 @@ const start = async (file) => {
   driver = await app.open(file);
   await driver.wait(until.elementLocated(By.css('header .views')), 20000);
 };
-const pause = () => driver.sleep(500);
+const pause = () => app.pause(500);
 const click = async (xpath) => {
   const element = await driver.findElement(By.xpath(xpath));
   await driver.executeScript((e) => e.scrollIntoView({ block: 'center' }), element);

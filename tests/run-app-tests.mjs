@@ -26,7 +26,8 @@ const run = (name, display) =>
   new Promise((done) => {
     const began = Date.now();
     const node = [process.execPath, `tests/${name}.mjs`];
-    // Each Linux test gets a screen of its own, so that they cannot take each other's keyboard.
+    // Each Linux test gets a screen of its own, so that they cannot take each other's keyboard,
+    // and a new number each time, because the last screen may still be closing.
     const [command, ...args] = windows
       ? node
       : ['xvfb-run', '-n', String(display), '-s', '-screen 0 1400x900x24', ...node];
@@ -46,9 +47,10 @@ const run = (name, display) =>
 
 const began = Date.now();
 const results = [];
+let display = 90;
 await Promise.all(
-  Array.from({ length: jobs }, async (_, worker) => {
-    while (queue.length) results.push(await run(queue.shift(), 90 + worker));
+  Array.from({ length: jobs }, async () => {
+    while (queue.length) results.push(await run(queue.shift(), display++));
   }),
 );
 const failed = results.filter((r) => !r.ok).map((r) => r.name);

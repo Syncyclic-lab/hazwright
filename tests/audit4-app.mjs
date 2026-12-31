@@ -15,7 +15,7 @@ const { folder, shot, kill } = app;
 const study = app.sample('solo.hazw');
 let driver;
 
-const pause = (ms = 350) => driver.sleep(ms);
+const pause = (ms = 350) => app.pause(ms);
 
 const start = async (file = study) => {
   driver = await app.open(file);

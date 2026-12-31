@@ -16,7 +16,7 @@ const { folder, shot } = app;
 const study = app.sample('wide.hazw', 'wide');
 let driver;
 
-const pause = (ms = 300) => driver.sleep(ms);
+const pause = (ms = 300) => app.pause(ms);
 
 const start = async (file = study) => {
   driver = await app.open(file);

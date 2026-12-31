@@ -20,14 +20,14 @@ const values = () => driver.executeScript(() => [...document.querySelectorAll('t
 const xdotool = (...args) => execFileSync('xdotool', args);
 /** Types a path into the file box that has just opened, and accepts it. */
 const answer = async (path) => {
-  await driver.sleep(1500);
+  await app.pause(1500);
   // With no window manager under xvfb, the box has to be given the keyboard.
   xdotool('search', '--sync', '--onlyvisible', '--name', '^(Open|Save) File$', 'windowfocus', '--sync');
   xdotool('key', 'ctrl+l', 'ctrl+a');
   xdotool('type', '--delay', '5', path);
-  await driver.sleep(500);
+  await app.pause(500);
   xdotool('key', 'Return');
-  await driver.sleep(500);
+  await app.pause(500);
 };
 
 /** Picks the file and the standard templates, and waits for what was understood. */
@@ -66,7 +66,7 @@ try {
   await click(button('Create study'));
   await answer(study);
   await driver.wait(until.elementLocated(By.css('tbody textarea')), 20000);
-  await driver.sleep(500);
+  await app.pause(500);
   assert.ok((await values()).includes('Pump P-101 stops'));
   assert.match(await words(), /Imported 4 causes, 4 consequences/);
   assert.match(await words(), /Possible Causes/i, 'the headings are the file’s own');
@@ -86,7 +86,7 @@ try {
   await click(button('Create study'));
   await answer(second);
   await driver.wait(until.elementLocated(By.css('tbody textarea')), 20000);
-  await driver.sleep(500);
+  await app.pause(500);
   assert.ok((await values()).includes('Cooling fails'));
   await shot('6-open-pha-study');
 

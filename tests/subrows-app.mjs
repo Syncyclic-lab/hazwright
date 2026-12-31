@@ -20,13 +20,13 @@ const start = async (file, size = { width: 1360, height: 860 }) => {
   driver = await app.open(file);
   await driver.manage().window().setRect(size);
   await driver.wait(until.elementLocated(By.css('header .views')), 20000);
-  await driver.sleep(600);
+  await app.pause(600);
 };
 const stop = async () => {
   await driver?.quit().catch(() => {});
   driver = undefined;
 };
-const pause = (ms = 450) => driver.sleep(ms);
+const pause = (ms = 450) => app.pause(ms);
 const type = (...keys) =>
   driver
     .actions()
@@ -74,13 +74,13 @@ const answerSaveBox = (path) =>
 const xdotool = (...args) => execFileSync('xdotool', args);
 /** Types a path into the native file box that has just opened, and accepts it. */
 const answerFileBox = async (path) => {
-  await driver.sleep(1500);
+  await app.pause(1500);
   xdotool('search', '--sync', '--onlyvisible', '--name', '^(Open|Save) File$', 'windowfocus', '--sync');
   xdotool('key', 'ctrl+l', 'ctrl+a');
   xdotool('type', '--delay', '5', path);
-  await driver.sleep(500);
+  await app.pause(500);
   xdotool('key', 'Return');
-  await driver.sleep(500);
+  await app.pause(500);
 };
 
 // --- study contents, read straight from the file (the truth, not the screen)
