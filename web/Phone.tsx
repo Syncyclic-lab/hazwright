@@ -1,9 +1,9 @@
 // What a phone needs on top of the Windows screens: buttons for the keyboard
 // shortcuts, the Room view over the worksheet, and on-page questions.
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { App } from '../ui/src/App';
-import { fit } from '../ui/src/fit';
-import { Room } from '../ui/src/Room';
+import { App } from '../ui/src/app/App';
+import { fit } from '../ui/src/shared/fit';
+import { Room } from '../ui/src/room/Room';
 import { getState, setState, subscribe, type Question } from './state';
 
 /** Presses a shortcut for the person, so the worksheet's own code does the work. */

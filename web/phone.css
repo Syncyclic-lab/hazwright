@@ -1,4 +1,4 @@
-/* Added on top of ui/src/style.scss, for touch screens. */
+/* Added on top of ui/src/app/style.scss, for touch screens. */
 
 .phone {
   display: flex;
@@ -158,7 +158,7 @@
     min-height: 44px;
   }
 
-  /* The tree and node header have their own layout; see ui/src/hazop-nav.scss. */
+  /* The tree and node header have their own layout; see ui/src/worksheets/hazop-nav.scss. */
   .body > nav.tree {
     display: none;
   }

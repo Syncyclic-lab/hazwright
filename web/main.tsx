@@ -3,7 +3,7 @@
 import '@fontsource/ibm-plex-sans/400.css';
 import '@fontsource/ibm-plex-sans/600.css';
 import { createRoot } from 'react-dom/client';
-import '../ui/src/style.scss';
+import '../ui/src/app/style.scss';
 import { Phone } from './Phone';
 import './phone.css';
 

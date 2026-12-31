@@ -1,0 +1,450 @@
+// The LOPA screen. What it shares with its setup tab is in shared/lopa-tables.scss.
+@use '../shared/spacing' as *;
+
+.lopa-new {
+  display: grid;
+  gap: $spacing-03;
+  justify-items: start;
+  padding: $spacing-05 $page-edge 0;
+
+  label {
+    display: grid;
+    gap: $spacing-02;
+    width: 100%;
+    font-size: 12px;
+    color: var(--hw-ink-2);
+  }
+  select {
+    width: 100%;
+  }
+}
+
+.body > nav > .lopa-link {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: $spacing-01;
+
+  small {
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--hw-ink-2);
+  }
+  .pill {
+    padding: 0 $spacing-03;
+    border-radius: var(--hw-radius);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .met {
+    color: var(--hw-success);
+    background: var(--hw-success-tint);
+  }
+  .check {
+    color: var(--hw-warn);
+    background: var(--hw-warn-tint);
+  }
+  .short {
+    color: var(--hw-danger);
+    background: var(--hw-danger-tint);
+  }
+  .incomplete {
+    color: var(--hw-ink-2);
+    background: var(--hw-hover);
+  }
+}
+
+// The LOPA screen. Its equation stays on screen while the sheet scrolls under it.
+.lopa {
+  container: lopa / inline-size; // so the layer table can answer to its own width
+  .lopa-pinned {
+    position: sticky;
+    top: 0;
+    z-index: 4; // above the tables, below dialogs
+    padding: $spacing-04 $page-edge;
+    border-bottom: 1px solid var(--hw-stroke);
+    border-top-left-radius: var(--hw-radius-lg);
+    background: var(--hw-surface);
+  }
+  .lopa-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: $spacing-03;
+    margin-bottom: $spacing-03;
+  }
+  .lopa-number {
+    line-height: var(--hw-control-h);
+    font-weight: 600;
+    color: var(--hw-ink-2);
+  }
+  .lopa-name {
+    flex: 1 1 200px;
+
+    textarea {
+      font-size: 16px;
+      font-weight: 600;
+    }
+    p {
+      margin-top: $spacing-01;
+      font-size: 12px;
+      color: var(--hw-ink-2);
+    }
+  }
+  .lopa-head .menu > button {
+    min-height: var(--hw-control-h);
+    padding: 0 $spacing-04;
+    font-size: 14px;
+  }
+  .lopa-head .menu > button {
+    color: var(--hw-ink);
+  }
+  select.add {
+    width: 220px;
+    border-color: var(--hw-accent);
+    color: var(--hw-accent);
+    font-weight: 600;
+
+    option {
+      color: var(--hw-ink);
+      font-weight: 400;
+    }
+  }
+  // A menu near the right edge opens leftwards, so it stays on screen.
+  .at-end .menu ul {
+    left: auto;
+    right: 0;
+  }
+  // A row's menu opens upwards, so the last row's is not cut off by the window.
+  .up .menu ul {
+    top: auto;
+    bottom: calc(100% + #{$spacing-01});
+  }
+  .verdict {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--hw-control-h);
+    padding: 0 $spacing-04;
+    border: 1px solid currentColor;
+    border-radius: var(--hw-radius);
+    white-space: nowrap;
+  }
+
+  // Meaning is carried by words first, then by these pairs of colours.
+  .met {
+    color: var(--hw-success);
+    background: var(--hw-success-tint);
+  }
+  .short {
+    color: var(--hw-danger);
+    background: var(--hw-danger-tint);
+  }
+  .check,
+  .incomplete,
+  .excluded {
+    color: var(--hw-warn);
+    background: var(--hw-warn-tint);
+  }
+
+  .equation {
+    display: flex;
+    flex-wrap: wrap; // a narrow window puts the terms on two lines
+    align-items: stretch;
+    gap: $spacing-02;
+    padding: $spacing-02;
+    border: 1px solid var(--hw-stroke);
+    border-radius: var(--hw-radius-lg);
+    background: var(--hw-surface-2);
+  }
+  .term {
+    flex: 1 1 0;
+    min-width: 116px;
+    display: grid;
+    align-content: start;
+    padding: $spacing-02 $spacing-03;
+    border: 1px solid var(--hw-stroke);
+    border-radius: var(--hw-radius);
+    background: var(--hw-surface);
+
+    span,
+    small {
+      font-size: 12px;
+      color: var(--hw-ink-2);
+    }
+    // Two lines at most: a long event name must not push the sheet down.
+    small {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      overflow: hidden;
+    }
+    b {
+      font-size: 18px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+  }
+  .term.result.met b {
+    color: var(--hw-success);
+  }
+  .term.result.check b {
+    color: var(--hw-warn);
+  }
+  .term.result.short b {
+    color: var(--hw-danger);
+  }
+  .term.result {
+    background: var(--hw-surface);
+    border-color: currentColor;
+  }
+  .term.result.incomplete {
+    border-color: var(--hw-stroke);
+  }
+  .sign {
+    align-self: center;
+    font-size: 16px;
+    color: var(--hw-ink-2);
+  }
+  .needs,
+  .warning {
+    margin-top: $spacing-02;
+    font-size: 12px;
+    color: var(--hw-ink-2);
+  }
+  .warning {
+    color: var(--hw-warn);
+  }
+
+  // The two ends of the sum, side by side while there is room.
+  .lopa-inputs {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+    border-bottom: 1px solid var(--hw-stroke);
+
+    section {
+      display: grid;
+      align-content: start;
+      gap: $spacing-03;
+      border: 0;
+    }
+    h2 {
+      margin: 0;
+    }
+  }
+  label {
+    font-size: 12px;
+    color: var(--hw-ink-2);
+  }
+  .lopa-inputs label,
+  .fields > label {
+    display: grid;
+    gap: $spacing-02;
+  }
+  .pair {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: $spacing-03;
+
+    label {
+      flex: 0 1 160px;
+    }
+    select {
+      flex: 1 1 180px;
+      min-width: 0;
+    }
+  }
+  .severity {
+    max-width: 280px;
+  }
+
+  th.number {
+    width: 112px;
+  }
+  th.check {
+    width: 104px;
+  }
+  th.status {
+    width: 144px;
+  }
+  th.change {
+    width: 104px;
+  }
+  td {
+    font-size: var(--hw-cell-font);
+    height: var(--hw-row-min);
+  }
+  .name.in-column {
+    display: none;
+  }
+  td.check label {
+    display: inline-flex;
+    align-items: center;
+    gap: $spacing-03;
+    font-size: var(--hw-cell-font);
+    color: var(--hw-ink);
+  }
+  .pill {
+    padding: $spacing-01 $spacing-03;
+    border: 1px solid currentColor;
+    border-radius: var(--hw-radius);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .why {
+    display: block;
+    margin-top: $spacing-02;
+    font-size: 12px;
+    color: var(--hw-ink-2);
+  }
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .problem {
+    margin: $spacing-02 0 0;
+    font-size: 12px;
+    color: var(--hw-danger);
+  }
+  .fields {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: $spacing-05;
+
+    > label {
+      flex: 0 1 200px;
+    }
+    > label.wide {
+      flex: 1 1 400px;
+    }
+  }
+  .layer-independence-note {
+    margin-top: $spacing-02;
+    padding: $spacing-02 $spacing-03;
+    border-left: 3px solid var(--hw-warn);
+    border-radius: var(--hw-radius);
+    background: var(--hw-warn-tint);
+
+    &.resolved {
+      border-left-color: var(--hw-success);
+      background: var(--hw-success-tint);
+    }
+    label {
+      display: grid;
+      gap: $spacing-01;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--hw-ink-2);
+    }
+    .cell textarea {
+      min-height: 28px;
+      font-size: 12px;
+      font-weight: 400;
+    }
+  }
+  .notice {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: $spacing-05;
+    padding: $spacing-03 $spacing-05;
+    margin-bottom: $spacing-03;
+    border-radius: var(--hw-radius);
+    background: var(--hw-row-active);
+  }
+}
+
+// A narrower window: the check columns close up, so the layer's name keeps its room.
+@container lopa (max-width: 940px) {
+  .lopa .layers {
+    th.number {
+      width: 92px;
+    }
+    th.check {
+      width: 84px;
+    }
+    th.status {
+      width: 108px;
+    }
+    .word {
+      display: none;
+    }
+  }
+}
+
+// Narrower still: each layer becomes a small block, with its checks named.
+@container lopa (max-width: 720px) {
+  .lopa .layers {
+    display: block;
+
+    thead {
+      display: none;
+    }
+    tbody {
+      display: block;
+    }
+    tr {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: $spacing-02 $spacing-03;
+      padding: $spacing-03 0;
+      border-bottom: 1px solid var(--hw-stroke);
+    }
+    td {
+      border: 0;
+      padding: 0;
+    }
+    td:first-child {
+      flex: 1 1 100%;
+    }
+    td:nth-child(2) {
+      display: flex;
+      align-items: center;
+      gap: $spacing-02;
+      width: 130px;
+      font-size: 12px;
+      color: var(--hw-ink-2);
+
+      // The column title has gone, so the box says what it is.
+      &::before {
+        content: attr(data-title);
+      }
+    }
+    .name.in-column {
+      display: inline;
+    }
+    .word {
+      display: none;
+    }
+  }
+}
+
+// A short window cannot spare the room: tighten the strip so the layers stay in view.
+@media (max-height: 760px) {
+  .lopa {
+    .lopa-pinned {
+      padding-block: $spacing-03;
+    }
+    .term small {
+      display: none;
+    }
+  }
+}
+
+.lopa-empty {
+  max-width: 560px;
+  padding: $spacing-07 $page-edge;
+
+  h1 {
+    font-size: 28px;
+    font-weight: 400;
+    margin: 0 0 $spacing-05;
+  }
+  p {
+    margin: 0 0 $spacing-05;
+  }
+}

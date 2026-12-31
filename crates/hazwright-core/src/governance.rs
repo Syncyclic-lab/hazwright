@@ -245,7 +245,7 @@ fn question(id: &str, prompt: &str) -> ChecklistQuestion {
     }
 }
 
-/// Default OSHA 1910.119(e)-style checklists matching `ui/src/governance.ts`.
+/// Default OSHA 1910.119(e)-style checklists matching `ui/src/study/governance.ts`.
 pub fn default_checklists() -> Vec<Checklist> {
     vec![
         Checklist {
@@ -301,7 +301,7 @@ impl Default for GovernanceData {
     }
 }
 
-// ---- Edits (matches `ui/src/governance.ts` `GovernanceEdit`) ----
+// ---- Edits (matches `ui/src/study/governance.ts` `GovernanceEdit`) ----
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "change", rename_all = "camelCase")]
