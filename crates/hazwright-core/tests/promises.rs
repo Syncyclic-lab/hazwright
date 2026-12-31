@@ -271,7 +271,12 @@ fn an_edit_in_a_ten_thousand_row_study_takes_under_50_ms() {
     let mut study = Study::open(&path).unwrap();
     let mut times: Vec<Duration> = (0..20)
         .map(|i| {
-            let action = Action::AddItem { scenario: format!("s{i}"), kind: Kind::Safeguard, text: format!("New {i}") };
+            let action = Action::AddItem {
+                scenario: format!("s{i}"),
+                kind: Kind::Safeguard,
+                text: format!("New {i}"),
+                values: Default::default(),
+            };
             let start = Instant::now();
             study.apply(action).unwrap();
             start.elapsed()

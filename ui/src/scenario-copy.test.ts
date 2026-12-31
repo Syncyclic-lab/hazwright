@@ -330,6 +330,48 @@ describe('single-cell copy/cut/paste', () => {
     expect(appendActions).toEqual([{ do: 'addItem', scenario: 's2', kind: 'safeguard', text: 'High level alarm LAH-101' }]);
   });
 
+  test('a cut recommendation carries its status, owner and due date to the paste', () => {
+    const tracked = { status: 'Closed', owner: 'Ann', due: '2027-01-31' };
+    const entries = toEntries([
+      entry('cause', 'c1', { text: 'Pump stops' }),
+      entry('scenario', 's1', { parent: 'c1' }),
+      entry('scenario', 's2', { parent: 'c1', position: 1 }),
+      entry('recommendation', 'blank', { text: ' ', values: { status: 'Open' } }),
+      entry('recommendation', 'rec1', { text: 'Add trip', values: tracked }),
+      entry('safeguard', 'sg1', { text: 'PSV-101' }),
+      entry('link', 'lk0', { parent: 's1', item: 'blank' }),
+      entry('link', 'lk1', { parent: 's1', item: 'rec1', position: 1 }),
+      entry('link', 'lk2', { parent: 's1', item: 'sg1', position: 2 }),
+    ]);
+    const index = buildIndex(entries);
+    const cut = (cell: string, columnId: string) =>
+      captureCellClipboard(entries, index, columns, matrix, { cell, causeId: 'c1', scenarioId: 's1', columnId }, 'cut')!
+        .payload;
+    const paste = (clip: ReturnType<typeof cut>, kind: string, columnId: string) =>
+      buildCellPasteActions(
+        clip,
+        { cell: `add:${kind}:s2`, causeId: 'c1', scenarioId: 's2', columnId },
+        entries,
+        index,
+        columns,
+        matrix,
+      );
+    const added = { do: 'addItem', scenario: 's2', kind: 'recommendation', text: 'Add trip', values: tracked };
+
+    const single = cut('lk1:rec1', 'recommendations');
+    expect(paste(single, 'recommendation', 'recommendations')).toEqual([added]);
+    const whole = cut('add:recommendation:s1', 'recommendations');
+    expect(paste(whole, 'recommendation', 'recommendations')).toEqual([added]);
+
+    // Action tracking means nothing on a safeguard, and an item without values sends none.
+    expect(paste(single, 'safeguard', 'safeguards')).toEqual([
+      { do: 'addItem', scenario: 's2', kind: 'safeguard', text: 'Add trip' },
+    ]);
+    expect(paste(cut('lk2:sg1', 'safeguards'), 'safeguard', 'safeguards')).toEqual([
+      { do: 'addItem', scenario: 's2', kind: 'safeguard', text: 'PSV-101' },
+    ]);
+  });
+
   test('copies/cuts a risk cell and remaps stage keys when pasting Before -> After', () => {
     const { entries, index } = buildStudy();
     const res = captureCellClipboard(

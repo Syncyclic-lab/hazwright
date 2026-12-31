@@ -31,6 +31,8 @@ export type CellClipboard = {
   /** Human-readable text for custom list columns when pasted into text columns. */
   displayText?: string;
   items?: string[];
+  /** Status, owner, due date and so on of each entry in `items`, in the same order. */
+  itemValues?: Record<string, string>[];
   singleItem?: boolean;
   riskStageId?: string;
   riskValues?: Record<string, string>;
@@ -61,7 +63,7 @@ const shortPreview = (raw: string, max = 32) => {
   return clean.length > max ? `${clean.slice(0, max)}…` : clean;
 };
 
-function resolveLinkedCell(entries: Entries, cell: string): { linkId: string; itemId: string; kind: ItemKind; text: string } | null {
+function resolveLinkedCell(entries: Entries, cell: string): { linkId: string; itemId: string; kind: ItemKind; text: string; values: Record<string, string> } | null {
   if (!cell || cell.startsWith('add:') || cell.includes(':col:') || cell.includes(':risk:')) return null;
   const colon = cell.indexOf(':');
   if (colon <= 0) return null;
@@ -70,7 +72,7 @@ function resolveLinkedCell(entries: Entries, cell: string): { linkId: string; it
   const link = entries.get(linkId);
   const item = entries.get(itemId);
   if (link?.kind === 'link' && item && (item.kind === 'safeguard' || item.kind === 'recommendation')) {
-    return { linkId: link.id, itemId: item.id, kind: item.kind, text: item.text };
+    return { linkId: link.id, itemId: item.id, kind: item.kind, text: item.text, values: item.values };
   }
   return null;
 }
@@ -162,6 +164,7 @@ export function captureCellClipboard(
           sourceRef,
           text: linkedCell.text,
           items: [linkedCell.text],
+          itemValues: [{ ...linkedCell.values }],
           singleItem: true,
           preview: shortPreview(linkedCell.text),
         },
@@ -169,7 +172,8 @@ export function captureCellClipboard(
       };
     }
     const linked = linkedItems(entries, index, scenario.id, itemKind);
-    const items = linked.map((x) => x.item.text).filter((t) => t.trim() !== '');
+    const worded = linked.filter((x) => x.item.text.trim() !== '');
+    const items = worded.map((x) => x.item.text);
     const preview =
       items.length === 0
         ? '(empty)'
@@ -185,6 +189,7 @@ export function captureCellClipboard(
         sourceRef,
         text: items.join('; '),
         items,
+        itemValues: worded.map((x) => ({ ...x.item.values })),
         singleItem: false,
         preview,
       },
@@ -294,11 +299,23 @@ export function buildCellPasteActions(
     const existing = new Set(
       linkedItems(entries, index, target.scenarioId, itemKind).map((x) => x.item.text.trim().toLowerCase()),
     );
+    // Used only if the item is gone (cut from its last scenario); one that still exists keeps its own.
+    const valuesOf = new Map<string, Record<string, string>>();
+    if (clip.kind === target.columnId) {
+      clip.items?.forEach((text, i) => valuesOf.set(text.trim(), clip.itemValues?.[i] ?? {}));
+    }
     const actions: Action[] = [];
     for (const text of texts) {
       if (!existing.has(text.toLowerCase())) {
         existing.add(text.toLowerCase());
-        actions.push({ do: 'addItem', scenario: target.scenarioId, kind: itemKind, text });
+        const values = valuesOf.get(text) ?? {};
+        actions.push({
+          do: 'addItem',
+          scenario: target.scenarioId,
+          kind: itemKind,
+          text,
+          ...(Object.keys(values).length ? { values: { ...values } } : {}),
+        });
       }
     }
     return actions;

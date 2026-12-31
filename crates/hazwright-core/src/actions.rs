@@ -175,10 +175,13 @@ pub enum Action {
         json: String,
     },
     /// Adds a safeguard or recommendation, reusing one with the same wording.
+    /// `values` (status, owner, due date) go on a new item only; a reused one keeps its own.
     AddItem {
         scenario: String,
         kind: Kind,
         text: String,
+        #[serde(default)]
+        values: Values,
     },
     /// Rewords the item behind a link, in every scenario or only in this one.
     EditItem {
@@ -406,7 +409,7 @@ fn apply_in_step(step: &mut Step, action: Action) -> Result<()> {
         Action::Governance { edit } => governance::apply(step, edit),
         Action::SetSection { section, json } => setup::write_section(step, &section, &json),
         Action::UseSetup { json } => template::apply(step, &json),
-        Action::AddItem { scenario, kind, text } => {
+        Action::AddItem { scenario, kind, text, values } => {
             expect_kind(step, &scenario, Kind::Scenario)?;
             if !kind.is_item() {
                 return Err(Error::WrongKind);
@@ -415,7 +418,7 @@ fn apply_in_step(step: &mut Step, action: Action) -> Result<()> {
             if cleaned.is_empty() {
                 return Ok(());
             }
-            let item = find_or_add_item(step, kind, &cleaned)?;
+            let item = find_or_add_item(step, kind, &cleaned, values)?;
             if step.is_linked(&scenario, &item)? {
                 return Ok(());
             }
@@ -544,20 +547,7 @@ fn link_items(step: &mut Step, scenario_id: &str, items: Vec<ScenarioItem>) -> R
         if cleaned.is_empty() {
             continue;
         }
-        let item_id = find_or_add_item(step, item_spec.kind, &cleaned)?;
-        if !item_spec.values.is_empty() {
-            let before = step.get(&item_id)?;
-            let mut updated = before.clone();
-            for (key, value) in item_spec.values {
-                let v = clean(&value);
-                if v.is_empty() {
-                    updated.values.remove(&key);
-                } else {
-                    updated.values.insert(key, v);
-                }
-            }
-            step.replace(before, updated)?;
-        }
+        let item_id = find_or_add_item(step, item_spec.kind, &cleaned, item_spec.values)?;
         if !step.is_linked(scenario_id, &item_id)? {
             let mut link = Record::new(Kind::Link, Some(scenario_id), "");
             link.item = Some(item_id);
@@ -684,7 +674,9 @@ fn find_item(step: &Step, kind: Kind, cleaned: &str) -> Result<Option<String>> {
     step.find_item_id(kind.as_str(), cleaned, &key)
 }
 
-fn find_or_add_item(step: &mut Step, kind: Kind, cleaned: &str) -> Result<String> {
+/// `values` go on a new item only. An item that already exists keeps its own, so pasting
+/// an old copy never undoes its status, owner or due date.
+fn find_or_add_item(step: &mut Step, kind: Kind, cleaned: &str, values: Values) -> Result<String> {
     if let Some(id) = find_item(step, kind, cleaned)? {
         return Ok(id);
     }
@@ -692,6 +684,7 @@ fn find_or_add_item(step: &mut Step, kind: Kind, cleaned: &str) -> Result<String
     if kind == Kind::Recommendation {
         item.values.insert("status".into(), "Open".into());
     }
+    item.values.extend(cleaned_values(values));
     let id = item.id.clone();
     step.insert_new(item)?;
     Ok(id)

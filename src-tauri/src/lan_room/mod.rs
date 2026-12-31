@@ -659,6 +659,15 @@ mod tests {
     }
 
     #[test]
+    fn lan_guests_cannot_send_values_with_add_item() {
+        let mut action = json!({ "do": "addItem", "scenario": "s1", "kind": "recommendation", "text": "Add trip" });
+        let allowed = |v: &Value| http::is_allowed_remote_action(&serde_json::from_value(v.clone()).unwrap());
+        assert!(allowed(&action));
+        action["values"] = json!({ "status": "Closed", "owner": "Guest" });
+        assert!(!allowed(&action));
+    }
+
+    #[test]
     fn lan_room_single_controller_scribe_lock_and_cell_key_validation() {
         let hub = LanRoomHub::default();
         hub.push_room_data(json!({ "title": "Unit 100 HAZOP" }));

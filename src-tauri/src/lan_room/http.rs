@@ -31,6 +31,10 @@ pub(super) struct EditBody {
 }
 
 pub(super) fn is_allowed_remote_action(action: &Action) -> bool {
+    // `values` would let a guest set a status, owner or due date. Only the scribe's paste sends them.
+    if matches!(action, Action::AddItem { values, .. } if !values.is_empty()) {
+        return false;
+    }
     matches!(
         action,
         Action::SetText { .. }

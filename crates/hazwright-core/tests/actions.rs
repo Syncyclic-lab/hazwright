@@ -55,7 +55,7 @@ impl Bench {
     }
     fn guard(&mut self, cause: &str, text: &str) {
         let scenario = self.scenario(cause);
-        self.run(Action::AddItem { scenario, kind: Kind::Safeguard, text: text.into() });
+        self.run(Action::AddItem { scenario, kind: Kind::Safeguard, text: text.into(), values: Default::default() });
     }
     /// The safeguards shown against one cause's first consequence.
     fn guards(&self, cause: &str) -> Vec<String> {
@@ -117,7 +117,12 @@ fn a_safeguard_and_a_recommendation_may_share_wording() {
     let mut b = Bench::new(&["A"]);
     b.guard("A", "Add alarm");
     let scenario = b.scenario("A");
-    b.run(Action::AddItem { scenario, kind: Kind::Recommendation, text: "Add alarm".into() });
+    b.run(Action::AddItem {
+        scenario,
+        kind: Kind::Recommendation,
+        text: "Add alarm".into(),
+        values: Default::default(),
+    });
     assert_eq!((b.of(Kind::Safeguard).len(), b.of(Kind::Recommendation).len()), (1, 1));
 }
 
@@ -222,7 +227,8 @@ fn an_edit_that_changes_nothing_leaves_no_undo_step() {
 fn a_failed_action_changes_nothing() {
     let mut b = Bench::new(&["A"]);
     let before = b.sorted();
-    let wrong = Action::AddItem { scenario: b.id("Drum"), kind: Kind::Safeguard, text: "x".into() };
+    let wrong =
+        Action::AddItem { scenario: b.id("Drum"), kind: Kind::Safeguard, text: "x".into(), values: Default::default() };
     assert!(matches!(b.study.apply(wrong), Err(Error::WrongKind)));
     assert!(matches!(b.study.apply(Action::Delete { id: "gone".into() }), Err(Error::MissingRecord)));
     assert_eq!(b.sorted(), before);
@@ -273,6 +279,7 @@ fn one_hundred_mixed_actions_undo_and_redo_exactly() {
                 scenario: id,
                 kind: if n == 7 { Kind::Safeguard } else { Kind::Recommendation },
                 text: format!("Guard {}", turn % 5),
+                values: Default::default(),
             },
         };
         if !b.study.apply(action).unwrap().changes.is_empty() {

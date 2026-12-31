@@ -79,7 +79,8 @@ export type Action =
     }
   | { do: 'batch'; label: string; actions: Action[] }
   | { do: 'useSetup'; json: string }
-  | { do: 'addItem'; scenario: string; kind: ItemKind; text: string }
+  /** `values` go on a newly created item only; one that already exists keeps its own. */
+  | { do: 'addItem'; scenario: string; kind: ItemKind; text: string; values?: Record<string, string> }
   | { do: 'editItem'; link: string; text: string; everywhere: boolean }
   | { do: 'delete'; id: string }
   | { do: 'move'; id: string; by: number }

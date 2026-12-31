@@ -98,7 +98,12 @@ impl Bench {
         (cause_id, ids)
     }
     fn guard(&mut self, scenario: &str, text: &str) {
-        self.run(Action::AddItem { scenario: scenario.into(), kind: Kind::Safeguard, text: text.into() });
+        self.run(Action::AddItem {
+            scenario: scenario.into(),
+            kind: Kind::Safeguard,
+            text: text.into(),
+            values: Default::default(),
+        });
     }
     fn guards(&self, scenario: &str) -> Vec<String> {
         let all = self.all();
@@ -294,7 +299,8 @@ fn consequences_only_go_under_a_cause() {
     assert!(matches!(b.study.apply(under("gone".into())), Err(Error::MissingRecord)));
     // Safeguards go on a consequence, never on the cause.
     let cause = b.cause_id("A");
-    let wrong = Action::AddItem { scenario: cause, kind: Kind::Safeguard, text: "x".into() };
+    let wrong =
+        Action::AddItem { scenario: cause, kind: Kind::Safeguard, text: "x".into(), values: Default::default() };
     assert!(matches!(b.study.apply(wrong), Err(Error::WrongKind)));
     assert_eq!(b.sorted(), before);
 }
@@ -679,9 +685,12 @@ fn random_cause_actions_keep_every_cause_with_a_consequence() {
                     Action::MergeCauses { into: into.id, from }
                 }
                 9 => Action::SetText { id: pick_cause(r), field: Field::Text, value: format!("Reworded {turn}") },
-                10 => {
-                    Action::AddItem { scenario: pick_scenario(r), kind: Kind::Safeguard, text: format!("G{}", r % 5) }
-                }
+                10 => Action::AddItem {
+                    scenario: pick_scenario(r),
+                    kind: Kind::Safeguard,
+                    text: format!("G{}", r % 5),
+                    values: Default::default(),
+                },
                 _ => Action::SetValues { id: pick_scenario(r), values: values(&[("risk.before.l", "l2")]) },
             }
         };
@@ -798,4 +807,63 @@ fn copy_scenario_to_copies_into_another_cause_and_deviation() {
     assert_eq!(b.children(&new_s).len(), 1);
     b.check();
     b.undo_redo(&before);
+}
+
+fn recommendation(b: &Bench, text: &str) -> Record {
+    b.of(Kind::Recommendation).into_iter().find(|r| r.text == text).unwrap()
+}
+
+/// A cause as the clipboard sends it, with one recommendation and its captured values.
+fn paste_with_recommendation(deviation: &str, cause: &str, captured: Values) -> Action {
+    Action::AddScenario {
+        deviation: deviation.into(),
+        after: None,
+        cause: cause.into(),
+        consequence: None,
+        values: Values::new(),
+        items: vec![ScenarioItem { kind: Kind::Recommendation, text: "Add trip".into(), values: captured }],
+        cause_values: Values::new(),
+        more: Vec::new(),
+    }
+}
+
+#[test]
+fn pasting_a_cause_keeps_the_tracking_of_a_recommendation_that_exists() {
+    let mut b = Bench::new();
+    let deviation = b.deviation("High level");
+    let captured = values(&[("status", "In progress"), ("owner", "Ann"), ("due", "2027-01-31")]);
+    b.run(paste_with_recommendation(&deviation, "Pump stops", captured.clone()));
+    assert_eq!(recommendation(&b, "Add trip").values, captured, "a new item takes the captured values");
+
+    let closed = values(&[("status", "Closed"), ("owner", "Bob"), ("due", "2027-02-28")]);
+    let id = recommendation(&b, "Add trip").id;
+    b.run(Action::SetValues { id, values: closed.clone() });
+    b.run(paste_with_recommendation(&deviation, "Pump stops again", captured));
+    assert_eq!(b.of(Kind::Recommendation).len(), 1);
+    assert_eq!(recommendation(&b, "Add trip").values, closed, "an existing item keeps its own values");
+}
+
+#[test]
+fn add_item_uses_values_only_for_a_new_item() {
+    let mut b = Bench::new();
+    let deviation = b.deviation("High level");
+    let (_, ids) = b.cause(&deviation, "Pump stops", &["Overfills", "Overheats"]);
+    let add_item = |scenario: &str, pairs: &[(&str, &str)]| Action::AddItem {
+        scenario: scenario.into(),
+        kind: Kind::Recommendation,
+        text: "Add trip".into(),
+        values: values(pairs),
+    };
+    let own = [("status", "Closed"), ("owner", "Ann")];
+    b.run(add_item(&ids[0], &own));
+    assert_eq!(recommendation(&b, "Add trip").values, values(&own));
+
+    b.run(add_item(&ids[1], &[("status", "Open"), ("owner", "Bob"), ("due", "2027-01-31")]));
+    assert_eq!(b.guards(&ids[1]), ["Add trip"]);
+    assert_eq!(recommendation(&b, "Add trip").values, values(&own));
+
+    // Older callers send no values: a new recommendation still starts as Open.
+    let json = serde_json::json!({"do": "addItem", "scenario": ids[0], "kind": "recommendation", "text": "Add alarm"});
+    b.run(serde_json::from_value(json).unwrap());
+    assert_eq!(recommendation(&b, "Add alarm").values, values(&[("status", "Open")]));
 }

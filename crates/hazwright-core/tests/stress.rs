@@ -197,10 +197,18 @@ fn timings(rows: usize, causes: usize, nodes: Option<usize>, label: &str) {
             more: Vec::new(),
         },
     );
-    run("add a new safeguard", Action::AddItem { scenario: "s1".into(), kind: Kind::Safeguard, text: text() });
+    run(
+        "add a new safeguard",
+        Action::AddItem { scenario: "s1".into(), kind: Kind::Safeguard, text: text(), values: Default::default() },
+    );
     run(
         "reuse a safeguard",
-        Action::AddItem { scenario: "s2".into(), kind: Kind::Safeguard, text: "LSHH-5 trip closes inlet valve".into() },
+        Action::AddItem {
+            scenario: "s2".into(),
+            kind: Kind::Safeguard,
+            text: "LSHH-5 trip closes inlet valve".into(),
+            values: Default::default(),
+        },
     );
     run(
         "reword a shared safeguard everywhere",
@@ -280,6 +288,7 @@ fn a_long_meeting_of_5000_entries() {
                 scenario: scenario.clone(),
                 kind: Kind::Safeguard,
                 text: format!("Safeguard {}", i % 300),
+                values: Default::default(),
             },
         };
         let (patch, took) = time(|| study.apply(action).unwrap());
@@ -326,7 +335,12 @@ fn what_tidying_after_each_save_costs() {
     let mut study = Study::open(&path).unwrap();
     let (mut saves, mut tidies, mut copies, mut copy_tidies) = (vec![], vec![], vec![], vec![]);
     for i in 0..200 {
-        let action = Action::AddItem { scenario: format!("s{i}"), kind: Kind::Safeguard, text: format!("New {i}") };
+        let action = Action::AddItem {
+            scenario: format!("s{i}"),
+            kind: Kind::Safeguard,
+            text: format!("New {i}"),
+            values: Default::default(),
+        };
         saves.push(time(|| study.apply(action).unwrap()).1);
         tidies.push(time(|| study.tidy().unwrap()).1);
         copies.push(time(|| study.save_draft(Some("half typed words")).unwrap()).1);
@@ -389,7 +403,7 @@ fn random_action(state: &State, rng: &mut Rng) -> Action {
         }
         4 => Action::CopyScenario { id: pick(state, rng, Kind::Scenario) },
         5 => Action::SetText { id: pick(state, rng, Kind::Scenario), field: Field::Detail, value: text },
-        6..=8 => Action::AddItem { scenario: pick(state, rng, Kind::Scenario), kind, text },
+        6..=8 => Action::AddItem { scenario: pick(state, rng, Kind::Scenario), kind, text, values: Default::default() },
         9 | 10 => Action::EditItem { link: pick(state, rng, Kind::Link), text, everywhere: rng.below(2) == 0 },
         11 => {
             let kind = [Kind::Node, Kind::Deviation, Kind::Scenario, Kind::Scenario, Kind::Link][rng.below(5)];
@@ -480,6 +494,7 @@ fn changing_capitals_in_one_place_only() {
                 scenario: patch.changes[0].id.clone(),
                 kind: Kind::Safeguard,
                 text: "lshh-103 trip".into(),
+                values: Default::default(),
             })
             .unwrap();
     }
