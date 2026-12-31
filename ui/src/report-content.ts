@@ -18,7 +18,7 @@ import { attachmentsOf, formatAttachmentsForReport, revalidationOf } from './rev
 import { chipText, matrixOf, rankAt, ratingOf, textOn, type Level, type Matrix, type RiskLevel } from './risk';
 import { buildAttendanceMatrix, PARKING_LOT_CATEGORY_LABELS, sessionsOf } from './session-log';
 import { filledCauseGroups } from './study-walk';
-import { auditLopaSheetTagIndependence, buildSceRegister } from './tags';
+import { buildSceRegister, formatIndependenceJustification } from './tags';
 
 export type Run = { text: string; bold?: boolean; muted?: boolean; color?: string };
 /**
@@ -239,11 +239,18 @@ function lopaBlocks({ entries, index, matrix, refs, sheets }: Study): Block[] {
   const credit = (pfd: number) => (!Number.isFinite(pfd) ? '' : !factor ? scientific(pfd) : pfd > 0 ? times(1 / pfd).slice(0, -1) : '');
   const sevMap = new Map(matrix.severities.map((s) => [s.id, s])), extra = setup.columns.filter((c) => !c.hidden), out: Block[] = [];
 
-  sheets.forEach(({ sheet, input, verdict }, i) => {
+  sheets.forEach(({ sheet, input, verdict, independenceWarnings }, i) => {
     const sev = sevMap.get(sheet.values[KEY.severity] ?? ''), from = causeOf(entries, sheet), ref = from?.cause && refs.get(from.cause.id), sum = sumOf(input, setup);
     const facts: [string, string][] = [['Consequence', sheet.detail], ['Severity', sev ? `${sev.code}  ${sev.name}` : ''], ['Initiating event', sheet.values[KEY.event] ?? ''], ['How often it happens', perYear(sum.frequency)], ['Target', perYear(input.target)], ['From the HAZOP', ref ? `Scenario ${ref}` : ''], ...extra.map((c): [string, string] => [c.name, ownText(c, sheet)])];
     const mods = rowsOf(index, sheet.id, 'modifier'), layers = rowsOf(index, sheet.id, 'layer');
-    const ans = verdict.state === 'met' ? `Target met. Mitigated frequency ${perYear(verdict.mitigated)}.` : verdict.state === 'short' ? `Gap: ${times(verdict.factor)} more risk reduction needed (${silFor(verdict.factor)}). Mitigated frequency ${perYear(verdict.mitigated)}.` : `Not finished: ${verdict.reason}.`;
+    const ans =
+      verdict.state === 'met'
+        ? `Target met. Mitigated frequency ${perYear(verdict.mitigated)}.`
+        : verdict.state === 'check'
+          ? `Check independence — ${verdict.reason} Mitigated frequency ${perYear(verdict.mitigated)}.`
+          : verdict.state === 'short'
+            ? `Gap: ${times(verdict.factor)} more risk reduction needed (${silFor(verdict.factor)}). Mitigated frequency ${perYear(verdict.mitigated)}.`
+            : `Not finished: ${verdict.reason}.`;
     out.push(hdg(2, `LOPA ${i + 1}: ${sheet.text}`), tbl([0.22, 0.58], undefined, facts.filter(([, v]) => v).map(([n, v]) => ({ cells: [cell(n, { bold: true }), cell(v)] }))));
     if (setup.showModifiers && mods.length) out.push(tbl([0.62, 0.18], [setup.names.modifiers, 'Chance'], mods.map((m) => ({ cells: [cell(m.text), cell(m.values[KEY.chance] ?? '')] }))));
     out.push(
@@ -253,8 +260,12 @@ function lopaBlocks({ entries, index, matrix, refs, sheets }: Study): Block[] {
       txt(ans, { bold: true }),
     );
     if (verdict.state !== 'incomplete') for (const w of verdict.warnings) out.push(txt(`Check: ${w}.`, { muted: true }));
-    for (const tw of auditLopaSheetTagIndependence(sheet, from?.text ?? '', index, setup)) {
-      out.push(txt(`Independence warning: ${tw.message}`, { bold: tw.severity === 'error', muted: tw.severity !== 'error' }));
+    for (const tw of independenceWarnings) {
+      if (tw.resolved) {
+        out.push(txt(`Independence justified (${tw.tagOrFamily}): ${formatIndependenceJustification(tw)}`, { muted: true }));
+      } else {
+        out.push(txt(`Independence warning: ${tw.message}`, { bold: tw.severity === 'error', muted: tw.severity !== 'error' }));
+      }
     }
     if (factor && sum.mitigated !== null) out.push(txt('Risk reduction factors multiply: a higher number is better.', { muted: true }));
   });

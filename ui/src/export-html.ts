@@ -8,6 +8,7 @@ import { linkedItems, type Entries, type ItemKind } from './model';
 import { normHex } from './ooxml';
 import { columnText, lettered, read, reportColumns, studyCountLabel } from './report-content';
 import { rankAt, ratingOf, textOn, type Matrix, type RiskLevel } from './risk';
+import { formatIndependenceJustification } from './tags';
 
 export type SceAppendixRow = Record<string, string | undefined>;
 export type MocAppendixRow = Record<string, string | undefined>;
@@ -183,14 +184,27 @@ export function makeInteractiveHtmlReport(entries: Entries, studyTitle: string, 
 
   const lopaSetup = lopaOf(entries), sevMap = new Map(matrix.severities.map((s) => [s.id, s])), lopaRows: string[] = [];
   let lopaGaps = 0;
-  sheets.forEach(({ sheet, input, verdict }, i) => {
+  sheets.forEach(({ sheet, input, verdict, independenceWarnings }, i) => {
     if (verdict.state === 'short') lopaGaps++;
     const from = causeOf(entries, sheet), lRef = from?.cause ? (refs.get(from.cause.id) ?? '') : '', ni = from?.cause ? scenarioNode.get(from.cause.id) : undefined;
     const sev = sevMap.get(sheet.values[KEY.severity] ?? ''), sum = sumOf(input, lopaSetup);
     const layers = rowsOf(index, sheet.id, 'layer').map((l) => { const g = layerInput(l, lopaSetup); if (notCounted(g, lopaSetup)) return ''; const pfd = asChance(g.pfd); return pfd === null ? l.text : `${l.text} (${lopaSetup.numbers === 'factor' ? `RRF ${times(1 / pfd)}` : `PFD ${scientific(pfd)}`})`; }).filter(Boolean).join('\n');
-    const vt = verdict.state === 'met' ? 'Target met' : verdict.state === 'short' ? `Short by ${times(verdict.factor)}` : `Incomplete: ${verdict.reason}`;
+    const vt =
+      verdict.state === 'met'
+        ? 'Target met'
+        : verdict.state === 'check'
+          ? 'Check independence'
+          : verdict.state === 'short'
+            ? `Short by ${times(verdict.factor)}`
+            : `Incomplete: ${verdict.reason}`;
     const sil = verdict.state === 'short' ? silFor(verdict.factor) : '—', vc = verdict.state === 'met' ? 'status-closed' : verdict.state === 'short' ? 'status-gap' : 'status-open', ev = sheet.values[KEY.event] ?? '';
-    lopaRows.push(`<tr data-row="lopa" data-node="${esc(ni?.nodeId ?? '')}" data-status="${esc(verdict.state)}" data-search="${esc(`LOPA ${i + 1} ${sheet.text} ${lRef} ${ni?.nodeLabel ?? ''} ${sheet.detail} ${ev} ${layers} ${vt} ${sil}`.toLowerCase())}"><td class="mono nowrap">LOPA ${i + 1}</td><td><strong>${esc(sheet.text || `LOPA ${i + 1}`)}</strong></td><td class="mono nowrap">${esc(lRef || '—')}</td><td>${esc(sheet.detail)}</td><td class="nowrap">${esc(sev ? `${sev.code} ${sev.name}` : '—')}</td><td>${esc(ev)}</td><td class="mono nowrap">${esc(fmtVal(sum.frequency, lopaSetup))}</td><td class="mono nowrap">${esc(fmtVal(input.target, lopaSetup))}</td><td class="pre-wrap">${esc(layers)}</td><td class="mono nowrap">${esc(fmtVal(verdict.state === 'incomplete' ? null : verdict.mitigated, lopaSetup))}</td><td><span class="status-pill ${vc}">${esc(vt)}</span></td><td class="nowrap">${esc(sil)}</td></tr>`);
+    const notes = [
+      ...(verdict.state === 'incomplete' ? [] : verdict.warnings),
+      ...independenceWarnings.map((w) =>
+        w.resolved ? `Independence justified (${w.tagOrFamily}): ${formatIndependenceJustification(w)}` : w.message,
+      ),
+    ].join('\n');
+    lopaRows.push(`<tr data-row="lopa" data-node="${esc(ni?.nodeId ?? '')}" data-status="${esc(verdict.state)}" data-search="${esc(`LOPA ${i + 1} ${sheet.text} ${lRef} ${ni?.nodeLabel ?? ''} ${sheet.detail} ${ev} ${layers} ${vt} ${sil} ${notes}`.toLowerCase())}"><td class="mono nowrap">LOPA ${i + 1}</td><td><strong>${esc(sheet.text || `LOPA ${i + 1}`)}</strong></td><td class="mono nowrap">${esc(lRef || '—')}</td><td>${esc(sheet.detail)}</td><td class="nowrap">${esc(sev ? `${sev.code} ${sev.name}` : '—')}</td><td>${esc(ev)}</td><td class="mono nowrap">${esc(fmtVal(sum.frequency, lopaSetup))}</td><td class="mono nowrap">${esc(fmtVal(input.target, lopaSetup))}</td><td class="pre-wrap">${esc(layers)}</td><td class="mono nowrap">${esc(fmtVal(verdict.state === 'incomplete' ? null : verdict.mitigated, lopaSetup))}</td><td><span class="status-pill ${vc}">${esc(vt)}</span></td><td class="nowrap">${esc(sil)}</td><td class="pre-wrap">${esc(notes || '—')}</td></tr>`);
   });
 
   const fmtAns = (q: ChecklistQuestion) => {
@@ -296,7 +310,7 @@ export function makeInteractiveHtmlReport(entries: Entries, studyTitle: string, 
     `<div class="card"><div class="card-head"><h2 class="card-title">Scenario Distribution by Risk Band</h2></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Risk Band</th><th class="num">${esc(preLbl)}</th><th class="num">${esc(postLbl)}</th><th>Required Action</th></tr></thead><tbody>${[...matrix.risks].reverse().map((r) => `<tr><td>${badge(r.name, r.color)}</td><td class="num">${preBands.get(r.name) ?? 0}</td><td class="num">${postBands.get(r.name) ?? 0}</td><td>${esc(r.action)}</td></tr>`).join('')}<tr><td class="muted">Not rated</td><td class="num">${unPre}</td><td class="num">${unPost}</td><td class="muted">—</td></tr></tbody></table></div></div></section>` +
     panelTbl('hazop', 'HAZOP Scenarios', 'hw-scenarios-table', ['No.', 'Node', 'Deviation', 'Cause', ...causeSideCols.map((c) => c.name), 'Consequence', preLbl, 'Safeguards', postLbl, 'Recommendations', 'LOPA Notes', ...rightExtraCols.map((c) => c.name)], scenBodies, 'No HAZOP scenarios recorded.', true) +
     panelTbl('actions', 'Action Register', 'hw-actions-table', ['Ref', 'Recommendation', 'Priority', 'Owner', 'Status', 'Due Date', 'Closure Date', 'Closure Notes', 'Linked Causes', 'Nodes', 'LOPA Status'], actRows, 'No recommendations recorded.') +
-    panelTbl('lopa', 'LOPA Summary', 'hw-lopa-table', ['Sheet', 'Title', 'Cause Ref', 'Consequence', 'Severity', 'Initiating Event', 'Frequency', 'Target', 'Counted Layers', 'Mitigated', 'Verdict', 'SIL Band'], lopaRows, 'No LOPA sheets recorded in this study.') +
+    panelTbl('lopa', 'LOPA Summary', 'hw-lopa-table', ['Sheet', 'Title', 'Cause Ref', 'Consequence', 'Severity', 'Initiating Event', 'Frequency', 'Target', 'Counted Layers', 'Mitigated', 'Verdict', 'SIL Band', 'Warnings / Notes'], lopaRows, 'No LOPA sheets recorded in this study.') +
     `${checklists.length ? `<section class="tab-panel" data-panel="checklists">${checklistsHtml}</section>` : ''}` +
     `${diagrams.length ? `<section class="tab-panel" data-panel="bowties">${bowtiesHtml}</section>` : ''}` +
     `${assessments.length ? `<section class="tab-panel" data-panel="methodologies">${methodologiesHtml}</section>` : ''}` +

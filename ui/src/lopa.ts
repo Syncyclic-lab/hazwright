@@ -10,6 +10,7 @@
 import type { Column } from './columns';
 import type { Entries, Entry, Index } from './model';
 import { matrixOf, type Matrix, type Named } from './risk';
+import { auditLopaSheetTagIndependence, unresolvedIndependenceWarnings } from './tags';
 
 // ---- the team's settings, which crates/hazwright-core/src/lopa.rs alone changes ----
 
@@ -189,10 +190,29 @@ export function notCounted(layer: LayerInput, setup: LopaSetup): string | null {
   return missing.length ? `Not ticked: ${missing.map((check) => check.name).join(', ')}` : null;
 }
 
+export const INDEPENDENCE_BLOCK_REASON =
+  'Numbers meet target, but an independence warning is open — stop crediting the layer or record why it is independent.';
+
 export type Verdict =
   | { state: 'incomplete'; reason: string }
   | { state: 'met'; mitigated: number; warnings: string[] }
+  | { state: 'check'; mitigated: number; warnings: string[]; reason: string; openIndependenceWarnings: number }
   | { state: 'short'; mitigated: number; factor: number; needs: string; warnings: string[] };
+
+/**
+ * Blocks a "met" verdict while one or more tag-independence warnings are unresolved,
+ * without altering the numerical LOPA math (mitigated frequency / RRF / gap factor).
+ */
+export function applyIndependence(verdict: Verdict, openWarningCount: number): Verdict {
+  if (verdict.state !== 'met' || openWarningCount <= 0) return verdict;
+  return {
+    state: 'check',
+    mitigated: verdict.mitigated,
+    warnings: verdict.warnings,
+    reason: INDEPENDENCE_BLOCK_REASON,
+    openIndependenceWarnings: openWarningCount,
+  };
+}
 
 /** Rounds away the tiny errors of computer arithmetic, so 100 does not show as 100.00000000000001. */
 const tidy = (value: number) => Number(value.toPrecision(12));
@@ -290,6 +310,7 @@ export const KEY = {
   from: 'lopa.from',
   pfd: 'lopa.pfd',
   chance: 'lopa.chance',
+  independentNote: 'lopa.independentNote',
   check: (id: string) => `lopa.check.${id}`,
 };
 
@@ -323,10 +344,11 @@ export function inputOf(setup: LopaSetup, matrix: Matrix, index: Index, sheet: E
   };
 }
 
-/** "Meets target", "Short by 50×" or "Not finished": the answer in a few words. */
+/** "Meets target", "Check independence", "Short by 50×" or "Not finished": the answer in a few words. */
 export function shortAnswer(verdict: Verdict): string {
   if (verdict.state === 'incomplete') return 'Not finished';
   if (verdict.state === 'met') return 'Meets target';
+  if (verdict.state === 'check') return 'Check independence';
   return `Short by ${times(verdict.factor)}`;
 }
 
@@ -336,7 +358,10 @@ export function summarize(entries: Entries, index: Index) {
   const matrix = matrixOf(entries);
   return sheetsOf(entries).map((sheet) => {
     const input = inputOf(setup, matrix, index, sheet);
-    return { sheet, input, verdict: assess(input, setup) };
+    const from = causeOf(entries, sheet);
+    const independenceWarnings = auditLopaSheetTagIndependence(sheet, from?.text ?? '', index, setup);
+    const verdict = applyIndependence(assess(input, setup), unresolvedIndependenceWarnings(independenceWarnings).length);
+    return { sheet, input, verdict, independenceWarnings };
   });
 }
 

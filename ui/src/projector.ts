@@ -129,6 +129,7 @@ function buildLopaScreen(entries: Entries, index: Index, sheetId?: string): Room
   const picked = (sheetId ? sheets.find((s) => s.sheet.id === sheetId) : undefined) ?? sheets[0]!;
   const setup = lopaSetupOf(entries);
   const freq = asFrequency(picked.input.frequency);
+  const openWarnings = picked.independenceWarnings.filter((w) => !w.resolved).map((w) => w.message);
   return {
     id: picked.sheet.id,
     title: picked.sheet.text || 'Untitled LOPA sheet',
@@ -139,6 +140,8 @@ function buildLopaScreen(entries: Entries, index: Index, sheetId?: string): Room
       picked.verdict.state === 'incomplete' ? 'Incomplete' : frequencyWords(picked.verdict.mitigated, setup.numbers),
     verdictState: picked.verdict.state,
     verdictText: shortAnswer(picked.verdict),
+    ...(picked.verdict.state === 'check' ? { verdictNote: picked.verdict.reason } : {}),
+    ...(openWarnings.length ? { independenceWarnings: openWarnings } : {}),
     layers: picked.input.layers.map((l) => ({
       name: l.name || 'Unnamed layer',
       pfd: `${setup.numbers === 'factor' ? 'RRF' : 'PFD'} ${shown(l.pfd, setup.numbers)}`,

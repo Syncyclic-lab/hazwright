@@ -356,4 +356,45 @@ describe('High-Risk Scenarios Register', () => {
     expect(html).toContain('class="reg-wording"');
     expect(html).toContain('reg-reword-btn');
   });
+
+  it('reports Check independence on LOPA gap pills while a tag independence warning is open, then restores Meets target once justified', () => {
+    const study = buildFixture();
+    // Add a duplicate PSV-202 layer on lopa2 (which currently meets target with 0.1 * 0.01 = 1e-3 <= 1e-3)
+    study.set(
+      'lay2',
+      entry('lay2', 'layer', {
+        parent: 'lopa2',
+        position: 0,
+        text: 'Primary PSV-202',
+        values: { [KEY.pfd]: '0.1', [KEY.check('ind')]: 'true' },
+      }),
+    );
+    study.set(
+      'lay2b',
+      entry('lay2b', 'layer', {
+        parent: 'lopa2',
+        position: 1,
+        text: 'Backup PSV-202',
+        values: { [KEY.pfd]: '0.1', [KEY.check('ind')]: 'true' },
+      }),
+    );
+
+    const openReg = buildRegisters(study);
+    const openPill = openReg.scenarios.find((s) => s.causeId === 'c3')?.lopaSheets[0];
+    expect(openPill?.state).toBe('check');
+    expect(openPill?.shortAnswer).toBe('Check independence');
+
+    // Recording justification restores Meets target
+    const lay2b = study.get('lay2b')!;
+    const resolvedStudy = new Map(study);
+    resolvedStudy.set('lay2b', {
+      ...lay2b,
+      values: { ...lay2b.values, 'lopa.independentNote': 'Separate physical relief valve' },
+    });
+    const resolvedReg = buildRegisters(resolvedStudy);
+    const resolvedPill = resolvedReg.scenarios.find((s) => s.causeId === 'c3')?.lopaSheets[0];
+    expect(resolvedPill?.state).toBe('met');
+    expect(resolvedPill?.shortAnswer).toBe('Meets target');
+  });
 });
+

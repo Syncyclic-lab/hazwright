@@ -319,6 +319,7 @@ table.sheet tr[data-scenario]:is(:hover, :focus-within) .row-bar {
     background: var(--hw-danger-tint);
     color: var(--hw-danger);
   }
+  &.check,
   &.incomplete {
     border-color: var(--hw-warn);
     background: var(--hw-warn-tint);

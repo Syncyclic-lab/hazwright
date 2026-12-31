@@ -305,3 +305,82 @@ describe('usualEventValues', () => {
     });
   });
 });
+
+describe('independence warnings blocking Target met without altering LOPA math', () => {
+  it('blocks Meets target while a double-counted tag warning is open, keeps math untouched, and resolves on uncredit or justification', async () => {
+    const { KEY, shortAnswer } = await import('./lopa');
+    const matrix = { severities: [{ id: 's1' }] };
+    const setup: LopaSetup = {
+      ...SETUP,
+      targets: { s1: 1e-4 },
+    };
+
+    const build = (opts: { uncreditSecond?: boolean; note?: string } = {}) => {
+      const entries = toEntries([
+        entry('setup:matrix', 'setup', { detail: JSON.stringify(matrix) }),
+        entry('setup:lopa', 'setup', { detail: JSON.stringify(setup) }),
+        entry('sheet', 'lopa', {
+          text: 'Tank Overpressure',
+          values: {
+            [KEY.event]: 'Control valve fails open',
+            [KEY.frequency]: '0.1',
+            [KEY.severity]: 's1',
+          },
+        }),
+        entry('lay1', 'layer', {
+          parent: 'sheet',
+          position: 1,
+          text: 'Primary credit for PSV-101',
+          values: {
+            [KEY.pfd]: '0.01',
+            [KEY.check('independent')]: 'yes',
+            [KEY.check('specific')]: 'yes',
+          },
+        }),
+        entry('lay2', 'layer', {
+          parent: 'sheet',
+          position: 2,
+          text: 'Backup relief PSV-101',
+          values: {
+            [KEY.pfd]: '0.01',
+            ...(opts.uncreditSecond ? {} : { [KEY.check('independent')]: 'yes', [KEY.check('specific')]: 'yes' }),
+            ...(opts.note !== undefined ? { ['lopa.independentNote']: opts.note } : {}),
+          },
+        }),
+      ]);
+      const index = buildIndex(entries);
+      return summarize(entries, index)[0]!;
+    };
+
+    // 1. Open double-counted tag warning: math is 0.1 * 0.01 * 0.01 = 1e-5 (<= 1e-4), NOT changed,
+    //    but verdict must NOT be 'met' / 'Meets target'.
+    const open = build();
+    expect(open.verdict.state).toBe('check');
+    expect(shortAnswer(open.verdict)).toBe('Check independence');
+    expect(shortAnswer(open.verdict)).not.toMatch(/meets target|target met/i);
+    if (open.verdict.state !== 'incomplete') {
+      expect(open.verdict.mitigated).toBe(1e-5);
+    }
+
+    // 2. Uncrediting the duplicate layer resolves the warning and updates the verdict cleanly (0.1 * 0.01 = 1e-3 > 1e-4 -> short by 10x).
+    const uncredited = build({ uncreditSecond: true });
+    expect(uncredited.verdict.state).toBe('short');
+    if (uncredited.verdict.state === 'short') {
+      expect(uncredited.verdict.mitigated).toBe(1e-3);
+      expect(uncredited.verdict.factor).toBe(10);
+    }
+
+    // 3. Recording an independence justification keeps both layers counted (mitigated = 1e-5) and restores 'met' / 'Meets target'.
+    const justified = build({ note: 'Separate physical PSV-101B body on dedicated nozzle' });
+    expect(justified.verdict.state).toBe('met');
+    expect(shortAnswer(justified.verdict)).toBe('Meets target');
+    if (justified.verdict.state === 'met') {
+      expect(justified.verdict.mitigated).toBe(1e-5);
+    }
+
+    // 4. Clearing the justification to whitespace re-blocks 'met'.
+    const cleared = build({ note: '   ' });
+    expect(cleared.verdict.state).toBe('check');
+  });
+});
+

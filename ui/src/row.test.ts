@@ -29,5 +29,17 @@ describe('the LOPA pill on a cause', () => {
       sheet: 'd',
     });
     expect(lopaPills([sheet('a', 'c', met), sheet('b', 'c', unfinished)]).get('c')?.sheet).toBe('b');
+    const check: Verdict = {
+      state: 'check',
+      mitigated: 1e-6,
+      warnings: [],
+      reason: 'Open independence warning',
+      openIndependenceWarnings: 1,
+    };
+    expect(lopaPills([sheet('a', 'c', met), sheet('b', 'c', check)]).get('c')).toEqual({
+      text: 'LOPA: Check independence (2)',
+      state: 'check',
+      sheet: 'b',
+    });
   });
 });

@@ -8,7 +8,7 @@ import { linkedItems, type Entries, type Entry, type ItemKind } from './model';
 import { buildXlsx, cellRef, computeColWidths, normHex, sanitizeSheetName, SS_NS, XML_DECL, type XlsxCell, type XlsxCellValue, type XlsxSheet } from './ooxml';
 import { columnText, lettered, read, reportColumns, studyCountLabel } from './report-content';
 import { rankAt, ratingOf, textOn, type Matrix, type RiskLevel } from './risk';
-import { auditLopaSheetTagIndependence } from './tags';
+import { formatIndependenceJustification, unresolvedIndependenceWarnings } from './tags';
 
 export { sanitizeSheetName };
 
@@ -18,13 +18,13 @@ const fillXml = (hex: string) => `<fill><patternFill patternType="solid"><fgColo
 const xfXml = (nf: number, f: number, fl: number, bd: number, h: string, v: string, w: boolean) =>
   `<xf numFmtId="${nf}" fontId="${f}" fillId="${fl}" borderId="${bd}" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"${nf ? ' applyNumberFormat="1"' : ''}><alignment horizontal="${h}" vertical="${v}"${w ? ' wrapText="1"' : ''}/></xf>`;
 
-const S = { plain: 0, text: 1, header: 2, label: 3, title: 4, section: 5, muted: 6, integer: 7, zebraText: 8, zebraInt: 9, scientific: 10, met: 11, short: 12 } as const;
+const S = { plain: 0, text: 1, header: 2, label: 3, title: 4, section: 5, muted: 6, integer: 7, zebraText: 8, zebraInt: 9, scientific: 10, met: 11, short: 12, warn: 13 } as const;
 
 function createStyles(accentHex: string) {
   const accent = normHex(accentHex, '0f6cbd'), ink = textOn(`#${accent}`).slice(1);
-  const fonts = [fontXml(10, '18212d', false), fontXml(10, ink, true), fontXml(10, '18212d', true), fontXml(14, accent, true), fontXml(10, '5b6678', false), fontXml(10, '166534', true), fontXml(10, '991b1b', true)];
-  const fills = ['<fill><patternFill patternType="none"/></fill>', '<fill><patternFill patternType="gray125"/></fill>', fillXml(accent), fillXml('eef2f7'), fillXml('f8fafc'), fillXml('dcfce7'), fillXml('fee2e2')];
-  const xfs = ([[0, 0, 0, 0, 'left', 'top', false], [0, 0, 0, 1, 'left', 'top', true], [0, 1, 2, 1, 'left', 'center', true], [0, 2, 3, 1, 'left', 'top', true], [0, 3, 0, 0, 'left', 'center', false], [0, 2, 3, 1, 'left', 'center', true], [0, 4, 0, 1, 'left', 'top', true], [1, 0, 0, 1, 'right', 'top', false], [0, 0, 4, 1, 'left', 'top', true], [1, 0, 4, 1, 'right', 'top', false], [11, 0, 0, 1, 'right', 'top', false], [0, 5, 5, 1, 'left', 'top', true], [0, 6, 6, 1, 'left', 'top', true]] as const).map(([nf, f, fl, bd, h, v, w]) => xfXml(nf, f, fl, bd, h, v, w));
+  const fonts = [fontXml(10, '18212d', false), fontXml(10, ink, true), fontXml(10, '18212d', true), fontXml(14, accent, true), fontXml(10, '5b6678', false), fontXml(10, '166534', true), fontXml(10, '991b1b', true), fontXml(10, '92400e', true)];
+  const fills = ['<fill><patternFill patternType="none"/></fill>', '<fill><patternFill patternType="gray125"/></fill>', fillXml(accent), fillXml('eef2f7'), fillXml('f8fafc'), fillXml('dcfce7'), fillXml('fee2e2'), fillXml('fef3c7')];
+  const xfs = ([[0, 0, 0, 0, 'left', 'top', false], [0, 0, 0, 1, 'left', 'top', true], [0, 1, 2, 1, 'left', 'center', true], [0, 2, 3, 1, 'left', 'top', true], [0, 3, 0, 0, 'left', 'center', false], [0, 2, 3, 1, 'left', 'center', true], [0, 4, 0, 1, 'left', 'top', true], [1, 0, 0, 1, 'right', 'top', false], [0, 0, 4, 1, 'left', 'top', true], [1, 0, 4, 1, 'right', 'top', false], [11, 0, 0, 1, 'right', 'top', false], [0, 5, 5, 1, 'left', 'top', true], [0, 6, 6, 1, 'left', 'top', true], [0, 7, 7, 1, 'left', 'top', true]] as const).map(([nf, f, fl, bd, h, v, w]) => xfXml(nf, f, fl, bd, h, v, w));
   const riskMap = new Map<string, number>();
   return {
     riskStyle(rawColor: string): number {
@@ -77,9 +77,10 @@ function buildSummarySheet(name: string, study: Study, styles: Styles): XlsxShee
 
   const counts: [string, number][] = [['Nodes', nodes.length], ['Deviations', devs], ['Causes', causeCount], ['Consequences', scenarios.length], ['Safeguards', sg], ['Recommendations', rec], ['LOPA sheets', sheets.length]];
   if (sheets.length) {
-    let met = 0, short = 0, inc = 0;
-    for (const s of sheets) if (s.verdict.state === 'met') met++; else if (s.verdict.state === 'short') short++; else inc++;
+    let met = 0, check = 0, short = 0, inc = 0;
+    for (const s of sheets) if (s.verdict.state === 'met') met++; else if (s.verdict.state === 'check') check++; else if (s.verdict.state === 'short') short++; else inc++;
     counts.push(['LOPA sheets meeting target', met], ['LOPA sheets with gap', short], ['LOPA sheets incomplete', inc]);
+    if (check > 0) counts.push(['LOPA sheets needing independence check', check]);
   }
   rows.push(headRow(['In this study', 'Count']), ...counts.map(([k, c]) => [xc(k, S.label), xc(c, S.integer)]), []);
 
@@ -120,7 +121,7 @@ function buildActionSheet(name: string, study: Study, entries: Entries, hazop: H
       const ln = lopaByScenario.get(cid); if (ln) for (const n of ln) lSet.add(n);
     }
     const stCells = matrix.stages.length ? matrix.stages.map((st) => { const w = worstRisk(matrix, rankIdx, entries, causes, st.id); return w ? xc(w.name, styles.riskStyle(w.color)) : xc('', bt); }) : [xc('', bt), xc('', bt)];
-    const lNotes = [...lSet], ls = lNotes.some((n) => n.includes('Short by')) ? S.short : lNotes.length > 0 && lNotes.every((n) => n.includes('Meets target')) ? S.met : bt;
+    const lNotes = [...lSet], ls = lNotes.some((n) => n.includes('Short by')) ? S.short : lNotes.some((n) => n.includes('Check independence')) ? S.warn : lNotes.length > 0 && lNotes.every((n) => n.includes('Meets target')) ? S.met : bt;
     rows.push([
       xc(ref, z ? S.zebraText : S.label), xc(item.text, bt), xc(cRefs.join(', '), bt), xc(causes.length, bi),
       xc(lNodes.map((n) => n.text).filter(Boolean).join('; '), bt),
@@ -187,22 +188,33 @@ function buildLopaSheet(name: string, study: Study, entries: Entries): XlsxSheet
   const { index, matrix, refs, report, sheets } = study, setup = lopaOf(entries), factor = setup.numbers === 'factor', extra = setup.columns.filter((c) => !c.hidden);
   const sevMap = new Map(matrix.severities.map((s) => [s.id, s])), u = factor ? ' (1 in N yr)' : ' (/yr)';
   const rows: XlsxCell[][] = [headRow(['Sheet #', 'Title', 'Linked Cause Ref', 'Consequence', 'Severity', 'Initiating Event', `Frequency${u}`, `Target${u}`, 'Counted Layers', 'Modifiers', `Mitigated Frequency${u}`, 'Verdict / Gap', 'SIL Band', 'Warnings', ...extra.map((c) => c.name)])];
-  sheets.forEach(({ sheet, input, verdict }, i) => {
+  sheets.forEach(({ sheet, input, verdict, independenceWarnings }, i) => {
     const z = i % 2 === 1, bt = z ? S.zebraText : S.text, bi = z ? S.zebraInt : S.integer, ns = factor ? bt : S.scientific;
     const from = causeOf(entries, sheet), sev = sevMap.get(sheet.values[KEY.severity] ?? ''), sum = sumOf(input, setup);
     const layers = rowsOf(index, sheet.id, 'layer').map((l) => { const g = layerInput(l, setup); if (notCounted(g, setup)) return ''; const pfd = asChance(g.pfd); return pfd === null ? l.text : `${l.text} (${factor ? `RRF ${times(1 / pfd)}` : `PFD ${scientific(pfd)}`})`; }).filter(Boolean).join('\n');
     const mods = setup.showModifiers ? rowsOf(index, sheet.id, 'modifier').map((m) => { const raw = m.values[KEY.chance] ?? '', ch = asChance(raw); return ch === null ? (raw ? `${m.text} (${raw})` : m.text) : `${m.text} (${factor ? `RRF ${times(1 / ch)}` : scientific(ch)})`; }).join('\n') : '';
-    const vt = verdict.state === 'met' ? 'Target met' : verdict.state === 'short' ? `Short by ${times(verdict.factor)}` : `Not finished: ${verdict.reason}`;
-    const tagWarnings = auditLopaSheetTagIndependence(sheet, from?.text ?? '', index, setup);
-    const allWarnings = [...(verdict.state === 'incomplete' ? [] : verdict.warnings), ...tagWarnings.map((w) => w.message)];
+    const vt =
+      verdict.state === 'met'
+        ? 'Target met'
+        : verdict.state === 'check'
+          ? 'Check independence'
+          : verdict.state === 'short'
+            ? `Short by ${times(verdict.factor)}`
+            : `Not finished: ${verdict.reason}`;
+    const openTagWarnings = unresolvedIndependenceWarnings(independenceWarnings);
+    const tagNotes = independenceWarnings.map((w) =>
+      w.resolved ? `Independence justified (${w.tagOrFamily}): ${formatIndependenceJustification(w)}` : w.message,
+    );
+    const allWarnings = [...(verdict.state === 'incomplete' ? [] : verdict.warnings), ...tagNotes];
+    const vStyle = verdict.state === 'met' ? S.met : verdict.state === 'check' ? S.warn : verdict.state === 'short' ? S.short : S.muted;
     rows.push([
       xc(i + 1, bi), xc(sheet.text, bt), xc(from?.cause ? (refs.get(from.cause.id) ?? '') : '', bt), xc(sheet.detail, bt),
       xc(sev ? `${sev.code} ${sev.name}` : '', bt), xc(sheet.values[KEY.event] ?? '', bt),
       xc(fmtNum(sum.frequency, setup), ns), xc(fmtNum(input.target, setup), ns), xc(layers, bt), xc(mods, bt),
       xc(fmtNum(verdict.state === 'incomplete' ? null : verdict.mitigated, setup), ns),
-      xc(vt, verdict.state === 'met' ? S.met : verdict.state === 'short' ? S.short : S.muted),
+      xc(vt, vStyle),
       xc(verdict.state === 'short' ? silFor(verdict.factor) : '', verdict.state === 'short' ? S.short : bt),
-      xc(allWarnings.join('\n'), tagWarnings.length > 0 ? S.short : bt), ...extra.map((c) => xc(ownText(c, sheet), bt)),
+      xc(allWarnings.join('\n'), openTagWarnings.length > 0 ? S.short : bt), ...extra.map((c) => xc(ownText(c, sheet), bt)),
     ]);
   });
   return { name, rows, colWidths: computeColWidths(rows, [9, 24, 15, 28, 16, 22, 18, 18, 30, 24, 22, 22, 16, 24, ...extra.map(() => 18)], 56), freezeHeader: true, autoFilter: true, landscape: report.landscape, paper: report.paper };

@@ -11,12 +11,13 @@ export type Pill = {
 
 export const NO_LOPA: Pill = { text: '+ LOPA', state: 'none', sheet: null };
 
-/** Higher is worse. A gap beats an unfinished sheet, which beats a met target. */
+/** Higher is worse. A gap beats an open independence check, which beats an unfinished sheet and a met target. */
 const badness = (verdict: Verdict) =>
-  verdict.state === 'short' ? 2 + verdict.factor : verdict.state === 'incomplete' ? 1 : 0;
+  verdict.state === 'short' ? 2 + verdict.factor : verdict.state === 'check' ? 1.5 : verdict.state === 'incomplete' ? 1 : 0;
 
 function words(verdict: Verdict) {
   if (verdict.state === 'met') return 'LOPA: Met';
+  if (verdict.state === 'check') return 'LOPA: Check independence';
   if (verdict.state === 'incomplete') return 'LOPA: Not finished';
   return `LOPA: Gap ${Number(verdict.factor.toPrecision(3)).toLocaleString('en-US')}×`;
 }

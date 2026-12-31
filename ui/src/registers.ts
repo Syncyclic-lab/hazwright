@@ -13,7 +13,7 @@ likelihoodCode:string;likelihoodName:string;likelihoodIndex:number;label:string;
 type NodeLoc={nodeId:string;nodeNumber:number;nodeName:string;deviationId:string;deviationName:string;inReport:boolean};
 export type CauseRefInfo=NodeLoc&{causeId:string;causeRecordId?:string;ref:string;text:string;consequence:string;linkId?:string};
 export type LopaGapSummary={
-sheetId:string;sheetNumber:number;title:string;state:'met'|'short'|'incomplete';
+sheetId:string;sheetNumber:number;title:string;state:'met'|'check'|'short'|'incomplete';
 shortAnswer:string;gapFactor:number|null;sil:string|null;reason:string|null;
 };
 export type CustomColumnDef={key:string;label:string};
@@ -76,7 +76,7 @@ let ord=0;
 summarize(entries,index).forEach(({sheet,input,verdict:v},i)=>{
 const sum:LopaGapSummary={
 sheetId:sheet.id,sheetNumber:i+1,title:sheet.text||`LOPA ${i+1}`,state:v.state,shortAnswer:shortAnswer(v),
-gapFactor:v.state==='short'?v.factor:null,sil:v.state==='short'?silFor(v.factor):null,reason:v.state==='incomplete'?v.reason:null,
+gapFactor:v.state==='short'?v.factor:null,sil:v.state==='short'?silFor(v.factor):null,reason:v.state==='incomplete'||v.state==='check'?v.reason:null,
 };
 const fromId=sheet.values[KEY.from]??'';
 if(fromId){const gs=lopaByCause.get(fromId);if(gs)gs.push(sum);else lopaByCause.set(fromId,[sum]);}

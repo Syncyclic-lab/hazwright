@@ -672,6 +672,14 @@ function LopaRoomView({ screen }: { screen: RoomLopaScreen }) {
         </div>
         <span className={`lopa-verdict-chip is-${screen.verdictState}`}>{screen.verdictText}</span>
       </div>
+      {(screen.verdictNote || screen.independenceWarnings?.length) && (
+        <div className="card room-lopa-warning" role="status">
+          {screen.verdictNote && <p><strong>{screen.verdictNote}</strong></p>}
+          {screen.independenceWarnings?.map((w, i) => (
+            <p key={i}>{w}</p>
+          ))}
+        </div>
+      )}
       <div className="lopa-summary-grid">
         <div className="card">
           <h2>Initiating Event</h2>

@@ -691,3 +691,115 @@ describe('extractSafeguardTags & LOPA independence: rotating/agitation equipment
   });
 });
 
+describe('independence justifications & unresolvedIndependenceWarnings', () => {
+  it('marks duplicate-tag, shared-loop, and cause-IPL warnings resolved when lopa.independentNote is recorded', async () => {
+    const tagsMod = await import('./tags');
+    const unresolvedIndependenceWarnings = (tagsMod as Record<string, unknown>).unresolvedIndependenceWarnings as (
+      ws: ReturnType<typeof auditLopaSheetTagIndependence>,
+    ) => ReturnType<typeof auditLopaSheetTagIndependence>;
+    expect(typeof unresolvedIndependenceWarnings).toBe('function');
+
+    const make = (note1 = '', note2 = '') => {
+      const records: Entry[] = [
+        entry({
+          id: 's1',
+          kind: 'lopa',
+          text: 'Overpressure',
+          values: { [KEY.event]: 'Control valve fails open', [KEY.frequency]: '0.1' },
+        }),
+        entry({
+          id: 'lay-1',
+          kind: 'layer',
+          parent: 's1',
+          position: 1,
+          text: 'Primary credit for PSV-101',
+          values: { [KEY.pfd]: '0.01', ...(note1 ? { 'lopa.independentNote': note1 } : {}) },
+        }),
+        entry({
+          id: 'lay-2',
+          kind: 'layer',
+          parent: 's1',
+          position: 2,
+          text: 'Backup relief PSV-101',
+          values: { [KEY.pfd]: '0.01', ...(note2 ? { 'lopa.independentNote': note2 } : {}) },
+        }),
+      ];
+      const entries = toEntries(records);
+      const index = buildIndex(entries);
+      return { entries, index, sheet: records[0]! };
+    };
+
+    // Without justification: open blocker
+    const open = make();
+    const openWarnings = auditLopaSheetTagIndependence(open.sheet, '', open.index);
+    expect(openWarnings).toHaveLength(1);
+    expect(openWarnings[0]!.resolved).toBe(false);
+    expect(unresolvedIndependenceWarnings(openWarnings)).toHaveLength(1);
+
+    // Whitespace-only note does NOT resolve warning
+    const wsOnly = make('   ', '');
+    expect(unresolvedIndependenceWarnings(auditLopaSheetTagIndependence(wsOnly.sheet, '', wsOnly.index))).toHaveLength(1);
+
+    // Recording a non-empty justification on a flagged layer resolves the warning and carries audit trail
+    const justified = make('', 'PSV-101B is a separate physical relief valve on secondary nozzle');
+    const justifiedWarnings = auditLopaSheetTagIndependence(justified.sheet, '', justified.index);
+    expect(justifiedWarnings).toHaveLength(1);
+    expect(justifiedWarnings[0]!.resolved).toBe(true);
+    expect(justifiedWarnings[0]!.justifications).toEqual([
+      {
+        layerId: 'lay-2',
+        layerName: 'Backup relief PSV-101',
+        note: 'PSV-101B is a separate physical relief valve on secondary nozzle',
+      },
+    ]);
+    expect(unresolvedIndependenceWarnings(justifiedWarnings)).toHaveLength(0);
+    // SCE register warningCount drops to 0 once justified
+    const sce = buildSceRegister(justified.entries, justified.index).find((r) => r.tag === 'PSV-101');
+    expect(sce?.warningCount).toBe(0);
+  });
+
+  it('requires justification on each layer with a cause-IPL common-cause warning and resolves shared-loop warnings', async () => {
+    const { unresolvedIndependenceWarnings } = await import('./tags');
+    const makeLoop = (note1 = '', note2 = '') => {
+      const records: Entry[] = [
+        entry({
+          id: 's1',
+          kind: 'lopa',
+          text: 'Overfill',
+          values: { [KEY.event]: 'LIC-101 controller fails', [KEY.frequency]: '0.1' },
+        }),
+        entry({
+          id: 'i1',
+          kind: 'layer',
+          parent: 's1',
+          position: 1,
+          text: 'BPCS LT-101',
+          values: { [KEY.pfd]: '0.1', ...(note1 ? { [KEY.independentNote]: note1 } : {}) },
+        }),
+        entry({
+          id: 'i2',
+          kind: 'layer',
+          parent: 's1',
+          position: 2,
+          text: 'Alarm LAHH-101',
+          values: { [KEY.pfd]: '0.1', ...(note2 ? { [KEY.independentNote]: note2 } : {}) },
+        }),
+      ];
+      const entries = toEntries(records);
+      return auditLopaSheetTagIndependence(records[0]!, '', buildIndex(entries));
+    };
+
+    // Initially 3 open warnings: 1 shared-loop + 2 cause-ipl-common-cause
+    expect(unresolvedIndependenceWarnings(makeLoop())).toHaveLength(3);
+
+    // Justifying only i1 resolves shared-loop (2 layers, 1 note) and i1's common-cause, leaving i2's common-cause open
+    const oneNote = makeLoop('Separate transmitter tap');
+    expect(unresolvedIndependenceWarnings(oneNote)).toHaveLength(1);
+    expect(unresolvedIndependenceWarnings(oneNote)[0]!.layerIds).toEqual(['i2']);
+
+    // Justifying both resolves all 3 warnings
+    expect(unresolvedIndependenceWarnings(makeLoop('Separate transmitter tap', 'Dedicated radar switch'))).toHaveLength(0);
+  });
+});
+
+

@@ -405,4 +405,69 @@ describe('makeInteractiveHtmlReport', () => {
     expect(html).toContain('@media print');
     expect(html).toContain('tr.sub-row .cause-repeat{display:block}');
   });
+
+  test('LOPA HTML export blocks Target met while an independence warning is open, keeps math untouched, and restores Target met once justified', () => {
+    const setting = (id: string, detail: unknown) => entry('setup', { id, detail: JSON.stringify(detail) });
+    const matrix = {
+      severities: [{ id: 's1', code: '4', name: 'Major', description: '', byCategory: {}, perYear: null }],
+      likelihoods: [{ id: 'l1', code: 'C', name: 'Possible', description: '', byCategory: {}, perYear: 0.01 }],
+      risks: [{ id: 'high', name: 'High', color: '#fed7aa', action: '' }],
+      categories: [{ id: 'people', name: 'People' }],
+      stages: [{ id: 'before', name: 'Before safeguards' }],
+      cells: [['high']],
+      severityOnRows: false,
+      locked: false,
+    };
+    const lopaSetup = {
+      events: [],
+      layers: [],
+      modifiers: [],
+      checks: [{ id: 'ind', name: 'Independent' }],
+      requireChecks: true,
+      showModifiers: false,
+      numbers: 'probability',
+      names: { modifiers: 'Modifiers', layers: 'Protection layers' },
+      targets: { s1: 0.0001 },
+      columns: [],
+    };
+    const sheet = entry('lopa', {
+      text: 'Overpressure Check',
+      values: { 'lopa.event': 'Control valve fails open', 'lopa.frequency': '0.1', 'lopa.severity': 's1' },
+    });
+    const lay1 = entry('layer', {
+      parent: sheet.id,
+      text: 'Primary credit for PSV-101',
+      values: { 'lopa.pfd': '0.01', 'lopa.check.ind': 'true' },
+    });
+    const lay2 = entry('layer', {
+      parent: sheet.id,
+      text: 'Backup relief PSV-101',
+      values: { 'lopa.pfd': '0.01', 'lopa.check.ind': 'true' },
+    });
+    const entries = toEntries([
+      setting('setup:matrix', matrix),
+      setting('setup:lopa', lopaSetup),
+      setting('setup:report', { ...EMPTY }),
+      sheet,
+      lay1,
+      lay2,
+    ]);
+
+    const openHtml = makeInteractiveHtmlReport(entries, 'Independence HTML Study', '2026-12-30');
+    expect(openHtml).not.toContain('Target met');
+    expect(openHtml).toContain('Check independence');
+    expect(openHtml).toContain('1.00E-05 /yr');
+    expect(openHtml).toContain('PSV-101');
+    expect(openHtml).toContain('double-counted');
+
+    entries.set(lay2.id, {
+      ...lay2,
+      values: { ...lay2.values, 'lopa.independentNote': 'Dedicated independent relief nozzle PSV-101B' },
+    });
+    const justifiedHtml = makeInteractiveHtmlReport(entries, 'Independence HTML Study', '2026-12-30');
+    expect(justifiedHtml).toContain('Target met');
+    expect(justifiedHtml).toContain('1.00E-05 /yr');
+    expect(justifiedHtml).toContain('Dedicated independent relief nozzle PSV-101B');
+  });
 });
+

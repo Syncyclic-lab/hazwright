@@ -214,7 +214,27 @@ export function suggestTags(query: string, catalog: TagCatalogEntry[], preferred
 }
 
 export type IndependenceWarningKind = 'duplicate-tag' | 'shared-loop' | 'cause-ipl-common-cause';
-export type TagIndependenceWarning = { id: string; kind: IndependenceWarningKind; severity: 'error' | 'warning'; sheetId: string; sheetTitle: string; tagOrFamily: string; tags: string[]; family?: string; layerIds: string[]; message: string };
+export type IndependenceJustification = { layerId: string; layerName: string; note: string };
+export type TagIndependenceWarning = {
+  id: string;
+  kind: IndependenceWarningKind;
+  severity: 'error' | 'warning';
+  sheetId: string;
+  sheetTitle: string;
+  tagOrFamily: string;
+  tags: string[];
+  family?: string;
+  layerIds: string[];
+  message: string;
+  resolved: boolean;
+  justifications: IndependenceJustification[];
+};
+
+export const unresolvedIndependenceWarnings = (warnings: readonly TagIndependenceWarning[]): TagIndependenceWarning[] =>
+  warnings.filter((w) => !w.resolved);
+
+export const formatIndependenceJustification = (w: TagIndependenceWarning): string =>
+  w.justifications.map((j) => (j.layerName ? `${j.layerName}: ${j.note}` : j.note)).join('; ');
 
 export function auditLopaSheetTagIndependence(sheet: Entry, causeText: string, index: Index, setup: LopaSetup = EMPTY_SETUP): TagIndependenceWarning[] {
   const out: TagIndependenceWarning[] = [], sheetTitle = sheet.text.trim() || 'Untitled LOPA sheet';
@@ -223,27 +243,40 @@ export function auditLopaSheetTagIndependence(sheet: Entry, causeText: string, i
     const p = parseTagLoop(t); cSet.add(p.normalized);
     if (p.isInstrumentLoop) cLoops.set(p.family, [...(cLoops.get(p.family) ?? []), p]);
   }
-  const counted: [Entry, ParsedTag[]][] = [], names = new Map<string, string>();
+  const counted: [Entry, ParsedTag[]][] = [], names = new Map<string, string>(), notes = new Map<string, string>();
   const byTag = new Map<string, [Entry, ParsedTag][]>(), byLoop = new Map<string, [Entry, ParsedTag][]>();
   for (const l of index.childrenOf(sheet.id)) {
     if (l.kind !== 'layer' || notCounted(layerInput(l, setup), setup) !== null) continue;
     const ts = slotOf(l, 'sg').map(parseTagLoop);
-    counted.push([l, ts]); names.set(l.id, l.text.trim());
+    counted.push([l, ts]); names.set(l.id, l.text.trim()); notes.set(l.id, (l.values[KEY.independentNote] ?? '').trim());
     for (const p of ts) {
       byTag.set(p.normalized, [...(byTag.get(p.normalized) ?? []), [l, p]]);
       if (p.isInstrumentLoop) byLoop.set(p.family, [...(byLoop.get(p.family) ?? []), [l, p]]);
     }
   }
-  for (const [tag, us] of byTag) if (us.length >= 2) out.push({
-    id: `${sheet.id}:dup:${tag}`, kind: 'duplicate-tag', severity: 'error', sheetId: sheet.id, sheetTitle, tagOrFamily: tag, tags: [tag],
-    family: us[0][1].isInstrumentLoop ? us[0][1].family : undefined, layerIds: us.map((u) => u[0].id),
-    message: `Tag ${tag} is credited in ${us.length} counted IPLs (${us.map((u) => `“${u[0].text.trim()}”`).join(', ')}). A single device cannot be double-counted.`,
-  });
+  const statusOf = (layerIds: string[]) => {
+    const justifications: IndependenceJustification[] = [];
+    for (const id of layerIds) {
+      const note = notes.get(id) ?? '';
+      if (note) justifications.push({ layerId: id, layerName: names.get(id) ?? '', note });
+    }
+    return { resolved: justifications.length >= Math.max(1, layerIds.length - 1), justifications };
+  };
+  for (const [tag, us] of byTag) if (us.length >= 2) {
+    const layerIds = us.map((u) => u[0].id);
+    out.push({
+      id: `${sheet.id}:dup:${tag}`, kind: 'duplicate-tag', severity: 'error', sheetId: sheet.id, sheetTitle, tagOrFamily: tag, tags: [tag],
+      family: us[0][1].isInstrumentLoop ? us[0][1].family : undefined, layerIds,
+      message: `Tag ${tag} is credited in ${us.length} counted IPLs (${us.map((u) => `“${u[0].text.trim()}”`).join(', ')}). A single device cannot be double-counted.`,
+      ...statusOf(layerIds),
+    });
+  }
   for (const [family, us] of byLoop) {
     const layerIds = [...new Set(us.map((u) => u[0].id))], tags = [...new Set(us.map((u) => u[1].normalized))];
     if (layerIds.length >= 2 && tags.length >= 2) out.push({
       id: `${sheet.id}:loop:${family}`, kind: 'shared-loop', severity: 'warning', sheetId: sheet.id, sheetTitle, tagOrFamily: family, tags, family, layerIds,
       message: `Counted IPLs share ISA instrument loop ${family} (${tags.join(', ')}) across ${layerIds.map((id) => `“${names.get(id) ?? ''}”`).join(', ')}. Verify sensor, logic, and final-element independence.`,
+      ...statusOf(layerIds),
     });
   }
   for (const [l, ts] of counted) {
@@ -259,11 +292,11 @@ export function auditLopaSheetTagIndependence(sheet: Entry, causeText: string, i
     const lbl = l.text.trim();
     for (const tag of exact) {
       const p = parseTagLoop(tag);
-      out.push({ id: `${sheet.id}:ccf-tag:${l.id}:${tag}`, kind: 'cause-ipl-common-cause', severity: 'error', sheetId: sheet.id, sheetTitle, tagOrFamily: tag, tags: [tag], family: p.isInstrumentLoop ? p.family : undefined, layerIds: [l.id], message: `Common-cause failure: initiating event and counted IPL “${lbl}” both reference ${tag}. An IPL must be independent of the initiating event.` });
+      out.push({ id: `${sheet.id}:ccf-tag:${l.id}:${tag}`, kind: 'cause-ipl-common-cause', severity: 'error', sheetId: sheet.id, sheetTitle, tagOrFamily: tag, tags: [tag], family: p.isInstrumentLoop ? p.family : undefined, layerIds: [l.id], message: `Common-cause failure: initiating event and counted IPL “${lbl}” both reference ${tag}. An IPL must be independent of the initiating event.`, ...statusOf([l.id]) });
     }
     for (const [family, set] of loops) {
       const tags = [...set];
-      out.push({ id: `${sheet.id}:ccf-loop:${l.id}:${family}`, kind: 'cause-ipl-common-cause', severity: 'error', sheetId: sheet.id, sheetTitle, tagOrFamily: family, tags, family, layerIds: [l.id], message: `Common-cause failure: initiating event and counted IPL “${lbl}” share ISA instrument loop ${family} (${tags.join(', ')}).` });
+      out.push({ id: `${sheet.id}:ccf-loop:${l.id}:${family}`, kind: 'cause-ipl-common-cause', severity: 'error', sheetId: sheet.id, sheetTitle, tagOrFamily: family, tags, family, layerIds: [l.id], message: `Common-cause failure: initiating event and counted IPL “${lbl}” share ISA instrument loop ${family} (${tags.join(', ')}).`, ...statusOf([l.id]) });
     }
   }
   return out;
@@ -356,11 +389,12 @@ export function buildSceRegister(entries: Entries, index: Index, pidState?: PidS
     for (const l of a.layers) if (l.counted && l.pfdValue !== null) { lopaIplCount++; if (lowestPfd === null || l.pfdValue < lowestPfd) lowestPfd = l.pfdValue; }
     const maxRrf = lowestPfd !== null && lowestPfd > 0 ? Number((1 / lowestPfd).toPrecision(4)) : null;
     const warnings = wMap.has(tag) ? [...wMap.get(tag)!.values()] : [];
+    const openWarningCount = unresolvedIndependenceWarnings(warnings).length;
     return {
       tag, parsed: a.parsed, category: a.parsed.category, loopFamily: a.parsed.family,
       nodes: [...a.nodes.values()].sort((x, y) => x.nodeNumber - y.nodeNumber), causes: a.causes, lopaLayers: a.layers,
       safeguardCount: a.sg, lopaIplCount, totalLopaCount: a.layers.length, lowestPfd, maxRrf,
-      silBand: maxRrf !== null ? silFor(maxRrf) : null, warnings, warningCount: warnings.length,
+      silBand: maxRrf !== null ? silFor(maxRrf) : null, warnings, warningCount: openWarningCount,
       inPid: pidSet.has(tag), performanceStandard: suggestedPerformanceStandard(a.parsed.category, maxRrf),
     };
   }).sort((a, b) => (b.maxRrf ?? 0) - (a.maxRrf ?? 0) || b.warningCount - a.warningCount || b.lopaIplCount - a.lopaIplCount || b.safeguardCount - a.safeguardCount || a.tag.localeCompare(b.tag));
@@ -373,13 +407,16 @@ const csv = (v: string | number | null | undefined) => {
 };
 export const SCE_CSV_HEADERS = ['Tag', 'Category', 'ISA Loop Family', 'In P&ID', 'HAZOP Nodes', 'Linked Causes', 'Safeguard Credits', 'Counted LOPA IPLs', 'Lowest PFD', 'Max RRF', 'SIL Band', 'Independence Warnings', 'Warning Details', 'Suggested Performance / Testing Standard'] as const;
 
+const fmtSceWarn = (w: TagIndependenceWarning) =>
+  `[${w.sheetTitle}] ${w.resolved ? `Justified (${formatIndependenceJustification(w)}): ` : ''}${w.message}`;
+
 export const exportSceCsv = (reg: SceEntry[]): string => `${[
   SCE_CSV_HEADERS.map(csv).join(','),
   ...reg.map((r) => [
     r.tag, r.category, r.loopFamily, r.inPid ? 'Yes' : 'No',
     r.nodes.map((n) => `Node ${n.nodeNumber}: ${n.nodeName}`).join('; '), r.causes.map((c) => `${c.ref} (${c.text})`).join('; '),
     r.safeguardCount, r.lopaIplCount, r.lowestPfd !== null ? scientific(r.lowestPfd) : '', r.maxRrf !== null ? String(r.maxRrf) : '',
-    r.silBand ?? '', r.warningCount, r.warnings.map((w) => `[${w.sheetTitle}] ${w.message}`).join(' | '), r.performanceStandard,
+    r.silBand ?? '', r.warningCount, r.warnings.map(fmtSceWarn).join(' | '), r.performanceStandard,
   ].map(csv).join(',')),
 ].join('\r\n')}\r\n`;
 
@@ -399,7 +436,7 @@ export function exportSceXlsx(register: SceEntry[], studyTitle: string): Uint8Ar
         c(r.tag, bs), c(r.category, bs), c(r.loopFamily, bs), c(r.inPid ? 'Yes' : 'No', bs),
         c(r.nodes.map((n) => `Node ${n.nodeNumber}: ${n.nodeName}`).join('\n'), bs), c(r.causes.map((x) => `${x.ref}: ${x.text}`).join('\n'), bs),
         c(r.safeguardCount, 6), c(r.lopaIplCount, 6), r.lowestPfd !== null ? c(r.lowestPfd, 7) : c('', bs), r.maxRrf !== null ? c(r.maxRrf, 6) : c('', bs),
-        c(r.silBand ?? '', bs), c(r.warningCount, r.warningCount > 0 ? 5 : 6), c(r.warnings.map((w) => `[${w.sheetTitle}] ${w.message}`).join('\n'), bs), c(r.performanceStandard, bs),
+        c(r.silBand ?? '', bs), c(r.warningCount, r.warningCount > 0 ? 5 : 6), c(r.warnings.map(fmtSceWarn).join('\n'), bs), c(r.performanceStandard, bs),
       ];
     }),
   ];
@@ -408,7 +445,7 @@ export function exportSceXlsx(register: SceEntry[], studyTitle: string): Uint8Ar
   const warnRows: XlsxCell[][] = [
     [c(`${title} — IPL Independence Warnings`, 1)],
     ['LOPA Sheet', 'Type', 'Severity', 'Tag / Loop Family', 'Tags Involved', 'Message'].map((h) => c(h, 2)),
-    ...(warns.size ? [...warns.values()].map((w) => [c(w.sheetTitle, 5), c(w.kind, 5), c(w.severity.toUpperCase(), 5), c(w.tagOrFamily, 5), c(w.tags.join(', '), 5), c(w.message, 5)]) : [[c('No tag or ISA loop independence warnings detected.', 0)]]),
+    ...(warns.size ? [...warns.values()].map((w) => [c(w.sheetTitle, w.resolved ? 3 : 5), c(w.kind, w.resolved ? 3 : 5), c(w.resolved ? 'JUSTIFIED' : w.severity.toUpperCase(), w.resolved ? 3 : 5), c(w.tagOrFamily, w.resolved ? 3 : 5), c(w.tags.join(', '), w.resolved ? 3 : 5), c(w.resolved ? `Justified (${formatIndependenceJustification(w)}): ${w.message}` : w.message, w.resolved ? 3 : 5)]) : [[c('No tag or ISA loop independence warnings detected.', 0)]]),
   ];
   return buildXlsx([
     { name: 'SCE Register', rows: sceRows, colWidths: [14, 22, 14, 10, 26, 36, 14, 14, 14, 12, 14, 14, 42, 48], freezeHeader: true, autoFilter: true },

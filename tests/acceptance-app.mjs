@@ -887,63 +887,207 @@ try {
   await waitReportReady();
 
   const scrollCenter = async (el) => {
-    await js((node) => {
-      node.scrollIntoView({ block: 'center' });
-      const aside = node.closest('.report-choices');
-      const sticky = aside?.querySelector('.report-actions');
-      if (aside && sticky) {
-        const nr = node.getBoundingClientRect();
-        const sr = sticky.getBoundingClientRect();
-        if (nr.top < sr.bottom + 8) {
-          aside.scrollTop -= sr.bottom + 8 - nr.top;
+    const positionAndCheck = async () =>
+      js((node) => {
+        const aside = node.closest('.report-choices');
+        const sticky = aside?.querySelector('.report-actions');
+        if (aside && sticky) {
+          const ar = aside.getBoundingClientRect();
+          const sr = sticky.getBoundingClientRect();
+          const bandTop = Math.max(ar.top, sr.bottom) + 12;
+          const bandBottom = ar.bottom - 12;
+          const targetY = bandTop + Math.max(0, bandBottom - bandTop) / 2;
+          const nr = node.getBoundingClientRect();
+          const delta = nr.top + nr.height / 2 - targetY;
+          if (Math.abs(delta) > 1) {
+            const nextTop = Math.max(0, aside.scrollTop + delta);
+            try {
+              aside.scrollTo({ top: nextTop, behavior: 'instant' });
+            } catch {
+              aside.scrollTop = nextTop;
+            }
+          }
+        } else {
+          node.scrollIntoView({ block: 'center' });
         }
+        const after = node.getBoundingClientRect();
+        const cx = after.left + after.width / 2;
+        const cy = after.top + after.height / 2;
+        const hit = document.elementFromPoint(cx, cy);
+        const clearOfSticky = !aside || !sticky || after.top >= sticky.getBoundingClientRect().bottom + 4;
+        return {
+          top: after.top,
+          unobstructed: Boolean(hit && (hit === node || node.contains(hit))) && clearOfSticky,
+        };
+      }, el);
+
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const first = await positionAndCheck();
+      await pause(120);
+      const settled = await js((node) => {
+        const r = node.getBoundingClientRect();
+        const cx = r.left + r.width / 2;
+        const cy = r.top + r.height / 2;
+        const hit = document.elementFromPoint(cx, cy);
+        const aside = node.closest('.report-choices');
+        const sticky = aside?.querySelector('.report-actions');
+        const clearOfSticky = !aside || !sticky || r.top >= sticky.getBoundingClientRect().bottom + 4;
+        return {
+          top: r.top,
+          unobstructed: Boolean(hit && (hit === node || node.contains(hit))) && clearOfSticky,
+        };
+      }, el);
+      if (first.unobstructed && settled.unobstructed && Math.abs(settled.top - first.top) <= 1) {
+        return;
       }
-    }, el);
-    await pause(120);
+    }
   };
 
   // A19: Set Risk matrix section to Portrait (while default orientation is Landscape),
   // insert + Table and + Text blocks, edit & align text, and reorder.
-  const matrixSummary = await driver.findElement(By.xpath('//ul[contains(@class,"report-sections")]//summary[normalize-space()="Risk matrix"]'));
+  const matrixSummary = await driver.wait(
+    until.elementLocated(By.xpath('//ul[contains(@class,"report-sections")]//summary[normalize-space()="Risk matrix"]')),
+    10000,
+    'A19: Risk matrix section summary did not appear',
+  );
   await scrollCenter(matrixSummary);
   await matrixSummary.click();
-  await pause(200);
-  const matrixOrientSel = await driver.findElement(By.css('select[aria-label="Page orientation for Risk matrix"]'));
+  const matrixOrientSel = await driver.wait(
+    until.elementLocated(By.css('li[data-section-kind="matrix"] details[open] select[aria-label="Page orientation for Risk matrix"]')),
+    10000,
+    'A19: Risk matrix orientation select did not open',
+  );
   await scrollCenter(matrixOrientSel);
   await matrixOrientSel.findElement(By.css('option[value="portrait"]')).click();
-  await pause(300);
+  await driver.wait(
+    () =>
+      js(() => {
+        const li = document.querySelector('li[data-section-kind="matrix"]');
+        const sel = li?.querySelector('select[aria-label="Page orientation for Risk matrix"]');
+        const hasPortraitBadge = [...(li?.querySelectorAll('.report-sec-badge') ?? [])].some((b) => b.textContent?.trim() === 'Portrait');
+        return sel?.value === 'portrait' && hasPortraitBadge;
+      }),
+    10000,
+    'A19: Risk matrix orientation did not persist as Portrait',
+  );
 
-  const addTableBtn = await driver.findElement(By.xpath('//div[@aria-label="Insert report block"]//button[normalize-space()="+ Table"]'));
+  const addTableBtn = await driver.wait(
+    until.elementLocated(By.xpath('//div[@aria-label="Insert report block"]//button[normalize-space()="+ Table"]')),
+    10000,
+    'A19: + Table button not found',
+  );
   await scrollCenter(addTableBtn);
   await addTableBtn.click();
-  await pause(300);
-  const addTextBtn = await driver.findElement(By.xpath('//div[@aria-label="Insert report block"]//button[normalize-space()="+ Text"]'));
+  await driver.wait(
+    until.elementLocated(By.css('li[data-section-kind="table"] details[open]')),
+    10000,
+    'A19: + Table did not insert and open a Custom table section',
+  );
+
+  const addTextBtn = await driver.wait(
+    until.elementLocated(By.xpath('//div[@aria-label="Insert report block"]//button[normalize-space()="+ Text"]')),
+    10000,
+    'A19: + Text button not found',
+  );
   await scrollCenter(addTextBtn);
   await addTextBtn.click();
-  await pause(300);
-  if (!(await js(() => Boolean(document.querySelector('li[data-section-kind="text"] details[open]'))))) {
-    const newTextSummary = await driver.findElement(By.xpath('//ul[contains(@class,"report-sections")]//summary[normalize-space()="New text block"]'));
-    await scrollCenter(newTextSummary);
-    await newTextSummary.click();
-    await pause(200);
-  }
-  const newTextArea = await driver.findElement(By.css('li[data-section-kind="text"] details[open] textarea[aria-label="Section words"]'));
+  const newTextSummary = await driver.wait(
+    until.elementLocated(By.xpath('//ul[contains(@class,"report-sections")]//li[@data-section-kind="text"]//summary[normalize-space()="New text block"]')),
+    10000,
+    'A19: + Text did not insert New text block section',
+  );
+  await driver
+    .wait(
+      () =>
+        js(() => {
+          const openSummary = document.querySelector('li[data-section-kind="text"] details[open] summary');
+          return openSummary?.textContent?.trim() === 'New text block';
+        }),
+      3000,
+    )
+    .catch(async () => {
+      await scrollCenter(newTextSummary);
+      await newTextSummary.click();
+    });
+  const newTextArea = await driver.wait(
+    until.elementLocated(By.css('li[data-section-kind="text"] details[open] textarea[aria-label="Section words"]')),
+    10000,
+    'A19: New text block textarea did not open',
+  );
+  const customText = 'Custom narrative block placed and centered in Portrait orientation.';
   await scrollCenter(newTextArea);
-  await newTextArea.sendKeys('Custom narrative block placed and centered in Portrait orientation.', Key.TAB);
-  await pause(250);
-  const newTextAlign = await driver.findElement(By.css('li[data-section-kind="text"] details[open] select[aria-label^="Alignment for"]'));
+  await newTextArea.sendKeys(customText, Key.TAB);
+  await driver.wait(
+    () =>
+      js((expected) => {
+        const ta = document.querySelector('li[data-section-kind="text"] details[open] textarea[aria-label="Section words"]');
+        return Boolean(ta && ta.value === expected && !ta.hasAttribute('data-dirty'));
+      }, customText),
+    10000,
+    'A19: New text block narrative did not commit',
+  );
+
+  const newTextAlign = await driver.wait(
+    until.elementLocated(By.css('li[data-section-kind="text"] details[open] select[aria-label^="Alignment for"]')),
+    10000,
+    'A19: Alignment select did not appear for New text block',
+  );
   await scrollCenter(newTextAlign);
   await newTextAlign.findElement(By.css('option[value="center"]')).click();
-  await pause(250);
-  const newTextOrient = await driver.findElement(By.css('li[data-section-kind="text"] details[open] select[aria-label^="Page orientation for"]'));
+  await driver.wait(
+    () => js(() => document.querySelector('li[data-section-kind="text"] details[open] select[aria-label^="Alignment for"]')?.value === 'center'),
+    10000,
+    'A19: New text block alignment did not update to center',
+  );
+
+  const newTextOrient = await driver.wait(
+    until.elementLocated(By.css('li[data-section-kind="text"] details[open] select[aria-label^="Page orientation for"]')),
+    10000,
+    'A19: Page orientation select did not appear for New text block',
+  );
   await scrollCenter(newTextOrient);
   await newTextOrient.findElement(By.css('option[value="portrait"]')).click();
-  await pause(250);
+  await driver.wait(
+    () =>
+      js(() => {
+        const openDetails = document.querySelector('li[data-section-kind="text"] details[open]');
+        const li = openDetails?.closest('li');
+        const orient = openDetails?.querySelector('select[aria-label^="Page orientation for"]');
+        const align = openDetails?.querySelector('select[aria-label^="Alignment for"]');
+        const hasPortraitBadge = [...(li?.querySelectorAll('.report-sec-badge') ?? [])].some((b) => b.textContent?.trim() === 'Portrait');
+        return orient?.value === 'portrait' && align?.value === 'center' && hasPortraitBadge;
+      }),
+    10000,
+    'A19: New text block Portrait orientation and Center alignment did not persist',
+  );
+
   // Move it up one position via its quick reorder button
-  const moveUpBtn = await driver.findElement(By.css('li[data-section-kind="text"] details[open] button[aria-label$="up"]'));
+  const beforeMove = await js(() => {
+    const items = [...document.querySelectorAll('ul.report-sections > li')];
+    const openLi = document.querySelector('li[data-section-kind="text"] details[open]')?.closest('li');
+    return openLi ? { id: openLi.getAttribute('data-section-id'), index: items.indexOf(openLi) } : null;
+  });
+  assert.ok(beforeMove && beforeMove.index > 0, `A19: expected open New text block above index 0 (got ${JSON.stringify(beforeMove)})`);
+  const moveUpBtn = await driver.wait(
+    until.elementLocated(By.css('li[data-section-kind="text"] details[open] button[aria-label$="up"]')),
+    10000,
+    'A19: Move up button not found for New text block',
+  );
   await scrollCenter(moveUpBtn);
   await moveUpBtn.click();
-  await pause(350);
+  await driver.wait(
+    () =>
+      js(
+        (targetId, expectedIdx) => {
+          const items = [...document.querySelectorAll('ul.report-sections > li')];
+          return items.findIndex((el) => el.getAttribute('data-section-id') === targetId) === expectedIdx;
+        },
+        beforeMove.id,
+        beforeMove.index - 1,
+      ),
+    10000,
+    'A19: New text block did not move up one position',
+  );
   await waitReportReady();
 
   // Scroll through every preview page so pdf.js inspects each page's actual dimensions
@@ -963,7 +1107,7 @@ try {
           const orient = el.getAttribute('data-orientation');
           return orient === 'portrait' ? c.width < c.height : c.width > c.height;
         }, p),
-      5000,
+      10000,
     );
   }
   await driver.wait(
@@ -993,17 +1137,33 @@ try {
   console.log('PASS A19: Report Builder supports mixed Portrait/Landscape sections, custom Text/Table blocks, alignment, and reordering');
 
   // A20: Insert a Highlighted P&ID block and verify it lists the uploaded drawing and renders in preview
-  const addPidBtn = await driver.findElement(By.xpath('//div[@aria-label="Insert report block"]//button[normalize-space()="+ Highlighted P&ID"]'));
+  const addPidBtn = await driver.wait(
+    until.elementLocated(By.xpath('//div[@aria-label="Insert report block"]//button[normalize-space()="+ Highlighted P&ID"]')),
+    10000,
+    'A20: + Highlighted P&ID button not found',
+  );
   await scrollCenter(addPidBtn);
   await addPidBtn.click();
-  await pause(350);
-  if (!(await js(() => Boolean(document.querySelector('li[data-section-kind="pid"] details[open]'))))) {
-    const pidSummary = await driver.findElement(By.xpath('//ul[contains(@class,"report-sections")]//summary[normalize-space()="Highlighted P&ID"]'));
-    await scrollCenter(pidSummary);
-    await pidSummary.click();
-    await pause(250);
-  }
-  const pidSelectText = await js(() => document.querySelector('select[aria-label="P&ID drawing"]')?.textContent ?? '');
+  const pidSummary = await driver.wait(
+    until.elementLocated(By.xpath('//ul[contains(@class,"report-sections")]//li[@data-section-kind="pid"]//summary[normalize-space()="Highlighted P&ID"]')),
+    10000,
+    'A20: + Highlighted P&ID did not insert Highlighted P&ID section',
+  );
+  await driver
+    .wait(
+      () => js(() => Boolean(document.querySelector('li[data-section-kind="pid"] details[open]'))),
+      3000,
+    )
+    .catch(async () => {
+      await scrollCenter(pidSummary);
+      await pidSummary.click();
+    });
+  await driver.wait(
+    until.elementLocated(By.css('li[data-section-kind="pid"] details[open] select[aria-label="P&ID drawing"]')),
+    10000,
+    'A20: Highlighted P&ID drawing picker did not open',
+  );
+  const pidSelectText = await js(() => document.querySelector('li[data-section-kind="pid"] details[open] select[aria-label="P&ID drawing"]')?.textContent ?? '');
   assert.ok(pidSelectText.includes('DWG-100-PID-01.pdf'), `A20: P&ID picker in Report Builder must list uploaded drawing (got "${pidSelectText}")`);
   await waitReportReady();
   // Scroll through landscape preview sheets and verify the Highlighted P&ID page rendered cleanly

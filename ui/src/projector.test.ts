@@ -188,3 +188,71 @@ describe('room display preferences (A14, A15b)', () => {
     expect(estimateScenarioWords(show('a'))).toBeGreaterThanOrEqual(5);
   });
 });
+
+describe('Room View LOPA independence verdict', () => {
+  it('shows Check independence instead of Meets target while a double-counted tag warning is open and restores Meets target once justified', () => {
+    const matrix = {
+      severities: [{ id: 's1', code: '4', name: 'Major', description: '', byCategory: {}, perYear: null }],
+      likelihoods: [{ id: 'l1', code: 'C', name: 'Possible', description: '', byCategory: {}, perYear: 0.01 }],
+      risks: [{ id: 'high', name: 'High', color: '#fed7aa', action: '' }],
+      categories: [{ id: 'people', name: 'People' }],
+      stages: [{ id: 'before', name: 'Before safeguards' }],
+      cells: [['high']],
+      severityOnRows: false,
+      locked: false,
+    };
+    const lopaSetup = {
+      events: [],
+      layers: [],
+      modifiers: [],
+      checks: [],
+      requireChecks: false,
+      showModifiers: false,
+      numbers: 'probability',
+      names: { modifiers: 'Modifiers', layers: 'Protection layers' },
+      targets: { s1: 1e-4 },
+      columns: [],
+    };
+    const mk = (id: string, kind: Entry['kind'], more: Partial<Entry> = {}): Entry => ({
+      id,
+      kind,
+      parent: null,
+      item: null,
+      position: 0,
+      text: id,
+      detail: '',
+      values: {},
+      ...more,
+    });
+    const node = mk('n1', 'node', { text: 'Feed drum' });
+    const dev = mk('d1', 'deviation', { parent: 'n1', text: 'High pressure' });
+    const scen = mk('c1', 'scenario', { parent: 'd1', text: 'Valve fails open', detail: 'Overpressure' });
+    const sheet = mk('sh1', 'lopa', {
+      text: 'Overpressure',
+      values: { 'lopa.event': 'Control valve fails open', 'lopa.frequency': '0.1', 'lopa.severity': 's1' },
+    });
+    const lay1 = mk('l1', 'layer', { parent: 'sh1', position: 0, text: 'Primary PSV-101', values: { 'lopa.pfd': '0.01' } });
+    const lay2 = mk('l2', 'layer', { parent: 'sh1', position: 1, text: 'Backup PSV-101', values: { 'lopa.pfd': '0.01' } });
+
+    const entries = toEntries([
+      mk('setup:matrix', 'setup', { detail: JSON.stringify(matrix) }),
+      mk('setup:lopa', 'setup', { detail: JSON.stringify(lopaSetup) }),
+      node,
+      dev,
+      scen,
+      sheet,
+      lay1,
+      lay2,
+    ]);
+    const openRoom = discussing(entries, buildIndex(entries), 'Study', node, dev, 'c1', { activeView: 'lopa', activeSheetId: 'sh1' });
+    expect(openRoom.lopaScreen?.verdictState).toBe('check');
+    expect(openRoom.lopaScreen?.verdictText).toBe('Check independence');
+    expect(openRoom.lopaScreen?.mitigatedFrequency).toContain('10⁻⁵');
+
+    entries.set('l2', { ...lay2, values: { ...lay2.values, 'lopa.independentNote': 'Separate relief valve body' } });
+    const resolvedRoom = discussing(entries, buildIndex(entries), 'Study', node, dev, 'c1', { activeView: 'lopa', activeSheetId: 'sh1' });
+    expect(resolvedRoom.lopaScreen?.verdictState).toBe('met');
+    expect(resolvedRoom.lopaScreen?.verdictText).toBe('Meets target');
+  });
+});
+

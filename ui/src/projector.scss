@@ -871,7 +871,13 @@
     background: var(--hw-danger-tint, #fee2e2);
     color: var(--hw-danger, #991b1b);
   }
+  .lopa-verdict-chip.is-check,
   .lopa-verdict-chip.is-incomplete {
+    background: var(--hw-warn-tint);
+    color: var(--hw-warn);
+  }
+  .room-lopa-warning {
+    border-color: var(--hw-warn);
     background: var(--hw-warn-tint);
     color: var(--hw-warn);
   }
