@@ -693,11 +693,20 @@ try {
   assert.equal(countsAfterCrossDrag.c1, c1BeforeTexts.length - 1, 'A05: Cause 1 lost the moved consequence');
   assert.equal(countsAfterCrossDrag.c2, causeIdsBefore[1].count + 1, 'A05: Cause 2 received the moved consequence');
   await shot('10-consequence-moved');
-  // Undo both moves
+  // Undo both moves and wait deterministically for Row 1 consequence to be restored
   await chord(Key.CONTROL, 'z');
-  await pause(350);
+  await pause(250);
   await chord(Key.CONTROL, 'z');
-  await pause(400);
+  await driver.wait(
+    () =>
+      js(
+        (expected) =>
+          document.querySelector('tbody tr[data-scenario] textarea[aria-label="Consequence"]')?.value === expected,
+        origConsText,
+      ),
+    10000,
+    'A05: undoing both moves must restore original Row 1 consequence before A06',
+  );
   console.log('PASS A05: Drag consequences within same cause and across causes with Undo');
 
   // ---- A06: Copy cell & proceeding columns and paste into another deviation ----
@@ -725,7 +734,16 @@ try {
     10000,
   );
   await pasteProcBtn.click();
-  await pause(500);
+  await driver.wait(
+    () =>
+      js(
+        (expected) =>
+          document.querySelector('tbody tr[data-scenario] textarea[aria-label="Consequence"]')?.value === expected,
+        origConsText,
+      ),
+    10000,
+    'A06: Consequence text pasted into Low level deviation',
+  );
   const pastedCheck = await js(() => {
     const row = document.querySelector('tbody tr[data-scenario]');
     return {
