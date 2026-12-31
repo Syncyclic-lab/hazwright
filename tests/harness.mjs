@@ -4,7 +4,7 @@
 // Each test gets its own ports, its own settings folder and its own study folder, and only
 // ever stops the program it started. That is what lets run-app-tests.mjs run them side by side.
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -41,13 +41,11 @@ export async function appTest(name) {
   const settings = join(folder, 'settings');
   mkdirSync(settings);
   // The program's own settings (recent studies, row spacing) stay inside this test's folder.
-  // On Windows the debugging port is how the driver reaches the program people download.
+  // On Windows the driver reaches the program people download through a debugging port. A machine
+  // setting asks for that port (see "Let the tests reach the program" in build.yml), because
+  // WebView2 ignores the environment variable for it. Each run then writes down which port it got.
   const env = windows
-    ? {
-        ...process.env,
-        WEBVIEW2_USER_DATA_FOLDER: settings,
-        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${inner}`,
-      }
+    ? { ...process.env, WEBVIEW2_USER_DATA_FOLDER: settings }
     : { ...process.env, XDG_DATA_HOME: settings, XDG_CONFIG_HOME: settings, XDG_CACHE_HOME: settings };
   const driverProcess = windows
     ? spawn(process.env.NATIVE_DRIVER ?? 'msedgedriver.exe', [`--port=${port}`], { stdio: 'ignore' })
@@ -55,6 +53,8 @@ export async function appTest(name) {
         stdio: 'ignore',
         env,
       });
+  const portFile = join(settings, 'EBWebView', 'DevToolsActivePort');
+  let debugging = '';
   let app;
 
   const test = {
@@ -75,9 +75,12 @@ export async function appTest(name) {
     async open(file) {
       const args = file ? [file] : [];
       if (windows) {
+        rmSync(portFile, { force: true });
         app = spawn(exe, args, { stdio: 'ignore', env });
-        await waitFor('Hazwright', async () => {
-          const pages = await fetch(`http://127.0.0.1:${inner}/json/list`).then((r) => r.json(), () => []);
+        await waitFor('Hazwright, or its debugging port,', async () => {
+          if (!existsSync(portFile)) return false;
+          debugging = `127.0.0.1:${readFileSync(portFile, 'utf8').split('\n')[0].trim()}`;
+          const pages = await fetch(`http://${debugging}/json/list`).then((r) => r.json(), () => []);
           return pages.some((p) => p.type === 'page');
         });
       }
@@ -86,7 +89,7 @@ export async function appTest(name) {
         .usingServer(`http://127.0.0.1:${port}`)
         .withCapabilities(
           windows
-            ? { browserName: 'webview2', 'ms:edgeOptions': { debuggerAddress: `127.0.0.1:${inner}` } }
+            ? { browserName: 'webview2', 'ms:edgeOptions': { debuggerAddress: debugging } }
             : { browserName: 'wry', 'tauri:options': { application: exe, args } },
         )
         .build();

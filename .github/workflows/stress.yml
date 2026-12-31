@@ -63,6 +63,13 @@ jobs:
           Invoke-WebRequest "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip" -OutFile driver.zip
           Expand-Archive driver.zip driver
           "NATIVE_DRIVER=$pwd\driver\msedgedriver.exe" >> $env:GITHUB_ENV
+      # Only on this machine, and only for the tests: the program people download opens no port.
+      - name: Let the tests reach the program
+        shell: pwsh
+        run: |
+          $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item $key -Force | Out-Null
+          Set-ItemProperty $key 'hazwright.exe' '--remote-debugging-port=0'
       - run: node tests/stress-app.mjs
         env:
           SHOTS: stress-shots
