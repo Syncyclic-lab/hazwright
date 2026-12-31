@@ -3,7 +3,7 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, room, type Action, type ScenarioItemInput } from './api';
 import { APPEARANCE_ID, appearanceOf, applyAppearanceToDocument } from './appearance';
-import { evaluateAutoLopa } from './auto-lopa';
+import { autoLopaValues, evaluateAutoLopa, scenariosWithChangedValues } from './auto-lopa';
 import type { AiSuggestion, AiTaskId } from './ai';
 import type { BowtieDiagram } from './bowtie';
 import { planBulkDelete } from './bulk';
@@ -1338,30 +1338,16 @@ export function App() {
   }, []);
 
   const maybeAutoBringToLopa = useCallback(
-    (editedId: string, keys: string[]) => {
-      if (!keys.some((k) => k.startsWith('risk.') || k.startsWith('col.'))) return;
+    (edited: Patch) => {
       const curEntries = studyRef.current?.entries ?? entriesRef.current;
-      const target = curEntries.get(editedId);
-      if (!target) return;
-      const scenarioIds: string[] = [];
-      if (target.kind === 'scenario') {
-        scenarioIds.push(target.id);
-      } else if (target.kind === 'cause') {
-        for (const e of curEntries.values()) {
-          if (e.kind === 'scenario' && e.parent === target.id) scenarioIds.push(e.id);
-        }
-      }
-      for (const scId of scenarioIds) {
+      for (const scId of scenariosWithChangedValues(curEntries, edited.changes)) {
         const match = evaluateAutoLopa(curEntries, scId);
         if (!match) continue;
         send({ do: 'addLopa', from: match.scenarioId }, (patch) => {
           const added = created(patch, 'lopa');
           if (!added) return;
-          const lopaVals: Record<string, string> = {
-            [LOPA_KEY.event]: match.eventName,
-            ...(match.frequency ? { [LOPA_KEY.frequency]: match.frequency } : {}),
-          };
-          send({ do: 'setValues', id: added.id, values: lopaVals });
+          const values = autoLopaValues(added.values[LOPA_KEY.event] ?? '', match);
+          if (Object.keys(values).length) send({ do: 'setValues', id: added.id, values });
           setNote(
             `Auto-brought to LOPA: ${match.eventName}${match.frequency ? ` (${match.frequency}/yr)` : ''}`,
           );
@@ -1375,10 +1361,10 @@ export function App() {
   const edits = useMemo<Edits>(() => ({
     setValues: (id, values) => {
       typing.current = { scenario: id, cell: null, text: '' };
-      send({ do: 'setValues', id, values }, () => maybeAutoBringToLopa(id, Object.keys(values)));
+      send({ do: 'setValues', id, values }, maybeAutoBringToLopa);
     },
     setText: (id, field, value) => send({ do: 'setText', id, field, value }),
-    setValue: (id, key, value) => send({ do: 'setValues', id, values: { [key]: value } }, () => maybeAutoBringToLopa(id, [key])),
+    setValue: (id, key, value) => send({ do: 'setValues', id, values: { [key]: value } }, maybeAutoBringToLopa),
     addCause: newCause,
     addConsequence: handleAddConsequence,
     lopa: lopaFrom,
@@ -1406,6 +1392,7 @@ export function App() {
           setActiveScenarioId(added.id);
           focusNext.current = `${added.id}:detail`;
         }
+        maybeAutoBringToLopa(p);
       });
     },
     moveConsequence: (id, targetCause, position) => {
@@ -1441,6 +1428,7 @@ export function App() {
         if (target) focusNext.current = `${target}:text`;
         setNote(pasteCauseNote(action, addedCause?.id));
         setNoteUndo(true);
+        maybeAutoBringToLopa(patch);
       });
     },
     move: (id, by) => {
@@ -1449,7 +1437,7 @@ export function App() {
     },
     remove: (id) => requestDelete(id),
     bulkDelete: requestBulkDelete,
-    batch: (label, actions) => { if (actions.length) { flush(); send({ do: 'batch', label, actions }); } },
+    batch: (label, actions) => { if (actions.length) { flush(); send({ do: 'batch', label, actions }, maybeAutoBringToLopa); } },
     pasteCauses: (plan: CausePastePlan) => {
       flush();
       const actions = plan.buildBatch();
@@ -1467,6 +1455,7 @@ export function App() {
           setNoteUndo(true);
           focusNext.current = addedCauses[0] ? `${addedCauses[0].id}:text` : `${addedScenarios[0]!.id}:detail`;
         }
+        maybeAutoBringToLopa(patch);
       });
     },
     addItem: (scenario, kind, text) => send({ do: 'addItem', scenario, kind, text }),
@@ -1484,7 +1473,7 @@ export function App() {
       if (scenario) setActiveScenarioId((prev) => (prev === scenario ? prev : scenario));
       publishRoom();
     },
-  }), [draftCopy, handleAddConsequence, lopaFrom, newCause, publishRoom, requestBulkDelete, requestDelete, run, send]);
+  }), [draftCopy, handleAddConsequence, lopaFrom, maybeAutoBringToLopa, newCause, publishRoom, requestBulkDelete, requestDelete, run, send]);
 
   const openPanel = (fn: () => void) => () => { flush(); fn(); };
   const cmd = (group: Command['group'], name: string, run: () => void, keys?: string, keywords?: string, note?: Command['note']): Command => ({

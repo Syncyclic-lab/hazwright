@@ -245,6 +245,15 @@ table.sheet td.td-selected .item > .cell.is-cell-selected:not(.is-cell-editing) 
 }
 
 // Workbook-wide node & deviation divider bands (#7)
+// The band is as wide as the table, but its words stay in the visible part of the scroller.
+table.sheet :is(.node-band-row, .dev-band-row) {
+  position: sticky;
+  left: 12px; // the cell's own padding
+  box-sizing: border-box;
+  width: calc(100cqw - 26px); // both paddings, and the pixel the table leaves free
+  overflow-wrap: anywhere;
+}
+
 table.sheet tbody.node-band td {
   padding: 8px 12px;
   background: color-mix(in srgb, var(--hw-accent) 11%, var(--hw-surface-2));
@@ -286,6 +295,10 @@ table.sheet tbody.deviation-band td {
     color: var(--hw-ink);
   }
   .dev-band-node {
+    max-width: 240px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     padding: 1px 7px;
     border-radius: 999px;
     background: var(--hw-surface);

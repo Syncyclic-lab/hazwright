@@ -49,6 +49,7 @@ import {
 import type { ParkingLotItem } from './session-log';
 import { buildConsequenceCatalog, buildSheetRows, neighbourCause } from './sheet-model';
 import type { TagCatalogEntry } from './tags';
+import { withoutLeadingNumber } from './tree';
 import { Button, Dialog } from './ui';
 import { CauseGroupRows, placeItems, subRowContextMenu } from './sheet/CauseGroupRows';
 import {
@@ -1220,7 +1221,7 @@ export function Sheet(props: Props) {
                     <td colSpan={columns.length + 2}>
                       <div className="node-band-row">
                         <strong className="node-band-title">
-                          Node {sec.nodeIndex + 1}: {secNode.text || 'Unnamed node'}
+                          Node {sec.nodeIndex + 1}: {withoutLeadingNumber(secNode.text) || 'Unnamed node'}
                         </strong>
                         {secNode.detail && <span className="node-band-intent">{secNode.detail}</span>}
                       </div>
@@ -1237,7 +1238,9 @@ export function Sheet(props: Props) {
                           {sec.nodeIndex + 1}.{sec.devIndex + 1} {secDev.text || 'Unnamed deviation'}
                         </strong>
                         {index.nodes.length > 1 && (
-                          <span className="dev-band-node">{secNode.text || `Node ${sec.nodeIndex + 1}`}</span>
+                          <span className="dev-band-node" title={secNode.text || undefined}>
+                            {withoutLeadingNumber(secNode.text) || `Node ${sec.nodeIndex + 1}`}
+                          </span>
                         )}
                         <span className="dev-band-meta">
                           {secStatus

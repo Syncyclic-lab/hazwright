@@ -13,7 +13,7 @@ import {
   type DeviationStatus,
 } from './quality';
 import { deviationCounts } from './study-walk';
-import { studyTree } from './tree';
+import { LEADING_NUM_RE, studyTree } from './tree';
 import './hazop-nav.scss';
 
 type Props = {
@@ -38,7 +38,6 @@ let openStudyKey = '';
 const stillOpen = new Set<string>();
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
-const LEADING_NUM_RE = /^\d+[.)]\s/;
 
 export function StudyTree(props: Props) {
   const {

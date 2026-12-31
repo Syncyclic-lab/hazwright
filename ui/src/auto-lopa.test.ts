@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildCauseCategoryColumn, CAUSE_CATEGORY_COLUMN_ID, evaluateAutoLopa } from './auto-lopa';
+import { autoLopaValues, buildCauseCategoryColumn, CAUSE_CATEGORY_COLUMN_ID, evaluateAutoLopa, scenariosWithChangedValues } from './auto-lopa';
 import { valueKey } from './hazop';
 import { KEY as LOPA_KEY } from './lopa';
 import { toEntries, type Entry } from './model';
@@ -135,5 +135,66 @@ describe('auto-lopa (Gate 4 A08)', () => {
       entry('lopa-1', 'lopa', { values: { [LOPA_KEY.from]: 'sc-hi' } }),
     ]);
     expect(evaluateAutoLopa(existingEntries, 'sc-hi')).toBeNull();
+  });
+});
+
+describe('autoLopaValues', () => {
+  const match = { eventName: 'BPCS control loop failure', frequency: '0.1' };
+
+  it('keeps the HAZOP cause wording and sets only the frequency', () => {
+    expect(autoLopaValues('LIC-101 fails low', match)).toEqual({ [LOPA_KEY.frequency]: '0.1' });
+  });
+
+  it('keeps a cause the team worded exactly like another library event', () => {
+    expect(autoLopaValues('Pump seal fails', match)).toEqual({ [LOPA_KEY.frequency]: '0.1' });
+  });
+
+  it('uses the library name when there is no wording', () => {
+    expect(autoLopaValues('  ', match)).toEqual({
+      [LOPA_KEY.event]: 'BPCS control loop failure',
+      [LOPA_KEY.frequency]: '0.1',
+    });
+  });
+
+  it('leaves the frequency alone when the library has none', () => {
+    expect(autoLopaValues('LIC-101 fails low', { ...match, frequency: '' })).toEqual({});
+  });
+});
+
+describe('scenariosWithChangedValues', () => {
+  const risk = severityKey('before', 'safety');
+  const cat = valueKey(CAUSE_CATEGORY_COLUMN_ID);
+  const cause = entry('c1', 'cause', { parent: 'd1', text: 'Pump stops', values: { [cat]: 'cc-1' } });
+  const s1 = entry('s1', 'scenario', { parent: 'c1', values: { [risk]: 's4' } });
+  const s2 = entry('s2', 'scenario', { parent: 'c1' });
+  const other = entry('s3', 'scenario', { parent: 'c2', values: { [risk]: 's4' } });
+  const entries = toEntries([cause, s1, s2, other]);
+
+  it('finds a scenario whose rating was pasted', () => {
+    expect(scenariosWithChangedValues(entries, [{ id: 's1', before: { ...s1, values: {} }, after: s1 }])).toEqual(['s1']);
+  });
+
+  it('finds every scenario of a cause whose category was pasted', () => {
+    expect(scenariosWithChangedValues(entries, [{ id: 'c1', before: { ...cause, values: {} }, after: cause }])).toEqual(['s1', 's2']);
+  });
+
+  it('lists each scenario of a newly pasted cause once', () => {
+    expect(
+      scenariosWithChangedValues(entries, [
+        { id: 's1', before: null, after: s1 },
+        { id: 'c1', before: null, after: cause },
+        { id: 's2', before: null, after: s2 },
+      ]),
+    ).toEqual(['s1', 's2']);
+  });
+
+  it('ignores wording changes, deletions and unrelated values', () => {
+    expect(
+      scenariosWithChangedValues(entries, [
+        { id: 'c1', before: { ...cause, text: 'Old' }, after: cause },
+        { id: 's1', before: s1, after: { ...s1, values: { ...s1.values, note: 'x' } } },
+        { id: 's9', before: entry('s9', 'scenario', { values: { [risk]: 's4' } }), after: null },
+      ]),
+    ).toEqual([]);
   });
 });

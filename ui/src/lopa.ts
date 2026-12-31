@@ -10,7 +10,7 @@
 import type { Column } from './columns';
 import type { Entries, Entry, Index } from './model';
 import { matrixOf, type Matrix, type Named } from './risk';
-import { auditLopaSheetTagIndependence, unresolvedIndependenceWarnings } from './tags';
+import { auditLopaSheetTagIndependence, layerNameKey, unresolvedIndependenceWarnings } from './tags';
 
 // ---- the team's settings, which crates/hazwright-core/src/lopa.rs alone changes ----
 
@@ -200,7 +200,7 @@ export type Verdict =
   | { state: 'short'; mitigated: number; factor: number; needs: string; warnings: string[] };
 
 /**
- * Blocks a "met" verdict while one or more tag-independence warnings are unresolved,
+ * Blocks a "met" verdict while one or more independence warnings are unresolved,
  * without altering the numerical LOPA math (mitigated frequency / RRF / gap factor).
  */
 export function applyIndependence(verdict: Verdict, openWarningCount: number): Verdict {
@@ -256,6 +256,7 @@ export function needsFor(factor: number, numbers: Numbers = 'probability'): stri
  */
 export function sumOf(input: LopaInput, setup: LopaSetup) {
   const warnings: string[] = [];
+  const repeated: string[] = [];
   const modifiers = { counted: 0, total: 0, product: 1 };
   for (const modifier of setup.showModifiers ? input.modifiers : []) {
     modifiers.total += 1;
@@ -271,8 +272,8 @@ export function sumOf(input: LopaInput, setup: LopaSetup) {
   const seen = new Set<string>();
   for (const layer of input.layers) {
     if (notCounted(layer, setup)) continue;
-    const key = layer.name.trim().toLowerCase();
-    if (key && seen.has(key)) warnings.push(`“${layer.name}” is counted twice. Is it really two separate layers?`);
+    const key = layerNameKey(layer.name);
+    if (key && seen.has(key)) repeated.push(`“${layer.name}” is counted twice. Is it really two separate layers?`);
     seen.add(key);
     layers.counted += 1;
     layers.product *= asChance(layer.pfd)!;
@@ -281,11 +282,14 @@ export function sumOf(input: LopaInput, setup: LopaSetup) {
   layers.product = tidy(layers.product);
   const frequency = asFrequency(input.frequency);
   const mitigated = frequency === null ? null : tidy(frequency * modifiers.product * layers.product);
-  return { frequency, modifiers, layers, mitigated, warnings };
+  return { frequency, modifiers, layers, mitigated, warnings, repeated };
 }
 
-export function assess(input: LopaInput, setup: LopaSetup): Verdict {
-  const { mitigated, warnings } = sumOf(input, setup);
+/** `namesAudited` leaves out the warning for a repeated layer name, for a caller that shows the independence audit. */
+export function assess(input: LopaInput, setup: LopaSetup, namesAudited = false): Verdict {
+  const sum = sumOf(input, setup);
+  const { mitigated } = sum;
+  const warnings = namesAudited ? sum.warnings : [...sum.warnings, ...sum.repeated];
   if (mitigated === null) {
     const reason = input.frequency.trim()
       ? 'The initiating event frequency is not a number above zero'
@@ -360,7 +364,7 @@ export function summarize(entries: Entries, index: Index) {
     const input = inputOf(setup, matrix, index, sheet);
     const from = causeOf(entries, sheet);
     const independenceWarnings = auditLopaSheetTagIndependence(sheet, from?.text ?? '', index, setup);
-    const verdict = applyIndependence(assess(input, setup), unresolvedIndependenceWarnings(independenceWarnings).length);
+    const verdict = applyIndependence(assess(input, setup, true), unresolvedIndependenceWarnings(independenceWarnings).length);
     return { sheet, input, verdict, independenceWarnings };
   });
 }

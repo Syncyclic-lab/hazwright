@@ -473,9 +473,11 @@ function SheetView(props: SheetProps) {
                       <strong>
                         {w.kind === 'duplicate-tag'
                           ? `Double-counted tag (${w.tagOrFamily}): `
-                          : w.kind === 'shared-loop'
-                            ? `Shared ISA loop (${w.family ?? w.tagOrFamily}): `
-                            : `Common-cause with initiating event (${w.tagOrFamily}): `}
+                          : w.kind === 'duplicate-name'
+                            ? 'Same layer counted more than once: '
+                            : w.kind === 'shared-loop'
+                              ? `Shared ISA loop (${w.family ?? w.tagOrFamily}): `
+                              : `Common-cause with initiating event (${w.tagOrFamily}): `}
                       </strong>
                       {w.message} Stop crediting the layer or record why it is independent below.
                     </>

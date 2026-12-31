@@ -1,8 +1,8 @@
 // Standard Cause Category pick-list builder and automatic HAZOP -> LOPA trigger evaluator (A08).
 import type { Choice, Column } from './columns';
 import { causeSideColumns, layout, setupOf as hazopOf, valueKey } from './hazop';
-import { KEY as LOPA_KEY, setupOf as lopaOf, type LibraryRow } from './lopa';
-import type { Entries } from './model';
+import { KEY as LOPA_KEY, setupOf as lopaOf, usualEventValues, type LibraryRow } from './lopa';
+import type { Change, Entries } from './model';
 import { matrixOf, ratingOf } from './risk';
 
 export const CAUSE_CATEGORY_COLUMN_ID = 'cause-category';
@@ -103,4 +103,37 @@ export function evaluateAutoLopa(entries: Entries, scenarioId: string): AutoLopa
     severityCode: bestSev.code,
     severityName: bestSev.name,
   };
+}
+
+/**
+ * Values for a sheet that was just brought to LOPA. The team's cause wording always stays, even
+ * when it reads like a library event; the library name only fills a blank.
+ */
+export function autoLopaValues(
+  currentEvent: string,
+  match: Pick<AutoLopaMatch, 'eventName' | 'frequency'>,
+): Record<string, string> {
+  const values = usualEventValues(currentEvent, match.eventName, match.frequency, []);
+  if (!match.frequency) delete values[LOPA_KEY.frequency];
+  return values;
+}
+
+/** Scenarios whose ratings or column values an edit or a paste changed, on themselves or on their cause. */
+export function scenariosWithChangedValues(entries: Entries, changes: readonly Change[]): string[] {
+  const scenarios = new Set<string>();
+  const causes = new Set<string>();
+  for (const { before, after } of changes) {
+    if (after?.kind !== 'scenario' && after?.kind !== 'cause') continue;
+    const old = before?.values ?? {};
+    const changed = Object.keys({ ...old, ...after.values }).some(
+      (k) => (k.startsWith('risk.') || k.startsWith('col.')) && old[k] !== after.values[k],
+    );
+    if (changed) (after.kind === 'cause' ? causes : scenarios).add(after.id);
+  }
+  if (causes.size) {
+    for (const e of entries.values()) {
+      if (e.kind === 'scenario' && e.parent && causes.has(e.parent)) scenarios.add(e.id);
+    }
+  }
+  return [...scenarios];
 }
