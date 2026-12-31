@@ -29,6 +29,8 @@ type Props = {
   onAddNode: (nodeType: string) => void;
   onAddDeviation: (node: string, name: string) => void;
   onSetDeviationStatus?: (deviationId: string, status: DeviationStatus) => void;
+  viewAllDeviations?: boolean;
+  onToggleViewAllDeviations?: () => void;
 };
 
 /** Which nodes are open, scoped per study so IDs do not leak across closed studies. */
@@ -39,7 +41,18 @@ const plural = (count: number, word: string) => `${count} ${word}${count === 1 ?
 const LEADING_NUM_RE = /^\d+[.)]\s/;
 
 export function StudyTree(props: Props) {
-  const { index, setup, studyKey = '', node, deviationId, onNode, onDeviation, onSetDeviationStatus } = props;
+  const {
+    index,
+    setup,
+    studyKey = '',
+    node,
+    deviationId,
+    onNode,
+    onDeviation,
+    onSetDeviationStatus,
+    viewAllDeviations = false,
+    onToggleViewAllDeviations,
+  } = props;
   if (openStudyKey !== studyKey) {
     openStudyKey = studyKey;
     stillOpen.clear();
@@ -145,6 +158,22 @@ export function StudyTree(props: Props) {
             {progress.started} of {progress.total} done
           </span>
         </h2>
+        {onToggleViewAllDeviations && (
+          <button
+            type="button"
+            className={viewAllDeviations ? 'tree-all-devs is-active' : 'tree-all-devs'}
+            aria-pressed={viewAllDeviations}
+            title={
+              viewAllDeviations
+                ? 'Return to single deviation view'
+                : 'View all deviations across the entire workbook on one sheet'
+            }
+            onClick={onToggleViewAllDeviations}
+          >
+            <span>{viewAllDeviations ? 'All workbook deviations' : 'View all deviations'}</span>
+            <span className="tree-count">{progress.total}</span>
+          </button>
+        )}
         <input
           type="search"
           aria-label="Filter nodes and deviations"

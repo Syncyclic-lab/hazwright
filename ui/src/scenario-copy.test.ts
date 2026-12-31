@@ -2,7 +2,15 @@ import { describe, expect, test } from 'vitest';
 import type { Column } from './columns';
 import { buildIndex, toEntries, type Entry } from './model';
 import type { Matrix } from './risk';
-import { buildProceedingPasteActions, captureProceedingSlice, columnIdFromCell } from './scenario-copy';
+import {
+  buildCellPasteActions,
+  buildPasteCauseAction,
+  buildProceedingPasteActions,
+  captureCellClipboard,
+  captureFullCause,
+  captureProceedingSlice,
+  columnIdFromCell,
+} from './scenario-copy';
 
 const entry = (kind: Entry['kind'], id: string, more: Partial<Entry> = {}): Entry => ({
   id,
@@ -24,6 +32,18 @@ const columns: Column[] = [
   { id: 'risk:after', name: 'After safeguards', type: 'risk', choices: [], width: 'narrow', hidden: false, builtin: false },
   { id: 'recommendations', name: 'Recommendations', type: 'text', choices: [], width: 'normal', hidden: false, builtin: true },
   { id: 'notes', name: 'Notes', type: 'text', choices: [], width: 'narrow', hidden: false, builtin: false },
+  {
+    id: 'status',
+    name: 'Status',
+    type: 'list',
+    choices: [
+      { id: 'open', name: 'Open' },
+      { id: 'closed', name: 'Closed' },
+    ],
+    width: 'narrow',
+    hidden: false,
+    builtin: false,
+  },
 ];
 
 const matrix: Matrix = {
@@ -200,5 +220,232 @@ describe('scenario-copy (#6)', () => {
         },
       },
     ]);
+  });
+});
+
+describe('single-cell copy/cut/paste', () => {
+  const buildStudy = () => {
+    const entries = toEntries([
+      entry('node', 'n1', { text: 'Separator' }),
+      entry('node', 'n2', { text: 'Compressor' }),
+      entry('deviation', 'd1', { parent: 'n1', text: 'High level' }),
+      entry('deviation', 'd2', { parent: 'n2', text: 'High pressure' }),
+      entry('cause', 'c1', { parent: 'd1', text: 'Inlet valve stuck open' }),
+      entry('scenario', 's1', {
+        parent: 'c1',
+        detail: 'Liquid carryover to flare',
+        values: {
+          'risk.before.s.people': 's4',
+          'risk.before.l': 'l3',
+          'col.notes': 'Check LIC-101',
+          'col.status': 'open',
+        },
+      }),
+      entry('safeguard', 'sg1', { text: 'LSHH-101 trip' }),
+      entry('safeguard', 'sg2', { text: 'High level alarm LAH-101' }),
+      entry('recommendation', 'rec1', { text: 'Verify trip set point' }),
+      entry('link', 'lk1', { parent: 's1', item: 'sg1' }),
+      entry('link', 'lk2', { parent: 's1', item: 'sg2' }),
+      entry('link', 'lk3', { parent: 's1', item: 'rec1' }),
+      entry('cause', 'c2', { parent: 'd2', text: 'Discharge blocked' }),
+      entry('scenario', 's2', { parent: 'c2', detail: 'Overpressure' }),
+      entry('link', 'lk4', { parent: 's2', item: 'sg1' }),
+    ]);
+    return { entries, index: buildIndex(entries) };
+  };
+
+  test('copies and cuts a single text cell and pastes across nodes', () => {
+    const { entries, index } = buildStudy();
+    const res = captureCellClipboard(
+      entries,
+      index,
+      columns,
+      matrix,
+      { cell: 's1:detail', causeId: 'c1', scenarioId: 's1', columnId: 'consequence', ref: '1.1.1' },
+      'cut',
+    );
+    expect(res).not.toBeNull();
+    expect(res!.payload.text).toBe('Liquid carryover to flare');
+    expect(res!.cutActions).toEqual([{ do: 'setText', id: 's1', field: 'detail', value: '' }]);
+
+    const pasteActions = buildCellPasteActions(
+      res!.payload,
+      { cell: 's2:detail', causeId: 'c2', scenarioId: 's2', columnId: 'consequence' },
+      entries,
+      index,
+      columns,
+      matrix,
+    );
+    expect(pasteActions).toEqual([{ do: 'setText', id: 's2', field: 'detail', value: 'Liquid carryover to flare' }]);
+  });
+
+  test('copies/cuts a single safeguard item vs. whole safeguards cell and deduplicates on paste', () => {
+    const { entries, index } = buildStudy();
+
+    // Single safeguard item cut deletes only that link
+    const single = captureCellClipboard(
+      entries,
+      index,
+      columns,
+      matrix,
+      { cell: 'lk2:sg2', causeId: 'c1', scenarioId: 's1', columnId: 'safeguards', ref: '1.1.1' },
+      'cut',
+    );
+    expect(single!.payload.singleItem).toBe(true);
+    expect(single!.payload.items).toEqual(['High level alarm LAH-101']);
+    expect(single!.cutActions).toEqual([{ do: 'delete', id: 'lk2' }]);
+
+    // Pasting into an existing safeguard item edits that link; pasting into add-box appends
+    const editExisting = buildCellPasteActions(
+      single!.payload,
+      { cell: 'lk4:sg1', causeId: 'c2', scenarioId: 's2', columnId: 'safeguards' },
+      entries,
+      index,
+      columns,
+      matrix,
+    );
+    expect(editExisting).toEqual([
+      { do: 'editItem', link: 'lk4', text: 'High level alarm LAH-101', everywhere: false },
+    ]);
+
+    // Whole safeguards cell copies all safeguards and deduplicates already-present sg1 on s2
+    const whole = captureCellClipboard(
+      entries,
+      index,
+      columns,
+      matrix,
+      { cell: 'add:safeguard:s1', causeId: 'c1', scenarioId: 's1', columnId: 'safeguards', ref: '1.1.1' },
+      'copy',
+    );
+    expect(whole!.payload.singleItem).toBe(false);
+    expect(whole!.payload.items).toEqual(['LSHH-101 trip', 'High level alarm LAH-101']);
+    const appendActions = buildCellPasteActions(
+      whole!.payload,
+      { cell: 'add:safeguard:s2', causeId: 'c2', scenarioId: 's2', columnId: 'safeguards' },
+      entries,
+      index,
+      columns,
+      matrix,
+    );
+    expect(appendActions).toEqual([{ do: 'addItem', scenario: 's2', kind: 'safeguard', text: 'High level alarm LAH-101' }]);
+  });
+
+  test('copies/cuts a risk cell and remaps stage keys when pasting Before -> After', () => {
+    const { entries, index } = buildStudy();
+    const res = captureCellClipboard(
+      entries,
+      index,
+      columns,
+      matrix,
+      { cell: 's1:risk:before', causeId: 'c1', scenarioId: 's1', columnId: 'risk:before', ref: '1.1.1' },
+      'cut',
+    );
+    expect(res!.payload.kind).toBe('risk');
+    expect(res!.cutActions).toEqual([
+      { do: 'setValues', id: 's1', values: { 'risk.before.l': '', 'risk.before.s.people': '' } },
+    ]);
+
+    const pasteIntoAfter = buildCellPasteActions(
+      res!.payload,
+      { cell: 's2:risk:after', causeId: 'c2', scenarioId: 's2', columnId: 'risk:after' },
+      entries,
+      index,
+      columns,
+      matrix,
+    );
+    expect(pasteIntoAfter).toEqual([
+      { do: 'setValues', id: 's2', values: { 'risk.after.l': 'l3', 'risk.after.s.people': 's4' } },
+    ]);
+  });
+
+  test('copies/cuts custom text and list columns and pastes accurately', () => {
+    const { entries, index } = buildStudy();
+    const listCut = captureCellClipboard(
+      entries,
+      index,
+      columns,
+      matrix,
+      { cell: 's1:col:status', causeId: 'c1', scenarioId: 's1', columnId: 'status', ref: '1.1.1' },
+      'cut',
+    );
+    expect(listCut!.payload.text).toBe('open');
+    expect(listCut!.payload.displayText).toBe('Open');
+    expect(listCut!.cutActions).toEqual([{ do: 'setValues', id: 's1', values: { 'col.status': '' } }]);
+
+    const pasteToList = buildCellPasteActions(
+      listCut!.payload,
+      { cell: 's2:col:status', causeId: 'c2', scenarioId: 's2', columnId: 'status' },
+      entries,
+      index,
+      columns,
+      matrix,
+    );
+    expect(pasteToList).toEqual([{ do: 'setValues', id: 's2', values: { 'col.status': 'open' } }]);
+
+    // Pasting custom list display text into a plain text column uses display label
+    const pasteToNotes = buildCellPasteActions(
+      listCut!.payload,
+      { cell: 's2:col:notes', causeId: 'c2', scenarioId: 's2', columnId: 'notes' },
+      entries,
+      index,
+      columns,
+      matrix,
+    );
+    expect(pasteToNotes).toEqual([{ do: 'setValues', id: 's2', values: { 'col.notes': 'Open' } }]);
+  });
+});
+
+describe('full-cause copy/cut/paste across deviations & nodes', () => {
+  test('captures multi-consequence cause with causeValues, ratings, safeguards, recommendations and builds AddScenario with more[]', () => {
+    const entries = toEntries([
+      entry('node', 'n1', { text: 'Feed drum' }),
+      entry('node', 'n2', { text: 'Booster pump' }),
+      entry('deviation', 'd1', { parent: 'n1', text: 'High level' }),
+      entry('deviation', 'd_empty', { parent: 'n2', text: 'No flow' }),
+      entry('cause', 'c1', { parent: 'd1', text: 'Control valve fails open', values: { 'col.owner': 'Alex' } }),
+      entry('scenario', 's1a', {
+        parent: 'c1',
+        position: 0,
+        detail: 'Liquid carryover to compressor',
+        values: { 'risk.before.s.people': 's4', 'risk.before.l': 'l3' },
+      }),
+      entry('scenario', 's1b', {
+        parent: 'c1',
+        position: 1,
+        detail: 'Flare knockout drum flooded',
+        values: { 'risk.after.s.people': 's4', 'col.notes': 'Check drain' },
+      }),
+      entry('safeguard', 'sg1', { text: 'LSHH-103' }),
+      entry('recommendation', 'rec1', { text: 'Add independent level switch' }),
+      entry('link', 'lk1', { parent: 's1a', item: 'sg1' }),
+      entry('link', 'lk2', { parent: 's1b', item: 'rec1' }),
+    ]);
+    const index = buildIndex(entries);
+
+    const copied = captureFullCause(entries, index, 'c1', '1.1.1', 'copy');
+    expect(copied).not.toBeNull();
+    expect(copied!.causeText).toBe('Control valve fails open');
+    expect(copied!.causeValues).toEqual({ 'col.owner': 'Alex' });
+    expect(copied!.consequences).toHaveLength(2);
+
+    // Paste into an EMPTY deviation on a DIFFERENT node (n2 / d_empty)
+    const action = buildPasteCauseAction(copied!, 'd_empty', null);
+    expect(action).toEqual({
+      do: 'addScenario',
+      deviation: 'd_empty',
+      after: null,
+      cause: 'Control valve fails open',
+      causeValues: { 'col.owner': 'Alex' },
+      consequence: 'Liquid carryover to compressor',
+      values: { 'risk.before.s.people': 's4', 'risk.before.l': 'l3' },
+      items: [{ kind: 'safeguard', text: 'LSHH-103' }],
+      more: [
+        {
+          consequence: 'Flare knockout drum flooded',
+          values: { 'risk.after.s.people': 's4', 'col.notes': 'Check drain' },
+          items: [{ kind: 'recommendation', text: 'Add independent level switch' }],
+        },
+      ],
+    });
   });
 });

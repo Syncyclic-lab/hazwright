@@ -4,7 +4,7 @@ import type { Column, Width } from '../columns';
 import type { Entries, Entry, Index, ItemKind } from '../model';
 import type { CausePastePlan } from '../paste';
 import type { Matrix } from '../risk';
-import type { ProceedingSlice } from '../scenario-copy';
+import type { CellClipboard, CopiedCause, ProceedingSlice } from '../scenario-copy';
 import type { ConsequenceCatalog } from '../sheet-model';
 
 export type Stage = Matrix['stages'][number];
@@ -16,6 +16,7 @@ export type SelectedSheetCell = {
   causeId: string;
   scenarioId: string;
   deviationId: string;
+  nodeId: string;
   columnId: string;
   ref: string;
 };
@@ -40,7 +41,8 @@ export type Edits = {
   copyScenario: (scenarioId: string) => void;
   copyScenarioTo?: (scenarioId: string, targetCause: string, after?: string | null) => void;
   moveConsequence?: (scenarioId: string, targetCause: string, position: number) => void;
-  selectScenario?: (scenarioId: string | null, deviationId?: string) => void;
+  selectScenario?: (scenarioId: string | null, deviationId?: string, fieldId?: string | null, nodeId?: string) => void;
+  pasteCause?: (action: Action, mode: 'copy' | 'cut') => void;
   lopa: (scenarioId: string) => void;
   move: (id: string, by: number) => void;
   remove: (id: string) => void;
@@ -71,6 +73,12 @@ export type LiveCtx = {
   copiedSlice: ProceedingSlice | null;
   copyProceeding: (causeId: string, scenarioId: string, columnId: string, ref: string) => void;
   pasteProceeding: (causeId: string, scenarioId: string) => void;
+  copiedCell: CellClipboard | null;
+  copyCell: (target: SelectedSheetCell, mode: 'copy' | 'cut') => void;
+  pasteCell: (target: SelectedSheetCell) => void;
+  copiedCause: CopiedCause | null;
+  copyFullCause: (causeId: string, sourceRef: string, mode: 'copy' | 'cut') => void;
+  pasteFullCause: (targetDeviationId: string, afterCauseId: string | null) => void;
   openMoveDialog: (scenarioId: string, sourceCauseId: string, label: string) => void;
 };
 

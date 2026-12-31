@@ -263,6 +263,17 @@ export const Cell = memo(
         data-editing={props.managedSelection && isEditing && focused ? 'true' : undefined}
         tabIndex={-1}
         onKeyDown={onWrapperKeyDown}
+        onMouseDown={(e) => {
+          if (!props.managedSelection || isEditing || e.button !== 0) return;
+          if ((e.target as HTMLElement).closest('button, .scope, .suggestions')) return;
+          e.preventDefault();
+          if (e.detail >= 2) {
+            enterEdit(true);
+            return;
+          }
+          props.onSelectCell?.();
+          wrap.current?.focus();
+        }}
         onDoubleClick={() => {
           if (props.managedSelection) enterEdit(true);
         }}
@@ -297,17 +308,6 @@ export const Cell = memo(
           value={text}
           readOnly={Boolean(props.managedSelection && !isEditing)}
           spellCheck={focused && isEditing}
-          onMouseDown={(e) => {
-            if (props.managedSelection && !isEditing && e.button === 0) {
-              e.preventDefault();
-              if (e.detail >= 2) {
-                enterEdit(true);
-                return;
-              }
-              props.onSelectCell?.();
-              wrap.current?.focus();
-            }
-          }}
           onDoubleClick={() => {
             if (props.managedSelection) enterEdit(true);
           }}
