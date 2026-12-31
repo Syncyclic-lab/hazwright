@@ -1,38 +1,29 @@
 // Holds the screen's copy of the study, sends each action to Rust,
 // and applies the small patch that comes back.
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, room, type Action, type ScenarioItemInput } from '../study/api';
+import { api, room, type Action } from '../study/api';
 import { APPEARANCE_ID, appearanceOf, applyAppearanceToDocument } from '../shared/appearance';
 import { autoLopaValues, evaluateAutoLopa, scenariosWithChangedValues } from '../worksheets/auto-lopa';
 import type { AiSuggestion, AiTaskId } from '../connect/ai';
 import type { BowtieDiagram } from '../worksheets/bowtie';
-import { planBulkDelete } from '../worksheets/bulk';
-import { newId } from '../study/columns';
 import { Commands, type Command } from './Commands';
 import { useDensity } from '../shared/density';
 import { DropHint, useFileDrop } from '../shared/drop';
 import { fit } from '../shared/fit';
-import { governanceOf } from '../study/governance';
 import { setupOf } from '../study/hazop';
 import { formatNumber, KEY as LOPA_KEY, summarize } from '../study/lopa';
 import { Lopa } from '../worksheets/LopaScreen';
 import { Menu } from '../shared/Menu';
 import type { StudyMode } from '../study/study-mode';
 import {
-  applyPatch, buildIndex, causeCountLabel, causeText, DEFAULT_DEVIATIONS, scenariosOf, toEntries,
-  type Draft, type Entries, type Entry, type Index, type Opened, type Patch,
+  applyPatch, buildIndex, causeCountLabel, created, DEFAULT_DEVIATIONS, scenariosOf, toEntries,
+  type Draft, type Entries, type Index, type Opened, type Patch,
 } from '../study/model';
 import { NewStudy, type NewStudyChoice } from '../prep/NewStudy';
 import type { CausePastePlan } from '../worksheets/paste';
-import {
-  applyPidEdit, nextPinLabel, pidStudioOf, sanitizePidStudioForSave,
-  type PidEdit, type PidPhaPin, type PidViewport,
-} from '../pid/pid-studio';
+import { applyPidEdit, pidStudioOf, sanitizePidStudioForSave, type PidEdit, type PidPhaPin, type PidViewport } from '../pid/pid-studio';
 import type { CreatePhaFromPinRequest, CreatePhaFromPinResult } from '../pid/PidStudioScreen';
-import {
-  defaultModulesForMode, projectOf, serializeProjectConfig,
-  type LinkedFileKind, type ModuleKey, type ProjectConfig,
-} from '../prep/projects';
+import { defaultModulesForMode, projectOf, serializeProjectConfig, type LinkedFileKind, type ProjectConfig } from '../prep/projects';
 import { auditStudy, qualitySummaryText, type JumpTarget } from '../quality/quality';
 import { DEVIATION_STATUS_KEY, isDeviationResolved, type DeviationStatus } from '../study/deviation-status';
 import { setQualityConfigAction } from '../quality/quality-rules';
@@ -51,16 +42,14 @@ import { SessionStampBar } from './SessionStampBar';
 import { Setup, TABS } from '../prep/Setup';
 import { pasteCauseNote, type CellClipboard, type CopiedCause, type ProceedingSlice } from '../worksheets/scenario-copy';
 import { Sheet, type CopiedConsequence, type Edits, type ParkCellTarget } from '../worksheets/Sheet';
-import {
-  buildMergeAction, computeDeleteImpact, cutCauseNote, planDuplicateCauseMerges, resolveActiveRowTarget,
-} from '../worksheets/sheet-model';
+import { computeDeleteImpact, cutCauseNote, planDuplicateCauseMerges, resolveActiveRowTarget } from '../worksheets/sheet-model';
 import { withNumbers } from '../prep/standard';
 import { StatusBar } from './StatusBar';
 import { causeGroups, deviationCounts } from '../study/study-walk';
 import { StudyTree } from '../worksheets/StudyTree';
 import { buildTagCatalog } from '../worksheets/tag-catalog';
 import { type TagCatalogEntry } from '../study/tags';
-import { Button, Dialog, Message } from '../shared/ui';
+import { Button, Message } from '../shared/ui';
 import { Welcome } from './Welcome';
 import {
   KeysPopover, LazyAiAssistant, LazyBowtieScreen, LazyChecklistsScreen, LazyCmmsScreen,
@@ -69,92 +58,24 @@ import {
   LazyRevalidationScreen, type SectionName,
 } from './lazy-screens';
 import {
-  buildLegacyGovernanceMigration, mapGovParkingCategory, resolveNodeIdBeforeAction,
-  undoLabelForAction, withSessionStamp,
+  baseFileName, buildLegacyGovernanceMigration, mapGovParkingCategory, withSessionStamp,
 } from './study-actions';
 import { useFormulaTrust } from '../quality/useFormulaTrust';
 import { useRoomSync } from '../room/useRoomSync';
+import { applyAiSuggestion } from './apply-ai-suggestion';
+import { EncryptCopyDialog, PromoteDialog, UnlockDialog, type PromoteTarget, type UnlockState } from './dialogs';
+import { createPhaFromPin } from './pha-from-pin';
+import { GO_TO_SPECS, HEADER_MODULES, primaryViewForMode, TOOL_ITEMS, type View } from './places';
+import { DeleteDialog } from '../worksheets/DeleteDialog';
+import { planBulkDeletion, planDelete, type DeletePlan } from '../worksheets/delete-plan';
+import { MergeDuplicatesDialog, type MergeScope } from '../worksheets/MergeDuplicatesDialog';
 import './session-log.scss';
-
-export {
-  buildLegacyGovernanceMigration,
-  mapGovParkingCategory,
-  resolveNodeIdBeforeAction,
-  undoLabelForAction,
-  withSessionStamp,
-};
 
 type AuditResult = ReturnType<typeof auditStudy>;
 type Study = { path: string; title: string; entries: Entries; undo: string | null; redo: string | null; encrypted: boolean };
 type Unsaved = { action: Action; words: string; reason: string };
-type DeleteConfirm = {
-  action: Action;
-  primaryText: string;
-  title: string;
-  summary: string;
-  deletedMessage: string;
-  lopaSheets: string[];
-  onDone?: () => void;
-};
-type PromoteTarget = {
-  recText: string;
-  fallbackCause: string;
-  label: string;
-  nodeId: string;
-  deviationId: string;
-  causeId: string;
-  markPromoted: (id: string) => void;
-};
-type UnlockState = {
-  kind: 'study' | 'baseline';
-  path: string;
-  pass: string;
-  busy: boolean;
-  error: string;
-  resolve?: (val: { label: string; records: StudyRecord[] } | null) => void;
-};
-type View =
-  | 'projects' | 'hazop' | 'lopa' | 'pid' | 'checklists' | 'bowtie' | 'methodologies'
-  | 'registers' | 'revalidation' | 'cmms' | 'quality' | 'report' | 'setup';
-
-const GO_TO_SPECS: { view: View; name: string; keys?: string; keywords?: string; registersTab?: RegisterTab }[] = [
-  { view: 'projects', name: 'Go to Project', keywords: 'hub modules study mode files' },
-  { view: 'hazop', name: 'Go to HAZOP' },
-  { view: 'lopa', name: 'Go to LOPA', keys: 'Ctrl+L' },
-  { view: 'pid', name: 'Go to P&ID Studio', keywords: 'pid drawings pdf markup nodes pins bookmarks' },
-  { view: 'checklists', name: 'Go to Checklists', keywords: 'osha human factors facility siting compliance builder' },
-  { view: 'bowtie', name: 'Go to Bowtie', keywords: 'barriers threats top event consequences degradation svg' },
-  { view: 'methodologies', name: 'Go to Risk Assessments', keywords: 'tra jsa what-if fmea rpn swift custom methodology' },
-  { view: 'registers', name: 'Go to Registers', keywords: 'recommendations safeguards ipl high risk scenarios', registersTab: 'recommendations' },
-  { view: 'registers', name: 'Go to SCE Register', keywords: 'safety critical equipment tags ipl independence pfd rrf', registersTab: 'sce' },
-  { view: 'revalidation', name: 'Go to Revalidation & MOC', keywords: '5-year diff baseline change log moc attachments appendices' },
-  { view: 'cmms', name: 'Go to CMMS / Action Sync', keywords: 'sap pm maximo jira webhook work order notification actions sync' },
-  { view: 'quality', name: 'Go to Quality', keywords: 'audit completeness issues checks review' },
-  { view: 'report', name: 'Go to Report', keywords: 'pdf export print word excel template' },
-];
-
-const HEADER_MODULES: { key?: ModuleKey; view: View; label: string }[] = [
-  { key: 'hazop', view: 'hazop', label: 'HAZOP' },
-  { key: 'lopa', view: 'lopa', label: 'LOPA' },
-  { key: 'pid', view: 'pid', label: 'P&ID' },
-  { key: 'checklists', view: 'checklists', label: 'Checklists' },
-  { view: 'report', label: 'Report' },
-];
-
-const TOOL_ITEMS: { view: View; label: string; shortLabel: string; registersTab?: RegisterTab }[] = [
-  { view: 'bowtie', label: 'Bowtie', shortLabel: 'Bowtie' },
-  { view: 'methodologies', label: 'Methods', shortLabel: 'Methods' },
-  { view: 'registers', label: 'Registers & SCE', shortLabel: 'Registers', registersTab: 'recommendations' },
-  { view: 'revalidation', label: 'Revalidation & MOC', shortLabel: 'Revalidation' },
-  { view: 'cmms', label: 'CMMS / Action Sync', shortLabel: 'CMMS' },
-  { view: 'quality', label: 'Quality', shortLabel: 'Quality' },
-  { view: 'projects', label: 'Project', shortLabel: 'Project' },
-];
-
 const EMPTY_MAP: Entries = new Map();
 const EMPTY_TAGS: TagCatalogEntry[] = [];
-const baseFileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
-const created = (patch: Patch, kind: Entry['kind']) => patch.changes.find((c) => !c.before && c.after?.kind === kind)?.after;
 
 function sameTagCatalog(a: TagCatalogEntry[], b: TagCatalogEntry[]) {
   if (a.length !== b.length) return false;
@@ -169,15 +90,6 @@ const isPassphraseError = (reason: unknown) =>
   /This study is encrypted|That passphrase did not unlock|PassphraseRequired/.test(String(reason));
 
 const isDamagedError = (reason: unknown) => /damaged/i.test(String(reason));
-
-function primaryViewForMode(mode: StudyMode): View {
-  if (mode === 'lopa-only') return 'lopa';
-  if (mode === 'pid-pha') return 'pid';
-  if (mode === 'checklists-only') return 'checklists';
-  if (mode === 'bowtie-only') return 'bowtie';
-  if (mode === 'whatif-checklist' || mode === 'dha' || mode === 'risk-assessment') return 'methodologies';
-  return 'hazop';
-}
 
 export function App() {
   const [study, setStudy] = useState<Study | null>(null);
@@ -201,10 +113,10 @@ export function App() {
   const [choosing, setChoosing] = useState(false);
   const [importing, setImporting] = useState(false);
   const [unlock, setUnlock] = useState<UnlockState | null>(null);
-  const [encCopy, setEncCopy] = useState<{ pass: string; confirm: string } | null>(null);
+  const [encrypting, setEncrypting] = useState(false);
   const [promote, setPromote] = useState<PromoteTarget | null>(null);
-  const [deleteConfirm, setDeleteConfirm] = useState<DeleteConfirm | null>(null);
-  const [mergeDialog, setMergeDialog] = useState<'deviation' | 'study' | null>(null);
+  const [deleteConfirm, setDeleteConfirm] = useState<(DeletePlan & { onDone?: () => void }) | null>(null);
+  const [mergeDialog, setMergeDialog] = useState<MergeScope | null>(null);
   const [registersTab, setRegistersTab] = useState<RegisterTab>('recommendations');
   const [sessionStartReq, setSessionStartReq] = useState(0);
   const [setupTab, setSetupTab] = useState<string>();
@@ -747,66 +659,11 @@ export function App() {
         send({ do: 'delete', id });
         return;
       }
-      const curIndex = buildIndex(curEntries);
-      const impact = computeDeleteImpact(curEntries, curIndex, [id]);
-      const lopaNote = impact.lopaSheets.length
-        ? ` (${impact.lopaSheets.length} LOPA ${impact.lopaSheets.length === 1 ? 'sheet' : 'sheets'} unlinked)`
-        : '';
-
-      if (target.kind === 'scenario') {
-        const detail = target.detail.trim();
-        const label = detail ? `Consequence “${detail.slice(0, 60)}${detail.length > 60 ? '…' : ''}”` : 'Consequence';
-        send({ do: 'delete', id }, () => {
-          setNote(`${label} deleted${lopaNote}.`);
-          setNoteUndo(true);
-        });
-        return;
-      }
-
-      if (target.kind === 'cause') {
-        const text = target.text.trim();
-        const label = text ? `Cause “${text.slice(0, 60)}${text.length > 60 ? '…' : ''}”` : 'Cause';
-        const consWord = `${impact.consequenceCount} ${impact.consequenceCount === 1 ? 'consequence' : 'consequences'}`;
-        const deletedMessage = impact.consequenceCount > 1
-          ? `${label} deleted (${consWord})${lopaNote}.`
-          : `${label} deleted${lopaNote}.`;
-        if (impact.consequenceCount <= 1 && impact.lopaSheets.length === 0) {
-          send({ do: 'delete', id }, () => {
-            setNote(deletedMessage);
-            setNoteUndo(true);
-          });
-          return;
-        }
-        setDeleteConfirm({
-          action: { do: 'delete', id },
-          primaryText: 'Delete cause',
-          title: impact.consequenceCount > 1 ? `Delete cause (${consWord})?` : 'Delete cause?',
-          summary: `This removes ${label} and its ${consWord}. You can restore it with Undo.`,
-          deletedMessage,
-          lopaSheets: impact.lopaSheets,
-        });
-        return;
-      }
-
-      const label = target.text.trim() || (target.kind === 'node' ? 'Unnamed node' : 'Unnamed deviation');
-      const countText = causeCountLabel(impact.causeCount, impact.consequenceCount);
-      const deletedMessage = impact.causeCount > 0 ? `${label} deleted (${countText})${lopaNote}.` : `${label} deleted.`;
-      const hasContent = impact.causeCount > 0 || impact.lopaSheets.length > 0;
-      if (!hasContent) {
-        send({ do: 'delete', id }, () => {
-          setNote(deletedMessage);
-          setNoteUndo(true);
-        });
-        return;
-      }
-
-      setDeleteConfirm({
-        action: { do: 'delete', id },
-        primaryText: 'Delete',
-        title: impact.causeCount > 0 ? `Delete ${label} (${countText})?` : `Delete ${label}?`,
-        summary: `This removes ${label} and its ${countText}. You can restore it with Undo.`,
-        deletedMessage,
-        lopaSheets: impact.lopaSheets,
+      const plan = planDelete(curEntries, target);
+      if (plan.ask) return setDeleteConfirm(plan);
+      send(plan.action, () => {
+        setNote(plan.deletedMessage);
+        setNoteUndo(true);
       });
     },
     [send],
@@ -816,25 +673,8 @@ export function App() {
     (ids: string[], orderedCauseIds: string[], onDone: () => void) => {
       flush();
       if (!ids.length) return;
-      const curEntries = studyRef.current?.entries ?? entriesRef.current;
-      const curIndex = buildIndex(curEntries);
-      const impact = computeDeleteImpact(curEntries, curIndex, ids);
-      const actions = planBulkDelete(orderedCauseIds, ids);
-      if (!actions.length) return;
-      const countText = causeCountLabel(impact.causeCount, impact.consequenceCount);
-      const lopaNote = impact.lopaSheets.length
-        ? ` (${impact.lopaSheets.length} LOPA ${impact.lopaSheets.length === 1 ? 'sheet' : 'sheets'} unlinked)`
-        : '';
-      const action: Action = actions.length === 1 ? actions[0]! : { do: 'batch', label: 'delete selected causes', actions };
-      setDeleteConfirm({
-        action,
-        primaryText: 'Delete',
-        title: `Delete ${countText}?`,
-        summary: `This removes ${countText}. You can restore them with Undo.`,
-        deletedMessage: `Deleted ${countText}${lopaNote}.`,
-        lopaSheets: impact.lopaSheets,
-        onDone,
-      });
+      const plan = planBulkDeletion(studyRef.current?.entries ?? entriesRef.current, ids, orderedCauseIds);
+      if (plan) setDeleteConfirm({ ...plan, onDone });
     },
     [],
   );
@@ -1018,48 +858,12 @@ export function App() {
     if (!studyRef.current) return Promise.resolve(null);
     return new Promise((resolve) => run(async () => {
       try {
-        const curEntries = studyRef.current?.entries ?? entriesRef.current, curIndex = buildIndex(curEntries), curPid = pidStudioOf(curEntries);
-        let targetNodeId = req.nodeId && curIndex.nodes.some((n) => n.id === req.nodeId) ? req.nodeId : '';
-        let firstCreatedDevId = '';
-        if (!targetNodeId) {
-          if (req.newNodeName?.trim() || curIndex.nodes.length === 0) {
-            const name = req.newNodeName?.trim() || `Node ${curIndex.nodes.length + 1}`;
-            const nPatch = await apply({ do: 'addNode', name, intent: '', deviations: setupOf(curEntries).nodeTypes[0]?.deviations ?? DEFAULT_DEVIATIONS });
-            const addedNode = created(nPatch, 'node');
-            if (!addedNode) return resolve(null);
-            targetNodeId = addedNode.id;
-            firstCreatedDevId = created(nPatch, 'deviation')?.id ?? '';
-          } else targetNodeId = node?.id ?? curIndex.nodes[0]!.id;
+        const made = await createPhaFromPin(req, () => studyRef.current?.entries ?? entriesRef.current, apply, node?.id);
+        if (made) {
+          setNodeId(made.nodeId);
+          setDeviationId(made.deviationId);
         }
-
-        let targetDevId = req.deviationId && (studyRef.current?.entries ?? entriesRef.current).get(req.deviationId)?.parent === targetNodeId ? req.deviationId : '';
-        if (!targetDevId) {
-          const devName = req.newDeviationName?.trim();
-          const latestEntries = studyRef.current?.entries ?? entriesRef.current;
-          const latestIndex = buildIndex(latestEntries);
-          if (devName) targetDevId = created(await apply({ do: 'addDeviation', node: targetNodeId, name: devName }), 'deviation')?.id ?? '';
-          else targetDevId = latestIndex.childrenOf(targetNodeId)[0]?.id ?? firstCreatedDevId ?? '';
-          if (!targetDevId) targetDevId = created(await apply({ do: 'addDeviation', node: targetNodeId, name: 'General' }), 'deviation')?.id ?? '';
-          if (!targetDevId) return resolve(null);
-        }
-
-        const latestEntries = studyRef.current?.entries ?? entriesRef.current;
-        const addedScenario = created(
-          await apply(
-            withSessionStamp(latestEntries, {
-              do: 'addScenario',
-              deviation: targetDevId,
-              after: null,
-              cause: req.pinMode === 'cause' ? req.text : '',
-              ...(req.pinMode === 'consequence' ? { consequence: req.text } : {}),
-            }),
-          ),
-          'scenario',
-        );
-        if (!addedScenario) return resolve(null);
-        setNodeId(targetNodeId);
-        setDeviationId(targetDevId);
-        resolve({ nodeId: targetNodeId, deviationId: targetDevId, scenarioId: addedScenario.id, label: nextPinLabel(curPid.pins, req.pinMode) });
+        resolve(made);
       } catch (reason) { setError(String(reason)); resolve(null); }
     }));
   };
@@ -1091,103 +895,10 @@ export function App() {
     if (!studyRef.current) return Promise.resolve();
     return new Promise((resolve) => run(async () => {
       try {
-        const curStudy = studyRef.current;
-        if (!curStudy) return;
-        const curEntries = curStudy.entries, curIndex = buildIndex(curEntries), f = suggestion.fields;
-        if (suggestion.kind === 'hazop-scenario') {
-          const targetDev = deviation ?? (node ? curIndex.childrenOf(node.id)[0] : undefined);
-          if (!targetDev) return setNote('Open or add a node with a deviation to apply HAZOP suggestions.');
-          const split = (raw?: string) => (raw ? raw.split(/\r?\n|;/).map((s) => s.trim()).filter(Boolean) : []);
-          const items: ScenarioItemInput[] = [
-            ...split(f.safeguards).map((text) => ({ kind: 'safeguard' as const, text })),
-            ...split(f.recommendations).map((text) => ({ kind: 'recommendation' as const, text })),
-          ];
-          const addAction: Action = {
-            do: 'addScenario',
-            deviation: targetDev.id,
-            after: null,
-            cause: f.cause || suggestion.title || suggestion.body,
-            ...(f.consequence ? { consequence: f.consequence } : {}),
-            ...(items.length ? { items } : {}),
-          };
-          const batched = withSessionStamp(curEntries, { do: 'batch', label: 'apply AI HAZOP suggestion', actions: [addAction] });
-          await apply(batched);
-          return setNote(`Added AI-suggested scenario to “${targetDev.text || 'Deviation'}”.`);
-        }
-
-        if (suggestion.kind === 'lopa-layer') {
-          const curSheets = summarize(curEntries, curIndex);
-          const activeSheet = curSheets.find((s) => s.sheet.id === sheetId)?.sheet ?? curSheets[0]?.sheet;
-          if (!activeSheet) return setNote('Create or open a LOPA sheet before applying a LOPA layer suggestion.');
-          const role = (f.role || '').toLowerCase(), name = f.name || suggestion.title, val = f.value || '';
-          if (role === 'initiating_event' || role === 'initiating-event') {
-            await apply({ do: 'setValues', id: activeSheet.id, values: { [LOPA_KEY.event]: name, ...(val ? { [LOPA_KEY.frequency]: val } : {}) } });
-            return setNote(`Updated LOPA initiating event “${name}”.`);
-          }
-          const kind = role.includes('modifier') ? 'modifier' : 'layer';
-          await apply({ do: 'addLopaRow', lopa: activeSheet.id, kind, name, values: val ? { [kind === 'layer' ? LOPA_KEY.pfd : LOPA_KEY.chance]: val } : {} });
-          return setNote(`Added AI-suggested ${kind} “${name}” to LOPA sheet.`);
-        }
-
-        if (suggestion.kind === 'checklist-item') {
-          const clMod = await import('../checklists/checklists');
-          const latestEntries = studyRef.current?.entries ?? curEntries;
-          const stored = clMod.checklistsOf(latestEntries);
-          const cur = stored.checklists.length ? stored : clMod.migrateFromGovernance(governanceOf(latestEntries).checklists);
-          const target = cur.checklists[0] ?? clMod.createChecklistFromTemplate('blank', { title: 'AI Suggested Checklist' });
-          const base = cur.checklists.length ? cur : clMod.applyChecklistEdit(cur, { change: 'addChecklist', checklist: target });
-          const question = clMod.newChecklistQuestion({
-            section: f.category || f.section || target.sections[0] || 'General',
-            prompt: f.question || f.prompt || suggestion.title || suggestion.body,
-            notes: f.reference || f.rationale || '',
-          });
-          await apply({ do: 'setSection', section: 'checklists', json: JSON.stringify(clMod.applyChecklistEdit(base, { change: 'addQuestion', checklistId: target.id, question })) });
-          return setNote(`Added AI-suggested question to checklist “${target.title}”.`);
-        }
-
-        if (suggestion.kind === 'bowtie-element') {
-          const bt = await import('../worksheets/bowtie');
-          const latestEntries = studyRef.current?.entries ?? curEntries;
-          let data = bt.bowtiesOf(latestEntries), diag = data.diagrams[0];
-          if (!diag) { diag = bt.createBlankDiagram(curStudy.title || 'Bowtie'); data = { diagrams: [diag] }; }
-          const side = (f.side || f.kind || f.type || '').toLowerCase(), label = f.title || suggestion.title || suggestion.body;
-          let next = data;
-          if (side.includes('consequence')) {
-            next = bt.applyBowtieEdit(data, { change: 'addConsequence', diagramId: diag.id, consequence: { title: label } });
-          } else if (side.includes('mitigat') || side.includes('prevent') || side.includes('barrier')) {
-            const isMit = side.includes('mitigat');
-            let branchId: string | undefined = isMit ? diag.consequences[0]?.id : diag.threats[0]?.id;
-            if (!branchId) {
-              next = bt.applyBowtieEdit(next, isMit ? { change: 'addConsequence', diagramId: diag.id, consequence: { title: 'Primary Consequence' } } : { change: 'addThreat', diagramId: diag.id, threat: { title: 'Primary Threat' } });
-              const updated = next.diagrams.find((d) => d.id === diag!.id);
-              branchId = isMit ? updated?.consequences[0]?.id : updated?.threats[0]?.id;
-            }
-            if (branchId) next = bt.applyBowtieEdit(next, { change: 'addBarrier', diagramId: diag.id, side: isMit ? 'mitigative' : 'preventive', branchId, barrier: { title: label, barrierType: bt.inferBarrierType(label) } });
-          } else next = bt.applyBowtieEdit(data, { change: 'addThreat', diagramId: diag.id, threat: { title: label } });
-          await apply({ do: 'setSection', section: 'bowties', json: JSON.stringify(next) });
-          return setNote(`Added AI-suggested element to bowtie “${diag.name}”.`);
-        }
-
-        const category = (f.category || '').toLowerCase(), isPrep = suggestion.kind === 'pha-prep-item';
-        if (isPrep && category === 'deviation' && node) {
-          const devName = (f.title || suggestion.title.replace(/^\[[^\]]+\]\s*/, '') || 'New deviation').trim();
-          const added = created(await apply(withSessionStamp(curEntries, { do: 'addDeviation', node: node.id, name: devName })), 'deviation');
-          if (added) setDeviationId(added.id);
-          return setNote(`Added AI-suggested deviation “${devName}” to “${node.text || 'Unnamed node'}”.`);
-        }
-
-        const curSessions = sessionsOf(curEntries);
-        const title = (isPrep ? f.title || suggestion.title || suggestion.body : suggestion.title || suggestion.body).trim() || 'AI follow-up';
-        const detail = (isPrep ? (f.title ? suggestion.body : '') : suggestion.title ? suggestion.body : '').trim();
-        const nextSessions = addParkingLotItem(curSessions, {
-          id: newId(),
-          category: isPrep ? (category === 'parking_lot_question' ? 'psi-gap' : 'off-topic') : suggestion.kind === 'audit-finding' ? 'psi-gap' : 'off-topic',
-          title,
-          detail,
-          nodeId: node?.id,
-        });
-        await apply({ do: 'setSection', section: 'sessions', json: serializeSessionLog(nextSessions) });
-        setNote(isPrep ? 'Saved PHA Prep item to Parking Lot & PSI drawer.' : 'Saved AI suggestion to Parking Lot & PSI drawer.');
+        const latest = () => studyRef.current?.entries ?? entriesRef.current;
+        setNote(await applyAiSuggestion(suggestion, {
+          latest, apply, node, deviation, sheetId, title: studyRef.current?.title ?? '', openDeviation: setDeviationId,
+        }));
       } finally { resolve(); }
     }));
   };
@@ -1251,13 +962,11 @@ export function App() {
 
   const startEncryptCopy = () => {
     flush();
-    setEncCopy({ pass: '', confirm: '' });
+    setEncrypting(true);
   };
 
-  const confirmEncryptCopy = () => {
-    if (!encCopy?.pass || encCopy.pass !== encCopy.confirm) return;
-    const pass = encCopy.pass;
-    setEncCopy(null);
+  const confirmEncryptCopy = (pass: string) => {
+    setEncrypting(false);
     run(async () => {
       const path = await api.pickNewFile(`${studyRef.current?.title ?? study?.title} encrypted.hazw`);
       if (!path) return;
@@ -1606,238 +1315,13 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  const newStudyDialog = choosing && <NewStudy onCreate={createStudy} onClose={() => setChoosing(false)} />;
   const unlockDialog = unlock && (
-    <Dialog
-      title={unlock.kind === 'study' ? 'Unlock encrypted study' : 'Unlock baseline study'}
-      primaryText={unlock.busy ? 'Unlocking…' : 'Unlock'} secondaryText="Cancel"
-      primaryDisabled={!unlock.pass || unlock.busy} onPrimary={() => void submitUnlock()}
-      onSecondary={cancelUnlock} onClose={cancelUnlock}
-    >
-      <div className="passphrase-dialog">
-        <p>{unlock.kind === 'study' ? `Enter the passphrase to unlock ${baseFileName(unlock.path)}.` : `Enter the passphrase to read baseline study ${baseFileName(unlock.path)}.`}</p>
-        <label>
-          <span>Passphrase</span>
-          <input
-            type="password" className="field" data-autofocus autoComplete="current-password" value={unlock.pass}
-            onChange={(e) => setUnlock((u) => (u ? { ...u, pass: e.target.value } : null))}
-            onKeyDown={(e) => { if (e.key === 'Enter' && unlock.pass && !unlock.busy) { e.preventDefault(); void submitUnlock(); } }}
-          />
-        </label>
-        {unlock.error && <p className="passphrase-error">{unlock.error}</p>}
-      </div>
-    </Dialog>
+    <UnlockDialog
+      unlock={unlock} onPass={(pass) => setUnlock((u) => (u ? { ...u, pass } : null))}
+      onSubmit={() => void submitUnlock()} onCancel={cancelUnlock}
+    />
   );
-
-  const encryptCopyDialog = encCopy && (
-    <Dialog
-      title="Export encrypted copy" primaryText="Choose file…" secondaryText="Cancel"
-      primaryDisabled={!encCopy.pass || encCopy.pass !== encCopy.confirm}
-      onPrimary={confirmEncryptCopy} onSecondary={() => setEncCopy(null)} onClose={() => setEncCopy(null)}
-    >
-      <div className="passphrase-dialog">
-        <p>Save a clean SQLCipher-encrypted copy of this study (without edit history). Keep the passphrase safe — it cannot be recovered.</p>
-        <label>
-          <span>Passphrase</span>
-          <input type="password" className="field" data-autofocus autoComplete="new-password" value={encCopy.pass} onChange={(e) => setEncCopy((c) => (c ? { ...c, pass: e.target.value } : null))} />
-        </label>
-        <label>
-          <span>Confirm passphrase</span>
-          <input
-            type="password" className="field" autoComplete="new-password" value={encCopy.confirm}
-            onChange={(e) => setEncCopy((c) => (c ? { ...c, confirm: e.target.value } : null))}
-            onKeyDown={(e) => { if (e.key === 'Enter' && encCopy.pass && encCopy.pass === encCopy.confirm) { e.preventDefault(); confirmEncryptCopy(); } }}
-          />
-        </label>
-        {encCopy.confirm.length > 0 && encCopy.pass !== encCopy.confirm && <p className="passphrase-error">Passphrases do not match.</p>}
-      </div>
-    </Dialog>
-  );
-
-  const promoteDevs = promote ? index.childrenOf(promote.nodeId) : [];
-  const promoteScenarios = promote && promote.deviationId ? scenariosOf(index, promote.deviationId) : [];
-  const promoteDialog = promote && (
-    <Dialog
-      title="Promote to recommendation"
-      primaryText="Promote"
-      secondaryText="Cancel"
-      primaryDisabled={!promote.deviationId}
-      onPrimary={confirmPromote}
-      onSecondary={() => setPromote(null)}
-      onClose={() => setPromote(null)}
-    >
-      <div className="passphrase-dialog">
-        <p>Choose which node, deviation, and cause should receive this recommendation:</p>
-        <label>
-          <span>Recommendation</span>
-          <input
-            type="text"
-            className="field"
-            value={promote.recText}
-            onChange={(e) => setPromote((p) => (p ? { ...p, recText: e.target.value } : null))}
-          />
-        </label>
-        <label>
-          <span>Node</span>
-          <select
-            className="field"
-            value={promote.nodeId}
-            onChange={(e) => {
-              const nextNodeId = e.target.value;
-              const nextDevs = index.childrenOf(nextNodeId);
-              const nextDevId = nextDevs[0]?.id ?? '';
-              const nextScenarios = nextDevId ? scenariosOf(index, nextDevId) : [];
-              setPromote((p) => (p ? { ...p, nodeId: nextNodeId, deviationId: nextDevId, causeId: nextScenarios[0]?.id ?? '__new__' } : null));
-            }}
-          >
-            {index.nodes.map((n, i) => (
-              <option key={n.id} value={n.id}>{n.text || `Node ${i + 1}`}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          <span>Deviation</span>
-          <select
-            className="field"
-            value={promote.deviationId}
-            onChange={(e) => {
-              const nextDevId = e.target.value;
-              const nextScenarios = nextDevId ? scenariosOf(index, nextDevId) : [];
-              setPromote((p) => (p ? { ...p, deviationId: nextDevId, causeId: nextScenarios[0]?.id ?? '__new__' } : null));
-            }}
-          >
-            {promoteDevs.map((d) => (
-              <option key={d.id} value={d.id}>{d.text || 'Unnamed deviation'}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          <span>Cause</span>
-          <select
-            className="field"
-            data-autofocus
-            value={promote.causeId}
-            onChange={(e) => setPromote((p) => (p ? { ...p, causeId: e.target.value } : null))}
-          >
-            {promoteScenarios.map((s, i) => {
-              const cText = study ? causeText(study.entries, s) : s.text;
-              const label = s.detail.trim() ? `${cText || '(Blank cause)'} → ${s.detail.trim()}` : cText || '(Blank cause)';
-              return <option key={s.id} value={s.id}>{`${i + 1}. ${label}`}</option>;
-            })}
-            <option value="__new__">{`+ Create new cause (“${promote.fallbackCause}”)`}</option>
-          </select>
-        </label>
-      </div>
-    </Dialog>
-  );
-
-  const deleteConfirmDialog = deleteConfirm && (
-    <Dialog
-      title={deleteConfirm.title}
-      primaryText={deleteConfirm.primaryText}
-      secondaryText="Cancel"
-      onPrimary={confirmDelete}
-      onSecondary={() => setDeleteConfirm(null)}
-      onClose={() => setDeleteConfirm(null)}
-    >
-      <div className="passphrase-dialog">
-        <p>{deleteConfirm.summary}</p>
-        {deleteConfirm.lopaSheets.length > 0 && (
-          <div className="delete-confirm-lopa" role="alert">
-            <strong>
-              {deleteConfirm.lopaSheets.length === 1
-                ? '1 LOPA sheet will lose its HAZOP cause link:'
-                : `${deleteConfirm.lopaSheets.length} LOPA sheets will lose their HAZOP cause link:`}
-            </strong>
-            <ul>
-              {deleteConfirm.lopaSheets.map((name, i) => (
-                <li key={`${name}-${i}`}>{name}</li>
-              ))}
-            </ul>
-          </div>
-        )}
-      </div>
-    </Dialog>
-  );
-
-  const mergeGroups = useMemo(() => {
-    if (!mergeDialog || !study) return [];
-    return planDuplicateCauseMerges(
-      index,
-      study.entries,
-      mergeDialog === 'deviation' && deviation
-        ? { kind: 'deviation', deviationId: deviation.id }
-        : { kind: 'study' },
-    );
-  }, [mergeDialog, study, index, deviation]);
-
-  const mergeTotalRows = mergeGroups.reduce((sum, g) => sum + g.mergedCount, 0);
-
-  const confirmMergeDuplicates = () => {
-    const action = buildMergeAction(mergeGroups);
-    const groupCount = mergeGroups.length;
-    const folded = mergeTotalRows;
-    setMergeDialog(null);
-    if (!action) return;
-    send(action, () => {
-      setNote(`Merged ${folded} duplicate ${folded === 1 ? 'row' : 'rows'} into ${groupCount} ${groupCount === 1 ? 'cause' : 'causes'}.`);
-      setNoteUndo(true);
-    });
-  };
-
-  const mergeDuplicatesDialog = mergeDialog && study && (
-    <Dialog
-      title="Merge rows with the same cause"
-      primaryText="Merge"
-      secondaryText="Cancel"
-      primaryDisabled={mergeGroups.length === 0}
-      onPrimary={confirmMergeDuplicates}
-      onSecondary={() => setMergeDialog(null)}
-      onClose={() => setMergeDialog(null)}
-    >
-      <div className="merge-preview">
-        {deviation && (
-          <div className="merge-scope" role="group" aria-label="Merge scope">
-            <Button kind={mergeDialog === 'deviation' ? 'primary' : 'subtle'} onClick={() => setMergeDialog('deviation')}>
-              This deviation
-            </Button>
-            <Button kind={mergeDialog === 'study' ? 'primary' : 'subtle'} onClick={() => setMergeDialog('study')}>
-              Whole study
-            </Button>
-          </div>
-        )}
-        {mergeGroups.length === 0 ? (
-          <p>
-            No duplicate causes found in {mergeDialog === 'deviation' ? 'this deviation' : 'this study'}.
-          </p>
-        ) : (
-          <>
-            <p>
-              {mergeTotalRows} duplicate {mergeTotalRows === 1 ? 'row' : 'rows'} will be combined into{' '}
-              {mergeGroups.length} {mergeGroups.length === 1 ? 'cause' : 'causes'} as sub-rows. One Undo restores all of them.
-            </p>
-            {mergeGroups.map((g) => (
-              <div className="merge-group" key={g.into.id}>
-                <header>
-                  <strong>{g.causeText}</strong>
-                  <span className="merge-loc">
-                    {mergeDialog === 'study' ? `${g.nodeName} › ${g.deviationName} · ` : ''}
-                    {g.from.length + 1} rows → 1 cause ({g.consequences.length} consequences)
-                  </span>
-                </header>
-                <ol type="a">
-                  {g.consequences.map((c, i) => (
-                    <li key={i}>{c}</li>
-                  ))}
-                </ol>
-              </div>
-            ))}
-          </>
-        )}
-      </div>
-    </Dialog>
-  );
-
+  const newStudyDialog = choosing && <NewStudy onCreate={createStudy} onClose={() => setChoosing(false)} />;
   const dragging = useFileDrop((paths) => {
     if (document.querySelector('dialog[open]')) return;
     const { file, setups } = sortDropped(paths);
@@ -1902,6 +1386,21 @@ export function App() {
     setNodeId(id);
     const firstDev = index.childrenOf(id)[0];
     if (firstDev) setDeviationId(firstDev.id);
+  };
+
+  // The worksheet is the same on its own and beside a P&ID.
+  const sheetProps = {
+    entries: study.entries, index, setup, matrix, restored, edits, tagCatalog,
+    copiedConsequence, onCopyConsequence: setCopiedConsequence,
+    copiedSlice, onCopySlice: setCopiedSlice,
+    copiedCell, onCopyCell: setCopiedCell,
+    copiedCause, onCopyCause: setCopiedCause,
+    parkingLot: sessionsData.parkingLot,
+    onParkCell: (target: ParkCellTarget) => { setParkCellTarget(target); setQuickParkingOpen(true); },
+    onOpenParkingLot: () => setPsiDrawerOpen(true),
+    onOpenBowtieFromScenario: handleOpenBowtieFromScenario,
+    onSetDeviationStatus: handleSetDeviationStatus,
+    onOpenMergeDuplicates: openMergeDuplicates,
   };
 
   return (
@@ -2029,24 +1528,9 @@ export function App() {
               />
               {deviation ? (
                 <Sheet
-                  entries={study.entries} index={index} node={node} deviation={deviation} setup={setup}
-                  matrix={matrix} restored={restored} edits={edits} tagCatalog={tagCatalog}
+                  {...sheetProps} node={node} deviation={deviation}
                   viewAllDeviations={allDeviationsView}
                   onToggleViewAllDeviations={() => setAllDeviationsView((v) => !v)}
-                  copiedConsequence={copiedConsequence}
-                  onCopyConsequence={setCopiedConsequence}
-                  copiedSlice={copiedSlice}
-                  onCopySlice={setCopiedSlice}
-                  copiedCell={copiedCell}
-                  onCopyCell={setCopiedCell}
-                  copiedCause={copiedCause}
-                  onCopyCause={setCopiedCause}
-                  parkingLot={sessionsData.parkingLot}
-                  onParkCell={(target) => { setParkCellTarget(target); setQuickParkingOpen(true); }}
-                  onOpenParkingLot={() => setPsiDrawerOpen(true)}
-                  onOpenBowtieFromScenario={handleOpenBowtieFromScenario}
-                  onSetDeviationStatus={handleSetDeviationStatus}
-                  onOpenMergeDuplicates={openMergeDuplicates}
                 />
               ) : (
                 <main className="welcome">
@@ -2102,24 +1586,7 @@ export function App() {
                         {slotDevs.map((d) => <option key={d.id} value={d.id}>{d.text || 'Unnamed deviation'}</option>)}
                       </select>
                     </div>
-                    <Sheet
-                      entries={study.entries} index={index} node={slotNode} deviation={slotDev} setup={setup}
-                      matrix={matrix} restored={restored} edits={edits} tagCatalog={tagCatalog}
-                      copiedConsequence={copiedConsequence}
-                      onCopyConsequence={setCopiedConsequence}
-                      copiedSlice={copiedSlice}
-                      onCopySlice={setCopiedSlice}
-                      copiedCell={copiedCell}
-                      onCopyCell={setCopiedCell}
-                      copiedCause={copiedCause}
-                      onCopyCause={setCopiedCause}
-                      parkingLot={sessionsData.parkingLot}
-                      onParkCell={(target) => { setParkCellTarget(target); setQuickParkingOpen(true); }}
-                      onOpenParkingLot={() => setPsiDrawerOpen(true)}
-                      onOpenBowtieFromScenario={handleOpenBowtieFromScenario}
-                      onSetDeviationStatus={handleSetDeviationStatus}
-                      onOpenMergeDuplicates={openMergeDuplicates}
-                    />
+                    <Sheet {...sheetProps} node={slotNode} deviation={slotDev} />
                   </div>
                 );
               }}
@@ -2275,10 +1742,21 @@ export function App() {
       />
       {newStudyDialog}
       {unlockDialog}
-      {encryptCopyDialog}
-      {promoteDialog}
-      {deleteConfirmDialog}
-      {mergeDuplicatesDialog}
+      {encrypting && <EncryptCopyDialog onSubmit={confirmEncryptCopy} onCancel={() => setEncrypting(false)} />}
+      {promote && (
+        <PromoteDialog
+          promote={promote} entries={study.entries} index={index}
+          onChange={setPromote} onConfirm={confirmPromote} onCancel={() => setPromote(null)}
+        />
+      )}
+      {deleteConfirm && <DeleteDialog plan={deleteConfirm} onConfirm={confirmDelete} onCancel={() => setDeleteConfirm(null)} />}
+      {mergeDialog && (
+        <MergeDuplicatesDialog
+          scope={mergeDialog} entries={study.entries} index={index} deviation={deviation}
+          onScope={setMergeDialog} onClose={() => setMergeDialog(null)}
+          onMerge={(action, done) => send(action, () => { setNote(done); setNoteUndo(true); })}
+        />
+      )}
       {dragging && <DropHint />}
     </div>
   );

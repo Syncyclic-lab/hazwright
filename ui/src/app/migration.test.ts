@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildLegacyGovernanceMigration } from '../app/App';
-import type { Action } from './api';
+import { buildLegacyGovernanceMigration } from './study-actions';
+import type { Action } from '../study/api';
 import { checklistsOf } from '../checklists/checklists';
 import {
   GOVERNANCE_ID,
@@ -15,9 +15,9 @@ import {
   newSession,
   newTeamMember,
   type GovernanceData,
-} from './governance';
-import { toEntries, type Entries, type Entry } from './model';
-import { serializeSessionLog, sessionsOf } from './session-log';
+} from '../study/governance';
+import { toEntries, type Entries, type Entry } from '../study/model';
+import { serializeSessionLog, sessionsOf } from '../study/session-log';
 
 function setupEntry(name: string, detail: string): Entry {
   return {

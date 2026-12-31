@@ -240,3 +240,5 @@ export async function buildLegacyGovernanceMigration(entries: Entries): Promise<
 
   return actions;
 }
+
+export const baseFileName = (path: string) => path.split(/[\\/]/).pop() ?? path;

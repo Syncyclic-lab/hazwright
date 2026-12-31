@@ -487,3 +487,6 @@ export type RoomData = {
   checklistScreen?: RoomChecklistScreen | null;
   appearance?: { fontStack: string; accentColor: string; badgeStyle: string };
 };
+
+/** The first record of this kind that a change added. */
+export const created = (patch: Patch, kind: Entry['kind']) => patch.changes.find((c) => !c.before && c.after?.kind === kind)?.after;
