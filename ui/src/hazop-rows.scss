@@ -200,11 +200,19 @@ table.sheet td.td-selected .item > .cell.is-cell-selected:not(.is-cell-editing) 
   align-items: center;
   flex-wrap: wrap;
   gap: 5px 6px;
+  min-height: 35px;
   padding: 5px 16px;
   background: var(--hw-surface-2);
   border-bottom: 1px solid var(--hw-stroke);
   font-size: 12px;
 
+  &.is-idle {
+    background: var(--hw-surface);
+  }
+  .cell-action-hint {
+    color: var(--hw-ink-3);
+    line-height: 24px;
+  }
   .cell-action-loc {
     font-weight: 600;
     color: var(--hw-ink);

@@ -900,13 +900,21 @@ export function Sheet(props: Props) {
         preview={preview}
         mustOpen={folds.includes(restored?.cell ?? '')}
       />
-      {showCellBar && (
-        <div className="cell-action-bar" role="toolbar" aria-label="Cell and scenario copy tools">
-          {selectedCell && (
-            <>
-              <span className="cell-action-loc">
-                {selectedCell.ref} · {selectedColName}
-              </span>
+      <div
+        className={showCellBar ? 'cell-action-bar' : 'cell-action-bar is-idle'}
+        role="toolbar"
+        aria-label="Cell and scenario copy tools"
+      >
+        {!showCellBar && (
+          <span className="cell-action-hint">
+            Click a cell to copy, cut, paste, or park · Double-click or press Enter to edit
+          </span>
+        )}
+        {selectedCell && (
+          <>
+            <span className="cell-action-loc">
+              {selectedCell.ref} · {selectedColName}
+            </span>
               <span className="cell-action-group" role="group" aria-label="Cell clipboard">
                 <Button
                   kind="subtle"
@@ -1037,8 +1045,7 @@ export function Sheet(props: Props) {
               Clear clipboard
             </Button>
           )}
-        </div>
-      )}
+      </div>
       {selectedIds.length > 0 && (
         <div className="bulk-bar" role="toolbar" aria-label="Bulk actions for selected causes">
           <strong>{selectedIds.length} selected</strong>
