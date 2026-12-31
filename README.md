@@ -117,3 +117,8 @@ npm test
 cargo test --workspace
 npm run build:exe
 ```
+
+Before changing the code, read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (which part owns
+what) and [docs/DESIGN-PRINCIPLES.md](docs/DESIGN-PRINCIPLES.md) (what every change is held to).
+`npm run test:app` drives the built program the way a person would; on Linux it needs
+`xvfb`, `webkit2gtk-driver`, `xdotool`, `poppler-utils` and `cargo install tauri-driver`.
