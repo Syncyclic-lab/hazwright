@@ -1,13 +1,16 @@
-// The report builder: choose what goes in on the left, see the pages on the right, and save as PDF/Word/Excel/HTML.
+// The report builder: top export bar, streamlined left builder with appendices, live pages on the right.
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import { api, type Action } from './api';
 import { appearanceOf } from './appearance';
+import { bowtiesOf } from './bowtie';
+import { CHECKLISTS_ID, checklistsOf } from './checklists';
 import { DragHandle } from './DragHandle';
 import type { InteractiveHtmlExtras } from './export-html';
 import { Field } from './Field';
 import { layout, setupOf as hazopOf } from './hazop';
 import { useSyncedText } from './hooks/useSyncedText';
 import { scientific } from './lopa';
+import { methodologiesOf } from './methodologies';
 import { buildIndex, type Entries } from './model';
 import { renderReportPidImages, type RenderedReportImage } from './pid-render';
 import { pidStudioOf } from './pid-studio';
@@ -17,6 +20,8 @@ import {
   DETAIL_FIELDS, detailsOf, isRepeatableSection, nodeKey, pictureOf, reportOf,
   type Margins, type Orientation, type Paper, type ReportEdit, type ReportOption, type ReportSetup, type Section, type SectionField, type SectionKind, type Slot, type TextAlign,
 } from './report';
+import { ReportAppendicesManager } from './ReportAppendicesManager';
+import { attachmentsOf, revalidationOf, serializeAttachmentsData, type AttachmentsData } from './revalidation';
 import { matrixOf } from './risk';
 import { buildAttendanceMatrix, formatAttendanceMatrixMarkdown, formatParkingLotAppendix, sessionsOf } from './session-log';
 import { buildSceRegister } from './tags';
@@ -139,6 +144,15 @@ const MARGINS: { option: ReportOption; side: keyof Margins; label: string }[] = 
   { option: 'marginRight', side: 'right', label: 'Right' },
 ];
 
+type JumpPane = 'sections' | 'appendices' | 'cover' | 'style';
+
+const JUMP_PANES: { key: JumpPane; label: string }[] = [
+  { key: 'sections', label: 'Sections' },
+  { key: 'appendices', label: 'Appendices' },
+  { key: 'cover', label: 'Cover' },
+  { key: 'style', label: 'Template & Style' },
+];
+
 export function ReportScreen({ entries, title, send, onExportStudy, onOpenQuality }: Props) {
   const report = reportOf(entries);
   const details = detailsOf(entries);
@@ -149,6 +163,38 @@ export function ReportScreen({ entries, title, send, onExportStudy, onOpenQualit
   const index = useMemo(() => buildIndex(entries), [entries]);
   const quality = useMemo(() => auditStudy(entries, index), [entries, index]);
   const studyAppearance = useMemo(() => appearanceOf(entries), [entries]);
+  const attachments = useMemo(() => attachmentsOf(entries), [entries]);
+  const saveAttachments = (next: AttachmentsData) =>
+    send({ do: 'setSection', section: 'attachments', json: serializeAttachmentsData(next) });
+
+  const sectionCounts = useMemo(() => {
+    let lopa = 0;
+    for (const e of entries.values()) if (e.kind === 'lopa') lopa++;
+    const sessionData = sessionsOf(entries);
+    const reval = revalidationOf(entries);
+    const sce = buildSceRegister(entries, index).length;
+    const checklists = entries.has(CHECKLISTS_ID) ? checklistsOf(entries).checklists.length : 0;
+    const bowties = bowtiesOf(entries).diagrams.length;
+    const methodologies = methodologiesOf(entries).assessments.length;
+    const pidDocs = pidStudioOf(entries).documents.length;
+    const includedAttachments = attachments.attachments.filter((a) => a.includeInReport).length;
+    return {
+      nodes: index.nodes.length,
+      lopa,
+      recommendations: index.items.recommendation.length,
+      safeguards: index.items.safeguard.length,
+      sessions: sessionData.sessions.length,
+      parkingLot: sessionData.parkingLot.length,
+      mocs: reval.mocs.length,
+      sce,
+      checklists,
+      bowties,
+      methodologies,
+      pidDocs,
+      includedAttachments,
+      totalAttachments: attachments.attachments.length,
+    };
+  }, [entries, index, attachments]);
 
   const latest = useRef(entries);
   latest.current = entries;
@@ -161,7 +207,37 @@ export function ReportScreen({ entries, title, send, onExportStudy, onOpenQualit
   const [imported, setImported] = useState<string[]>([]);
   const [actionSyncOpen, setActionSyncOpen] = useState(false);
   const [openSectionId, setOpenSectionId] = useState<string | null>(null);
+  const [activeJump, setActiveJump] = useState<JumpPane>('sections');
   const prevSectionIdsRef = useRef<Set<string> | null>(null);
+  const choicesRef = useRef<HTMLElement>(null);
+  const paneRefs = useRef<Record<JumpPane, HTMLElement | null>>({
+    sections: null,
+    appendices: null,
+    cover: null,
+    style: null,
+  });
+
+  const jumpTo = (pane: JumpPane) => {
+    setActiveJump(pane);
+    const container = choicesRef.current;
+    const target = paneRefs.current[pane];
+    if (!container || !target) return;
+    const top = Math.max(0, target.offsetTop - container.offsetTop);
+    container.scrollTo({ top, behavior: 'smooth' });
+  };
+
+  const handleChoicesScroll = () => {
+    const container = choicesRef.current;
+    if (!container) return;
+    const scrollPos = container.scrollTop + 48;
+    let current: JumpPane = 'sections';
+    for (const { key } of JUMP_PANES) {
+      const el = paneRefs.current[key];
+      if (!el) continue;
+      if (el.offsetTop - container.offsetTop <= scrollPos) current = key;
+    }
+    setActiveJump((prev) => (prev === current ? prev : current));
+  };
 
   useEffect(() => {
     const prev = prevSectionIdsRef.current;
@@ -364,185 +440,343 @@ export function ReportScreen({ entries, title, send, onExportStudy, onOpenQualit
 
   const size = pageSizeOf(report);
   const issueCount = quality.counts.error + quality.counts.warning;
+  const enabledSectionCount = report.sections.filter((s) => s.on).length;
+  const attachmentsSection = report.sections.find((s) => s.kind === 'attachments');
+
+  const countBadgeFor = (section: Section): { label: string; empty?: boolean } | null => {
+    switch (section.kind) {
+      case 'hazop':
+        return { label: `${sectionCounts.nodes} ${sectionCounts.nodes === 1 ? 'node' : 'nodes'}`, empty: sectionCounts.nodes === 0 };
+      case 'lopa':
+        return sectionCounts.lopa > 0 ? { label: `${sectionCounts.lopa}` } : { label: 'Empty', empty: true };
+      case 'recommendations':
+        return sectionCounts.recommendations > 0 ? { label: `${sectionCounts.recommendations}` } : { label: 'Empty', empty: true };
+      case 'safeguards':
+        return sectionCounts.safeguards > 0 ? { label: `${sectionCounts.safeguards}` } : { label: 'Empty', empty: true };
+      case 'attendance':
+        return sectionCounts.sessions > 0 ? { label: `${sectionCounts.sessions}` } : { label: 'Empty', empty: true };
+      case 'parkinglot':
+        return sectionCounts.parkingLot > 0 ? { label: `${sectionCounts.parkingLot}` } : { label: 'Empty', empty: true };
+      case 'moc':
+        return sectionCounts.mocs > 0 ? { label: `${sectionCounts.mocs}` } : { label: 'Empty', empty: true };
+      case 'sce':
+        return sectionCounts.sce > 0 ? { label: `${sectionCounts.sce}` } : { label: 'Empty', empty: true };
+      case 'attachments':
+        return sectionCounts.includedAttachments > 0
+          ? { label: `${sectionCounts.includedAttachments} ${sectionCounts.includedAttachments === 1 ? 'file' : 'files'}` }
+          : { label: 'Empty', empty: true };
+      case 'checklists':
+        return sectionCounts.checklists > 0 ? { label: `${sectionCounts.checklists}` } : { label: 'Empty', empty: true };
+      case 'bowties':
+        return sectionCounts.bowties > 0 ? { label: `${sectionCounts.bowties}` } : { label: 'Empty', empty: true };
+      case 'methodologies':
+        return sectionCounts.methodologies > 0 ? { label: `${sectionCounts.methodologies}` } : { label: 'Empty', empty: true };
+      case 'pid':
+        return sectionCounts.pidDocs > 0
+          ? { label: `${sectionCounts.pidDocs}` }
+          : { label: 'Empty', empty: true };
+      default:
+        return null;
+    }
+  };
 
   return (
     <div className="report">
-      <aside className="report-choices" aria-label="Report choices">
-        <div className="report-actions">
-          <Button kind="primary" onClick={exportPdf}>Export PDF</Button>
-          <Button onClick={exportXlsx}>Export Excel (.xlsx)</Button>
-          <Button onClick={exportDocx}>Export Word (.docx)</Button>
-          <Button onClick={exportHtml}>Export Interactive HTML</Button>
-          <Button onClick={() => setActionSyncOpen(true)}>Sync Action Tracker (.xlsx)</Button>
-          <Button onClick={onExportStudy} title="One file holding the whole study, to open in Hazwright on any PC">Export study file</Button>
-          <p className="hint">Excel is for sharing (re-import omits LOPA, custom ranks/colours &amp; rec owner/due/status). Use “Export study file” (.hazw) for a full backup.</p>
-          <p role="status">{said}</p>
-          {problem && <p role="alert" className="report-problem">{problem}</p>}
+      <header className="report-actions" aria-label="Report exports and status">
+        <div className="report-actions-row">
+          <div className="report-export-group">
+            <Button kind="primary" onClick={exportPdf}>Export PDF</Button>
+            <Button onClick={exportDocx}>Export Word (.docx)</Button>
+            <Button onClick={exportXlsx}>Export Excel (.xlsx)</Button>
+            <Button onClick={exportHtml}>Export Interactive HTML</Button>
+            <span className="report-actions-sep" aria-hidden="true" />
+            <Button onClick={() => setActionSyncOpen(true)}>Sync Action Tracker (.xlsx)</Button>
+            <Button onClick={onExportStudy} title="One file holding the whole study, to open in Hazwright on any PC">Export study file</Button>
+          </div>
+
           {issueCount > 0 && (
-            <div className="report-notes" role="status">
-              <p><strong>Quality check:</strong> {qualitySummaryText(quality.counts).replace(/^Quality:\s*/i, '')}</p>
+            <div className="report-quality-chip" role="status">
+              <span><strong>Quality check:</strong> {qualitySummaryText(quality.counts).replace(/^Quality:\s*/i, '')}</span>
               {onOpenQuality && <Button kind="subtle" onClick={onOpenQuality}>Review quality checks</Button>}
             </div>
           )}
         </div>
 
-        <section>
-          <h2>Start from your own file</h2>
-          <p className="hint">
-            A Word file (.docx) brings its headings, words, logo, header and margins. A PDF is used as letterhead: your report prints on top of it.
-          </p>
-          <Choose accept=".docx,.dotx,.pdf" onFile={takeTemplate}>Import a Word or PDF template</Choose>
-          {imported.length > 0 && (
-            <ul className="report-notes">
-              {imported.map((n) => <li key={n}>{n}</li>)}
-              <li>Undo puts the old layout back.</li>
-            </ul>
-          )}
-          <Attached entries={entries} report={report} slot="letterhead" label="Letterhead" edit={edit} />
-          <Attached entries={entries} report={report} slot="logo" label="Logo" edit={edit}>
-            <Choose accept="image/png,image/jpeg" onFile={takeLogo}>{report.logo ? 'Change logo' : 'Add a logo'}</Choose>
-          </Attached>
-        </section>
+        <div className="report-actions-sub">
+          <p className="hint">Excel is for sharing (re-import omits LOPA, custom ranks/colours &amp; rec owner/due/status). Use “Export study file” (.hazw) for a full backup.</p>
+          <p role="status" className="report-status">{said}</p>
+          {problem && <p role="alert" className="report-problem">{problem}</p>}
+        </div>
+      </header>
 
-        <section>
-          <h2>Sections</h2>
-          <div className="report-insert-bar" role="toolbar" aria-label="Insert report block">
-            <Button kind="subtle" onClick={() => insertBlock('text', 'New text block')}>+ Text</Button>
-            <Button kind="subtle" onClick={() => insertBlock('table', 'Custom table')}>+ Table</Button>
-            <Button kind="subtle" onClick={() => insertBlock('pid', 'Highlighted P&ID', 'landscape')}>+ Highlighted P&ID</Button>
-            <Button kind="subtle" onClick={() => insertBlock('pagebreak', 'Page break')}>+ Page break</Button>
-          </div>
-          <ul className="report-sections drag-list">
-            {report.sections.map((section, i) => {
-              const orientBadge =
-                section.orientation === 'portrait'
-                  ? 'Portrait'
-                  : section.orientation === 'landscape'
-                    ? 'Landscape'
-                    : '';
-              const kindBadge =
-                section.kind === 'pid'
-                  ? 'P&ID'
-                  : section.kind === 'table'
-                    ? 'Table'
-                    : section.kind === 'pagebreak'
-                      ? 'Break'
-                      : '';
+      <div className="report-workspace">
+        <div className="report-sidebar">
+          <nav className="report-jump-bar" aria-label="Report builder sections">
+            {JUMP_PANES.map(({ key, label }) => {
+              const badge =
+                key === 'sections'
+                  ? `${enabledSectionCount}/${report.sections.length}`
+                  : key === 'appendices'
+                    ? String(sectionCounts.includedAttachments)
+                    : null;
               return (
-                <li key={section.id} data-section-id={section.id} data-section-kind={section.kind}>
-                  <DragHandle name={section.title} index={i} count={report.sections.length} onMove={(from, to) => edit({ change: 'moveSection', id: report.sections[from]!.id, to })} />
-                  <input
-                    type="checkbox"
-                    aria-label={`Include ${section.title}`}
-                    checked={section.on}
-                    onChange={(e) => edit({ change: 'setSection', id: section.id, field: 'on', value: String(e.target.checked) })}
-                  />
-                  <SectionChoices
-                    entries={entries}
-                    report={report}
-                    section={section}
-                    index={i}
-                    count={report.sections.length}
-                    isOpen={openSectionId === section.id}
-                    onToggleOpen={(open) => setOpenSectionId((prev) => (open ? section.id : prev === section.id ? null : prev))}
-                    edit={edit}
-                  />
-                  {(kindBadge || orientBadge) && (
-                    <span className="report-sec-badges" aria-hidden="true">
-                      {kindBadge && <span className={`report-sec-badge${section.kind === 'pid' ? ' is-pid' : ''}`}>{kindBadge}</span>}
-                      {orientBadge && <span className="report-sec-badge">{orientBadge}</span>}
-                    </span>
-                  )}
-                </li>
+                <button
+                  key={key}
+                  type="button"
+                  className={`report-jump-pill${activeJump === key ? ' is-active' : ''}`}
+                  aria-current={activeJump === key ? 'true' : undefined}
+                  onClick={() => jumpTo(key)}
+                >
+                  <span>{label}</span>
+                  {badge !== null && <span className="report-jump-badge">{badge}</span>}
+                </button>
               );
             })}
-          </ul>
-        </section>
+          </nav>
 
-        <section>
-          <h2>Cover of this study</h2>
-          <div className="report-fields">
-            {DETAIL_FIELDS.map(({ key, label, long }) => {
-              const value = details[key] ?? '';
-              const commit = (next: string) => edit({ change: 'detail', key, value: next });
-              return (
-                <label key={key} className={long ? 'wide' : undefined}>
-                  {label}
-                  {long ? (
-                    <Lines label={label} value={value} onCommit={commit} />
-                  ) : (
-                    <Field label={label} value={value} placeholder={key === 'title' ? title : key === 'date' ? today() : ''} onCommit={commit} />
-                  )}
-                </label>
-              );
-            })}
-          </div>
-        </section>
+          <aside
+            ref={choicesRef}
+            className="report-choices"
+            aria-label="Report choices"
+            onScroll={handleChoicesScroll}
+          >
+            <section
+              id="report-pane-sections"
+              ref={(el) => {
+                paneRefs.current.sections = el;
+              }}
+            >
+              <div className="report-pane-head">
+                <h2>Sections</h2>
+                <span className="report-pane-meta">{enabledSectionCount} of {report.sections.length} enabled</span>
+              </div>
+              <div className="report-insert-bar" role="toolbar" aria-label="Insert report block">
+                <Button kind="subtle" onClick={() => insertBlock('text', 'New text block')}>+ Text</Button>
+                <Button kind="subtle" onClick={() => insertBlock('table', 'Custom table')}>+ Table</Button>
+                <Button kind="subtle" onClick={() => insertBlock('pid', 'Highlighted P&ID', 'landscape')}>+ Highlighted P&ID</Button>
+                <Button kind="subtle" onClick={() => insertBlock('pagebreak', 'Page break')}>+ Page break</Button>
+              </div>
+              <ul className="report-sections drag-list">
+                {report.sections.map((section, i) => {
+                  const orientBadge =
+                    section.orientation === 'portrait'
+                      ? 'Portrait'
+                      : section.orientation === 'landscape'
+                        ? 'Landscape'
+                        : '';
+                  const kindBadge =
+                    section.kind === 'pid'
+                      ? 'P&ID'
+                      : section.kind === 'table'
+                        ? 'Table'
+                        : section.kind === 'pagebreak'
+                          ? 'Break'
+                          : '';
+                  const countInfo = countBadgeFor(section);
+                  const isOpen = openSectionId === section.id;
+                  return (
+                    <li
+                      key={section.id}
+                      data-section-id={section.id}
+                      data-section-kind={section.kind}
+                      className={`${section.on ? '' : 'is-off'}${isOpen ? ' is-open' : ''}`.trim() || undefined}
+                    >
+                      <DragHandle
+                        name={section.title}
+                        index={i}
+                        count={report.sections.length}
+                        onMove={(from, to) => edit({ change: 'moveSection', id: report.sections[from]!.id, to })}
+                      />
+                      <input
+                        type="checkbox"
+                        className="report-sec-toggle"
+                        aria-label={`Include ${section.title}`}
+                        checked={section.on}
+                        onChange={(e) => edit({ change: 'setSection', id: section.id, field: 'on', value: String(e.target.checked) })}
+                      />
+                      <SectionChoices
+                        entries={entries}
+                        report={report}
+                        section={section}
+                        index={i}
+                        count={report.sections.length}
+                        isOpen={isOpen}
+                        onToggleOpen={(open) => setOpenSectionId((prev) => (open ? section.id : prev === section.id ? null : prev))}
+                        edit={edit}
+                        attachments={attachments}
+                        onSaveAttachments={saveAttachments}
+                      />
+                      {(kindBadge || orientBadge || countInfo) && (
+                        <span className="report-sec-badges" aria-hidden="true">
+                          {kindBadge && <span className={`report-sec-badge${section.kind === 'pid' ? ' is-pid' : ''}`}>{kindBadge}</span>}
+                          {orientBadge && <span className="report-sec-badge is-orient">{orientBadge}</span>}
+                          {countInfo && (
+                            <span className={`report-sec-badge${countInfo.empty ? ' is-empty' : ' is-count'}`}>
+                              {countInfo.label}
+                            </span>
+                          )}
+                        </span>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
 
-        <section>
-          <h2>Page and style</h2>
-          <div className="report-fields">
-            <label>
-              Paper
-              <select value={report.paper} onChange={(e) => set('paper', e.target.value)}>
-                <option value="letter">Letter</option>
-                <option value="a4">A4</option>
-              </select>
-            </label>
-            <label>
-              Default orientation
-              <select value={String(report.landscape)} onChange={(e) => set('landscape', e.target.value)}>
-                <option value="true">Landscape</option>
-                <option value="false">Portrait</option>
-              </select>
-            </label>
-            {MARGINS.map(({ option, side, label }) => (
-              <label key={side}>
-                {label} margin, mm
-                <Field label={`${label} margin`} value={String(report.margins[side])} onCommit={(v) => set(option, v)} />
-              </label>
-            ))}
-            <label>
-              Accent colour
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <Colour value={report.accent} onCommit={(c) => set('accent', c)} />
-                {report.accent.toLowerCase() !== studyAppearance.accentColor.toLowerCase() && (
-                  <Button kind="subtle" onClick={() => set('accent', studyAppearance.accentColor)}>
-                    Match Study Setup
+            <section
+              id="report-pane-appendices"
+              ref={(el) => {
+                paneRefs.current.appendices = el;
+              }}
+            >
+              <div className="report-pane-head">
+                <h2>Report Appendices</h2>
+                <span className="report-pane-meta">
+                  {sectionCounts.includedAttachments} included
+                  {sectionCounts.totalAttachments > sectionCounts.includedAttachments
+                    ? ` · ${sectionCounts.totalAttachments} total`
+                    : ''}
+                </span>
+              </div>
+              <p className="hint">
+                Attach Chemical Inventory Lists, P&amp;ID Registers, Incident Histories, Process Descriptions, or custom
+                CSV/TSV/Markdown files directly to this PHA report.
+              </p>
+              {attachmentsSection && !attachmentsSection.on && (
+                <div className="report-appendix-off-note" role="status">
+                  <span>The “{attachmentsSection.title}” section is currently unchecked.</span>
+                  <Button
+                    kind="subtle"
+                    onClick={() => edit({ change: 'setSection', id: attachmentsSection.id, field: 'on', value: 'true' })}
+                  >
+                    Enable section
                   </Button>
-                )}
-              </span>
-            </label>
-            <label className="tick">
-              <input type="checkbox" checked={report.pageNumbers} onChange={(e) => set('pageNumbers', String(e.target.checked))} />
-              Page numbers
-            </label>
-            <label className="wide">
-              Header
-              <Field label="Header" value={report.header} onCommit={(v) => set('header', v)} />
-            </label>
-            <label className="wide">
-              Footer
-              <Field label="Footer" value={report.footer} onCommit={(v) => set('footer', v)} />
-            </label>
-          </div>
-          <p className="hint">
-            In a header, footer or section, {'{{title}}'}, {'{{client}}'}, {'{{site}}'}, {'{{project}}'}, {'{{revision}}'}, {'{{date}}'} and {'{{facilitator}}'} are filled in from the cover details.
-          </p>
-          <p className="hint">To use this layout in another study, save the setup in Study setup, under Save or load.</p>
-        </section>
-      </aside>
+                </div>
+              )}
+              <ReportAppendicesManager data={attachments} onSave={saveAttachments} variant="compact" embedded />
+            </section>
 
-      <main className="report-preview">
-        <p className="report-count" role="status">
-          {drawing ? 'Building the pages…' : made ? `${made.pages} ${made.pages === 1 ? 'page' : 'pages'}` : ''}
-        </p>
-        {made && (
-          <Suspense fallback={null}>
-            <LazyPreview bytes={made.bytes} ratio={size.width / size.height} />
-          </Suspense>
-        )}
-      </main>
+            <section
+              id="report-pane-cover"
+              ref={(el) => {
+                paneRefs.current.cover = el;
+              }}
+            >
+              <div className="report-pane-head">
+                <h2>Cover of this study</h2>
+              </div>
+              <div className="report-fields">
+                {DETAIL_FIELDS.map(({ key, label, long }) => {
+                  const value = details[key] ?? '';
+                  const commit = (next: string) => edit({ change: 'detail', key, value: next });
+                  return (
+                    <label key={key} className={long ? 'wide' : undefined}>
+                      {label}
+                      {long ? (
+                        <Lines label={label} value={value} onCommit={commit} />
+                      ) : (
+                        <Field label={label} value={value} placeholder={key === 'title' ? title : key === 'date' ? today() : ''} onCommit={commit} />
+                      )}
+                    </label>
+                  );
+                })}
+              </div>
+            </section>
+
+            <section
+              id="report-pane-style"
+              ref={(el) => {
+                paneRefs.current.style = el;
+              }}
+            >
+              <div className="report-pane-head">
+                <h2>Template &amp; style</h2>
+              </div>
+              <div className="report-subblock">
+                <h3>Start from your own file</h3>
+                <p className="hint">
+                  A Word file (.docx) brings its headings, words, logo, header and margins. A PDF is used as letterhead: your report prints on top of it.
+                </p>
+                <Choose accept=".docx,.dotx,.pdf" onFile={takeTemplate}>Import a Word or PDF template</Choose>
+                {imported.length > 0 && (
+                  <ul className="report-notes">
+                    {imported.map((n) => <li key={n}>{n}</li>)}
+                    <li>Undo puts the old layout back.</li>
+                  </ul>
+                )}
+                <Attached entries={entries} report={report} slot="letterhead" label="Letterhead" edit={edit} />
+                <Attached entries={entries} report={report} slot="logo" label="Logo" edit={edit}>
+                  <Choose accept="image/png,image/jpeg" onFile={takeLogo}>{report.logo ? 'Change logo' : 'Add a logo'}</Choose>
+                </Attached>
+              </div>
+
+              <div className="report-subblock">
+                <h3>Page and style</h3>
+                <div className="report-fields">
+                  <label>
+                    Paper
+                    <select value={report.paper} onChange={(e) => set('paper', e.target.value)}>
+                      <option value="letter">Letter</option>
+                      <option value="a4">A4</option>
+                    </select>
+                  </label>
+                  <label>
+                    Default orientation
+                    <select value={String(report.landscape)} onChange={(e) => set('landscape', e.target.value)}>
+                      <option value="true">Landscape</option>
+                      <option value="false">Portrait</option>
+                    </select>
+                  </label>
+                  {MARGINS.map(({ option, side, label }) => (
+                    <label key={side}>
+                      {label} margin, mm
+                      <Field label={`${label} margin`} value={String(report.margins[side])} onCommit={(v) => set(option, v)} />
+                    </label>
+                  ))}
+                  <label>
+                    Accent colour
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <Colour value={report.accent} onCommit={(c) => set('accent', c)} />
+                      {report.accent.toLowerCase() !== studyAppearance.accentColor.toLowerCase() && (
+                        <Button kind="subtle" onClick={() => set('accent', studyAppearance.accentColor)}>
+                          Match Study Setup
+                        </Button>
+                      )}
+                    </span>
+                  </label>
+                  <label className="tick">
+                    <input type="checkbox" checked={report.pageNumbers} onChange={(e) => set('pageNumbers', String(e.target.checked))} />
+                    Page numbers
+                  </label>
+                  <label className="wide">
+                    Header
+                    <Field label="Header" value={report.header} onCommit={(v) => set('header', v)} />
+                  </label>
+                  <label className="wide">
+                    Footer
+                    <Field label="Footer" value={report.footer} onCommit={(v) => set('footer', v)} />
+                  </label>
+                </div>
+                <p className="hint">
+                  In a header, footer or section, {'{{title}}'}, {'{{client}}'}, {'{{site}}'}, {'{{project}}'}, {'{{revision}}'}, {'{{date}}'} and {'{{facilitator}}'} are filled in from the cover details.
+                </p>
+                <p className="hint">To use this layout in another study, save the setup in Study setup, under Save or load.</p>
+              </div>
+            </section>
+          </aside>
+        </div>
+
+        <main className="report-preview">
+          <p className="report-count" role="status">
+            {drawing ? 'Building the pages…' : made ? `${made.pages} ${made.pages === 1 ? 'page' : 'pages'}` : ''}
+          </p>
+          {made && (
+            <Suspense fallback={null}>
+              <LazyPreview bytes={made.bytes} ratio={size.width / size.height} />
+            </Suspense>
+          )}
+        </main>
+      </div>
       {actionSyncOpen && (
         <Suspense fallback={null}>
           <LazyActionSyncDialog entries={entries} studyTitle={details.title || title} onApply={(a) => send(a)} onClose={() => setActionSyncOpen(false)} />
@@ -572,6 +806,8 @@ function SectionChoices({
   isOpen,
   onToggleOpen,
   edit,
+  attachments,
+  onSaveAttachments,
 }: {
   entries: Entries;
   report: ReportSetup;
@@ -581,6 +817,8 @@ function SectionChoices({
   isOpen: boolean;
   onToggleOpen: (open: boolean) => void;
   edit: (c: ReportEdit) => void;
+  attachments: AttachmentsData;
+  onSaveAttachments: (next: AttachmentsData) => void;
 }) {
   const set = (field: SectionField, value: string) => edit({ change: 'setSection', id: section.id, field, value });
   const orientation: Orientation = section.orientation ?? 'inherit';
@@ -698,6 +936,12 @@ function SectionChoices({
                 : 'No P&ID PDFs attached yet. Upload and highlight P&IDs in P&ID Studio to embed them here.'}
             </p>
           </>
+        )}
+
+        {section.kind === 'attachments' && isOpen && (
+          <div className="report-section-appendices">
+            <ReportAppendicesManager data={attachments} onSave={onSaveAttachments} variant="compact" embedded />
+          </div>
         )}
 
         {section.kind !== 'contents' && section.kind !== 'pagebreak' && (
