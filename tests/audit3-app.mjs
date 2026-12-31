@@ -157,18 +157,35 @@ try {
 
   // Alt+ArrowDown inside popover opens the level list, Escape closes list, second Escape closes popover without changing ratings
   await chord(Key.ALT, Key.ARROW_DOWN);
-  await pause(150);
+  await driver.wait(
+    () => js(() => document.activeElement?.getAttribute('aria-expanded') === 'true'),
+    5000,
+    'Task 3 (C3): Alt+ArrowDown must open the rating level list inside category popover',
+  );
   const expanded = await js(() => document.activeElement?.getAttribute('aria-expanded'));
   assert.equal(expanded, 'true', 'Task 3 (C3): Alt+ArrowDown must open the rating level list inside category popover');
   await driver.actions().sendKeys(Key.ESCAPE).perform();
   await pause(120);
   await driver.actions().sendKeys(Key.ESCAPE).perform();
-  await pause(150);
+  await driver.wait(
+    () => js(() => !document.querySelector('.risk-categories-popover')),
+    5000,
+    'Task 3 (C3): Escape must close category popover',
+  );
   assert.deepEqual(await snapshotRatings(), ratingsBefore, 'Task 3 (C3): opening/navigating category popover must not mutate ratings');
 
   // Task 12 (H8): Switch to an unrated deviation, add a fresh unrated row, and assert height < 160px!
   await driver.findElement(By.xpath('//nav//button[contains(@class,"tree-deviation")][.//span[normalize-space()="High level"]]')).click();
-  await pause(300);
+  await driver.wait(
+    () =>
+      js(
+        () =>
+          document.querySelectorAll('tbody.cause-group tr[data-scenario]').length === 0 &&
+          Boolean(document.querySelector('tbody.add-cause-body textarea[aria-label="Add cause"]')),
+      ),
+    10000,
+    'Task 12 (H8): High level deviation did not load empty worksheet',
+  );
   await driver.findElement(By.css('tbody.add-cause-body textarea[aria-label="Add cause"]')).click();
   await pause(120);
   await driver.actions().sendKeys('Level transmitter drift', Key.ENTER).perform();
@@ -185,9 +202,17 @@ try {
   await driver.findElement(By.css('header.bar strong')).click();
   await pause(120);
   await chord(Key.CONTROL, 'z');
-  await pause(250);
+  await driver.wait(
+    () => js(() => document.querySelectorAll('tbody.cause-group tr[data-scenario]').length === 0),
+    10000,
+    'Task 12 (H8): Ctrl+Z did not undo added unrated row',
+  );
   await driver.findElement(By.xpath('//nav//button[contains(@class,"tree-deviation")][.//span[normalize-space()="High pressure"]]')).click();
-  await driver.wait(until.elementLocated(By.css('tbody.cause-group tr[data-scenario]')), 10000);
+  await driver.wait(
+    () => js(() => document.querySelectorAll('tbody.cause-group tr[data-scenario]').length === 3),
+    10000,
+    'Task 12 (H8): High pressure deviation did not reload 3 consequence rows',
+  );
   await pause(200);
   console.log(`PASS Task 3 (C3) & Task 12 (H8): arrow navigation safe and unrated 5-category row is ${unratedRowHeight}px (<160px)`);
 
@@ -203,6 +228,8 @@ try {
 
   const rowBInitial = await getConsInfo(1);
   assert.ok(rowBInitial && rowBInitial.value.includes('Continued accumulation'), 'Task 1: row b consequence must exist');
+  const row3Initial = await getConsInfo(2);
+  assert.ok(row3Initial, 'Task 1: row 3 consequence must exist');
 
   // Click row b consequence cell -> Ctrl+Shift+C
   const rowBCell = await driver.findElement(By.css('tbody.cause-group:nth-of-type(1) tr[data-scenario]:nth-of-type(2) td[data-col="consequence"] [data-cell-box]'));
@@ -220,7 +247,14 @@ try {
   await lastRowCell.click();
   await pause(200);
   await chord(Key.CONTROL, Key.SHIFT, 'v');
-  await pause(400);
+  await driver.wait(
+    async () => {
+      const info = await getConsInfo(2);
+      return info?.value === rowBInitial.value && info?.dirty === false;
+    },
+    10000,
+    `Task 1 (C1): pasted consequence text must show immediately (expected "${rowBInitial.value.slice(0, 60)}")`,
+  );
 
   const afterPaste = await getConsInfo(2);
   assert.equal(afterPaste?.value, rowBInitial.value, `Task 1 (C1): pasted consequence text must show immediately (got "${afterPaste?.value?.slice(0, 60)}")`);
@@ -239,17 +273,20 @@ try {
   await driver.actions().sendKeys(Key.TAB).perform();
   await pause(250);
   await driver.findElement(By.xpath('//header//button[normalize-space()="LOPA"]')).click();
-  await pause(300);
+  await driver.wait(() => js(() => !document.querySelector('table.sheet')), 10000, 'Task 1 (C1): did not switch to LOPA view');
   await driver.findElement(By.xpath('//header//button[normalize-space()="HAZOP"]')).click();
-  await driver.wait(until.elementLocated(By.css('tbody.cause-group tr[data-scenario]')), 10000);
-  await pause(250);
+  await driver.wait(
+    () => js(() => document.querySelectorAll('tbody.cause-group tr[data-scenario]').length === 3),
+    10000,
+    'Task 1 (C1): HAZOP sheet did not reload 3 consequence rows after LOPA round-trip',
+  );
 
   const afterRoundTrip = await getConsInfo(2);
   assert.equal(afterRoundTrip?.value, rowBInitial.value, `Task 1 (C1): consequence must persist after Enter/Tab/LOPA round-trip (got "${afterRoundTrip?.value?.slice(0, 60)}")`);
   assert.equal(afterRoundTrip?.dirty, false, 'Task 1 (C1): cell must not be dirty after round-trip');
 
   // Second check (C1): type in row 3 consequence, leave it, edit again, then Ctrl+Z twice and Ctrl+Y twice.
-  const editCons = async (suffix) => {
+  const editCons = async (suffix, expectedEnding) => {
     const box = await driver.findElement(By.css('tbody.cause-group:nth-of-type(2) tr[data-scenario] td[data-col="consequence"] [data-cell-box]'));
     await js((el) => el.scrollIntoView({ block: 'center' }), box);
     await pause(100);
@@ -257,12 +294,19 @@ try {
     await pause(150);
     const ta = await driver.findElement(By.css('tbody.cause-group:nth-of-type(2) tr[data-scenario] td[data-col="consequence"] textarea'));
     await ta.sendKeys(suffix, Key.TAB);
-    await pause(300);
+    await driver.wait(
+      async () => {
+        const info = await getConsInfo(2);
+        return Boolean(info && info.value.endsWith(expectedEnding) && info.dirty === false);
+      },
+      10000,
+      `Task 1: expected ${expectedEnding} saved`,
+    );
   };
-  await editCons(' EDIT1');
+  await editCons(' EDIT1', 'EDIT1');
   const val1 = (await getConsInfo(2))?.value;
   assert.ok(val1?.endsWith('EDIT1'), `Task 1: expected EDIT1 saved (got "${val1?.slice(-20)}")`);
-  await editCons(' EDIT2');
+  await editCons(' EDIT2', 'EDIT1 EDIT2');
   const val2 = (await getConsInfo(2))?.value;
   assert.ok(val2?.endsWith('EDIT1 EDIT2'), `Task 1: expected EDIT1 EDIT2 saved (got "${val2?.slice(-20)}")`);
 
@@ -270,24 +314,44 @@ try {
   await driver.findElement(By.css('header.bar strong')).click();
   await pause(150);
   await chord(Key.CONTROL, 'z');
-  await pause(350);
+  await driver.wait(
+    async () => (await getConsInfo(2))?.value === val1,
+    10000,
+    'Task 1: 1st Ctrl+Z must show val1',
+  );
   assert.equal((await getConsInfo(2))?.value, val1, 'Task 1: 1st Ctrl+Z must show val1');
   await chord(Key.CONTROL, 'z');
-  await pause(350);
+  await driver.wait(
+    async () => (await getConsInfo(2))?.value === rowBInitial.value,
+    10000,
+    'Task 1: 2nd Ctrl+Z must show pasted text',
+  );
   assert.equal((await getConsInfo(2))?.value, rowBInitial.value, 'Task 1: 2nd Ctrl+Z must show pasted text');
 
   // Redo twice
   await chord(Key.CONTROL, 'y');
-  await pause(350);
+  await driver.wait(
+    async () => (await getConsInfo(2))?.value === val1,
+    10000,
+    'Task 1: 1st Ctrl+Y must restore val1',
+  );
   assert.equal((await getConsInfo(2))?.value, val1, 'Task 1: 1st Ctrl+Y must restore val1');
   await chord(Key.CONTROL, 'y');
-  await pause(350);
+  await driver.wait(
+    async () => (await getConsInfo(2))?.value === val2,
+    10000,
+    'Task 1: 2nd Ctrl+Y must restore val2',
+  );
   assert.equal((await getConsInfo(2))?.value, val2, 'Task 1: 2nd Ctrl+Y must restore val2');
 
   // Undo the 3 edits (EDIT2, EDIT1, paste) so wide study returns cleanly to original state
-  for (let i = 0; i < 3; i++) {
+  for (const expectedAfterUndo of [val1, rowBInitial.value, row3Initial.value]) {
     await chord(Key.CONTROL, 'z');
-    await pause(300);
+    await driver.wait(
+      async () => (await getConsInfo(2))?.value === expectedAfterUndo,
+      10000,
+      'Task 1: cleanup Ctrl+Z did not restore expected consequence value',
+    );
   }
 
   // Task 2 (C2): Copying Cause 2's cause cell and pasting onto multi-consequence Cause 1 must prompt confirmation!
@@ -304,14 +368,22 @@ try {
   await cause1Cell.click();
   await pause(150);
   await chord(Key.CONTROL, Key.SHIFT, 'v');
-  await pause(300);
+  await driver.wait(
+    until.elementLocated(By.css('dialog[open]')),
+    10000,
+    'Task 2 (C2): pasting new cause wording onto a 2-consequence cause must ask confirmation',
+  );
   const confirmDialogText = await js(() => document.querySelector('dialog[open]')?.textContent ?? '');
   assert.ok(
     confirmDialogText.includes('This changes the cause wording for all 2 consequences.'),
     `Task 2 (C2): pasting new cause wording onto a 2-consequence cause must ask confirmation (got "${confirmDialogText}")`,
   );
   await driver.findElement(By.xpath('//dialog[@open]//button[normalize-space()="Cancel"]')).click();
-  await pause(200);
+  await driver.wait(
+    () => js(() => !document.querySelector('dialog[open]')),
+    10000,
+    'Task 2 (C2): Cancel did not close confirmation dialog',
+  );
   await shot('02-task1-task2-verified');
   console.log('PASS Task 1 (C1) & Task 2 (C2): cell sync, Undo/Redo, non-destructive paste, and shared-cause confirm verified');
 
@@ -326,15 +398,25 @@ try {
   await condInput.click();
   await chord(Key.CONTROL, 'a');
   await condInput.sendKeys('230 psig / 135 F (PrepVerified)', Key.TAB);
-  await pause(350);
+  await driver.wait(
+    () => js(() => document.querySelector('input[aria-label="Node 1 design conditions"]')?.defaultValue === '230 psig / 135 F (PrepVerified)'),
+    10000,
+    'Task 9 (H5): Prep work conditions edit did not commit',
+  );
 
   await driver.findElement(By.xpath('//header//button[normalize-space()="HAZOP"]')).click();
   await driver.wait(until.elementLocated(By.css('tbody.cause-group tr[data-scenario]')), 10000);
-  await pause(250);
-  const nodeBannerText = await js(() => {
-    const header = document.querySelector('section.sheet-wrap header, .node-banner, header.node');
-    return (header?.textContent ?? '') + ' ' + [...document.querySelectorAll('.node-banner input, .node-banner textarea, header.node input, header.node textarea')].map((el) => el.value).join(' ');
-  });
+  const readNodeBanner = () =>
+    js(() => {
+      const header = document.querySelector('section.sheet-wrap header, .node-banner, header.node');
+      return (header?.textContent ?? '') + ' ' + [...document.querySelectorAll('.node-banner input, .node-banner textarea, header.node input, header.node textarea')].map((el) => el.value).join(' ');
+    });
+  await driver.wait(
+    async () => (await readNodeBanner()).includes('230 psig / 135 F (PrepVerified)'),
+    10000,
+    'Task 9 (H5): Prep work conditions edit must appear in the real node header on HAZOP sheet',
+  );
+  const nodeBannerText = await readNodeBanner();
   assert.ok(
     nodeBannerText.includes('230 psig / 135 F (PrepVerified)'),
     `Task 9 (H5): Prep work conditions edit must appear in the real node header on HAZOP sheet (got "${nodeBannerText.slice(0, 260)}")`,
@@ -343,8 +425,11 @@ try {
 
   // Task 10 (H6): Quality screen banner asks which ranks need a recommendation; ticking B flags B-rated row with no rec!
   await driver.findElement(By.xpath('//header//button[starts-with(normalize-space(),"Tools")]')).click();
-  await pause(200);
-  await driver.findElement(By.xpath('//*[@role="menu"]//button[contains(normalize-space(),"Quality")]')).click();
+  const qualityMenuItem = await driver.wait(
+    until.elementLocated(By.xpath('//*[@role="menu"]//button[contains(normalize-space(),"Quality")]')),
+    10000,
+  );
+  await qualityMenuItem.click();
   await driver.wait(until.elementLocated(By.css('[data-testid="quality-rank-banner"]')), 10000);
   const rankBannerText = await driver.findElement(By.css('[data-testid="quality-rank-banner"]')).getText();
   assert.ok(
@@ -361,11 +446,17 @@ try {
     10000,
     'Task 10 (H6): Rank requirements banner must disappear after saving all ranks',
   );
-  await pause(300);
-  const flaggedForB = await js(() => {
-    const txt = document.querySelector('.quality-screen')?.textContent ?? '';
-    return txt.includes('High-risk cause has no recommendation') || txt.includes('requires a recommendation') || txt.includes('Rank B');
-  });
+  const isFlaggedForB = () =>
+    js(() => {
+      const txt = document.querySelector('.quality-screen')?.textContent ?? '';
+      return txt.includes('High-risk cause has no recommendation') || txt.includes('requires a recommendation') || txt.includes('Rank B');
+    });
+  await driver.wait(
+    isFlaggedForB,
+    10000,
+    'Task 10 (H6): Saving Rank B as requiring a recommendation must flag the B-rated row with no recommendation',
+  );
+  const flaggedForB = await isFlaggedForB();
   assert.ok(flaggedForB, 'Task 10 (H6): Saving Rank B as requiring a recommendation must flag the B-rated row with no recommendation');
   await shot('04-task10-quality-rank-b-flagged');
   console.log('PASS Task 10 (H6): Quality rank banner saves per-rank requirements and flags B-rated row');
@@ -562,7 +653,11 @@ try {
   await js((el) => el.scrollIntoView({ block: 'center' }), lockedConsBox);
   await pause(120);
   await driver.actions().doubleClick(lockedConsBox).perform();
-  await pause(250);
+  await driver.wait(
+    () => js(() => (document.body.textContent ?? '').includes('Being edited by Remote Lead')),
+    10000,
+    'Task 6 (C6): Scribe must be informed who holds the cell lock',
+  );
   const blockedState = await js(() => {
     const td = document.querySelector('tbody.cause-group:nth-of-type(1) tr[data-scenario]:nth-of-type(1) td[data-col="consequence"]');
     return {
@@ -648,39 +743,41 @@ try {
   await driver.wait(until.elementLocated(By.css('li[data-section-id="matrix"]')), 10000);
   await pause(200);
   await driver.findElement(By.css('li[data-section-id="matrix"] summary')).click();
-  await pause(200);
+  await driver.wait(
+    until.elementLocated(By.css('li[data-section-id="matrix"] details[open]')),
+    10000,
+    'Task 13 (M3): Risk matrix section must be open before inserting',
+  );
   const matrixIsOpen = await js(() => Boolean(document.querySelector('li[data-section-id="matrix"] details[open]')));
   assert.equal(matrixIsOpen, true, 'Task 13 (M3): Risk matrix section must be open before inserting');
   await driver.findElement(By.xpath('//button[normalize-space()="+ Text"]')).click();
+  const readInsertedAfterMatrix = () =>
+    js(() => {
+      const items = [...document.querySelectorAll('.report-sections li[data-section-id]')];
+      const mIdx = items.findIndex((el) => el.getAttribute('data-section-id') === 'matrix');
+      const next = mIdx >= 0 ? items[mIdx + 1] : null;
+      if (!next) return { ok: false };
+      const details = next.querySelector('details');
+      const rect = next.getBoundingClientRect();
+      return {
+        ok: true,
+        id: next.getAttribute('data-section-id') ?? '',
+        kind: next.getAttribute('data-section-kind') ?? '',
+        open: Boolean(details?.hasAttribute('open')),
+        visible: rect.top >= -4 && rect.top < window.innerHeight,
+        top: Math.round(rect.top),
+        vh: window.innerHeight,
+      };
+    });
   await driver.wait(
-    () =>
-      js(() => {
-        const items = [...document.querySelectorAll('.report-sections li[data-section-id]')];
-        const mIdx = items.findIndex((el) => el.getAttribute('data-section-id') === 'matrix');
-        const next = mIdx >= 0 ? items[mIdx + 1] : null;
-        return Boolean(next && next.getAttribute('data-section-kind') === 'text');
-      }),
+    async () => {
+      const check = await readInsertedAfterMatrix();
+      return check.ok && check.kind === 'text' && check.open && check.visible;
+    },
     10000,
-    'Task 13 (M3): + Text must insert directly after the open Risk matrix section',
+    'Task 13 (M3): + Text must insert directly after the open Risk matrix section, auto-open, and scroll into view',
   );
-  await pause(300);
-  const insertedCheck = await js(() => {
-    const items = [...document.querySelectorAll('.report-sections li[data-section-id]')];
-    const mIdx = items.findIndex((el) => el.getAttribute('data-section-id') === 'matrix');
-    const next = mIdx >= 0 ? items[mIdx + 1] : null;
-    if (!next) return { ok: false };
-    const details = next.querySelector('details');
-    const rect = next.getBoundingClientRect();
-    return {
-      ok: true,
-      id: next.getAttribute('data-section-id') ?? '',
-      kind: next.getAttribute('data-section-kind') ?? '',
-      open: Boolean(details?.hasAttribute('open')),
-      visible: rect.top >= -4 && rect.top < window.innerHeight,
-      top: Math.round(rect.top),
-      vh: window.innerHeight,
-    };
-  });
+  const insertedCheck = await readInsertedAfterMatrix();
   assert.ok(insertedCheck.ok && insertedCheck.kind === 'text', `Task 13 (M3): inserted text block missing (${JSON.stringify(insertedCheck)})`);
   assert.equal(insertedCheck.open, true, `Task 13 (M3): newly inserted text block must auto-open (${JSON.stringify(insertedCheck)})`);
   assert.equal(insertedCheck.visible, true, `Task 13 (M3): newly inserted text block must be scrolled into view (${JSON.stringify(insertedCheck)})`);
@@ -749,13 +846,20 @@ try {
   await goStartScreen();
 
   let closedBlocked = false;
-  try {
-    const afterClose = await fetch(`${localUrl}/api/state`, { headers: { Authorization: `Bearer ${guestTok}` } });
-    closedBlocked = afterClose.status === 401;
-  } catch {
-    // Connection refused because LAN HTTP server shut down cleanly on study close
-    closedBlocked = true;
-  }
+  await driver.wait(
+    async () => {
+      try {
+        const afterClose = await fetch(`${localUrl}/api/state`, { headers: { Authorization: `Bearer ${guestTok}` } });
+        closedBlocked = afterClose.status === 401;
+      } catch {
+        // Connection refused because LAN HTTP server shut down cleanly on study close
+        closedBlocked = true;
+      }
+      return closedBlocked;
+    },
+    10000,
+    'Task 4 (C4): Closing study must stop LAN Share so old guest tokens fail/401',
+  );
   assert.ok(closedBlocked, 'Task 4 (C4): Closing study must stop LAN Share so old guest tokens fail/401');
   console.log('PASS Task 4 (C4): Closing study stops LAN Share and invalidates guest sessions');
 
