@@ -1,15 +1,15 @@
 import { useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import { buildIndex, type Entries } from './model';
 import {
-  ATTACHMENT_CATEGORIES, ATTACHMENT_CATEGORY_LABELS, MOC_STATUS_OPTIONS,
-  addAttachment, addMoc, attachmentsOf, consequenceLabel, diffStudies, formatAttachmentsForReport, formatRevalidationChangeLog,
-  mergeImportedMocs, newMocItem, newReportAttachment, nodeCauseParts, parseAttachmentFile, parseMocList,
-  removeAttachment, removeMoc, reorderAttachment, revalidationOf, toggleAttachmentInReport,
-  updateAttachment, updateMoc, updateRevalidationMeta,
-  type AttachmentCategory, type AttachmentFormat, type AttachmentsData, type MocItem,
-  type ReportAttachment, type RevalidationData, type RevalidationMetadata, type StudyRecord,
+  MOC_STATUS_OPTIONS,
+  addMoc, attachmentsOf, consequenceLabel, diffStudies, formatRevalidationChangeLog,
+  mergeImportedMocs, newMocItem, nodeCauseParts, parseMocList,
+  removeMoc, revalidationOf, updateMoc, updateRevalidationMeta,
+  type AttachmentsData, type MocItem,
+  type RevalidationData, type RevalidationMetadata, type StudyRecord,
 } from './revalidation';
 import { BufferedInput } from './BufferedInput';
+import { ReportAppendicesManager } from './ReportAppendicesManager';
 import { Button, Dialog, Message } from './ui';
 import './revalidation.scss';
 
@@ -24,7 +24,6 @@ export type RevalidationScreenProps = {
 };
 
 type MocDraft = Omit<MocItem, 'id' | 'status'> & { id?: string; status: string };
-type AppendixDraft = { id?: string; title: string; category: AttachmentCategory; format: AttachmentFormat; filename: string; description: string; content: string; includeInReport: boolean };
 
 const META_FIELDS: [string, string, keyof RevalidationMetadata, 'text' | 'date', string?][] = [
   ['rev-baseline-label', 'Baseline Study Label', 'baselineLabel', 'text', 'e.g. 2021 Unit 400 HAZOP Rev 2'],
@@ -103,10 +102,8 @@ export function RevalidationScreen({
   const [mocQ, setMocQ] = useState('');
   const [mocSt, setMocSt] = useState('all');
   const [mocDraft, setMocDraft] = useState<MocDraft | null>(null);
-  const [expId, setExpId] = useState<string | null>(null);
-  const [appDraft, setAppDraft] = useState<AppendixDraft | null>(null);
 
-  const snapRef = useRef<HTMLInputElement>(null), mocRef = useRef<HTMLInputElement>(null), appRef = useRef<HTMLInputElement>(null);
+  const snapRef = useRef<HTMLInputElement>(null), mocRef = useRef<HTMLInputElement>(null);
   const autoNextDueRef = useRef<string | null>(null);
 
   const diff = useMemo(() => (base ? diffStudies(base.records, curRecs) : null), [base, curRecs]);
@@ -115,7 +112,6 @@ export function RevalidationScreen({
     revalidationDate: rev.meta.revalidationDate, nextDueDate: rev.meta.nextDueDate,
     facilitator: rev.meta.facilitator, regulatoryBasis: rev.meta.regulatoryBasis, mocs: rev.mocs,
   }) : null, [diff, studyTitle, rev.meta, rev.mocs, base?.label]);
-  const fmtApps = useMemo(() => formatAttachmentsForReport(att), [att]);
   const incCount = useMemo(() => att.attachments.filter((a) => a.includeInReport).length, [att.attachments]);
 
   const info = (text: string) => setNotice({ kind: 'info', text });
@@ -131,8 +127,6 @@ export function RevalidationScreen({
     try { await navigator.clipboard.writeText(text); info(`Copied ${label} to clipboard.`); }
     catch { setNotice({ kind: 'error', text: `Could not copy ${label} to clipboard.` }); }
   };
-  const newApp = (cat: AttachmentCategory = 'custom') =>
-    setAppDraft({ title: cat === 'custom' ? '' : ATTACHMENT_CATEGORY_LABELS[cat], category: cat, format: cat === 'process-description' ? 'markdown' : 'csv', filename: '', description: '', content: '', includeInReport: true });
 
   const mocs = useMemo(() => {
     const q = mocQ.trim().toLowerCase();
@@ -173,7 +167,7 @@ export function RevalidationScreen({
   return (
     <section className="rev-screen" aria-label="Revalidation and Management of Change">
       <header className="rev-header">
-        <div className="rev-header-title"><h1>5-Year Revalidation &amp; MOC</h1><p>Compare against prior PHA baselines, track MOCs, and attach supporting report appendices.</p></div>
+        <div className="rev-header-title"><h1>5-Year Revalidation &amp; MOC</h1><p>Compare against prior PHA baselines and track Management of Change (MOC) reviews.</p></div>
         <div className="rev-tabs" role="tablist" aria-label="Revalidation sections">
           {([
             ['diff', '5-Year Diff & Change Log', diff && diff.summary.recommendationsOverdue > 0 ? <span className="rev-tab-badge is-danger">{diff.summary.recommendationsOverdue} overdue</span> : null],
@@ -339,57 +333,21 @@ export function RevalidationScreen({
         )}
 
         {tab === 'attachments' && (
-          <Panel
-            title="Extra Report Files & Appendices"
-            desc="Attach Chemical Inventory Lists, P&ID Lists, Incident Histories, Process Descriptions, or custom CSV/TSV/Markdown appendices to include in generated PHA reports."
-            actions={<>
-              <Button onClick={() => appRef.current?.click()}>Upload CSV / TSV / TXT / MD</Button>
-              <Button kind="primary" onClick={() => newApp('custom')}>+ Add Custom Appendix</Button>
-              {incCount > 0 && <Button onClick={() => copyTxt(fmtApps.markdown, 'Report Appendices Markdown')}>Copy Appendices (.md)</Button>}
-              <input ref={appRef} type="file" accept=".csv,.tsv,.txt,.md,.markdown,text/csv,text/tab-separated-values,text/plain,text/markdown" className="rev-hidden-input" onChange={(e) => takeFile(e, async (f) => {
-                try { const a = parseAttachmentFile(await f.text(), f.name, { sizeBytes: f.size, mimeType: f.type }); saveAtt(addAttachment(att, a)); setExpId(a.id); info(`Attached "${a.title}" (${a.format.toUpperCase()}).`); }
-                catch (err) { fail(err, `Failed to read ${f.name}.`); }
-              })} />
-            </>}
-          >
-            {att.attachments.length === 0 ? (
-              <Empty title="No extra report appendices attached" text="Upload CSV/TSV/TXT/MD files or add a structured appendix such as a Chemical Inventory List, P&ID Register, Incident History, or Process Description.">
-                <div className="rev-actions">{([['chemical-inventory', '+ Chemical Inventory'], ['pid-list', '+ P&ID List'], ['incident-history', '+ Incident History'], ['process-description', '+ Process Description']] as [AttachmentCategory, string][]).map(([cat, lbl]) => <Button key={cat} onClick={() => newApp(cat)}>{lbl}</Button>)}</div>
-              </Empty>
-            ) : (
-              <div className="rev-appendix-list">
-                {att.attachments.map((a: ReportAttachment, idx) => {
-                  const open = expId === a.id, sec = fmtApps.sections.find((s) => s.id === a.id);
-                  return (
-                    <div key={a.id} className={`rev-appendix-card${a.includeInReport ? '' : ' is-excluded'}`}>
-                      <div className="rev-appendix-head">
-                        <div className="rev-appendix-title-group">
-                          {sec && <span className="rev-badge">{sec.appendixLabel}</span>}<h3>{a.title}</h3>
-                          <span className="rev-badge">{ATTACHMENT_CATEGORY_LABELS[a.category]}</span><span className="rev-badge">{a.format.toUpperCase()}</span>
-                          {a.filename && <Ctx c={a.filename} />}
-                        </div>
-                        <div className="rev-actions">
-                          <label className="rev-checkbox-label"><input type="checkbox" checked={a.includeInReport} onChange={(e) => saveAtt(toggleAttachmentInReport(att, a.id, e.target.checked))} />Include in report</label>
-                          <Button kind="subtle" disabled={idx === 0} aria-label={`Move ${a.title} up`} onClick={() => saveAtt(reorderAttachment(att, a.id, idx - 1))}>↑</Button>
-                          <Button kind="subtle" disabled={idx === att.attachments.length - 1} aria-label={`Move ${a.title} down`} onClick={() => saveAtt(reorderAttachment(att, a.id, idx + 1))}>↓</Button>
-                          <Button kind="subtle" onClick={() => setExpId(open ? null : a.id)}>{open ? 'Hide Preview' : 'Preview'}</Button>
-                          <Button kind="subtle" onClick={() => setAppDraft({ id: a.id, title: a.title, category: a.category, format: a.format, filename: a.filename, description: a.description, content: a.content, includeInReport: a.includeInReport })}>Edit</Button>
-                          <Button kind="danger" onClick={() => { saveAtt(removeAttachment(att, a.id)); info(`Removed appendix "${a.title}".`); }}>Delete</Button>
-                        </div>
-                      </div>
-                      {a.description && <p className="rev-delta-context">{a.description}</p>}
-                      {open && (sec?.table ? (
-                        <div className="rev-table-wrap"><table className="rev-table">
-                          <thead><tr>{sec.table.headers.map((h, hi) => <th key={hi}>{h}</th>)}</tr></thead>
-                          <tbody>{sec.table.rows.slice(0, 50).map((row, ri) => <tr key={ri}>{row.map((v, ci) => <td key={ci}>{v}</td>)}</tr>)}</tbody>
-                        </table></div>
-                      ) : <pre className="rev-markdown-pre">{a.content || '(No content)'}</pre>)}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </Panel>
+          <div className="rev-panel">
+            <ReportAppendicesManager
+              data={att}
+              onSave={saveAtt}
+              variant="full"
+              onNotice={setNotice}
+              headerNote={
+                <>
+                  <strong>Tip:</strong> Report Appendices can now be managed directly inside{' '}
+                  <strong>Report Builder</strong> (for both first-time PHAs and 5-year revalidations). Any changes made
+                  here stay synced automatically.
+                </>
+              }
+            />
+          </div>
         )}
       </div>
 
@@ -408,21 +366,6 @@ export function RevalidationScreen({
             <InputField id="moc-affected" label="Affected Nodes / Equipment" value={mocDraft.affectedNodes} placeholder="Node 1, V-101, P-101A/B" onChange={(v) => setMocDraft({ ...mocDraft, affectedNodes: v })} />
             {index.nodes.length > 0 && <Field label="Link to Study Nodes"><div className="rev-node-picker">{index.nodes.map((n) => <label key={n.id} className="rev-checkbox-label"><input type="checkbox" checked={mocDraft.linkedNodeIds.includes(n.id)} onChange={(e) => setMocDraft({ ...mocDraft, linkedNodeIds: e.target.checked ? [...mocDraft.linkedNodeIds, n.id] : mocDraft.linkedNodeIds.filter((id) => id !== n.id) })} />{n.text.trim() || '(Untitled node)'}</label>)}</div></Field>}
             <Field id="moc-summary" label="Summary / PHA Impact"><textarea id="moc-summary" value={mocDraft.summary} placeholder="Describe technical change and hazard review outcome…" onChange={(e) => setMocDraft({ ...mocDraft, summary: e.target.value })} /></Field>
-          </div>
-        </Dialog>
-      )}
-
-      {appDraft && (
-        <Dialog title={appDraft.id ? 'Edit Report Appendix' : 'Add Report Appendix'} primaryText={appDraft.id ? 'Save Changes' : 'Add Appendix'} secondaryText="Cancel" primaryDisabled={!appDraft.title.trim()} onPrimary={() => { if (!appDraft.title.trim()) return; const { id, ...r } = appDraft; if (id) { saveAtt(updateAttachment(att, id, r)); info(`Updated appendix "${appDraft.title}".`); } else { const c = newReportAttachment(r); saveAtt(addAttachment(att, c)); setExpId(c.id); info(`Added appendix "${c.title}".`); } setAppDraft(null); }} onSecondary={() => setAppDraft(null)} onClose={() => setAppDraft(null)}>
-          <div className="rev-dialog-form">
-            <InputField id="att-title" label="Appendix Title" autofocus value={appDraft.title} placeholder="e.g. Chemical Inventory List" onChange={(v) => setAppDraft({ ...appDraft, title: v })} />
-            <div className="rev-dialog-row">
-              <Field id="att-cat" label="Category"><select id="att-cat" value={appDraft.category} onChange={(e) => setAppDraft({ ...appDraft, category: e.target.value as AttachmentCategory })}>{ATTACHMENT_CATEGORIES.map((c) => <option key={c} value={c}>{ATTACHMENT_CATEGORY_LABELS[c]}</option>)}</select></Field>
-              <Field id="att-fmt" label="Format"><select id="att-fmt" value={appDraft.format} onChange={(e) => setAppDraft({ ...appDraft, format: e.target.value as AttachmentFormat })}><option value="csv">CSV Table</option><option value="tsv">TSV Table</option><option value="markdown">Markdown</option><option value="text">Plain Text</option><option value="metadata">Document Metadata</option></select></Field>
-            </div>
-            <InputField id="att-desc" label="Description (optional)" value={appDraft.description} placeholder="Brief context shown above this appendix in the PHA report" onChange={(v) => setAppDraft({ ...appDraft, description: v })} />
-            <Field id="att-content" label="Content"><textarea id="att-content" rows={7} value={appDraft.content} placeholder={appDraft.format === 'csv' ? 'Chemical,CAS #,Max Inventory (lb),Hazard Class\nAmmonia,7664-41-7,15000,Toxic' : 'Enter appendix text or Markdown…'} onChange={(e) => setAppDraft({ ...appDraft, content: e.target.value })} /></Field>
-            <label className="rev-checkbox-label"><input type="checkbox" checked={appDraft.includeInReport} onChange={(e) => setAppDraft({ ...appDraft, includeInReport: e.target.checked })} />Include in generated PHA reports</label>
           </div>
         </Dialog>
       )}

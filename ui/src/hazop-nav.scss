@@ -25,11 +25,45 @@
 }
 
 .tree-head {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-02;
   padding: $spacing-04 $spacing-03 $spacing-03;
 
   input {
     width: 100%;
     font-size: 13px;
+  }
+}
+
+.tree-all-devs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: $spacing-02;
+  width: 100%;
+  min-height: 30px;
+  padding: 4px $spacing-03;
+  border: 1px solid var(--hw-stroke-strong);
+  border-radius: var(--hw-radius);
+  background: var(--hw-surface);
+  color: var(--hw-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    border-color: var(--hw-accent);
+    color: var(--hw-accent);
+    background: color-mix(in srgb, var(--hw-selected) 55%, var(--hw-surface));
+  }
+  &.is-active,
+  &[aria-pressed='true'] {
+    border-color: var(--hw-accent);
+    background: var(--hw-selected);
+    color: var(--hw-accent);
+    font-weight: 700;
   }
 }
 
@@ -354,6 +388,13 @@
 }
 .banner-deviation .cell textarea {
   font-weight: 600;
+}
+.banner-all-devs {
+  font-weight: 600;
+  color: var(--hw-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .banner-toggle {
   flex: none;

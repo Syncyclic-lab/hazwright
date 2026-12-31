@@ -2,16 +2,20 @@ import { describe, expect, it } from 'vitest';
 import { buildIndex, toEntries, type Entry, type RoomData } from './model';
 import {
   BLANK,
+  activeRoomFieldId,
   applyLiveEdit,
   clampRoomScale,
   discussing,
   estimateScenarioWords,
+  matchesRoomField,
   nextScreen,
+  normalizeSelectedFieldId,
   parseLiveEdit,
   readRoomFontScale,
   readRoomLayout,
   readRoomSectionScales,
   readTheme,
+  resolveRoomView,
 } from './projector';
 
 const entry = (id: string, kind: Entry['kind'], more: Partial<Entry> = {}): Entry => ({
@@ -253,6 +257,165 @@ describe('Room View LOPA independence verdict', () => {
     const resolvedRoom = discussing(entries, buildIndex(entries), 'Study', node, dev, 'c1', { activeView: 'lopa', activeSheetId: 'sh1' });
     expect(resolvedRoom.lopaScreen?.verdictState).toBe('met');
     expect(resolvedRoom.lopaScreen?.verdictText).toBe('Meets target');
+  });
+});
+
+describe('selectedFieldId live single-click sync', () => {
+  it('propagates selectedFieldId through discussing() and normalizes risk stage ids', () => {
+    const plain = discussing(study, index, 'Study', study.get('n')!, study.get('high')!, 'a');
+    expect(plain.selectedFieldId).toBeNull();
+
+    const causeSel = discussing(study, index, 'Study', study.get('n')!, study.get('high')!, 'a', {
+      selectedFieldId: 'cause',
+    });
+    expect(causeSel.selectedFieldId).toBe('cause');
+
+    const sgSel = discussing(study, index, 'Study', study.get('n')!, study.get('high')!, 'a', {
+      selectedFieldId: 'safeguards',
+    });
+    expect(sgSel.selectedFieldId).toBe('safeguards');
+
+    const customSel = discussing(study, index, 'Study', study.get('n')!, study.get('high')!, 'a', {
+      selectedFieldId: 'who',
+    });
+    expect(customSel.selectedFieldId).toBe('who');
+
+    // Accepts both bare stage id ('before') and full column id ('risk:before')
+    const bareRiskSel = discussing(study, index, 'Study', study.get('n')!, study.get('high')!, 'a', {
+      selectedFieldId: 'before',
+    });
+    expect(bareRiskSel.selectedFieldId).toBe('risk:before');
+
+    const fullRiskSel = discussing(study, index, 'Study', study.get('n')!, study.get('high')!, 'a', {
+      selectedFieldId: 'risk:before',
+    });
+    expect(fullRiskSel.selectedFieldId).toBe('risk:before');
+  });
+
+  it('matches both bare and prefixed risk fields and prioritizes liveEdit over selectedFieldId', () => {
+    const riskField = { id: 'risk:before', type: 'risk' as const };
+    const textField = { id: 'consequence', type: 'text' as const };
+    expect(matchesRoomField(riskField, 'risk:before')).toBe(true);
+    expect(matchesRoomField(riskField, 'before')).toBe(true);
+    expect(matchesRoomField(riskField, 'after')).toBe(false);
+    expect(matchesRoomField(textField, 'consequence')).toBe(true);
+    expect(matchesRoomField(textField, null)).toBe(false);
+
+    expect(normalizeSelectedFieldId([riskField, textField], 'before')).toBe('risk:before');
+    expect(normalizeSelectedFieldId([riskField, textField], 'consequence')).toBe('consequence');
+    expect(normalizeSelectedFieldId([riskField, textField], null)).toBeNull();
+
+    expect(activeRoomFieldId({ selectedFieldId: 'safeguards', liveEdit: null })).toBe('safeguards');
+    expect(
+      activeRoomFieldId({
+        selectedFieldId: 'safeguards',
+        liveEdit: { cell: 'a:detail', fieldId: 'consequence', text: 'Overfill' },
+      }),
+    ).toBe('consequence');
+    expect(activeRoomFieldId({ selectedFieldId: null, liveEdit: null })).toBeNull();
+  });
+});
+
+describe('Room View layout transitions and stuck Risk Matrix prevention', () => {
+  const hazopData = { activeView: 'hazop' as const, lopaScreen: null, checklistScreen: null };
+  const setupData = { activeView: 'setup' as const, lopaScreen: null, checklistScreen: null };
+  const checklistData = {
+    activeView: 'checklists' as const,
+    lopaScreen: null,
+    checklistScreen: { title: 'Checklist 1', done: 1, total: 2, items: [] },
+  };
+  const lopaData = {
+    activeView: 'lopa' as const,
+    lopaScreen: {
+      id: 'sh1',
+      title: 'Overpressure',
+      initiatingEvent: 'Valve fails open',
+      initiatingFrequency: '0.1 /yr',
+      targetFrequency: '1e-4 /yr',
+      mitigatedFrequency: '1e-5 /yr',
+      verdictState: 'met' as const,
+      verdictText: 'Meets target',
+      layers: [],
+      modifiers: [],
+    },
+    checklistScreen: null,
+  };
+
+  it('never hijacks Sheet or Spotlight with a Risk Matrix when main window is on Study setup', () => {
+    expect(resolveRoomView('sheet', setupData, true)).toEqual({
+      primary: 'hazop',
+      fullPanel: null,
+      splitPanel: null,
+      showHistory: true,
+      canToggleHistory: true,
+    });
+    expect(resolveRoomView('sheet', setupData, false)).toEqual({
+      primary: 'hazop',
+      fullPanel: null,
+      splitPanel: null,
+      showHistory: false,
+      canToggleHistory: true,
+    });
+    expect(resolveRoomView('spotlight', setupData, true)).toEqual({
+      primary: 'hazop',
+      fullPanel: null,
+      splitPanel: null,
+      showHistory: false,
+      canToggleHistory: false,
+    });
+  });
+
+  it('never renders two Risk Matrices in Split + Matrix and cleanly clears matrix when returning to Sheet', () => {
+    for (const data of [setupData, hazopData]) {
+      const matrixPlan = resolveRoomView('matrix', data, true);
+      expect(matrixPlan.fullPanel).toBe('matrix');
+      expect(matrixPlan.splitPanel).toBeNull();
+      expect(matrixPlan.showHistory).toBe(false);
+
+      const splitMatrixPlan = resolveRoomView('split-matrix', data, true);
+      expect(splitMatrixPlan.primary).toBe('hazop');
+      expect(splitMatrixPlan.fullPanel).toBeNull();
+      expect(splitMatrixPlan.splitPanel).toBe('matrix');
+      expect(splitMatrixPlan.showHistory).toBe(false);
+
+      // Switching back from Matrix or Split + Matrix -> Sheet always renders pure Sheet with zero matrix mounted
+      const backToSheet = resolveRoomView('sheet', data, true);
+      expect(backToSheet.primary).toBe('hazop');
+      expect(backToSheet.fullPanel).toBeNull();
+      expect(backToSheet.splitPanel).toBeNull();
+      expect(backToSheet.showHistory).toBe(true);
+    }
+  });
+
+  it('only shows Recorded history when on Sheet + HAZOP, never stacked under LOPA, Checklists, or side panels', () => {
+    expect(resolveRoomView('sheet', lopaData, true)).toEqual({
+      primary: 'lopa',
+      fullPanel: null,
+      splitPanel: null,
+      showHistory: false,
+      canToggleHistory: false,
+    });
+    expect(resolveRoomView('sheet', checklistData, true)).toEqual({
+      primary: 'checklists',
+      fullPanel: null,
+      splitPanel: null,
+      showHistory: false,
+      canToggleHistory: false,
+    });
+    expect(resolveRoomView('split-pid', setupData, true)).toEqual({
+      primary: 'hazop',
+      fullPanel: null,
+      splitPanel: 'pid',
+      showHistory: false,
+      canToggleHistory: false,
+    });
+    expect(resolveRoomView('pid', hazopData, true)).toEqual({
+      primary: 'hazop',
+      fullPanel: 'pid',
+      splitPanel: null,
+      showHistory: false,
+      canToggleHistory: false,
+    });
   });
 });
 

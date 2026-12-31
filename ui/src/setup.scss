@@ -483,27 +483,29 @@ $page-edge: $spacing-05;
 // ---- Look & feel customization (A22) ----
 .appearance-presets {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
   gap: $spacing-03;
   margin-bottom: $spacing-03;
 }
 .appearance-preset-card {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  padding: $spacing-03;
+  align-items: stretch;
+  gap: 6px;
+  padding: 10px;
   border: 1px solid var(--hw-stroke);
   border-radius: var(--hw-radius-lg);
   background: var(--hw-surface);
   text-align: left;
   cursor: pointer;
+  min-width: 0;
 
   strong {
     font-size: 13px;
     color: var(--hw-ink);
+    line-height: 1.25;
   }
-  span:last-child {
+  .preset-summary {
     font-size: 12px;
     color: var(--hw-ink-2);
     line-height: 1.35;
@@ -511,26 +513,119 @@ $page-edge: $spacing-05;
   &.active {
     border-color: var(--hw-accent);
     background: var(--hw-selected);
+    box-shadow: 0 0 0 1px var(--hw-accent);
   }
   &:hover:not(.active) {
     border-color: var(--hw-stroke-strong);
   }
 }
-.preset-swatch {
+.preset-thumb {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 78px;
+  border: 1px solid var(--thumb-border, var(--hw-stroke));
+  border-radius: 5px;
+  background: var(--hw-surface);
+  overflow: hidden;
+  font-family: var(--thumb-font, inherit);
+  font-size: var(--thumb-font-size, 8.75px);
+  line-height: 1.15;
+  color: var(--hw-ink);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 60%);
+}
+.preset-thumb-head,
+.preset-thumb-row {
+  display: grid;
+  grid-template-columns: 1.05fr 1.25fr 0.65fr;
+  flex-shrink: 0;
+  min-width: 0;
+}
+.preset-thumb-head {
+  height: 16px;
+  background: var(--thumb-header-bg, var(--hw-surface-2));
+  border-bottom: 1px solid var(--thumb-border, var(--hw-stroke));
+  color: var(--hw-ink-2);
+  font-size: 8px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+
+  .preset-thumb-cell {
+    line-height: 15px;
+  }
+}
+.preset-thumb-row {
+  height: var(--thumb-row-h, 18px);
+  background: var(--hw-surface);
+  border-bottom: 1px solid var(--thumb-border, var(--hw-stroke));
+}
+.preset-thumb[data-thumb-density='spacious'] .preset-thumb-row:last-child {
+  border-bottom: 0;
+}
+.preset-thumb[data-zebra='on'] .preset-thumb-row.is-zebra {
+  background: var(--thumb-zebra-bg, transparent);
+}
+.preset-thumb-cell {
+  display: block;
+  min-width: 0;
+  padding: 0 5px;
+  line-height: var(--thumb-row-h, 18px);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border-right: 1px solid var(--thumb-border, var(--hw-stroke));
+
+  &:last-child {
+    border-right: 0;
+  }
+  &.is-risk {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 3px;
+    line-height: 1;
+  }
+  &.is-selected {
+    box-shadow: inset 0 0 0 1.5px var(--thumb-accent, var(--hw-accent));
+    background: color-mix(in srgb, var(--thumb-accent, var(--hw-accent)) 10%, var(--hw-surface));
+    font-weight: 600;
+  }
+}
+.preset-thumb[data-grid-lines='horizontal'] .preset-thumb-cell,
+.preset-thumb[data-grid-lines='minimal'] .preset-thumb-cell {
+  border-right-color: transparent;
+}
+.preset-thumb-badge {
   display: inline-flex;
   align-items: center;
-  justify-content: flex-end;
-  width: 44px;
-  height: 18px;
-  padding: 2px;
-  border: 1px solid var(--hw-stroke);
-  border-radius: 4px;
+  justify-content: center;
+  padding: 1px 5px;
+  border-radius: 999px;
+  font-size: 7.5px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: 0.01em;
 
-  span {
-    width: 12px;
-    height: 12px;
-    border-radius: 3px;
+  &.tone-high {
+    background: #fed7aa;
+    color: #7c2d12;
   }
+  &.tone-med {
+    background: #fef3c7;
+    color: #78350f;
+  }
+  &.tone-low {
+    background: #e6f4ee;
+    color: #006b4f;
+  }
+}
+.preset-thumb[data-badge-style='square'] .preset-thumb-badge {
+  border-radius: 2px;
+}
+.preset-thumb[data-badge-style='outline'] .preset-thumb-badge {
+  border-radius: 3px;
+  background: transparent;
+  box-shadow: inset 0 0 0 1.25px currentColor;
 }
 .appearance-reset-row {
   margin-bottom: $spacing-03;

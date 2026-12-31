@@ -53,6 +53,7 @@ type Props = {
   stage: Named;
   /** The name the first box answers to when the screen moves the cursor (`data-cell`). */
   cell?: string;
+  selected?: boolean;
   onRate: (values: Record<string, string>) => void;
   lopa?: LopaLink;
   onSelectCell?: (cell: string) => void;
@@ -60,7 +61,7 @@ type Props = {
 };
 
 export function RiskCell(props: Props) {
-  const { matrix, entry, stage, cell, onRate, onSelectCell, onNavigate } = props;
+  const { matrix, entry, stage, cell, selected, onRate, onSelectCell, onNavigate } = props;
   const [open, setOpen] = useState(false);
   const [catOpen, setCatOpen] = useState(false);
   const chip = useRef<HTMLButtonElement>(null);
@@ -72,6 +73,12 @@ export function RiskCell(props: Props) {
   const buttonText = hasAny ? chipText(rating) : 'Rate…';
   const name = cell ?? `${entry.id}:risk:${stage.id}`;
   const tooltip = risk?.action || 'Open the risk matrix';
+
+  const onSetMouseDown = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    if ((event.target as HTMLElement).closest('input, button')) return;
+    onSelectCell?.(name);
+  };
 
   if (compactMulti) {
     const ratedCats = matrix.categories.filter((c) => Boolean(rating.severities[c.id]));
@@ -87,7 +94,11 @@ export function RiskCell(props: Props) {
     const compactTip = fullTipLines.length > 0 ? fullTipLines.join(' · ') : `${stage.name}: Click or press Enter to rate all ${matrix.categories.length} categories`;
 
     return (
-      <div className="rating-set is-compact-multi">
+      <div
+        className={selected ? 'rating-set is-compact-multi is-cell-selected' : 'rating-set is-compact-multi'}
+        data-selected={selected ? 'true' : undefined}
+        onMouseDown={onSetMouseDown}
+      >
         <button
           ref={chip}
           type="button"
@@ -173,7 +184,11 @@ export function RiskCell(props: Props) {
   }
 
   return (
-    <div className={several ? 'rating-set several' : 'rating-set'}>
+    <div
+      className={[several ? 'rating-set several' : 'rating-set', selected ? 'is-cell-selected' : ''].filter(Boolean).join(' ')}
+      data-selected={selected ? 'true' : undefined}
+      onMouseDown={onSetMouseDown}
+    >
       {matrix.categories.map((category, at) => {
         const boxCell = at === 0 ? name : `${name}:s:${category.id}`;
         return (

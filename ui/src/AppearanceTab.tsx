@@ -17,6 +17,72 @@ import { SettingsCard, SettingsGroup } from './SettingsCard';
 import type { SetupProps } from './Setup';
 import { Button } from './ui';
 
+export type PresetThumbDensity = 'compact' | 'comfortable' | 'spacious';
+
+export function presetThumbMetrics(a: WorksheetAppearance): {
+  density: PresetThumbDensity;
+  rowHeightPx: number;
+  fontSizePx: number;
+  fontStack: string;
+} {
+  const density: PresetThumbDensity =
+    a.rowMinHeight <= 25 ? 'compact' : a.rowMinHeight >= 32 ? 'spacious' : 'comfortable';
+  const rowHeightPx = density === 'compact' ? 15 : density === 'spacious' ? 20 : 18;
+  const fontSizePx = Math.max(7.5, Math.min(10.5, Math.round(a.fontSizePx * 0.68 * 4) / 4));
+  return {
+    density,
+    rowHeightPx,
+    fontSizePx,
+    fontStack: FONT_STACKS[a.fontFamily].stack,
+  };
+}
+
+const THUMB_ROWS = [
+  { cause: 'Valve fails', consequence: 'Overfill V-101', risk: '4D', riskTone: 'high', selected: true },
+  { cause: 'LT-101 drift', consequence: 'High level', risk: '3C', riskTone: 'med', selected: false },
+  { cause: 'Pump trip', consequence: 'No flow', risk: '2B', riskTone: 'low', selected: false },
+] as const;
+
+function PresetThumbnail({ appearance }: { appearance: WorksheetAppearance }) {
+  const m = presetThumbMetrics(appearance);
+  const style = {
+    '--thumb-header-bg': appearance.headerBg,
+    '--thumb-zebra-bg': appearance.zebraEnabled ? appearance.zebraBg : 'transparent',
+    '--thumb-border': appearance.borderColor,
+    '--thumb-accent': appearance.accentColor,
+    '--thumb-font': m.fontStack,
+    '--thumb-font-size': `${m.fontSizePx}px`,
+    '--thumb-row-h': `${m.rowHeightPx}px`,
+  } as React.CSSProperties;
+
+  return (
+    <span
+      className="preset-thumb"
+      style={style}
+      data-grid-lines={appearance.gridLines}
+      data-badge-style={appearance.badgeStyle}
+      data-zebra={appearance.zebraEnabled ? 'on' : 'off'}
+      data-thumb-density={m.density}
+      aria-hidden="true"
+    >
+      <span className="preset-thumb-head">
+        <span className="preset-thumb-cell">Cause</span>
+        <span className="preset-thumb-cell">Consequence</span>
+        <span className="preset-thumb-cell is-risk">Risk</span>
+      </span>
+      {THUMB_ROWS.map((row, idx) => (
+        <span key={row.cause} className={`preset-thumb-row${idx % 2 === 1 ? ' is-zebra' : ''}`}>
+          <span className={`preset-thumb-cell${row.selected ? ' is-selected' : ''}`}>{row.cause}</span>
+          <span className="preset-thumb-cell">{row.consequence}</span>
+          <span className="preset-thumb-cell is-risk">
+            <span className={`preset-thumb-badge tone-${row.riskTone}`}>{row.risk}</span>
+          </span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
 export function AppearanceTab({ entries, send }: SetupProps) {
   const cfg = useMemo(() => appearanceOf(entries), [entries]);
   const previewStyle = useMemo(() => appearanceCssVars(cfg, 'compact') as React.CSSProperties, [cfg]);
@@ -45,11 +111,9 @@ export function AppearanceTab({ entries, send }: SetupProps) {
                 aria-pressed={active}
                 onClick={() => send(setAppearanceAction(preset.values))}
               >
-                <span className="preset-swatch" style={{ background: preset.values.headerBg, borderColor: preset.values.borderColor }}>
-                  <span style={{ background: preset.values.accentColor }} />
-                </span>
+                <PresetThumbnail appearance={preset.values} />
                 <strong>{preset.name}</strong>
-                <span>{preset.summary}</span>
+                <span className="preset-summary">{preset.summary}</span>
               </button>
             );
           })}

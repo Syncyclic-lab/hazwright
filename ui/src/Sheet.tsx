@@ -31,9 +31,15 @@ import {
 import type { Matrix } from './risk';
 import { lopaPills } from './row';
 import {
+  buildCellPasteActions,
+  buildPasteCauseAction,
   buildProceedingPasteActions,
+  captureCellClipboard,
+  captureFullCause,
   captureProceedingSlice,
   columnIdFromCell,
+  type CellClipboard,
+  type CopiedCause,
   type ProceedingSlice,
 } from './scenario-copy';
 import type { ParkingLotItem } from './session-log';
@@ -61,7 +67,7 @@ import {
 import { useConsequenceDrag } from './sheet/useConsequenceDrag';
 import './hazop-rows.scss';
 
-export type { CopiedConsequence, Edits, ParkCellTarget, SelectedSheetCell };
+export type { CellClipboard, CopiedCause, CopiedConsequence, Edits, ParkCellTarget, SelectedSheetCell };
 
 type Props = {
   entries: Entries;
@@ -79,6 +85,10 @@ type Props = {
   onCopyConsequence?: (item: CopiedConsequence | null) => void;
   copiedSlice?: ProceedingSlice | null;
   onCopySlice?: (slice: ProceedingSlice | null) => void;
+  copiedCell?: CellClipboard | null;
+  onCopyCell?: (clip: CellClipboard | null) => void;
+  copiedCause?: CopiedCause | null;
+  onCopyCause?: (cause: CopiedCause | null) => void;
   parkingLot?: ParkingLotItem[];
   onParkCell?: (target: ParkCellTarget) => void;
   onOpenParkingLot?: () => void;
@@ -106,10 +116,16 @@ export function Sheet(props: Props) {
 
   const [localCopiedConsequence, setLocalCopiedConsequence] = useState<CopiedConsequence | null>(null);
   const [localCopiedSlice, setLocalCopiedSlice] = useState<ProceedingSlice | null>(null);
+  const [localCopiedCell, setLocalCopiedCell] = useState<CellClipboard | null>(null);
+  const [localCopiedCause, setLocalCopiedCause] = useState<CopiedCause | null>(null);
   const copiedConsequence = props.onCopyConsequence ? (props.copiedConsequence ?? null) : localCopiedConsequence;
   const setCopiedConsequence = props.onCopyConsequence ?? setLocalCopiedConsequence;
   const copiedSlice = props.onCopySlice ? (props.copiedSlice ?? null) : localCopiedSlice;
   const setCopiedSlice = props.onCopySlice ?? setLocalCopiedSlice;
+  const copiedCell = props.onCopyCell ? (props.copiedCell ?? null) : localCopiedCell;
+  const setCopiedCell = props.onCopyCell ?? setLocalCopiedCell;
+  const copiedCause = props.onCopyCause ? (props.copiedCause ?? null) : localCopiedCause;
+  const setCopiedCause = props.onCopyCause ?? setLocalCopiedCause;
 
   const [selectedCell, setSelectedCell] = useState<SelectedSheetCell | null>(null);
   const [editingCell, setEditingCell] = useState<string | null>(null);
@@ -137,28 +153,42 @@ export function Sheet(props: Props) {
   }, [columns, mergedColIds]);
   const reviewCol = useMemo(() => all.find((c) => c.id === 'review' && c.type === 'list'), [all]);
 
+  const totalWorkbookDevs = useMemo(
+    () => index.nodes.reduce((sum, n) => sum + index.childrenOf(n.id).length, 0),
+    [index],
+  );
+
   const sections = useMemo(() => {
     if (viewAll) {
-      return deviations.map((d, i) => ({
-        deviation: d,
-        devIndex: i,
-        groups: buildSheetRows(index, entries, nodeAt + 1, i + 1, d.id),
-      }));
+      return index.nodes.flatMap((n, ni) =>
+        index.childrenOf(n.id).map((d, di) => ({
+          node: n,
+          nodeIndex: ni,
+          isFirstDevOfNode: di === 0,
+          deviation: d,
+          devIndex: di,
+          groups: buildSheetRows(index, entries, ni + 1, di + 1, d.id),
+        })),
+      );
     }
     return [
       {
+        node,
+        nodeIndex: nodeAt,
+        isFirstDevOfNode: false,
         deviation,
         devIndex: devAt,
         groups: buildSheetRows(index, entries, nodeAt + 1, devAt + 1, deviation.id),
       },
     ];
-  }, [viewAll, deviations, deviation, devAt, index, entries, nodeAt]);
+  }, [viewAll, index, node, nodeAt, deviation, devAt, entries]);
 
   const groupEntries = useMemo(
     () =>
       sections.flatMap((sec) =>
         sec.groups.map((group, causeIndex) => ({
           group,
+          nodeId: sec.node.id,
           deviationId: sec.deviation.id,
           causeIndex,
           totalCauses: sec.groups.length,
@@ -167,6 +197,86 @@ export function Sheet(props: Props) {
     [sections],
   );
   const groups = useMemo(() => groupEntries.map((x) => x.group), [groupEntries]);
+
+  const copyCell = useCallback(
+    (target: SelectedSheetCell, mode: 'copy' | 'cut') => {
+      const captured = captureCellClipboard(
+        ctxRef.current.entries,
+        ctxRef.current.index,
+        columns,
+        matrix,
+        target,
+        mode,
+      );
+      if (!captured) return;
+      setCopiedCell(captured.payload);
+      setCopiedCause(null);
+      if (mode === 'cut' && captured.cutActions.length) {
+        ctxRef.current.edits.batch(`cut ${captured.payload.columnName.toLowerCase()}`, captured.cutActions);
+      }
+    },
+    [columns, matrix, setCopiedCell, setCopiedCause],
+  );
+
+  const pasteCell = useCallback(
+    (target: SelectedSheetCell) => {
+      if (!copiedCell) return;
+      const actions = buildCellPasteActions(
+        copiedCell,
+        target,
+        ctxRef.current.entries,
+        ctxRef.current.index,
+        columns,
+        matrix,
+      );
+      if (!actions.length) return;
+      const label = `paste ${copiedCell.columnName.toLowerCase()}`;
+      const targetCause = ctxRef.current.entries.get(target.causeId);
+      const siblingCount = ctxRef.current.index
+        .childrenOf(target.causeId)
+        .filter((e) => e.kind === 'scenario').length;
+      const changesCauseText = actions.some(
+        (a) => a.do === 'setText' && a.id === target.causeId && a.field === 'text' && a.value !== (targetCause?.text ?? ''),
+      );
+      if (changesCauseText && siblingCount > 1) {
+        setConfirmCausePaste({ label, actions, count: siblingCount });
+        return;
+      }
+      ctxRef.current.edits.batch(label, actions);
+    },
+    [copiedCell, columns, matrix],
+  );
+
+  const copyFullCause = useCallback(
+    (causeId: string, sourceRef: string, mode: 'copy' | 'cut') => {
+      const captured = captureFullCause(ctxRef.current.entries, ctxRef.current.index, causeId, sourceRef, mode);
+      if (!captured) return;
+      setCopiedCause(captured);
+      setCopiedCell(null);
+      if (mode === 'cut') {
+        setSelectedCell((prev) => (prev?.causeId === causeId ? null : prev));
+        setEditingCell(null);
+        ctxRef.current.edits.batch('cut cause', [{ do: 'delete', id: causeId }]);
+      }
+    },
+    [setCopiedCause, setCopiedCell],
+  );
+
+  const pasteFullCause = useCallback(
+    (targetDeviationId: string, afterCauseId: string | null) => {
+      if (!copiedCause || !targetDeviationId) return;
+      const afterEntry = afterCauseId ? ctxRef.current.entries.get(afterCauseId) : undefined;
+      const validAfter =
+        afterEntry && afterEntry.parent === targetDeviationId ? afterCauseId : null;
+      const action = buildPasteCauseAction(copiedCause, targetDeviationId, validAfter);
+      if (ctxRef.current.edits.pasteCause) {
+        ctxRef.current.edits.pasteCause(action, copiedCause.mode);
+      } else {
+        ctxRef.current.edits.batch('paste cause', [action]);
+      }
+    },
+    [copiedCause],
+  );
 
   const copyProceeding = useCallback(
     (causeId: string, scenarioId: string, columnId: string, refLabel: string) => {
@@ -267,6 +377,12 @@ export function Sheet(props: Props) {
     copiedSlice,
     copyProceeding,
     pasteProceeding,
+    copiedCell,
+    copyCell,
+    pasteCell,
+    copiedCause,
+    copyFullCause,
+    pasteFullCause,
     openMoveDialog,
   });
   ctxRef.current = {
@@ -285,6 +401,12 @@ export function Sheet(props: Props) {
     copiedSlice,
     copyProceeding,
     pasteProceeding,
+    copiedCell,
+    copyCell,
+    pasteCell,
+    copiedCause,
+    copyFullCause,
+    pasteFullCause,
     openMoveDialog,
   };
   const liveUsage = useMemo(() => ({ get: (id: string) => ctxRef.current.index.usage.get(id) }), []);
@@ -334,10 +456,12 @@ export function Sheet(props: Props) {
     x: number;
     y: number;
     causeId: string;
+    nodeId: string;
     deviationId: string;
     scenarioId: string;
     subRef: string;
     colId: string;
+    clickedCellKey: string | null;
   } | null>(null);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [anchorRow, setAnchorRow] = useState<string | null>(null);
@@ -387,7 +511,7 @@ export function Sheet(props: Props) {
   const selectCell = useCallback((sel: SelectedSheetCell) => {
     setSelectedCell(sel);
     setEditingCell((prev) => (prev === sel.cell ? prev : null));
-    ctxRef.current.edits.selectScenario?.(sel.scenarioId, sel.deviationId);
+    ctxRef.current.edits.selectScenario?.(sel.scenarioId, sel.deviationId, sel.columnId, sel.nodeId);
   }, []);
 
   const startEdit = useCallback((cell: string): boolean => {
@@ -413,9 +537,10 @@ export function Sheet(props: Props) {
       const causeId = tr.dataset.cause ?? '';
       const scenarioId = tr.dataset.scenario ?? '';
       const devId = tr.dataset.deviation ?? ctxRef.current.deviationId;
+      const targetNodeId = tr.dataset.node ?? ctxRef.current.nodeId;
       const refLabel = tr.dataset.ref ?? '';
       const columnId = td?.dataset.col ?? columnIdFromCell(cellName);
-      selectCell({ cell: cellName, causeId, scenarioId, deviationId: devId, columnId, ref: refLabel });
+      selectCell({ cell: cellName, causeId, scenarioId, deviationId: devId, nodeId: targetNodeId, columnId, ref: refLabel });
     }
     el.focus();
   }, [selectCell]);
@@ -481,33 +606,95 @@ export function Sheet(props: Props) {
   }, []);
 
   const openRowMenu = useCallback(
-    (event: MouseEvent, causeId: string, devId: string, scenarioId: string, subRef: string, colId: string) => {
+    (
+      event: MouseEvent,
+      causeId: string,
+      targetNodeId: string,
+      devId: string,
+      scenarioId: string,
+      subRef: string,
+      colId: string,
+      clickedCellKey: string | null,
+    ) => {
       const target = event.target as HTMLElement;
       if (target.closest('textarea:not([readonly]), input:not([type="checkbox"]), select')) return;
       event.preventDefault();
-      setRightClick({ x: event.clientX, y: event.clientY, causeId, deviationId: devId, scenarioId, subRef, colId });
+      setRightClick({
+        x: event.clientX,
+        y: event.clientY,
+        causeId,
+        nodeId: targetNodeId,
+        deviationId: devId,
+        scenarioId,
+        subRef,
+        colId,
+        clickedCellKey,
+      });
     },
     [],
   );
 
   const handleSheetKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (!(event.ctrlKey || event.metaKey) || !event.shiftKey) return;
+    if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
     const key = event.key.toLowerCase();
-    if (key !== 'c' && key !== 'v') return;
-    const target = event.target as HTMLElement | null;
-    const tr = target?.closest<HTMLElement>('tr[data-scenario]');
-    const td = target?.closest<HTMLElement>('td[data-col]');
-    const causeId = selectedCell?.causeId ?? tr?.dataset.cause ?? '';
-    const scenarioId = selectedCell?.scenarioId ?? tr?.dataset.scenario ?? '';
-    const refLabel = selectedCell?.ref ?? tr?.dataset.ref ?? '';
-    const colId = selectedCell?.columnId ?? td?.dataset.col ?? 'consequence';
-    if (!causeId || !scenarioId) return;
-    if (key === 'c') {
+
+    // Ctrl+Shift+C / Ctrl+Shift+V: proceeding slice copy/paste (A06)
+    if (event.shiftKey) {
+      if (key !== 'c' && key !== 'v') return;
+      const target = event.target as HTMLElement | null;
+      const tr = target?.closest<HTMLElement>('tr[data-scenario]');
+      const td = target?.closest<HTMLElement>('td[data-col]');
+      const causeId = selectedCell?.causeId ?? tr?.dataset.cause ?? '';
+      const scenarioId = selectedCell?.scenarioId ?? tr?.dataset.scenario ?? '';
+      const refLabel = selectedCell?.ref ?? tr?.dataset.ref ?? '';
+      const colId = selectedCell?.columnId ?? td?.dataset.col ?? 'consequence';
+      if (!causeId || !scenarioId) return;
+      if (key === 'c') {
+        event.preventDefault();
+        copyProceeding(causeId, scenarioId, colId, refLabel);
+      } else if (key === 'v' && copiedSlice) {
+        event.preventDefault();
+        pasteProceeding(causeId, scenarioId);
+      }
+      return;
+    }
+
+    // Standard Ctrl+C / Ctrl+X / Ctrl+V when a worksheet cell is selected and NOT actively typing in an editor
+    if (key !== 'c' && key !== 'x' && key !== 'v') return;
+    const active = document.activeElement as HTMLElement | null;
+    const isCleanRiskInput = Boolean(active?.matches('input.level-entry') && !active.dataset.dirty);
+    const inEditableText = Boolean(
+      editingCell ||
+        (active &&
+          !isCleanRiskInput &&
+          ((active.matches('textarea') && !(active as HTMLTextAreaElement).readOnly) ||
+            (active.matches('input') && !active.matches('[type="checkbox"]')) ||
+            active.isContentEditable)),
+    );
+    if (inEditableText) return;
+    const selectedText = window.getSelection()?.toString() ?? '';
+    if (!isCleanRiskInput && selectedText && (key === 'c' || key === 'x')) return;
+
+    if (key === 'c' && selectedCell) {
       event.preventDefault();
-      copyProceeding(causeId, scenarioId, colId, refLabel);
-    } else if (key === 'v' && copiedSlice) {
+      copyCell(selectedCell, 'copy');
+    } else if (key === 'x' && selectedCell) {
       event.preventDefault();
-      pasteProceeding(causeId, scenarioId);
+      copyCell(selectedCell, 'cut');
+    } else if (key === 'v') {
+      if (copiedCell && selectedCell) {
+        event.preventDefault();
+        pasteCell(selectedCell);
+      } else if (copiedCause) {
+        event.preventDefault();
+        pasteFullCause(selectedCell?.deviationId ?? deviation.id, selectedCell?.causeId ?? null);
+      } else if (copiedSlice && selectedCell) {
+        event.preventDefault();
+        pasteProceeding(selectedCell.causeId, selectedCell.scenarioId);
+      } else if (copiedConsequence && selectedCell && edits.copyScenarioTo) {
+        event.preventDefault();
+        edits.copyScenarioTo(copiedConsequence.id, selectedCell.causeId, selectedCell.scenarioId);
+      }
     }
   };
 
@@ -665,7 +852,14 @@ export function Sheet(props: Props) {
     ? columns.find((c) => c.id === selectedCell.columnId)?.name ?? selectedCell.columnId
     : '';
 
-  const showCellBar = Boolean(selectedCell || copiedSlice || copiedConsequence);
+  const hasClipboard = Boolean(copiedCell || copiedCause || copiedSlice || copiedConsequence);
+  const showCellBar = Boolean(selectedCell || hasClipboard);
+  const clearAllClipboards = () => {
+    setCopiedCell(null);
+    setCopiedCause(null);
+    setCopiedSlice(null);
+    setCopiedConsequence(null);
+  };
 
   return (
     <main className="workbench" onKeyDown={handleSheetKeyDown}>
@@ -677,7 +871,11 @@ export function Sheet(props: Props) {
         fields={nodeFields.map((f) => ({ id: f.id, name: f.name, box: headerOwn(f, node, `${node.id}:col:${f.id}`) }))}
         deviation={
           viewAll ? (
-            <span className="banner-all-devs">All {deviations.length} deviations</span>
+            <span className="banner-all-devs">
+              {index.nodes.length > 1
+                ? `All ${totalWorkbookDevs} deviations (${index.nodes.length} nodes)`
+                : `All ${deviations.length} deviations`}
+            </span>
           ) : (
             headerCell(`${deviation.id}:text`, 'Deviation', deviation.text, (t) => ctxRef.current.edits.setText(deviation.id, 'text', t))
           )
@@ -687,37 +885,107 @@ export function Sheet(props: Props) {
         deviationMenu={viewAll ? null : <Menu label="This deviation" items={deviationMenuItems} />}
         deviationExtra={
           <Button
-            kind="subtle"
             className="all-devs-toggle"
             aria-pressed={viewAll}
-            title={viewAll ? 'Return to single deviation view' : 'View all deviations for this node on one sheet'}
+            title={
+              viewAll
+                ? 'Return to single deviation view'
+                : 'View all deviations across the entire workbook on one sheet'
+            }
             onClick={toggleViewAll}
           >
-            {viewAll ? `All deviations (${deviations.length})` : 'All deviations'}
+            {viewAll ? `All deviations (${totalWorkbookDevs})` : 'View all deviations'}
           </Button>
         }
         preview={preview}
         mustOpen={folds.includes(restored?.cell ?? '')}
       />
-      {showCellBar && (
-        <div className="cell-action-bar" role="toolbar" aria-label="Cell and scenario copy tools">
-          {selectedCell && (
-            <>
-              <span className="cell-action-loc">
-                {selectedCell.ref} · {selectedColName}
+      <div
+        className={showCellBar ? 'cell-action-bar' : 'cell-action-bar is-idle'}
+        role="toolbar"
+        aria-label="Cell and scenario copy tools"
+      >
+        {!showCellBar && (
+          <span className="cell-action-hint">
+            Click a cell to copy, cut, paste, or park · Double-click or press Enter to edit
+          </span>
+        )}
+        {selectedCell && (
+          <>
+            <span className="cell-action-loc">
+              {selectedCell.ref} · {selectedColName}
+            </span>
+              <span className="cell-action-group" role="group" aria-label="Cell clipboard">
+                <Button
+                  kind="subtle"
+                  title="Copy this cell (Ctrl+C)"
+                  onClick={() => copyCell(selectedCell, 'copy')}
+                >
+                  Copy cell
+                </Button>
+                <Button
+                  kind="subtle"
+                  title="Cut this cell (Ctrl+X)"
+                  onClick={() => copyCell(selectedCell, 'cut')}
+                >
+                  Cut
+                </Button>
+                {copiedCell && (
+                  <Button
+                    kind="primary"
+                    title={`Paste ${copiedCell.columnName} (“${copiedCell.preview}”) into this cell (Ctrl+V)`}
+                    onClick={() => pasteCell(selectedCell)}
+                  >
+                    Paste
+                  </Button>
+                )}
               </span>
+              <span className="cell-action-sep" aria-hidden="true" />
+              <span className="cell-action-group" role="group" aria-label="Cause clipboard">
+                <Button
+                  kind="subtle"
+                  title="Copy this entire cause (and all its consequences) to paste in any deviation or node"
+                  onClick={() => copyFullCause(selectedCell.causeId, selectedCell.ref, 'copy')}
+                >
+                  Copy cause
+                </Button>
+                <Button
+                  kind="subtle"
+                  title="Cut this entire cause to move it to any deviation or node"
+                  onClick={() => copyFullCause(selectedCell.causeId, selectedCell.ref, 'cut')}
+                >
+                  Cut cause
+                </Button>
+                {copiedCause && (
+                  <Button
+                    kind="primary"
+                    title={`Paste cause “${copiedCause.preview}” below ${selectedCell.ref}`}
+                    onClick={() => pasteFullCause(selectedCell.deviationId, selectedCell.causeId)}
+                  >
+                    Paste cause
+                  </Button>
+                )}
+              </span>
+              <span className="cell-action-sep" aria-hidden="true" />
               <Button
                 kind="subtle"
+                className="cell-action-secondary"
+                title="Copy this cell together with every column to its right on this row (Ctrl+Shift+C)"
                 onClick={() => copyProceeding(selectedCell.causeId, selectedCell.scenarioId, selectedCell.columnId, selectedCell.ref)}
               >
                 Copy cell &amp; proceeding →
               </Button>
+              {copiedSlice && (
+                <Button kind="primary" onClick={() => pasteProceeding(selectedCell.causeId, selectedCell.scenarioId)}>
+                  Paste proceeding ({copiedSlice.startColumnName} →)
+                </Button>
+              )}
               {props.onParkCell && (
                 <Button
                   kind="subtle"
                   onClick={() =>
                     props.onParkCell!({
-                      nodeId: node.id,
+                      nodeId: selectedCell.nodeId || node.id,
                       deviationId: selectedCell.deviationId,
                       scenarioId: selectedCell.scenarioId,
                       cellKey: selectedCell.cell,
@@ -728,11 +996,24 @@ export function Sheet(props: Props) {
                   📌 Park cell
                 </Button>
               )}
-              {copiedSlice && (
-                <Button kind="primary" onClick={() => pasteProceeding(selectedCell.causeId, selectedCell.scenarioId)}>
-                  Paste proceeding ({copiedSlice.startColumnName} →)
-                </Button>
-              )}
+            </>
+          )}
+          {!selectedCell && copiedCell && (
+            <span className="cell-action-clip">
+              {copiedCell.mode === 'cut' ? 'Cut' : 'Copied'} {copiedCell.columnName} from {copiedCell.sourceRef}: “{copiedCell.preview}” — click a cell to paste
+            </span>
+          )}
+          {!selectedCell && copiedCause && (
+            <>
+              <span className="cell-action-clip">
+                {copiedCause.mode === 'cut' ? 'Cut' : 'Copied'} cause from {copiedCause.sourceRef}: “{copiedCause.preview}” ({plural(copiedCause.consequences.length, 'consequence')})
+              </span>
+              <Button
+                kind="primary"
+                onClick={() => pasteFullCause(deviation.id, null)}
+              >
+                Paste cause here
+              </Button>
             </>
           )}
           {!selectedCell && copiedSlice && (
@@ -759,19 +1040,12 @@ export function Sheet(props: Props) {
               </Button>
             </>
           )}
-          {(copiedSlice || copiedConsequence) && (
-            <Button
-              kind="subtle"
-              onClick={() => {
-                setCopiedSlice(null);
-                setCopiedConsequence(null);
-              }}
-            >
+          {hasClipboard && (
+            <Button kind="subtle" onClick={clearAllClipboards}>
               Clear clipboard
             </Button>
           )}
-        </div>
-      )}
+      </div>
       {selectedIds.length > 0 && (
         <div className="bulk-bar" role="toolbar" aria-label="Bulk actions for selected causes">
           <strong>{selectedIds.length} selected</strong>
@@ -843,18 +1117,36 @@ export function Sheet(props: Props) {
             </tr>
           </thead>
           {sections.map((sec) => {
+            const secNode = sec.node;
             const secDev = sec.deviation;
             const secAddBox = `add:cause:${secDev.id}`;
             const secStatus = deviationStatusOf(secDev);
             return [
+              viewAll && index.nodes.length > 1 && sec.isFirstDevOfNode && (
+                <tbody key={`node-band:${secNode.id}`} className="node-band" data-node-band={secNode.id}>
+                  <tr>
+                    <td colSpan={columns.length + 2}>
+                      <div className="node-band-row">
+                        <strong className="node-band-title">
+                          Node {sec.nodeIndex + 1}: {secNode.text || 'Unnamed node'}
+                        </strong>
+                        {secNode.detail && <span className="node-band-intent">{secNode.detail}</span>}
+                      </div>
+                    </td>
+                  </tr>
+                </tbody>
+              ),
               viewAll && (
-                <tbody key={`band:${secDev.id}`} className="deviation-band" data-deviation-band={secDev.id}>
+                <tbody key={`band:${secDev.id}`} className="deviation-band" data-deviation-band={secDev.id} data-node-id={secNode.id}>
                   <tr>
                     <td colSpan={columns.length + 2}>
                       <div className="dev-band-row">
                         <strong className="dev-band-title">
-                          {nodeAt + 1}.{sec.devIndex + 1} {secDev.text || 'Unnamed deviation'}
+                          {sec.nodeIndex + 1}.{sec.devIndex + 1} {secDev.text || 'Unnamed deviation'}
                         </strong>
+                        {index.nodes.length > 1 && (
+                          <span className="dev-band-node">{secNode.text || `Node ${sec.nodeIndex + 1}`}</span>
+                        )}
                         <span className="dev-band-meta">
                           {secStatus
                             ? DEVIATION_STATUS_LABELS[secStatus]
@@ -863,6 +1155,15 @@ export function Sheet(props: Props) {
                                 sec.groups.reduce((sum, g) => sum + (g.isBlank ? 0 : g.rows.length), 0),
                               )}
                         </span>
+                        {copiedCause && (
+                          <Button
+                            kind="subtle"
+                            className="dev-band-paste"
+                            onClick={() => pasteFullCause(secDev.id, null)}
+                          >
+                            Paste cause here
+                          </Button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -907,7 +1208,7 @@ export function Sheet(props: Props) {
                     stageByCol={stageByCol}
                     matrix={matrix}
                     lopaTarget={lopaTarget}
-                    nodeId={node.id}
+                    nodeId={secNode.id}
                     tagCatalog={props.tagCatalog}
                     hasBowtie={hasBowtie}
                     liveUsage={liveUsage}
@@ -945,7 +1246,7 @@ export function Sheet(props: Props) {
                           value=""
                           restored={saved(secAddBox)}
                           tagCatalog={props.tagCatalog}
-                          preferredNodeId={node.id}
+                          preferredNodeId={secNode.id}
                           onCommit={(t) =>
                             t.trim() && ctxRef.current.edits.addCause(secDev.id, null, t, (s, c) => boxAfterCause(all, s, c))
                           }
@@ -984,6 +1285,11 @@ export function Sheet(props: Props) {
             ) : (
               <>
                 <span>No causes recorded for this deviation.</span>
+                {copiedCause && (
+                  <Button kind="primary" onClick={() => pasteFullCause(deviation.id, null)}>
+                    Paste cause here (“{copiedCause.preview}”)
+                  </Button>
+                )}
                 <Button kind="subtle" onClick={() => setDeviationStatus(deviation.id, 'reviewed-none')}>
                   No causes
                 </Button>
@@ -1001,6 +1307,7 @@ export function Sheet(props: Props) {
           y={rightClick.y}
           items={subRowContextMenu(
             rightClick.causeId,
+            rightClick.nodeId,
             rightClick.deviationId,
             rightClickEntry.causeIndex,
             rightClickEntry.totalCauses,
@@ -1009,6 +1316,7 @@ export function Sheet(props: Props) {
             rightClickEntry.group.rows.length,
             rightClick.subRef,
             rightClick.colId,
+            rightClick.clickedCellKey,
             ctxRef,
             hasBowtie,
           )}

@@ -474,6 +474,7 @@ export type RoomData = {
   deviationCount: number;
   typing: string;
   liveEdit?: RoomLiveEdit | null;
+  selectedFieldId?: string | null;
   activeView?: RoomViewMode;
   activeViewLabel?: string;
   allConsequences?: RoomSiblingConsequence[];

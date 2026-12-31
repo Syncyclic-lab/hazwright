@@ -52,7 +52,7 @@ import {
 } from './session-log';
 import { SessionStampBar } from './SessionStampBar';
 import { Setup, TABS } from './Setup';
-import type { ProceedingSlice } from './scenario-copy';
+import type { CellClipboard, CopiedCause, ProceedingSlice } from './scenario-copy';
 import { Sheet, type CopiedConsequence, type Edits, type ParkCellTarget } from './Sheet';
 import {
   buildMergeAction, computeDeleteImpact, planDuplicateCauseMerges, resolveActiveRowTarget,
@@ -221,9 +221,12 @@ export function App() {
   const [unsaved, setUnsaved] = useState<Unsaved[]>([]);
   const [density, switchDensity] = useDensity();
   const [activeScenarioId, setActiveScenarioId] = useState<string | null>(null);
+  const [selectedFieldId, setSelectedFieldId] = useState<string | null>(null);
   const [allDeviationsView, setAllDeviationsView] = useState(false);
   const [copiedConsequence, setCopiedConsequence] = useState<CopiedConsequence | null>(null);
   const [copiedSlice, setCopiedSlice] = useState<ProceedingSlice | null>(null);
+  const [copiedCell, setCopiedCell] = useState<CellClipboard | null>(null);
+  const [copiedCause, setCopiedCause] = useState<CopiedCause | null>(null);
   const [idleAudit, setIdleAudit] = useState<AuditResult | null>(null);
   const [tagCatalog, setTagCatalog] = useState<TagCatalogEntry[]>(EMPTY_TAGS);
 
@@ -426,8 +429,11 @@ export function App() {
     setDeleteConfirm(null);
     setMergeDialog(null);
     setActiveScenarioId(null);
+    setSelectedFieldId(null);
     setCopiedConsequence(null);
     setCopiedSlice(null);
+    setCopiedCell(null);
+    setCopiedCause(null);
     setNoteUndo(false);
   }, []);
 
@@ -584,6 +590,7 @@ export function App() {
     node,
     deviation,
     activeScenarioId,
+    selectedFieldId,
     view,
     sheetId,
     lanRunning,
@@ -617,6 +624,7 @@ export function App() {
     setDeviationId(id);
     setAllDeviationsView(false);
     setActiveScenarioId(null);
+    setSelectedFieldId(null);
     setRestored(null);
     typing.current = { scenario: null, cell: null, text: '' };
     const hasCauses = id ? causeGroups(index, id).length > 0 : false;
@@ -1406,10 +1414,24 @@ export function App() {
         setActiveScenarioId(id);
       });
     },
-    selectScenario: (scenarioId, devId) => {
+    selectScenario: (scenarioId, devId, fieldId, nextNodeId) => {
       typing.current = { scenario: scenarioId, cell: null, text: '' };
       setActiveScenarioId(scenarioId);
+      setSelectedFieldId(fieldId ?? null);
+      if (nextNodeId) setNodeId((prev) => (prev === nextNodeId ? prev : nextNodeId));
       if (devId && devId !== deviationRef.current?.id) setDeviationId(devId);
+    },
+    pasteCause: (action, mode) => {
+      flush();
+      send(action, (patch) => {
+        const addedCause = created(patch, 'cause');
+        const addedScenario = created(patch, 'scenario');
+        if (addedScenario) setActiveScenarioId(addedScenario.id);
+        const target = addedCause?.id ?? addedScenario?.id;
+        if (target) focusNext.current = `${target}:text`;
+        setNote(mode === 'cut' ? 'Moved cause into deviation.' : 'Pasted cause into deviation.');
+        setNoteUndo(true);
+      });
     },
     move: (id, by) => {
       const { cell } = flush();
@@ -1487,6 +1509,11 @@ export function App() {
         { name: 'Move cause down', keys: 'Alt+Down', run: () => onActiveCause((id) => ({ do: 'move', id, by: 1 })) },
         { name: 'Move consequence up', keys: 'Alt+Shift+Up', run: () => onActiveScenario((id) => ({ do: 'move', id, by: -1 })) },
         { name: 'Move consequence down', keys: 'Alt+Shift+Down', run: () => onActiveScenario((id) => ({ do: 'move', id, by: 1 })) },
+        {
+          name: allDeviationsView ? 'Exit view all deviations' : 'View all deviations (whole workbook)',
+          keywords: 'all deviations workbook sheet nodes combine',
+          run: () => setAllDeviationsView((v) => !v),
+        },
         { name: 'Merge rows with the same cause', keywords: 'dedupe duplicate combine subrows sub-rows', run: openMergeDuplicates },
         {
           name: 'New deviation',
@@ -1530,7 +1557,21 @@ export function App() {
           group: 'Go to', name: `Go to deviation: ${n.text}, ${d.text}`, searchOnly: true, run: () => goDeviation(d.id, n.id),
         }))),
         ...worksheetCommands.map((c): Command => ({ ...c, group: 'Edit' })),
-        ...(view !== 'hazop' ? [cmd('Edit', 'Merge rows with the same cause', openMergeDuplicates, undefined, 'dedupe duplicate combine subrows sub-rows')] : []),
+        ...(view !== 'hazop'
+          ? [
+              cmd(
+                'Go to',
+                'View all deviations (whole workbook)',
+                () => {
+                  goView('hazop');
+                  setAllDeviationsView(true);
+                },
+                undefined,
+                'all deviations workbook sheet nodes combine',
+              ),
+              cmd('Edit', 'Merge rows with the same cause', openMergeDuplicates, undefined, 'dedupe duplicate combine subrows sub-rows'),
+            ]
+          : []),
         cmd('Edit', 'Find in study', openPanel(() => setFindOpen('find')), 'Ctrl+F', 'search locate'),
         cmd('Edit', 'Find and replace', openPanel(() => setFindOpen('replace')), 'Ctrl+H', 'search substitute reword'),
         cmd('Edit', 'Undo', () => history('undo'), 'Ctrl+Z'),
@@ -2040,6 +2081,8 @@ export function App() {
                 deviationId={deviation?.id ?? ''} onNode={goNode} onDeviation={goDeviation}
                 onAddNode={newNode} onAddDeviation={newDeviation}
                 onSetDeviationStatus={handleSetDeviationStatus}
+                viewAllDeviations={allDeviationsView}
+                onToggleViewAllDeviations={() => setAllDeviationsView((v) => !v)}
               />
               {deviation ? (
                 <Sheet
@@ -2051,6 +2094,10 @@ export function App() {
                   onCopyConsequence={setCopiedConsequence}
                   copiedSlice={copiedSlice}
                   onCopySlice={setCopiedSlice}
+                  copiedCell={copiedCell}
+                  onCopyCell={setCopiedCell}
+                  copiedCause={copiedCause}
+                  onCopyCause={setCopiedCause}
                   parkingLot={sessionsData.parkingLot}
                   onParkCell={(target) => { setParkCellTarget(target); setQuickParkingOpen(true); }}
                   onOpenParkingLot={() => setPsiDrawerOpen(true)}
@@ -2122,6 +2169,10 @@ export function App() {
                       onCopyConsequence={setCopiedConsequence}
                       copiedSlice={copiedSlice}
                       onCopySlice={setCopiedSlice}
+                      copiedCell={copiedCell}
+                      onCopyCell={setCopiedCell}
+                      copiedCause={copiedCause}
+                      onCopyCause={setCopiedCause}
                       parkingLot={sessionsData.parkingLot}
                       onParkCell={(target) => { setParkCellTarget(target); setQuickParkingOpen(true); }}
                       onOpenParkingLot={() => setPsiDrawerOpen(true)}
