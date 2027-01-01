@@ -1286,6 +1286,34 @@ fn severity_descriptions_go_to_the_category_they_are_about() {
 }
 
 #[test]
+fn recommendations_keep_the_number_they_had() {
+    let dir = tempfile::tempdir().unwrap();
+    let native = with_one_row(Native::new())
+        .table(
+            "25",
+            &[WORDS],
+            &[
+                (70, 1, &[Cell::Words("Add a low flow trip")]),
+                (71, 1, &[Cell::Words("Repaint the line")]),
+                (72, 1, &[Cell::Words("Test PSV-200 yearly")]),
+            ],
+        )
+        .table("53", &[LINK], &[(1300, 1100, &[Cell::Row(72)]), (1301, 1100, &[Cell::Row(70)])]);
+    let path = native.save(dir.path());
+    let created = create(&path, None, None, &dir.path().join("Numbers.hazw"), "Numbers").unwrap();
+    let recs: Vec<(&str, &str)> = created
+        .opened
+        .records
+        .iter()
+        .filter(|r| r.kind == Kind::Recommendation)
+        .map(|r| (r.text.as_str(), r.values["rec.previous_number"].as_str()))
+        .collect();
+    assert_eq!(recs, [("Test PSV-200 yearly", "3"), ("Add a low flow trip", "1")]);
+    let report = std::fs::read_to_string(&created.report).unwrap();
+    assert!(report.contains("2. Repaint the line"), "one that nothing uses is listed, not dropped: {report}");
+}
+
+#[test]
 fn native_phapro_reports_tables_left_out_and_missing_core_tables() {
     let dir = tempfile::tempdir().unwrap();
     // A sessions table, and no Safeguards (50), Recommendations (53) or Risk Ratings (52).

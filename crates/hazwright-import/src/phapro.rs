@@ -103,6 +103,8 @@ pub struct PhaScenario {
 #[derive(Debug, Clone, Default)]
 pub struct PhaItem {
     pub text: String,
+    /// The number the item had in PHA-Pro, when that is known.
+    pub number: String,
     pub details: Vec<String>,
 }
 
@@ -868,12 +870,16 @@ pub(crate) fn read_native_phapro(bytes: &[u8]) -> Result<Source, String> {
             t.rows.iter().map(|(rid, _, v)| (*rid, clean(v.get(&1).map(NativeVal::as_str).unwrap_or("")))).collect()
         })
         .unwrap_or_default();
-    let rec_by_id: HashMap<i64, String> = tables
+    // PHA-Pro numbers recommendations by their place in this list; the file holds no number.
+    let rec_by_id: HashMap<i64, (usize, String)> = tables
         .get("25")
         .map(|t| {
             t.rows
                 .iter()
-                .map(|(rid, _, v)| (*rid, strip_phapro_rich_text(v.get(&0).map(NativeVal::as_str).unwrap_or(""))))
+                .enumerate()
+                .map(|(i, (rid, _, v))| {
+                    (*rid, (i + 1, strip_phapro_rich_text(v.get(&0).map(NativeVal::as_str).unwrap_or(""))))
+                })
                 .collect()
         })
         .unwrap_or_default();
@@ -915,7 +921,7 @@ pub(crate) fn read_native_phapro(bytes: &[u8]) -> Result<Source, String> {
         for (_, cid, vals) in &t50.rows {
             let text = strip_phapro_rich_text(vals.get(&0).map(NativeVal::as_str).unwrap_or(""));
             if !text.is_empty() {
-                conseq_sgs.entry(*cid).or_default().push(PhaItem { text, details: Vec::new() });
+                conseq_sgs.entry(*cid).or_default().push(PhaItem { text, ..PhaItem::default() });
             }
         }
     }
@@ -931,13 +937,19 @@ pub(crate) fn read_native_phapro(bytes: &[u8]) -> Result<Source, String> {
     }
 
     let mut conseq_recs: HashMap<i64, Vec<PhaItem>> = HashMap::new();
+    let mut recs_used: HashSet<usize> = HashSet::new();
     if let Some(t53) = tables.get("53") {
         for (_, cid, vals) in &t53.rows {
             if let Some(rec_id) = vals.get(&0).and_then(NativeVal::as_ref_id).map(|v| v as i64)
-                && let Some(text) = rec_by_id.get(&rec_id)
+                && let Some((number, text)) = rec_by_id.get(&rec_id)
                 && !text.is_empty()
             {
-                conseq_recs.entry(*cid).or_default().push(PhaItem { text: text.clone(), details: Vec::new() });
+                recs_used.insert(*number);
+                conseq_recs.entry(*cid).or_default().push(PhaItem {
+                    text: text.clone(),
+                    number: number.to_string(),
+                    ..PhaItem::default()
+                });
             }
         }
     }
@@ -1082,6 +1094,12 @@ pub(crate) fn read_native_phapro(bytes: &[u8]) -> Result<Source, String> {
     let mut warnings = Vec::new();
     let mut left_out = Vec::new();
     let checklists = native_checklists(&tables, &mut left_out);
+    let mut recs_unused: Vec<&(usize, String)> =
+        rec_by_id.values().filter(|(number, text)| !text.is_empty() && !recs_used.contains(number)).collect();
+    recs_unused.sort();
+    for (number, text) in recs_unused {
+        left_out.push(("Recommendations no consequence uses".into(), format!("{number}. {text}")));
+    }
     if let Some(t7) = tables.get("7") {
         for (_, _, vals) in &t7.rows {
             let parts: Vec<String> = [3usize, 0, 4, 1, 2]
@@ -2600,7 +2618,7 @@ fn xml_to_item(el: &XmlNode, is_sg: bool, left_out: &mut Vec<(String, String)>) 
         known.extend(k.iter().copied());
     }
     record_unknown_xml_children(el, &known, left_out);
-    PhaItem { text, details }
+    PhaItem { text, details, ..PhaItem::default() }
 }
 
 // ---- 4. Relational & flat PHA-Pro table mapper (Jet, SQLite, XML) ----
@@ -2813,7 +2831,7 @@ fn index_relational_items(
                         .then(|| format!("{label}: {v}"))
                 })
                 .collect();
-            let item = PhaItem { text, details };
+            let item = PhaItem { text, details, ..PhaItem::default() };
             let id = cell(row, id_col);
             if !id.is_empty() {
                 by_id.insert(id, item.clone());
@@ -3255,7 +3273,11 @@ pub(crate) fn convert_structured(
                 ] {
                     for item in items {
                         if !item.text.trim().is_empty() {
-                            build.item(&sc_id, kind, &item.text);
+                            if let Some(id) = build.item(&sc_id, kind, &item.text)
+                                && !item.number.is_empty()
+                            {
+                                build.previous_number(&id, &item.number);
+                            }
                             if !item.details.is_empty() {
                                 let key = columns.key(id, label);
                                 build.value(&sc_id, &key, &format!("{}: {}", item.text, item.details.join(", ")));
@@ -3394,6 +3416,7 @@ pub(crate) fn convert_structured(
 
     let hazop = merge_hazop_extras(base_hazop, columns.0, node_fields.0, review_column, false);
     build.settle_cause_side(&hazop);
+    build.settle_previous_numbers();
     let records = build.records;
     report.counts = crate::count(&records);
     report.counts.checklists = study.checklists.len();

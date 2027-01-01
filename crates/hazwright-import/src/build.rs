@@ -136,6 +136,27 @@ impl Builder {
         Some(item)
     }
 
+    /// Keeps the number an item had in the file beside the one it gets here.
+    pub fn previous_number(&mut self, item: &str, number: &str) {
+        self.value(item, PREVIOUS_NUMBER, number);
+    }
+
+    /// Takes the previous numbers off again when one number stands for several items: the file
+    /// then started again at 1 in every box, and the numbers would only mislead.
+    pub fn settle_previous_numbers(&mut self) {
+        let mut seen = HashSet::new();
+        let mut repeated = false;
+        for record in &self.records {
+            let numbers = record.values.get(PREVIOUS_NUMBER).map(String::as_str).unwrap_or("");
+            repeated |= numbers.split("; ").filter(|n| !n.is_empty()).any(|n| !seen.insert(n.to_owned()));
+        }
+        if repeated {
+            self.records.iter_mut().for_each(|r| {
+                r.values.remove(PREVIOUS_NUMBER);
+            });
+        }
+    }
+
     /// Sets a named value, adding to what is there if it says something different.
     pub fn value(&mut self, id: &str, key: &str, value: &str) {
         let value = clean(value);
@@ -179,6 +200,9 @@ impl ExtraColumns {
         format!("col.{id}")
     }
 }
+
+/// The Recommendations register shows this as "Previous number".
+const PREVIOUS_NUMBER: &str = "rec.previous_number";
 
 pub(crate) fn merge_hazop_extras(
     base: &HazopSetup,
