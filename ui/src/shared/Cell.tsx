@@ -81,6 +81,17 @@ export const Cell = memo(
       if (box.current) fitSoon(box.current);
     }, [shown]);
 
+    // The cursor moves as the tag is drawn. A frame later would be too late: keys pressed
+    // in between went to the end of the box, and the rest then landed in the middle of them.
+    const cursorAfterTag = useRef<number | null>(null);
+    useLayoutEffect(() => {
+      const at = cursorAfterTag.current;
+      if (at === null) return;
+      cursorAfterTag.current = null;
+      box.current?.focus();
+      box.current?.setSelectionRange(at, at);
+    });
+
     const insertTag = (tag: string) => {
       if (!activeTagToken) return;
       const nextText = `${text.slice(0, activeTagToken.start)}${tag}${text.slice(activeTagToken.end)}`;
@@ -91,10 +102,7 @@ export const Cell = memo(
       setCursorPos(nextCursor);
       props.onDraft(props.cell, nextText);
       props.onFocusText(nextText);
-      requestAnimationFrame(() => {
-        box.current?.focus();
-        box.current?.setSelectionRange(nextCursor, nextCursor);
-      });
+      cursorAfterTag.current = nextCursor;
     };
 
     const commit = (typed: string) => {
