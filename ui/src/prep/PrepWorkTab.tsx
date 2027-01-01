@@ -389,7 +389,7 @@ export function PrepWorkTab({ entries, send, change, onOpenPidStudio }: SetupPro
                 <tr>
                   <th>PSI package</th>
                   <th style={{ width: 118 }}>Status</th>
-                  <th style={{ width: 165 }}>Doc / Rev</th>
+                  <th style={{ width: 280 }}>Doc / Rev</th>
                   <th style={{ width: 115 }}>Owner</th>
                   <th style={{ width: 130 }}>Action</th>
                 </tr>
@@ -584,7 +584,7 @@ export function PrepWorkTab({ entries, send, change, onOpenPidStudio }: SetupPro
                 role: memberRole.trim(),
                 discipline: memberDisc,
                 company: memberCompany.trim(),
-                confirmed: true,
+                confirmed: false,
               };
               patchPrep((p) => ({ teamRoster: [...p.teamRoster, added] }));
               setMemberName('');
