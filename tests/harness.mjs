@@ -57,6 +57,18 @@ export async function appTest(name) {
   let debugging = '';
   let app;
 
+  // Every test shares one desktop on Windows, and each window that opens takes the focus from
+  // the others, which closes their menus. This tells the page that it always has the focus.
+  const keepFocus = async () => {
+    const session = (await test.driver.getSession()).getId();
+    const answer = await fetch(`http://127.0.0.1:${port}/session/${session}/ms/cdp/execute`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ cmd: 'Emulation.setFocusEmulationEnabled', params: { enabled: true } }),
+    });
+    if (!answer.ok) throw new Error(`The page could not be told to keep the focus: ${await answer.text()}`);
+  };
+
   const test = {
     folder,
     shots,
@@ -96,6 +108,7 @@ export async function appTest(name) {
             : { browserName: 'wry', 'tauri:options': { application: exe, args } },
         )
         .build();
+      if (windows) await keepFocus();
       return test.driver;
     },
 
