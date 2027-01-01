@@ -1224,6 +1224,19 @@ impl Reader<'_> {
     }
 }
 
+/// The rating points these tables have a column for, by id.
+pub(crate) fn stages_in(plans: &[TablePlan], matrix: &Matrix) -> Vec<String> {
+    let roles: HashSet<Role> = plans.iter().filter(|p| p.include).flat_map(|p| p.roles.iter().copied()).collect();
+    let before = [Role::SeverityBefore, Role::LikelihoodBefore, Role::RiskBefore].iter().any(|r| roles.contains(r));
+    let after = [Role::Severity, Role::Likelihood, Role::Risk].iter().any(|r| roles.contains(r));
+    let (first, second) = (matrix.stages.first(), matrix.stages.get(1).or(matrix.stages.first()));
+    [(before, first), (after, second)]
+        .into_iter()
+        .filter(|(has, _)| *has)
+        .filter_map(|(_, s)| Some(s?.id.clone()))
+        .collect()
+}
+
 pub struct Input<'a> {
     pub tables: &'a [Table],
     pub plans: &'a [TablePlan],

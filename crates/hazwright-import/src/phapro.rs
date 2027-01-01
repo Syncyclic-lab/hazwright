@@ -622,10 +622,8 @@ fn build_native_matrix(tables: &BTreeMap<String, NativeTable>) -> Option<Matrix>
         cells[l_idx][s_idx] = risk_id.clone();
     }
 
-    let stages = vec![
-        Named { id: "before".into(), name: "Before safeguards".into() },
-        Named { id: "after".into(), name: "After safeguards".into() },
-    ];
+    // The file holds one set of ratings for each consequence.
+    let stages = vec![Named { id: "after".into(), name: "After safeguards".into() }];
     let matrix =
         Matrix { severities, likelihoods, risks, categories, stages, cells, severity_on_rows: false, locked: false };
     matrix.check().ok().map(|()| matrix)

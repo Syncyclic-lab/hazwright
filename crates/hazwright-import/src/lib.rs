@@ -137,13 +137,15 @@ fn convert(path: &Path, plan: Option<Plan>, setup: Option<&str>) -> Result<Conve
     let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     let converted = match read(path)? {
         Source::OpenPha(study) => {
-            let outcome = openpha::convert(&study, &matrix, &hazop, &lopa, plan.review_column);
+            let mut outcome = openpha::convert(&study, &matrix, &hazop, &lopa, plan.review_column);
+            build::drop_unrated_stages(&mut outcome.imported, &mut outcome.report, &matrix, &[]);
             let matrix = outcome.imported.matrix.clone().unwrap_or(matrix);
             Converted { format: "Open-PHA study", plan, tables: Vec::new(), ratings: Vec::new(), outcome, matrix }
         }
         Source::PhaPro(data) => match &data.payload {
             phapro::PhaProPayload::Structured(study) => {
-                let outcome = phapro::convert_structured(study, &data, &matrix, &hazop, &lopa, plan.review_column);
+                let mut outcome = phapro::convert_structured(study, &data, &matrix, &hazop, &lopa, plan.review_column);
+                build::drop_unrated_stages(&mut outcome.imported, &mut outcome.report, &matrix, &[]);
                 let matrix = outcome.imported.matrix.clone().unwrap_or(matrix);
                 Converted { format: data.format, plan, tables: Vec::new(), ratings: Vec::new(), outcome, matrix }
             }
@@ -161,6 +163,9 @@ fn convert(path: &Path, plan: Option<Plan>, setup: Option<&str>) -> Result<Conve
                     split_lines: plan.split_lines,
                     review_column: plan.review_column,
                 });
+                let in_file = tabular::stages_in(&plan.tables, &matrix);
+                build::drop_unrated_stages(&mut outcome.imported, &mut outcome.report, &matrix, &in_file);
+                let matrix = outcome.imported.matrix.clone().unwrap_or(matrix);
                 for warning in &data.warnings {
                     outcome.report.warn(warning.clone());
                 }
@@ -187,6 +192,10 @@ fn convert(path: &Path, plan: Option<Plan>, setup: Option<&str>) -> Result<Conve
                 split_lines: plan.split_lines,
                 review_column: plan.review_column,
             });
+            if !hazwright {
+                let in_file = tabular::stages_in(&plan.tables, &matrix);
+                build::drop_unrated_stages(&mut outcome.imported, &mut outcome.report, &matrix, &in_file);
+            }
             for note in notes {
                 outcome.report.warn(note);
             }

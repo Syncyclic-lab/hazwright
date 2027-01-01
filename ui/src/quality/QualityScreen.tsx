@@ -2,8 +2,10 @@ import { useMemo, useState } from 'react';
 import { newId } from '../study/columns';
 import { layout, setupOf as hazopOf } from '../study/hazop';
 import { causeCountLabel, type Entries, type Index } from '../study/model';
-import { auditStudy, BULK_NOISE_RULES, BUILTIN_RULES, CATEGORY_LABELS, CATEGORY_ORDER, deviationOverviews, filterFindings, ruleSummaryCounts, SEVERITY_LABELS, SEVERITY_ORDER, type FindingCategory, type FindingRule, type FindingSeverity, type JumpTarget, type QualityAudit } from './quality';
-import { DEVIATION_STATUS_LABELS, DEVIATION_STATUS_OPTIONS, deviationStatusOf, type DeviationStatus } from '../study/deviation-status';
+import { auditStudy, BULK_NOISE_RULES, BUILTIN_RULES, CATEGORY_LABELS, CATEGORY_ORDER, deviationOverviews, filterFindings, groupFindings, ruleSummaryCounts, SEVERITY_LABELS, SEVERITY_ORDER, type FindingCategory, type FindingRule, type FindingSeverity, type JumpTarget, type QualityAudit } from './quality';
+import type { DeviationStatus } from '../study/deviation-status';
+import { FindingGroups, StatusSel } from './FindingGroups';
+import { NoCausePhrases } from './NoCausePhrases';
 import {
   qualityConfigOf,
   validateFormula,
@@ -78,16 +80,6 @@ const REQUIRE_TARGET_OPTIONS: [SimpleRequireTarget, string][] = [
   ['dueDate', 'a recommendation due date'],
 ];
 
-const StatusSel = (p: { id?: string; label: string; v: DeviationStatus; set: (s: DeviationStatus) => void }) => (
-  <select id={p.id} aria-label={p.label} value={p.v} onChange={(e) => p.set(e.target.value as DeviationStatus)}>
-    {DEVIATION_STATUS_OPTIONS.map((o) => (
-      <option key={o || 'open'} value={o}>
-        {DEVIATION_STATUS_LABELS[o]}
-      </option>
-    ))}
-  </select>
-);
-
 const card = (l: string, v: string | number, m: string) => (
   <>
     <span className="label">{l}</span>
@@ -155,8 +147,8 @@ export function QualityScreen({
     () => audit.findings.filter((f) => BULK_NOISE_RULES.has(f.rule)).length,
     [audit.findings],
   );
-  const [hideNoisePref, setHideNoisePref] = useState<boolean | null>(null);
-  const hideBulkNoise = hideNoisePref ?? bulkNoiseCount >= 25;
+  // Off to begin with: long groups start closed, so nothing has to be left out to keep the list short.
+  const [hideBulkNoise, setHideBulkNoise] = useState(false);
   const vis = useMemo(
     () =>
       filterFindings(audit.findings, {
@@ -168,11 +160,12 @@ export function QualityScreen({
       }),
     [audit.findings, flt, hideBulkNoise],
   );
+  const groups = useMemo(() => groupFindings(vis, index.nodes), [vis, index]);
 
   const hasF = flt.sev !== 'all' || flt.cat !== 'all' || flt.rule !== 'all' || flt.q.trim().length > 0 || hideBulkNoise;
   const reset = () => {
     setFlt({ sev: 'all', cat: 'all', rule: 'all', q: '' });
-    setHideNoisePref(false);
+    setHideBulkNoise(false);
   };
   const { counts: c, health: h } = audit;
   const tone = c.error > 0 ? 'is-error' : c.warning > 0 ? 'is-warn' : 'is-healthy';
@@ -362,6 +355,13 @@ export function QualityScreen({
               </button>
             </div>
 
+            {studioTab === 'builtins' && (
+              <NoCausePhrases
+                phrases={config.noCausePhrases}
+                skipped={h.statedNoCause}
+                onSave={(noCausePhrases) => updateConfig({ ...config, noCausePhrases })}
+              />
+            )}
             {studioTab === 'builtins' && (
               <div className="quality-builtin-grid">
                 {BUILTIN_RULES.map((b) => {
@@ -625,7 +625,7 @@ export function QualityScreen({
               className="quality-filter-pill"
               data-testid="quality-noise-toggle"
               aria-pressed={hideBulkNoise}
-              onClick={() => setHideNoisePref(!hideBulkNoise)}
+              onClick={() => setHideBulkNoise(!hideBulkNoise)}
             >
               {hideBulkNoise ? `Hiding ${bulkNoiseCount} unrated/empty · Show all` : `Hide unrated/empty (${bulkNoiseCount})`}
             </button>
@@ -649,6 +649,7 @@ export function QualityScreen({
             <h2 id="quality-findings-title">Findings</h2>
             <span>
               Showing {vis.length} of {c.total}
+              {h.statedNoCause > 0 && ` · ${h.statedNoCause} ${h.statedNoCause === 1 ? 'row says' : 'rows say'} no cause was found, not checked`}
             </span>
           </div>
           {!vis.length ? (
@@ -664,37 +665,7 @@ export function QualityScreen({
               {hasF && <Button onClick={reset}>Clear filters</Button>}
             </div>
           ) : (
-            <ul className="quality-findings">
-              {vis.map((f) => {
-                const dId = f.rule === 'empty-deviation' ? f.target.deviationId : undefined;
-                const dev = dId ? entries.get(dId) : undefined;
-                return (
-                  <li key={f.id} className={`quality-finding sev-${f.severity}`}>
-                    <button type="button" className="quality-finding-main" onClick={() => onJump(f.target)}>
-                      <div className="quality-finding-top">
-                        <span className={`quality-badge sev-${f.severity}`}>{SEVERITY_LABELS[f.severity]}</span>
-                        <span className="quality-badge cat">{CATEGORY_LABELS[f.category]}</span>
-                        <span className="quality-finding-location">{f.location}</span>
-                        <span className="quality-finding-jump">{f.target.view === 'lopa' ? 'Open LOPA →' : 'Open HAZOP →'}</span>
-                      </div>
-                      <span className="quality-finding-title">{f.title}</span>
-                      <span className="quality-finding-detail">{f.detail}</span>
-                    </button>
-                    {dId && (
-                      <div className="quality-finding-actions">
-                        <label htmlFor={`status-${f.id}`}>Status</label>
-                        <StatusSel
-                          id={`status-${f.id}`}
-                          label={`Status for ${f.location}`}
-                          v={dev ? deviationStatusOf(dev) : ''}
-                          set={(s) => setDev(dId, s)}
-                        />
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
+            <FindingGroups groups={groups} entries={entries} onJump={onJump} onSetDeviationStatus={setDev} />
           )}
         </section>
         {devs.length > 0 && (

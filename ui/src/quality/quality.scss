@@ -87,3 +87,9 @@ button.quality-stat{cursor:pointer;&:hover:not(:disabled){background:var(--hw-ro
   color: #78350f;
   font-size: 12px;
 }
+
+.quality-groups{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:$s3}
+.quality-group{border:$bd;border-left-width:4px;border-radius:$rl;background:$bg;overflow:hidden;&.sev-error{border-left-color:$er}&.sev-warning{border-left-color:$wn}&.sev-info{border-left-color:$ac}}
+.quality-group-head{display:flex;align-items:center;gap:$s3;width:100%;min-height:36px;padding:$s2 $s4;border:0;border-radius:0;background:transparent;text-align:left;cursor:pointer;&:hover:not(:disabled){background:var(--hw-row-active)}}
+.quality-group-mark{color:$c2;width:12px}.quality-group-title{font-size:14px;font-weight:600;color:$c1}.quality-group-count{margin-left:auto;font-weight:600;color:$c2}
+.quality-group-node{border-top:$bd;padding-left:$s4;.quality-findings{padding:0 $s4 $s4 0}}

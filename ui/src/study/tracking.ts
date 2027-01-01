@@ -13,6 +13,11 @@ const FIELD_ALIASES: Record<TrackingField, string[]> = {
   closureNotes: ['closureNotes', 'closure_notes', 'closeoutNotes', 'closeout_notes', 'rec.closureNotes', 'col.closureNotes'],
 };
 
+/** Still something to do: not closed, done, or turned down. */
+export function isOpenAction(values: Record<string, string>): boolean {
+  return !/^(closed|complete|done|rejected|cancell?ed)/i.test(readTrackingField(values, 'status').trim());
+}
+
 export function readTrackingField(values: Record<string, string>, field: TrackingField): string {
   for (const k of FIELD_ALIASES[field]) if (values[k] !== undefined) return values[k]!;
   return '';

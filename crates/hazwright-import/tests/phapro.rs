@@ -1201,6 +1201,58 @@ fn native_phapro_checklists_come_in_with_last_times_answers() {
     assert_eq!(lists[1]["questions"][0]["lastTime"], picked);
 }
 
+/// The matrix tables: two severities, two frequencies, two categories, two ranks.
+fn with_matrix(native: Native) -> Native {
+    native
+        .table(
+            "1",
+            &[0x03, WORDS, WORDS],
+            &[
+                (10, 1, &[Cell::Words(""), Cell::Words(""), Cell::Words("1")]),
+                (11, 1, &[Cell::Words(""), Cell::Words(""), Cell::Words("2")]),
+            ],
+        )
+        .table(
+            "4",
+            &[WORDS, 0x03],
+            &[(20, 1, &[Cell::Words("1"), Cell::Words("Rare")]), (21, 1, &[Cell::Words("2"), Cell::Words("Yearly")])],
+        )
+        .table(
+            "13",
+            &[WORDS, 0x03],
+            &[
+                (30, 1, &[Cell::Words("SAF"), Cell::Words("Safety")]),
+                (31, 1, &[Cell::Words("ENV"), Cell::Words("Environment")]),
+            ],
+        )
+        .table(
+            "14",
+            &[0x03, WORDS, 0x03],
+            &[
+                (40, 1, &[Cell::Words(""), Cell::Words("High"), Cell::Words("Act")]),
+                (41, 1, &[Cell::Words(""), Cell::Words("Low"), Cell::Words("Accept")]),
+            ],
+        )
+        .table("2", &[LINK, 0x2b], &[(50, 11, &[Cell::Row(21), Cell::Row(40)])])
+}
+
+#[test]
+fn a_study_rated_once_gets_one_rating_column() {
+    let dir = tempfile::tempdir().unwrap();
+    let rating: &[(u32, u32, &[Cell<'_>])] = &[(1500, 1100, &[Cell::Row(21), Cell::Row(11), Cell::Row(30)])];
+    let path = with_one_row(with_matrix(Native::new())).table("52", &[LINK, 0x2b, LINK], rating).save(dir.path());
+    let created = create(&path, None, None, &dir.path().join("Once.hazw"), "Once").unwrap();
+    let records = &created.opened.records;
+    let setting = |id: &str| records.iter().find(|r| r.id == id).unwrap().detail.clone();
+    let matrix: hazwright_core::Matrix = serde_json::from_str(&setting("setup:matrix")).unwrap();
+    assert_eq!(matrix.stages.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["after"]);
+    let hazop: hazwright_core::HazopSetup = serde_json::from_str(&setting("setup:hazop")).unwrap();
+    let columns: Vec<&str> = hazop.columns.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(columns[..5], ["cause", "consequence", "safeguards", "risk:after", "recommendations"]);
+    let scenario = records.iter().find(|r| r.kind == Kind::Scenario).unwrap();
+    assert_eq!(scenario.values["risk.after.s.cat1"], "s2");
+}
+
 #[test]
 fn native_phapro_reports_tables_left_out_and_missing_core_tables() {
     let dir = tempfile::tempdir().unwrap();

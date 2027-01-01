@@ -406,7 +406,7 @@ try {
   const isFlaggedForB = () =>
     js(() => {
       const txt = document.querySelector('.quality-screen')?.textContent ?? '';
-      return txt.includes('High-risk cause has no recommendation') || txt.includes('requires a recommendation') || txt.includes('Rank B');
+      return txt.includes('High-risk cause has no recommendation') || txt.includes('needing action') || txt.includes('requires a recommendation') || txt.includes('Rank B');
     });
   await driver.wait(
     isFlaggedForB,
