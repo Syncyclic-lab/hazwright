@@ -2,7 +2,6 @@
 // compiled program through tauri-driver (keyboard first, the way a scribe works).
 // Runs on Linux under xvfb: xvfb-run -a -s "-screen 0 1400x900x24" node tests/subrows-app.mjs
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -71,17 +70,6 @@ const answerSaveBox = (path) =>
           )
         : window.realFetch(url, options);
   }, path);
-const xdotool = (...args) => execFileSync('xdotool', args);
-/** Types a path into the native file box that has just opened, and accepts it. */
-const answerFileBox = async (path) => {
-  await app.pause(1500);
-  xdotool('search', '--sync', '--onlyvisible', '--name', '^(Open|Save) File$', 'windowfocus', '--sync');
-  xdotool('key', 'ctrl+l', 'ctrl+a');
-  xdotool('type', '--delay', '5', path);
-  await app.pause(500);
-  xdotool('key', 'Return');
-  await app.pause(500);
-};
 
 // --- study contents, read straight from the file (the truth, not the screen)
 const db = (file) => new DatabaseSync(file, { readOnly: true });
@@ -658,7 +646,7 @@ try {
   await click('//header//button[starts-with(normalize-space(), "File")]');
   await click('//*[normalize-space(text())="Import an existing PHA"]');
   await click(button('Choose a file…'));
-  await answerFileBox(xlsx);
+  await app.answerFileBox(xlsx);
   await click(button('Continue'));
   await find('//h2[normalize-space()="What will come in"]', 30000);
   await driver.wait(async () => /3 causes, 5 consequences/.test(await words()), 10000, 'the preview counts causes and consequences');

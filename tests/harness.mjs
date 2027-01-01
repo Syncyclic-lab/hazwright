@@ -123,6 +123,19 @@ export async function appTest(name) {
       for (let quiet = 0; quiet < 2 && Date.now() < end; await sleep(25)) quiet = (await working()) ? 0 : quiet + 1;
     },
 
+    /** Types a path into the native file box that has just opened, and accepts it. Linux only. */
+    async answerFileBox(path) {
+      const xdotool = (...args) => execFileSync('xdotool', args);
+      await test.pause(1500);
+      // With no window manager under xvfb, the box has to be given the keyboard.
+      xdotool('search', '--sync', '--onlyvisible', '--name', '^(Open|Save) File$', 'windowfocus', '--sync');
+      xdotool('key', 'ctrl+l', 'ctrl+a');
+      xdotool('type', '--delay', '5', path);
+      await test.pause(500);
+      xdotool('key', 'Return');
+      await test.pause(500);
+    },
+
     /** Stops this test's program as if the power had gone, and no one else's. */
     kill() {
       try {

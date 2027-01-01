@@ -12,7 +12,7 @@ const windows = process.platform === 'win32';
 // Longest first, so that no long one is left running alone at the end.
 const EVERYWHERE = ['acceptance-app', 'acceptance-report-app', 'audit3-app', 'audit4-app'];
 // These answer Linux file boxes with xdotool, or read PDFs with poppler.
-const LINUX_ONLY = ['report-app', 'lopa-app', 'new-screens-app', 'import-app'];
+const LINUX_ONLY = ['revalidation-app', 'report-app', 'lopa-app', 'new-screens-app', 'import-app'];
 const all = windows ? EVERYWHERE : ['app', 'subrows-app', ...EVERYWHERE, ...LINUX_ONLY];
 const chosen = process.argv.slice(2);
 const queue = chosen.length ? [...chosen] : all;
