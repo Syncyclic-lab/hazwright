@@ -141,7 +141,19 @@ jobs:
             target/
           key: linux-v4-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml', 'src-tauri/Cargo.toml') }}
           restore-keys: linux-v4-
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev xvfb webkit2gtk-driver poppler-utils xdotool
+      # Ubuntu's download servers are slow on some days, by minutes, so the packages are kept.
+      - uses: actions/cache@v4
+        with:
+          path: ~/debs
+          key: linux-debs-v1
+      - name: Install the system packages
+        run: |
+          sudo apt-get install -y --no-install-recommends ~/debs/*.deb && exit 0
+          rm -rf ~/debs && mkdir ~/debs
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends -o APT::Keep-Downloaded-Packages=true \
+            libwebkit2gtk-4.1-dev librsvg2-dev xvfb webkit2gtk-driver poppler-utils xdotool
+          cp /var/cache/apt/archives/*.deb ~/debs/
       - run: command -v tauri-driver || cargo install tauri-driver --locked
       - run: npm ci
       - run: cargo fmt --all -- --check
