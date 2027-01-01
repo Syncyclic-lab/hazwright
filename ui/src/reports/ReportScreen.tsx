@@ -108,7 +108,8 @@ function Lines({ label, value, onCommit, placeholder }: { label: string; value: 
       onBlur={(e) => {
         if (document.activeElement !== e.currentTarget && text.trim() !== value) onCommit(text.trim());
       }}
-      onKeyDown={(e) => e.key === 'Escape' && setText(value)}
+      // Escape keeps the words and leaves the box, as in every other box (BufferedInput.tsx).
+      onKeyDown={(e) => e.key === 'Escape' && !e.nativeEvent.isComposing && e.currentTarget.blur()}
     />
   );
 }
