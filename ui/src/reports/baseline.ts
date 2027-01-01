@@ -1,36 +1,16 @@
-// The last study, kept inside this one (`setup:baseline`) so that the change log is there
-// whenever the study is opened, reported or sent to someone.
-//
-// Only what the comparison reads is kept: nodes, deviations, causes, consequences, safeguards
-// and recommendations, the matrix and the column names. Drawings, LOPA sheets and history stay
-// behind. Parents and links are written as places in the list and not as ids, which makes the
-// snapshot about half the size of the records. It has a record of its own, written only when
-// it is loaded or removed, so an edit to the study never writes it again.
+// Loads, replaces, removes and compares the last study. Reading it back is in study/baseline.ts,
+// because Prep work reads it too.
 import type { Action } from '../study/api';
 import { buildIndex, toEntries, type Entries, type Entry, type Kind, type StudyRecord } from '../study/model';
 import { walkScenarios } from '../study/study-walk';
+import { baselineOf, type Baseline, type Packed, type Snapshot } from '../study/baseline';
 import { revalidationOf, serializeRevalidationData, updateRevalidationMeta } from './revalidation';
 import { diffStudies, parseIsoDate, type RevalidationDiff } from './revalidation-diff';
 
-export const BASELINE_ID = 'setup:baseline';
+export { BASELINE_ID, baselineOf, type Baseline } from '../study/baseline';
 
 /** What was loaded: a whole study read from a file. */
 export type LoadedStudy = { label: string; records: StudyRecord[] };
-export type Baseline = {
-  label: string;
-  /** The last study's own date, as far as it gives one. ISO, or ''. */
-  date: string;
-  /** The day it was loaded into this study. */
-  loadedAt: string;
-  nodeCount: number;
-  /** Rows of the worksheet: one for each consequence. */
-  rowCount: number;
-  records: StudyRecord[];
-};
-
-/** kind, id, place of the parent (-1 for none), text, detail, values, places of the linked items. */
-type Packed = [Kind, string, number, string, string, Record<string, string>?, number[]?];
-type Snapshot = { version: 1; label: string; date: string; loadedAt: string; nodes: number; rows: number; records: Packed[] };
 
 const ITEMS: Kind[] = ['safeguard', 'recommendation'];
 const TREE: Kind[] = ['node', 'deviation', 'cause', 'scenario'];
@@ -73,33 +53,6 @@ export function packBaseline(loaded: LoadedStudy, today: string): string {
   };
   index.nodes.forEach(walk);
   return JSON.stringify({ version: 1, label: loaded.label, date: dateOf(all), loadedAt: today, nodes: index.nodes.length, rows: rowCount, records } satisfies Snapshot);
-}
-
-function unpack(json: string): Baseline | null {
-  const snap = JSON.parse(json) as Partial<Snapshot>;
-  if (!Array.isArray(snap.records) || !snap.records.length) return null;
-  const packed = snap.records, records: StudyRecord[] = [];
-  packed.forEach(([kind, id, parent, text, detail, values, items], i) => {
-    records.push({ id, kind, parent: packed[parent]?.[1] ?? null, item: null, position: i, text, detail, values: values ?? {} });
-    items?.forEach((place, n) => {
-      const item = packed[place]?.[1];
-      if (item) records.push({ id: `${id}>${n}`, kind: 'link', parent: id, item, position: n, text: '', detail: '', values: {} });
-    });
-  });
-  return { label: words(snap.label), date: words(snap.date), loadedAt: words(snap.loadedAt), nodeCount: snap.nodes ?? 0, rowCount: snap.rows ?? 0, records };
-}
-
-const read = new WeakMap<Entry, Baseline | null>();
-/** The last study, or null when none was loaded. */
-export function baselineOf(entries: Entries): Baseline | null {
-  const entry = entries.get(BASELINE_ID);
-  if (!entry) return null;
-  let found = read.get(entry);
-  if (found === undefined) {
-    try { found = unpack(entry.detail); } catch { found = null; }
-    read.set(entry, found);
-  }
-  return found;
 }
 
 /** The name and date to print: what the team typed on the Revalidation screen, or else the file's own. */
