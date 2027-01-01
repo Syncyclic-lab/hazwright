@@ -618,7 +618,20 @@ select.choice-box:focus-visible {
 
   select {
     font-size: 13px;
-    padding: 2px 6px;
+    padding: 2px 26px 2px 8px; // room for the arrow
+  }
+  .bulk-set {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-weight: 600;
+  }
+  .bulk-answer {
+    border-color: var(--hw-accent);
+  }
+  .bulk-hint {
+    color: var(--hw-ink-2);
   }
   .bulk-danger {
     color: var(--hw-danger);

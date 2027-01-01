@@ -904,6 +904,7 @@ export const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
                     type="checkbox"
                     tabIndex={-1}
                     aria-label={`Select cause ${causeRef}`}
+                    title="Shift+click to select every row from the last one ticked"
                     checked={isSelected}
                     onChange={(e) => onToggleRow(cause.id, (e.nativeEvent as globalThis.MouseEvent).shiftKey)}
                   />

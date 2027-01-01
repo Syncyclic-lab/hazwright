@@ -27,7 +27,9 @@ import { causeCountLabel, type Draft, type Entries, type Entry, type Index } fro
 import { NodeBanner } from './NodeBanner';
 import { isGridPasteWhileTyping, planCausePaste, type CausePastePlan } from './paste';
 import { DEVIATION_STATUS_KEY, DEVIATION_STATUS_LABELS, deviationStatusOf, type DeviationStatus } from '../study/deviation-status';
+import { measureOf, notDoneLabel } from '../study/progress';
 import type { Matrix } from '../study/risk';
+import { rowsToSet, showRows, waitingRows, type Shown } from './review-rows';
 import { lopaPills } from './row';
 import {
   buildCellPasteActions,
@@ -105,14 +107,15 @@ type Props = {
   onOpenMergeDuplicates?: () => void;
 };
 
-type Section = {
+type WholeSection = {
   node: Entry;
   nodeIndex: number;
-  isFirstDevOfNode: boolean;
   deviation: Entry;
   devIndex: number;
+  /** Every cause of the deviation. The filter decides which of them are `shown`. */
   groups: SheetCauseGroup[];
 };
+type Section = Shown<WholeSection>;
 
 /** One piece of the sheet: a heading band, a cause with its consequences, or an "add cause" row. */
 type SheetBlock = Block & { section: Section } & (
@@ -192,7 +195,19 @@ export function Sheet(props: Props) {
     const idx = columns.findIndex((c) => !mergedColIds.has(c.id));
     return idx >= 0 ? idx : 0;
   }, [columns, mergedColIds]);
-  const reviewCol = useMemo(() => all.find((c) => c.id === 'review' && c.type === 'list'), [all]);
+
+  // Filling in one pick list, such as Review, for many rows.
+  const measure = useMemo(() => measureOf(setup), [setup]);
+  const progressBy = measure.by === 'column' ? measure : null;
+  const [onlyWaiting, setOnlyWaiting] = useState(false);
+  const waitingFilter = onlyWaiting ? progressBy : null;
+  const [setColumnId, setSetColumnId] = useState('');
+  const progressColumnId = progressBy?.column.id ?? 'review';
+  const settable = useMemo(
+    () => all.filter((c) => c.type === 'list' && c.choices.length > 0 && (!c.hidden || c.id === progressColumnId)),
+    [all, progressColumnId],
+  );
+  const setColumn = settable.find((c) => c.id === setColumnId) ?? settable.find((c) => c.id === progressColumnId) ?? settable[0];
 
   const totalWorkbookDevs = useMemo(
     () => index.nodes.reduce((sum, n) => sum + index.childrenOf(n.id).length, 0),
@@ -202,7 +217,7 @@ export function Sheet(props: Props) {
   // Moving to another deviation must not rebuild a sheet that shows them all.
   const onlyNode = scope === 'study' ? null : node;
   const onlyDeviation = scope === 'deviation' ? deviation : null;
-  const sections = useMemo<Section[]>(
+  const allSections = useMemo<WholeSection[]>(
     () =>
       index.nodes.flatMap((n, ni) =>
         onlyNode && n.id !== onlyNode.id
@@ -215,17 +230,25 @@ export function Sheet(props: Props) {
                 ...x,
                 node: n,
                 nodeIndex: ni,
-                isFirstDevOfNode: x.devIndex === 0,
                 groups: buildSheetRows(index, entries, ni + 1, x.devIndex + 1, x.deviation.id),
               })),
       ),
     [onlyNode, onlyDeviation, index, entries],
   );
+  const heldCause = waitingFilter ? (selectedCell?.causeId ?? null) : null;
+  const sections = useMemo<Section[]>(
+    () => showRows(allSections, waitingFilter, heldCause, !multi),
+    [allSections, waitingFilter, heldCause, multi],
+  );
+  const waitingCount = useMemo(
+    () => (progressBy ? allSections.reduce((n, sec) => n + sec.groups.reduce((m, g) => m + waitingRows(progressBy, g).length, 0), 0) : 0),
+    [allSections, progressBy],
+  );
 
   const groupEntries = useMemo(
     () =>
       sections.flatMap((sec) =>
-        sec.groups.map((group, causeIndex) => ({
+        sec.shown.map(({ group, causeIndex }) => ({
           group,
           nodeId: sec.node.id,
           deviationId: sec.deviation.id,
@@ -236,6 +259,7 @@ export function Sheet(props: Props) {
     [sections],
   );
   const groups = useMemo(() => groupEntries.map((x) => x.group), [groupEntries]);
+  const allGroups = useMemo(() => allSections.flatMap((sec) => sec.groups), [allSections]);
 
   const copyCell = useCallback(
     (target: SelectedSheetCell, mode: 'copy' | 'cut') => {
@@ -513,6 +537,8 @@ export function Sheet(props: Props) {
   const [pastePlan, setPastePlan] = useState<CausePastePlan | null>(null);
 
   const causeIds = useMemo(() => groups.map((g) => g.cause.id), [groups]);
+  /** With the filter on, rows still move past the ones it leaves out. */
+  const allCauseIds = useMemo(() => allGroups.map((g) => g.cause.id), [allGroups]);
   const groupEntryById = useMemo(() => new Map(groupEntries.map((ge) => [ge.group.cause.id, ge])), [groupEntries]);
   const selectedIds = useMemo(() => (selected.size ? causeIds.filter((id) => selected.has(id)) : []), [causeIds, selected]);
   const allSelected = groups.length > 0 && selectedIds.length === groups.length;
@@ -644,11 +670,11 @@ export function Sheet(props: Props) {
       sections.flatMap((section): SheetBlock[] => {
         const dev = section.deviation.id;
         return [
-          ...(scope === 'study' && index.nodes.length > 1 && section.isFirstDevOfNode
+          ...(scope === 'study' && index.nodes.length > 1 && section.isFirstOfNode
             ? [{ kind: 'node-band' as const, key: `node-band:${section.node.id}`, rows: 0, section }]
             : []),
           ...(multi ? [{ kind: 'band' as const, key: `band:${dev}`, rows: 0, section }] : []),
-          ...section.groups.map((group, causeIndex) => ({
+          ...section.shown.map(({ group, causeIndex }) => ({
             kind: 'cause' as const,
             key: group.cause.id,
             rows: group.rows.length,
@@ -668,7 +694,15 @@ export function Sheet(props: Props) {
   const { revealRef } = props;
   useLayoutEffect(() => {
     if (!revealRef) return;
-    revealRef.current = (cell) => reveal(blockOfCell(cell, entries));
+    revealRef.current = (cell) => {
+      const key = blockOfCell(cell, entries);
+      if (reveal(key)) return true;
+      // Going to a row that the filter leaves out turns the filter off.
+      if (!waitingFilter || key === null || blocks.some((b) => b.key === key)) return false;
+      if (!allSections.some((sec) => key === `add:${sec.deviation.id}` || sec.groups.some((g) => g.cause.id === key))) return false;
+      setOnlyWaiting(false);
+      return true;
+    };
     return () => {
       revealRef.current = null;
     };
@@ -857,7 +891,7 @@ export function Sheet(props: Props) {
     let filledCauses = 0;
     let filledConsequences = 0;
 
-    for (const g of groups) {
+    for (const g of allGroups) {
       if (!g.isBlank) {
         filledCauses++;
         filledConsequences += g.rows.length;
@@ -885,7 +919,7 @@ export function Sheet(props: Props) {
       realCauses: filledCauses,
       tallyText: `${causeCountLabel(filledCauses, filledConsequences)}, ${plural(sgIds.size, 'safeguard')}, ${plural(recIds.size, 'recommendation')}`,
     };
-  }, [groups, entries, index]);
+  }, [allGroups, entries, index]);
 
   const headerCell = (cellName: string, label: string, value: string, onCommit: (t: string) => void) => (
     <Cell
@@ -966,6 +1000,21 @@ export function Sheet(props: Props) {
     if (clear) clearSelection();
   };
 
+  /** Ticks these causes, or unticks them when they all are. */
+  const toggleAll = (ids: string[]) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      const on = !ids.every((id) => prev.has(id));
+      ids.forEach((id) => (on ? next.add(id) : next.delete(id)));
+      return next;
+    });
+  const selectAllButton = (ids: string[], what: string) =>
+    ids.length > 0 && (
+      <Button kind="subtle" className="band-select" tabIndex={-1} title={`Tick every cause of this ${what}`} onClick={() => toggleAll(ids)}>
+        {ids.every((id) => selected.has(id)) ? `Clear ${what}` : `Select ${what} (${ids.length})`}
+      </Button>
+    );
+
   const drawBlock = (block: SheetBlock) => {
     const sec = block.section;
     const secNode = sec.node;
@@ -979,6 +1028,10 @@ export function Sheet(props: Props) {
                 <strong className="node-band-title">
                   Node {sec.nodeIndex + 1}: {withoutLeadingNumber(secNode.text) || 'Unnamed node'}
                 </strong>
+                {selectAllButton(
+                  sections.flatMap((s) => (s.node.id === secNode.id ? s.shown.map((x) => x.group.cause.id) : [])),
+                  'node',
+                )}
                 {secNode.detail && <span className="node-band-intent">{secNode.detail}</span>}
               </div>
             </td>
@@ -1009,6 +1062,7 @@ export function Sheet(props: Props) {
                         sec.groups.reduce((sum, g) => sum + (g.isBlank ? 0 : g.rows.length), 0),
                       )}
                 </span>
+                {selectAllButton(sec.shown.map((x) => x.group.cause.id), 'deviation')}
                 {copiedCause && (
                   <Button
                     kind="subtle"
@@ -1327,48 +1381,90 @@ export function Sheet(props: Props) {
               Clear clipboard
             </Button>
           )}
+          <span className="sheet-pick" role="group" aria-label="Find and select rows">
+            {progressBy && (
+              <Button
+                className="sheet-filter"
+                aria-pressed={onlyWaiting}
+                title={onlyWaiting ? 'Show every row again' : `Show only the rows with nothing chosen yet in ${progressBy.column.name}`}
+                onClick={() => {
+                  setOnlyWaiting(!onlyWaiting);
+                  clearSelection();
+                }}
+              >
+                {notDoneLabel(progressBy)} ({waitingCount})
+              </Button>
+            )}
+            {causeIds.length > 0 && (
+              <Button
+                title={`${allSelected ? 'Untick' : 'Tick'} every cause on this sheet. Or tick one row and Shift+click another to take the rows between.`}
+                onClick={() => toggleAll(causeIds)}
+              >
+                {allSelected ? 'Clear selection' : `Select all (${causeIds.length})`}
+              </Button>
+            )}
+          </span>
       </div>
       {selectedIds.length > 0 && (
         <div className="bulk-bar" role="toolbar" aria-label="Bulk actions for selected causes">
           <strong>{selectedIds.length} selected</strong>
+          {setColumn && (
+            <span className="bulk-set">
+              Set
+              {settable.length > 1 ? (
+                <select aria-label="Column to set for selected causes" value={setColumn.id} onChange={(e) => setSetColumnId(e.target.value)}>
+                  {settable.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <b>{setColumn.name}</b>
+              )}
+              to
+              <select
+                className="bulk-answer"
+                aria-label={`Set ${setColumn.name} for selected causes`}
+                value=""
+                onChange={(e) => {
+                  if (!e.target.value) return;
+                  const causeSide = isCauseSide(all, setColumn.id);
+                  const rows = rowsToSet(groups.filter((g) => selected.has(g.cause.id)), setColumn, causeSide, waitingFilter);
+                  runBulk(
+                    `set ${setColumn.name} on ${plural(rows.length, 'row')}`,
+                    planBulkReview(entries, rows.map((r) => r.id), setColumn.id, e.target.value, { causeSide }),
+                    Boolean(waitingFilter), // the rows just set leave the sheet
+                  );
+                }}
+              >
+                <option value="">Choose…</option>
+                {setColumn.choices.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </span>
+          )}
           <Button kind="subtle" onClick={clearSelection}>
             Clear
           </Button>
-          {reviewCol && (
-            <select
-              aria-label="Set review status for selected causes"
-              value=""
-              onChange={(e) =>
-                e.target.value &&
-                runBulk(
-                  'bulk review status',
-                  planBulkReview(entries, selectedIds, reviewCol.id, e.target.value, {
-                    orderedIds: causeIds,
-                    causeSide: isCauseSide(all, reviewCol.id),
-                  }),
-                )
-              }
-            >
-              <option value="">Set {reviewCol.name}…</option>
-              {reviewCol.choices.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          )}
-          <Button kind="subtle" onClick={() => runBulk('copy selected causes', planBulkCopy(causeIds, selectedIds, entries), true)}>
+          <Button kind="subtle" onClick={() => runBulk('copy selected causes', planBulkCopy(allCauseIds, selectedIds, entries), true)}>
             Copy
           </Button>
-          <Button kind="subtle" onClick={() => runBulk('move selected causes up', planBulkMove(causeIds, selectedIds, -1))}>
+          <Button kind="subtle" onClick={() => runBulk('move selected causes up', planBulkMove(allCauseIds, selectedIds, -1))}>
             Move up
           </Button>
-          <Button kind="subtle" onClick={() => runBulk('move selected causes down', planBulkMove(causeIds, selectedIds, 1))}>
+          <Button kind="subtle" onClick={() => runBulk('move selected causes down', planBulkMove(allCauseIds, selectedIds, 1))}>
             Move down
           </Button>
-          <Button kind="subtle" className="bulk-danger" onClick={() => edits.bulkDelete(selectedIds, causeIds, clearSelection)}>
+          <Button kind="subtle" className="bulk-danger" onClick={() => edits.bulkDelete(selectedIds, allCauseIds, clearSelection)}>
             Delete
           </Button>
+          {selectedIds.length === 1 && groups.length > 1 && (
+            <span className="bulk-hint">Shift+click another box to select the rows between</span>
+          )}
         </div>
       )}
       <div ref={scrollRef} className={windowed ? 'sheet-scroll is-windowed' : 'sheet-scroll'} onPaste={handlePaste}>
@@ -1411,6 +1507,14 @@ export function Sheet(props: Props) {
             return <Fragment key={`gap:${blocks[piece.after]?.key ?? 'end'}`}>{gap}{piece.skipped % 2 === 0 && <tbody />}</Fragment>;
           })}
         </table>
+        {waitingFilter && realCauses > 0 && !causeIds.length && (
+          <div className="empty-deviation-bar resolved" role="status">
+            <span>Nothing left here: every row has an answer in {waitingFilter.column.name}.</span>
+            <Button kind="subtle" onClick={() => setOnlyWaiting(false)}>
+              Show all rows
+            </Button>
+          </div>
+        )}
         {!multi && realCauses === 0 && (
           <div className={devStatus ? 'empty-deviation-bar resolved' : 'empty-deviation-bar'} role="region" aria-label="Deviation status">
             {devStatus ? (

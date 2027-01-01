@@ -254,6 +254,19 @@ table.sheet td.td-selected .item > .cell.is-cell-selected:not(.is-cell-editing) 
     padding: 0 8px;
     font-size: 12px;
   }
+  // The filter and Select all stay at the right-hand end, whatever else the bar shows.
+  .sheet-pick {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 5px 6px;
+    margin-left: auto;
+  }
+  .sheet-filter[aria-pressed='true'] {
+    border-color: var(--hw-accent);
+    background: var(--hw-selected);
+    color: var(--hw-accent);
+    font-weight: 700;
+  }
 }
 
 // Workbook-wide node & deviation divider bands (#7)
@@ -264,6 +277,13 @@ table.sheet :is(.node-band-row, .dev-band-row) {
   box-sizing: border-box;
   width: calc(100cqw - 26px); // both paddings, and the pixel the table leaves free
   overflow-wrap: anywhere;
+}
+
+table.sheet .band-select {
+  min-height: 22px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  color: var(--hw-accent);
 }
 
 table.sheet tbody.node-band td {
