@@ -20,6 +20,8 @@ export type RevalidationScreenProps = {
   onSend: (action: Action) => void;
   onLoadBaseline?: () => Promise<LoadedStudy | null>;
   onJumpToNode?: (nodeId: string) => void; initialTab?: RevalidationTab; studyTitle?: string;
+  /** The open study has a password, which then covers the last study kept inside it. */
+  encrypted?: boolean;
 };
 
 type MocDraft = Omit<MocItem, 'id' | 'status'> & { id?: string; status: string };
@@ -87,7 +89,7 @@ const isListed = (r: RowDelta) => isWorthListing(r) && (r.status !== 'modified' 
 
 export function RevalidationScreen({
   entries, revalidationData: revProp, attachmentsData: attProp,
-  onSaveRevalidation: saveRev, onSaveAttachments: saveAtt, onSend, onLoadBaseline, onJumpToNode, initialTab = 'diff', studyTitle,
+  onSaveRevalidation: saveRev, onSaveAttachments: saveAtt, onSend, onLoadBaseline, onJumpToNode, initialTab = 'diff', studyTitle, encrypted = false,
 }: RevalidationScreenProps) {
   const rev = revProp ?? revalidationOf(entries), att = attProp ?? attachmentsOf(entries);
   const index = useMemo(() => buildIndex(entries), [entries]);
@@ -208,6 +210,7 @@ export function RevalidationScreen({
                 <input ref={snapRef} type="file" accept=".json,application/json" className="rev-hidden-input" onChange={(e) => takeFile(e, async (f) => { try { applyBase(parseBaselineJson(await f.text(), f.name)); } catch (err) { fail(err, 'Failed to parse JSON snapshot.'); } })} />
               </>}
             >
+              {!encrypted && <p className="rev-delta-context">This study has no password, so the last study’s text kept inside it is not protected either.</p>}
               <div className="rev-meta-grid">
                 {META_FIELDS.map(([id, lbl, key, type, ph]) => (
                   <InputField key={id} id={id} label={lbl} type={type === 'date' ? 'date' : undefined} buffered={type !== 'date'} rk="rev-meta" value={rev.meta[key]} placeholder={ph} onChange={(v) => handleMetaChange(key, v)} />

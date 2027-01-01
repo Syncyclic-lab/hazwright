@@ -132,6 +132,7 @@ export const LazyRevalidationScreen = lazy(async () => {
     default: (p: {
       entries: Entries;
       studyTitle: string;
+      encrypted: boolean;
       onSaveSection: (s: SectionName, json: string) => void;
       onSend: (action: Action) => void;
       onLoadBaseline: () => Promise<{ label: string; records: StudyRecord[] } | null>;
@@ -140,6 +141,7 @@ export const LazyRevalidationScreen = lazy(async () => {
       <RevalidationScreen
         entries={p.entries}
         studyTitle={p.studyTitle}
+        encrypted={p.encrypted}
         onSend={p.onSend}
         onLoadBaseline={p.onLoadBaseline}
         onJumpToNode={p.onJumpToNode}
