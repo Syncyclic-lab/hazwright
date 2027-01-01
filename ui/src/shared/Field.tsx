@@ -1,5 +1,4 @@
-// A small text box for settings. It saves when you press Enter or move away,
-// and Escape puts the old words back.
+// A small text box for settings. It saves when you press Enter or Escape, or move away.
 import { useSyncedText } from './useSyncedText';
 
 type Props = {
@@ -36,8 +35,8 @@ export function Field({ label, value, onCommit, placeholder, disabled, className
       }}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing) return;
-        if (event.key === 'Enter' && !event.ctrlKey) event.currentTarget.blur();
-        else if (event.key === 'Escape') setText(value);
+        // Escape keeps the words, as it does in a worksheet cell (Cell.tsx). Undo puts the old ones back.
+        if ((event.key === 'Enter' && !event.ctrlKey) || event.key === 'Escape') event.currentTarget.blur();
       }}
     />
   );
