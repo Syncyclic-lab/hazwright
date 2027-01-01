@@ -58,6 +58,8 @@ export type Section = {
   pidPage?: number;
   /** Only for `changes`: everything, or the counts alone. */
   depth?: SectionDepth;
+  /** Only the P&ID pages that carry marks or pins, when no one page is chosen. */
+  pidMarkedOnly?: boolean;
 };
 /** Millimetres. */
 export type Margins = { top: number; bottom: number; left: number; right: number };

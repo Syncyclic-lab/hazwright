@@ -539,7 +539,9 @@ function pidBlocks(study: Study, section: Section, orient: PageOrientation): Blo
   if (!pages.length) {
     return [
       txt(
-        section.pidDocId
+        section.pidMarkedOnly && studio.documents.some((d) => !section.pidDocId || d.id === section.pidDocId)
+          ? 'No P&ID page carries a visible mark or pin yet.'
+          : section.pidDocId
           ? 'The selected P&ID drawing could not be found in P&ID Studio.'
           : 'No P&ID drawings are uploaded in P&ID Studio yet. Open P&ID Studio to attach and highlight drawings.',
         { muted: true },

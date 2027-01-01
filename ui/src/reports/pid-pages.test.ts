@@ -1,8 +1,8 @@
 import { describe, expect, test, vi } from 'vitest';
 import type { Entries, Entry } from '../study/model';
-import { PID_ID, type PidMarkup, type PidStudioData } from '../pid/pid-studio';
+import { emptyPidStudio, PID_ID, type PidMarkup, type PidPhaPin, type PidStudioData } from '../pid/pid-studio';
 import { REPORT_ID } from '../study/report';
-import { notYetSent, pidImageKey, pidPageDrawer, type PageSource } from './pid-pages';
+import { notYetSent, pidImageKey, pidPageDrawer, pidPagesOf, type PageSource } from './pid-pages';
 
 const PAGES = 51;
 const setup = (id: string, detail: unknown) => [id, { id, kind: 'setup', text: '', detail: JSON.stringify(detail), values: {} } as unknown as Entry] as const;
@@ -92,5 +92,25 @@ describe('drawing P&ID pages for the report', () => {
     const a = { png: new Uint8Array(1), width: 1, height: 1 }, b = { ...a }, c = { ...a };
     expect(notYetSent({ a, b }, {})).toEqual({ a, b });
     expect(Object.keys(notYetSent({ a, b: c }, { a, b }))).toEqual(['b']);
+  });
+});
+
+describe('which P&ID pages a section shows', () => {
+  const studio: PidStudioData = {
+    ...emptyPidStudio(),
+    documents: [{ id: 'd', name: 'A.pdf', pageCount: 6 }, { id: 'e', name: 'B.pdf', pageCount: 2 }],
+    markups: [cloud(2), { ...cloud(3), visible: false }, { ...cloud(4), layer: 'tags' }],
+    pins: [{ id: 'p', docId: 'e', page: 1, x: 0, y: 0 } as PidPhaPin],
+    layers: { nodes: true, flow: true, tags: false, notes: true },
+  };
+  const shown = (section: Parameters<typeof pidPagesOf>[1]) => pidPagesOf(studio, section).map((p) => `${p.doc.id}${p.page}`);
+
+  test('marked pages are those with a mark that prints, or a pin', () => {
+    expect(shown({ pidMarkedOnly: true })).toEqual(['d2', 'e1']);
+    expect(shown({ pidMarkedOnly: true, pidDocId: 'd' })).toEqual(['d2']);
+  });
+  test('one page, or all of them', () => {
+    expect(shown({ pidDocId: 'd', pidPage: 9 })).toEqual(['d6']);
+    expect(shown({})).toHaveLength(8);
   });
 });

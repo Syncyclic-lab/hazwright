@@ -19,15 +19,19 @@ export const KEPT_BYTES = 150 * 1024 * 1024;
 export const pidImageKey = (docId: string, page: number): string => `pid:${docId}:${page}`;
 
 /** The pages one P&ID section of the report shows, in order. */
-export function pidPagesOf(studio: PidStudioData, section: Pick<Section, 'pidDocId' | 'pidPage'>): PidPage[] {
+export function pidPagesOf(studio: PidStudioData, section: Pick<Section, 'pidDocId' | 'pidPage' | 'pidMarkedOnly'>): PidPage[] {
   const docs = section.pidDocId ? studio.documents.filter((d) => d.id === section.pidDocId) : studio.documents;
   return docs.flatMap((doc) => {
     const total = Math.max(1, doc.pageCount || 1);
-    return section.pidPage && section.pidPage > 0
-      ? [{ doc, page: Math.min(section.pidPage, total) }]
-      : Array.from({ length: total }, (_, i) => ({ doc, page: i + 1 }));
+    if (section.pidPage && section.pidPage > 0) return [{ doc, page: Math.min(section.pidPage, total) }];
+    const pages = Array.from({ length: total }, (_, i) => ({ doc, page: i + 1 }));
+    return section.pidMarkedOnly ? pages.filter((p) => isMarked(studio, p)) : pages;
   });
 }
+
+/** Whether the report would print any mark or pin on a page. A badge that only links to another page is not one. */
+const isMarked = (studio: PidStudioData, { doc, page }: PidPage): boolean =>
+  markupsOnPage(studio, doc.id, page).length > 0 || pinsOnPage(studio, doc.id, page).length > 0;
 
 const marksOn = (studio: PidStudioData, { doc, page }: PidPage): PageMarks => ({
   markups: markupsOnPage(studio, doc.id, page),

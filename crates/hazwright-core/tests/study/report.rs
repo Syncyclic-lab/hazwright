@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use hazwright_core::{Action, Picture, ReportEdit, ReportOption, ReportSetup, SectionKind, Slot, Study};
+use hazwright_core::{Action, Picture, ReportEdit, ReportOption, ReportSetup, SectionField, SectionKind, Slot, Study};
 
 fn new_study(folder: &std::path::Path, name: &str) -> Study {
     Study::create(&folder.join(name), "Study").unwrap()
@@ -88,4 +88,26 @@ fn a_replaced_layout_cannot_point_at_a_picture_that_is_not_there() {
     report(&mut study, ReportEdit::Replace { setup, pictures: BTreeMap::new() });
     assert_eq!(layout(&study).logo, "");
     assert!(layout(&study).sections.iter().any(|s| s.kind == SectionKind::Hazop));
+}
+
+#[test]
+fn a_pid_section_shows_one_page_or_every_page_or_the_marked_ones() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut study = new_study(folder.path(), "a.hazw");
+    let add = ReportEdit::AddBlock {
+        kind: SectionKind::Pid,
+        title: String::new(),
+        after: None,
+        orientation: None,
+        pid_doc_id: None,
+        pid_page: None,
+    };
+    report(&mut study, add);
+    let id = layout(&study).sections.iter().find(|s| s.kind == SectionKind::Pid).unwrap().id.clone();
+    for (value, page, marked) in [("marked", 0, true), ("7", 7, false), ("marked", 0, true), ("0", 0, false)] {
+        let edit = ReportEdit::SetSection { id: id.clone(), field: SectionField::PidPage, value: value.into() };
+        report(&mut study, edit);
+        let section = layout(&study).sections.into_iter().find(|s| s.id == id).unwrap();
+        assert_eq!((section.pid_page, section.pid_marked_only), (page, marked), "{value}");
+    }
 }

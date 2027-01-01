@@ -142,6 +142,8 @@ pub struct Section {
     /// For `SectionKind::Pid`: 1-based page number (0 = all pages of the chosen drawing).
     pub pid_page: u32,
     pub depth: Depth,
+    /// For `SectionKind::Pid`: only the pages that carry marks or pins. Used when `pid_page` is 0.
+    pub pid_marked_only: bool,
 }
 
 /// The white edge of the page, in millimetres. A letterhead needs a deeper one.
@@ -196,6 +198,7 @@ impl Default for ReportSetup {
             pid_doc_id: String::new(),
             pid_page: 0,
             depth: Depth::Full,
+            pid_marked_only: false,
         };
         use SectionKind::*;
         ReportSetup {
@@ -521,6 +524,8 @@ impl ReportSetup {
                     }
                     SectionField::PidDocId => section.pid_doc_id = clean(&value),
                     SectionField::PidPage => {
+                        // A page number, "0" for every page, or "marked".
+                        section.pid_marked_only = value.trim() == "marked";
                         let parsed = value.trim().parse::<u32>().unwrap_or(0);
                         section.pid_page = parsed.min(999);
                     }
@@ -567,6 +572,7 @@ impl ReportSetup {
                     pid_doc_id: clean(pid_doc_id.as_deref().unwrap_or("")),
                     pid_page: pid_page.unwrap_or(0).min(999),
                     depth: Depth::Full,
+                    pid_marked_only: false,
                 };
                 if let Some(after_id) = after.as_deref().filter(|s| !s.is_empty()) {
                     if let Some(pos) = self.sections.iter().position(|s| s.id == after_id) {

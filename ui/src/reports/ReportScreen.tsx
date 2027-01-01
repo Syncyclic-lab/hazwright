@@ -920,7 +920,7 @@ function SectionChoices({
                 value={section.pidDocId ?? ''}
                 onChange={(e) => {
                   set('pidDocId', e.target.value);
-                  set('pidPage', '0');
+                  if (section.pidPage) set('pidPage', '0');
                 }}
               >
                 <option value="">All uploaded P&amp;IDs ({studio.documents.length})</option>
@@ -931,15 +931,16 @@ function SectionChoices({
                 ))}
               </select>
             </label>
-            {selectedDoc && selectedPageCount > 1 && (
+            {(selectedDoc ? selectedPageCount > 1 : studio.documents.length > 0) && (
               <label>
-                P&amp;ID page
+                P&amp;ID pages
                 <select
-                  aria-label="P&ID page"
-                  value={String(section.pidPage ?? 0)}
+                  aria-label="P&ID pages"
+                  value={section.pidPage ? String(section.pidPage) : section.pidMarkedOnly ? 'marked' : '0'}
                   onChange={(e) => set('pidPage', e.target.value)}
                 >
-                  <option value="0">All pages (1–{selectedPageCount})</option>
+                  <option value="0">All pages{selectedDoc ? ` (1–${selectedPageCount})` : ''}</option>
+                  <option value="marked">Marked pages only</option>
                   {Array.from({ length: selectedPageCount }, (_, idx) => (
                     <option key={idx + 1} value={String(idx + 1)}>
                       Page {idx + 1}
