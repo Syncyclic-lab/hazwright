@@ -141,6 +141,10 @@ export const sanitizePidStudioForSave = (data: PidStudioData, maxBytes = MAX_INL
   }),
 });
 
+/** True when a stroke is only a slip of the mouse. A loop that ends where it began is not. */
+export const isStrayStroke = (pts: readonly NormalizedPoint[]): boolean =>
+  !pts.some((p) => Math.hypot(p.x - pts[0]!.x, p.y - pts[0]!.y) >= 0.006);
+
 export const clamp01 = (v: number): number => (Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0);
 export const normalizePoint = (px: number, py: number, w: number, h: number): NormalizedPoint => ({ x: w > 0 ? clamp01(px / w) : 0, y: h > 0 ? clamp01(py / h) : 0 });
 export const denormalizePoint = (p: NormalizedPoint, w: number, h: number) => ({ x: clamp01(p.x) * w, y: clamp01(p.y) * h });

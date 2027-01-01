@@ -50,6 +50,7 @@ import {
   type PidMarkup,
   type PidPhaPin,
   type PidQuickLink,
+  isStrayStroke,
 } from './pid-studio';
 import { subrowStudy } from '../study/walk-fixture';
 
@@ -521,5 +522,16 @@ describe('sub-row pin targets and labels', () => {
     const pFit = computeFitPage(portrait, vp);
     expect(pFit.pan.y + portrait.height * pFit.zoom).toBeLessThanOrEqual(vp.height);
     expect(pFit.pan.x + portrait.width * pFit.zoom).toBeLessThanOrEqual(vp.width);
+  });
+});
+
+describe('strokes worth keeping', () => {
+  const at = (x: number, y: number) => ({ x, y });
+  it('keeps a loop that ends exactly where it starts', () => {
+    expect(isStrayStroke([at(0.2, 0.2), at(0.4, 0.2), at(0.4, 0.4), at(0.2, 0.2)])).toBe(false);
+  });
+  it('drops a click that hardly moved', () => {
+    expect(isStrayStroke([at(0.2, 0.2), at(0.202, 0.2)])).toBe(true);
+    expect(isStrayStroke([at(0.2, 0.2), at(0.2, 0.2)])).toBe(true);
   });
 });

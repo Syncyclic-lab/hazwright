@@ -394,7 +394,7 @@ export function PidStudioScreen({
       patchPop({ text: '' });
       return void setPopover({ kind: 'callout', points: dist < 0.01 ? [pts[0], { x: Math.min(0.95, pts[0].x + 0.08), y: Math.max(0.05, pts[0].y - 0.06) }] : [pts[0], pts[pts.length - 1]] });
     }
-    if (dist < 0.006) return;
+    if (PS.isStrayStroke(pts)) return;
     const kind: MarkupKind = d.kind;
     const markup: PidMarkup = {
       id: newId(), docId, page, kind, nodeId: nodeId || undefined,
