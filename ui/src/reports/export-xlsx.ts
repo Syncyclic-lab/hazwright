@@ -6,6 +6,8 @@ import { asChance, causeOf, frequencyWords, KEY, layerInput, notCounted, rowsOf,
 import { METHOD_CODE_LABELS, cellDisplayText, computeRpn, methodologiesOf, resolveRiskStage, type RiskAssessment } from '../worksheets/methodologies';
 import { linkedItems, type Entries, type Entry, type ItemKind } from '../study/model';
 import { buildXlsx, cellRef, computeColWidths, normHex, sanitizeSheetName, SS_NS, XML_DECL, type XlsxCell, type XlsxCellValue, type XlsxSheet } from '../study/ooxml';
+import { DIRECTION_WORDS, changesIn, lifecycleWords, rowChanges, type Changes } from './report-changes';
+import { isWorthListing, reviewCounts, type RowDelta } from './revalidation-diff';
 import { columnText, lettered, read, reportColumns, studyCountLabel } from './report-content';
 import { rankAt, ratingOf, textOn, type Matrix, type RiskLevel } from '../study/risk';
 import { formatIndependenceJustification, unresolvedIndependenceWarnings } from '../study/tags';
@@ -230,6 +232,47 @@ function buildSafeguardsSheet(name: string, study: Study, causeNode: Map<string,
   return { name, rows, colWidths: computeColWidths(rows, [8, 42, 12, 22, 26], 60), freezeHeader: true, autoFilter: true, landscape: report.landscape, paper: report.paper };
 }
 
+/** The counts, then one line for each change, so that it can be filtered and sorted. */
+function buildChangesSheet(name: string, { diff, label, date }: Changes, study: Study, styles: Styles): XlsxSheet {
+  const s = diff.summary, review = diff.review;
+  const rows: XlsxCell[][] = [
+    [xc(`Changes since ${label}${date ? `, ${date}` : ''}`, S.title)], [],
+    headRow(['What changed', 'Added', 'Removed', 'Changed', 'Unchanged']),
+    ...([['Nodes', s.nodesAdded, s.nodesRemoved, s.nodesModified, s.nodesUnchanged], ['Rows', s.rowsAdded, s.rowsRemoved, s.rowsModified, s.rowsUnchanged], ['Safeguards on rows', s.safeguardsAdded, s.safeguardsRemoved, s.safeguardsModified, s.safeguardsUnchanged], ['Recommendations', s.recommendationsAdded, s.recommendationsRemoved, s.recommendationsModified, s.recommendationsUnchanged]] as [string, ...number[]][]).map(([k, ...n]) => [xc(k, S.label), ...n.map((v) => xc(v, S.integer))]),
+    [],
+  ];
+  if (review) {
+    const { counts, blank } = reviewCounts(diff.rows, review.choices);
+    rows.push(headRow([`Marked in ${review.column}`, 'Rows']), ...review.choices.map((c, i) => [xc(c.name, S.label), xc(counts[i]!, S.integer)]), [xc('Not marked', S.label), xc(blank, S.integer)], []);
+  }
+  rows.push(headRow(['Node', 'Deviation', 'No.', 'Cause', 'Consequence', 'Change', 'Before', 'Now', ...(review ? [review.column, 'Review note'] : [])]));
+  const line = (r: RowDelta | undefined, place: string[], change: string, before: XlsxCell, now: XlsxCell) =>
+    rows.push([...place.map((v) => xc(v, S.text)), xc(change, S.text), before, now, ...(review ? [xc(r?.review?.name ?? '', S.text), xc(r?.reviewNote ?? '', S.text)] : [])]);
+  const guards = new Map<string, typeof diff.safeguards>();
+  for (const g of diff.safeguards) { const l = guards.get(g.rowId); if (l) l.push(g); else guards.set(g.rowId, [g]); }
+  const ratings = new Map<string, typeof diff.riskChanges>();
+  for (const r of diff.riskChanges) { const l = ratings.get(r.causeId); if (l) l.push(r); else ratings.set(r.causeId, [r]); }
+  for (const n of diff.nodes) {
+    if (n.status === 'added' || n.status === 'removed') line(undefined, [n.displayName, '', '', '', ''], n.status === 'added' ? 'New node' : 'Node removed', xc('', S.text), xc('', S.text));
+    for (const f of n.fieldChanges) line(undefined, [n.displayName, '', '', '', ''], f.field, xc(f.before, S.text), xc(f.after, S.text));
+  }
+  for (const r of diff.rows) {
+    if (!isWorthListing(r)) continue;
+    const gone = r.status === 'removed';
+    const place = [r.nodeName, r.deviationName, (gone ? r.baselineRef : r.currentRef) ?? '', (gone ? r.baselineCause : r.currentCause) ?? '', (gone ? r.baselineConsequence : r.currentConsequence) ?? ''];
+    if (r.status === 'added') line(r, place, 'New row', xc('', S.text), xc('', S.text));
+    else if (gone) line(r, place, 'Row removed', xc('', S.text), xc('', S.text));
+    else {
+      const changes = rowChanges(r, guards.get(r.currentId!) ?? []), rated = ratings.get(r.currentId!) ?? [];
+      for (const c of changes) line(r, place, c.field, xc(c.before, S.text), xc(c.after, S.text));
+      for (const c of rated) line(r, place, `${c.stageName}: ${DIRECTION_WORDS[c.direction].toLowerCase()}`, xc(c.beforeRating, c.beforeColor ? styles.riskStyle(c.beforeColor) : S.text), xc(c.afterRating, c.afterColor ? styles.riskStyle(c.afterColor) : S.text));
+      if (!changes.length && !rated.length) line(r, place, 'Marked by the team', xc('', S.text), xc('', S.text));
+    }
+  }
+  for (const r of diff.recommendations) line(undefined, [r.nodeNames.join('; '), '', r.refs.join(', '), '', ''], `Recommendation: ${lifecycleWords(r).toLowerCase()}`, xc(r.baselineText ?? (r.currentId ? r.baselineStatus : r.text), S.text), xc(r.currentId ? `${r.text} (${r.currentStatus})` : '', S.text));
+  return { name, rows, colWidths: computeColWidths(rows.slice(2), [28, 18, 12, 32, 32, 22, 32, 32, ...(review ? [16, 28] : [])], 56), landscape: study.report.landscape, paper: study.report.paper };
+}
+
 function fmtChecklistAns(q: ChecklistQuestion): string {
   const r = q.answer.trim(), l = r.toLowerCase();
   if (q.type === 'yes-no-na' && (l === 'yes' || l === 'no' || l === 'na' || l === 'n/a')) return l === 'yes' ? 'Yes' : l === 'no' ? 'No' : 'N/A';
@@ -352,6 +395,8 @@ export function makeWorkbook(entries: Entries, studyTitle: string, today: string
     buildLopaSheet(nm('LOPA'), study, entries),
     buildSafeguardsSheet(nm('Safeguards'), study, scenarioNode),
   ];
+  const changes = study.report.sections.some((x) => x.kind === 'changes' && !x.on) ? null : changesIn(study);
+  if (changes) sheets.push(buildChangesSheet(nm('Changes'), changes, study, styles));
   if (entries.has(CHECKLISTS_ID)) {
     const { checklists } = checklistsOf(entries);
     if (checklists.length) sheets.push(buildChecklistsSheet(nm('Checklists'), checklists, study));

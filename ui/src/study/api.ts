@@ -82,7 +82,8 @@ export type Action =
         | 'attachments'
         | 'quality'
         | 'appearance'
-        | 'prep';
+        | 'prep'
+        | 'baseline';
       json: string;
     }
   | { do: 'batch'; label: string; actions: Action[] }

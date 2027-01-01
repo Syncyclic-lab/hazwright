@@ -13,35 +13,17 @@ import { asChance, causeOf, formatNumber, KEY, layerInput, notCounted, rowsOf, s
 import { METHOD_CODE_LABELS, cellDisplayText, computeRpn, methodologiesOf, resolveRiskStage, rpnBand, type MethodColumn, type RiskAssessment } from '../worksheets/methodologies';
 import { buildIndex, causeCountLabel, consequenceLetter, linkedItems, type Entries, type Entry, type Index, type ItemKind } from '../study/model';
 import { pidStudioOf } from '../pid/pid-studio';
-import { detailsOf, fill, nodeKey, reportOf, wordsFor, type ReportSetup, type Section, type TextAlign } from '../study/report';
+import { detailsOf, fill, nodeKey, reportOf, wordsFor, type ReportSetup, type Section } from '../study/report';
 import { attachmentsOf, formatAttachmentsForReport, revalidationOf } from './revalidation';
-import { chipText, matrixOf, rankAt, ratingOf, textOn, type Level, type Matrix, type RiskLevel } from '../study/risk';
+import { cell, filled, hdg, pill, tbl, txt, type Block, type Cell, type PageOrientation, type Row, type Run } from './report-blocks';
+import { changesBlocks } from './report-changes';
+import { chipText, matrixOf, rankAt, ratingOf, type Level, type Matrix, type RiskLevel } from '../study/risk';
 import { buildAttendanceMatrix, PARKING_LOT_CATEGORY_LABELS, sessionsOf } from '../study/session-log';
 import { filledCauseGroups } from '../study/study-walk';
 import { buildSceRegister } from '../worksheets/tag-catalog';
 import { formatIndependenceJustification } from '../study/tags';
 
-export type Run = { text: string; bold?: boolean; muted?: boolean; color?: string };
-/**
- * One table cell. A cell merged down over a cause's sub-rows has `span` (the number of
- * rows it covers) on the first sub-row; the covered cells below carry `cont` and the same
- * runs, so a page that starts part-way through the cause can print the cause again.
- */
-export type Cell = { runs: Run[]; fill?: string; span?: number; cont?: boolean };
-/**
- * One table row. `group` is set on the first row of a cause with more than one
- * consequence (the number of rows the cause covers); `sub` marks its later sub-rows.
- */
-export type Row = { cells: Cell[]; band?: boolean; group?: number; sub?: boolean };
-export type PageOrientation = 'portrait' | 'landscape';
-export type Block =
-  | { type: 'cover'; kicker: string; title: string; subtitle: string; facts: [string, string][]; text: string }
-  | { type: 'contents'; title: string }
-  | { type: 'heading'; text: string; level: 1 | 2; align?: TextAlign }
-  | { type: 'text'; text: string; muted?: boolean; bold?: boolean; align?: TextAlign }
-  | { type: 'table'; widths: number[]; head?: string[]; rows: Row[] }
-  | { type: 'image'; key: string; caption?: string; docName?: string; pageNum?: number }
-  | { type: 'page'; orientation?: PageOrientation };
+export type { Block, Cell, PageOrientation, Row, Run } from './report-blocks';
 
 export const pidImageKey = (docId: string, page: number): string => `pid:${docId}:${page}`;
 
@@ -54,6 +36,8 @@ export type NodeRows = { node: Entry; number: number; deviations: DeviationRows[
 
 export type Study = {
   entries: Entries; index: Index; report: ReportSetup; matrix: Matrix; words: Record<string, string>;
+  /** The day the report is made, as the caller wrote it. */
+  today: string;
   /** Nodes in the report, each with its deviations, causes and consequences (blank causes left out). */
   nodes: NodeRows[];
   /** Number of every cause (1.1.1) and every scenario (1.1.1, or 1.1.1a / 1.1.1b when its cause has several). */
@@ -67,13 +51,6 @@ export type Study = {
   /** Ids of the cause-side columns (left of Consequence), whose values live on the cause. */
   causeSide: Set<string>;
 };
-
-const cell = (text: string, more: Omit<Run, 'text'> = {}): Cell => ({ runs: text ? [{ text, ...more }] : [] });
-const filled = (color: string, text: string, bold = false): Cell => ({ fill: color, runs: [{ text, color: textOn(color), bold }] });
-const pill = (bg: string, ink: string, text: string): Cell => ({ fill: bg, runs: [{ text, color: ink, bold: true }] });
-const tbl = (widths: number[], head: string[] | undefined, rows: Row[]): Block => ({ type: 'table', widths, ...(head ? { head } : {}), rows });
-const txt = (text: string, o: { muted?: boolean; bold?: boolean; align?: TextAlign } = {}): Block => ({ type: 'text', text, ...o });
-const hdg = (level: 1 | 2, text: string, align?: TextAlign): Block => ({ type: 'heading', level, text, ...(align && align !== 'left' ? { align } : {}) });
 
 /** "a. Drum overfills" when the cause has several consequences, else the words alone. */
 export const lettered = (letter: string, consequence: string): string => (letter ? `${letter}. ${consequence}`.trim() : consequence);
@@ -119,7 +96,7 @@ export function read(entries: Entries, studyTitle: string, today: string): Study
     nodes.push({ node, number, deviations });
   });
   const causeSide = new Set(causeSideColumns(layout(hazopOf(entries), matrix.stages)).map((c) => c.id));
-  return { entries, index, report, matrix, words: wordsFor(details, studyTitle, today), nodes, refs, items, sheets: summarize(entries, index), scenarios, causeCount, causeSide };
+  return { entries, index, report, matrix, words: wordsFor(details, studyTitle, today), today, nodes, refs, items, sheets: summarize(entries, index), scenarios, causeCount, causeSide };
 }
 
 /** "2 causes, 3 consequences" for the whole report. */
@@ -307,7 +284,7 @@ function signoff({ words }: Study): Block[] {
   return [tbl([0.34, 0.24, 0.28, 0.14], ['Name', 'Role', 'Signature', 'Date'], [...named, ...Array<string>(Math.max(2, 6 - named.length)).fill('')].map((n) => ({ cells: [cell(n || ' '), cell(''), cell(''), cell('')] })))];
 }
 
-const BODY: Partial<Record<Section['kind'], (s: Study, hasBody: boolean, rawHasKind: boolean) => Block[]>> = {
+const BODY: Partial<Record<Section['kind'], (s: Study, hasBody: boolean, rawHasKind: boolean, section: Section) => Block[]>> = {
   matrix: (s) => matrixBlocks(s),
   summary: (s) => summaryBlocks(s),
   hazop: (s) => hazopBlocks(s),
@@ -315,6 +292,7 @@ const BODY: Partial<Record<Section['kind'], (s: Study, hasBody: boolean, rawHasK
   recommendations: (s) => register(s, 'R'),
   safeguards: (s) => register(s, 'S'),
   signoff: (s) => signoff(s),
+  changes: (s, _hasBody, _rawHasKind, section) => changesBlocks(s, section.depth === 'summary' ? 'summary' : 'full'),
   attendance: (s) => attendanceBlocks(s.entries),
   parkinglot: (s) => parkingBlocks(s),
   moc: (s) => mocBlocks(s),
@@ -325,7 +303,7 @@ const BODY: Partial<Record<Section['kind'], (s: Study, hasBody: boolean, rawHasK
   methodologies: (s) => methodologyBlocks(s.entries),
 };
 const DATA_DRIVEN_KINDS = new Set<Section['kind']>([
-  'lopa', 'attendance', 'parkinglot', 'moc', 'sce', 'attachments', 'checklists', 'bowties', 'methodologies',
+  'lopa', 'changes', 'attendance', 'parkinglot', 'moc', 'sce', 'attachments', 'checklists', 'bowties', 'methodologies',
 ]);
 const nodeLabels = (study: Study) => new Map(study.index.nodes.map((n, i) => [n.id, `Node ${i + 1}: ${n.text || `Node ${i + 1}`}`]));
 
@@ -658,7 +636,7 @@ export function blocksOf(entries: Entries, studyTitle: string, today: string): B
     }
     const text = fill(s.text, study.words);
     if (s.kind === 'text' && !text) continue;
-    const body = BODY[s.kind]?.(study, hasBody, rawKinds.has(s.kind)) ?? [];
+    const body = BODY[s.kind]?.(study, hasBody, rawKinds.has(s.kind), s) ?? [];
     if (DATA_DRIVEN_KINDS.has(s.kind) && !body.length && !text) continue;
     ensureOrientationAndBreak(orient, s.newPage && blocks.length > 0);
     blocks.push(hdg(1, fill(s.title, study.words), align));

@@ -5,6 +5,7 @@ import type { Entries, Entry } from './model';
 export type Paper = 'letter' | 'a4';
 export type Orientation = 'inherit' | 'portrait' | 'landscape';
 export type TextAlign = 'left' | 'center' | 'right';
+export type SectionDepth = 'full' | 'summary';
 export type SectionKind =
   | 'cover'
   | 'contents'
@@ -19,6 +20,7 @@ export type SectionKind =
   | 'recommendations'
   | 'safeguards'
   | 'signoff'
+  | 'changes'
   | 'attendance'
   | 'parkinglot'
   | 'moc'
@@ -32,6 +34,7 @@ export const isRepeatableSection = (kind: SectionKind): boolean =>
   kind === 'text' || kind === 'table' || kind === 'pid' || kind === 'pagebreak';
 
 export const APPENDIX_SECTIONS: readonly Section[] = [
+  { id: 'changes', kind: 'changes', title: 'Changes since last study', text: '', on: true, newPage: true },
   { id: 'attendance', kind: 'attendance', title: 'Team Attendance & Qualification Matrix', text: '', on: true, newPage: true },
   { id: 'parkinglot', kind: 'parkinglot', title: 'Parking Lot & PSI Gaps', text: '', on: true, newPage: true },
   { id: 'moc', kind: 'moc', title: 'Management of Change (MOC) Register', text: '', on: true, newPage: true },
@@ -53,6 +56,8 @@ export type Section = {
   align?: TextAlign;
   pidDocId?: string;
   pidPage?: number;
+  /** Only for `changes`: everything, or the counts alone. */
+  depth?: SectionDepth;
 };
 /** Millimetres. */
 export type Margins = { top: number; bottom: number; left: number; right: number };
@@ -86,7 +91,7 @@ export type ReportOption =
   | 'footer'
   | 'pageNumbers'
   | 'emptyDeviations';
-export type SectionField = 'title' | 'text' | 'on' | 'newPage' | 'orientation' | 'align' | 'pidDocId' | 'pidPage';
+export type SectionField = 'title' | 'text' | 'on' | 'newPage' | 'orientation' | 'align' | 'pidDocId' | 'pidPage' | 'depth';
 
 export type ReportEdit =
   | { change: 'set'; option: ReportOption; value: string }

@@ -4,6 +4,7 @@
 //! time the tests took. `promises` and `stress` stay apart, because they are timed and
 //! start copies of themselves.
 mod actions;
+mod baseline;
 mod causes;
 mod encryption;
 mod file;

@@ -110,6 +110,7 @@ const PLACES: [SectionKind, RegExp][] = [
   ['safeguards', /^safeguards?( register)?$/i],
   ['signoff', /sign[- ]?off|signatures|approvals?$/i],
   ['summary', /summary/i],
+  ['changes', /changes? since|change log|revalidation changes/i],
   ['attendance', /attendance|qualifications/i],
   ['parkinglot', /parking lot|psi gaps/i],
   ['moc', /management of change|\bmoc\b/i],
@@ -120,7 +121,7 @@ const PLACES: [SectionKind, RegExp][] = [
   ['methodologies', /risk assessments?|fmea|what[- ]?if/i],
 ];
 const PLACEHOLDER =
-  /^\{\{\s*(contents|matrix|summary|hazop|lopa|recommendations|safeguards|signoff|attendance|parkinglot|moc|sce|attachments|checklists|bowties|methodologies)\s*\}\}$/i;
+  /^\{\{\s*(contents|matrix|summary|hazop|lopa|recommendations|safeguards|signoff|changes|attendance|parkinglot|moc|sce|attachments|checklists|bowties|methodologies)\s*\}\}$/i;
 
 type Found = { title: string; lines: string[]; kind: SectionKind };
 

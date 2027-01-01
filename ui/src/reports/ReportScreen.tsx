@@ -20,6 +20,7 @@ import {
   type Margins, type Orientation, type Paper, type ReportEdit, type ReportOption, type ReportSetup, type Section, type SectionField, type SectionKind, type Slot, type TextAlign,
 } from '../study/report';
 import { ReportAppendicesManager } from './ReportAppendicesManager';
+import { baselineOf } from './baseline';
 import { attachmentsOf, revalidationOf, serializeAttachmentsData, type AttachmentsData } from './revalidation';
 import { matrixOf } from '../study/risk';
 import { buildAttendanceMatrix, formatAttendanceMatrixMarkdown, formatParkingLotAppendix, sessionsOf } from '../study/session-log';
@@ -452,6 +453,10 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
         return sectionCounts.recommendations > 0 ? { label: `${sectionCounts.recommendations}` } : { label: 'Empty', empty: true };
       case 'safeguards':
         return sectionCounts.safeguards > 0 ? { label: `${sectionCounts.safeguards}` } : { label: 'Empty', empty: true };
+      case 'changes': {
+        const last = baselineOf(entries);
+        return last ? { label: `${last.rowCount} ${last.rowCount === 1 ? 'row' : 'rows'}` } : { label: 'Empty', empty: true };
+      }
       case 'attendance':
         return sectionCounts.sessions > 0 ? { label: `${sectionCounts.sessions}` } : { label: 'Empty', empty: true };
       case 'parkinglot':
@@ -933,6 +938,23 @@ function SectionChoices({
               {studio.documents.length
                 ? `Embeds highlighted P&IDs with visible node highlights, clouds, tags, and pins from P&ID Studio (${studio.markups.length} markups).`
                 : 'No P&ID PDFs attached yet. Upload and highlight P&IDs in P&ID Studio to embed them here.'}
+            </p>
+          </>
+        )}
+
+        {section.kind === 'changes' && (
+          <>
+            <label>
+              How much to show
+              <select aria-label="How much to show" value={section.depth ?? 'full'} onChange={(e) => set('depth', e.target.value)}>
+                <option value="full">Counts and every change, node by node</option>
+                <option value="summary">Counts only</option>
+              </select>
+            </label>
+            <p className="hint">
+              {baselineOf(entries)
+                ? 'Compares this study with the last one, for the nodes ticked under HAZOP worksheets.'
+                : 'No last study is loaded, so this section is left out. Load one under Tools, Revalidation & MOC.'}
             </p>
           </>
         )}
