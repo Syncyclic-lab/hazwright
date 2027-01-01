@@ -880,6 +880,13 @@
     flex: 1 1 200px;
     color: var(--hw-ink);
   }
+  .prep-card-number {
+    flex: 0 1 130px;
+    min-width: 0;
+  }
+  select {
+    max-width: 220px;
+  }
 }
 .prep-pill {
   padding: 1px 7px;

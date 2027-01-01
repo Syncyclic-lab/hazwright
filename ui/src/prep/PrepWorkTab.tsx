@@ -2,7 +2,7 @@
 // Covers study scope/boundaries, bulk node setup (name, type, design intent, conditions, P&IDs),
 // PSI readiness checklist (with one-click gap -> Parking Lot), prior PHA actions/incidents/MOCs,
 // PHA team roster, and a "Ready to meet" gate checklist.
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type KeyboardEvent } from 'react';
 import { newId } from '../study/columns';
 import { setupOf as hazopOf } from '../study/hazop';
 import { buildIndex, DEFAULT_DEVIATIONS } from '../study/model';
@@ -43,6 +43,11 @@ import {
 import { SettingsExpander, SettingsGroup } from '../shared/SettingsCard';
 import type { SetupProps } from './Setup';
 import { Button } from '../shared/ui';
+
+/** Enter and Escape leave the box, which saves the words, as in every other box. */
+const leaveBox = (e: KeyboardEvent<HTMLInputElement>) => {
+  if (!e.nativeEvent.isComposing && (e.key === 'Enter' || e.key === 'Escape')) e.currentTarget.blur();
+};
 
 export function PrepWorkTab({ entries, send, change, onOpenPidStudio }: SetupProps) {
   const prep = useMemo(() => prepOf(entries), [entries]);
@@ -562,8 +567,52 @@ export function PrepWorkTab({ entries, send, change, onOpenPidStudio }: SetupPro
               {priors.map((item) => (
                 <li key={`${item.kind}:${item.id}`} className="prep-card-row">
                   <span className={`prep-pill kind-${item.kind}`}>{PRIOR_KIND_NAMES[item.kind]}</span>
-                  {item.number && <strong>{item.number}</strong>}
-                  <span className="prep-card-text">{item.title}</span>
+                  <input
+                    type="text"
+                    className="prep-card-number"
+                    aria-label={`Number of ${item.title}`}
+                    placeholder="Ref #"
+                    defaultValue={item.number}
+                    key={`no:${item.number}`}
+                    onBlur={(e) => {
+                      const number = e.target.value.trim();
+                      if (number !== item.number) change((latest) => editPriorAction(latest, item, { number }));
+                    }}
+                    onKeyDown={leaveBox}
+                  />
+                  <input
+                    type="text"
+                    className="prep-card-text"
+                    aria-label={`Summary of ${item.title}`}
+                    defaultValue={item.title}
+                    key={`ti:${item.title}`}
+                    onBlur={(e) => {
+                      const title = e.target.value.trim();
+                      if (!title) e.target.value = item.title; // Remove takes a line off; an empty box does not.
+                      else if (title !== item.title) change((latest) => editPriorAction(latest, item, { title }));
+                    }}
+                    onKeyDown={leaveBox}
+                  />
+                  <select
+                    aria-label={`Node for ${item.title}`}
+                    value={item.nodeIds.length > 1 ? 'several' : (item.nodeIds[0] ?? '')}
+                    onChange={(e) => {
+                      const nodeId = e.target.value;
+                      change((latest) => editPriorAction(latest, item, { nodeId }));
+                    }}
+                  >
+                    <option value="">Any node</option>
+                    {item.nodeIds.length > 1 && (
+                      <option value="several" disabled>
+                        {item.nodeIds.length} nodes
+                      </option>
+                    )}
+                    {index.nodes.map((n, i) => (
+                      <option key={n.id} value={n.id}>
+                        Node {i + 1}: {n.text}
+                      </option>
+                    ))}
+                  </select>
                   {item.lastStatus && <span className="prep-muted">Last study: {item.lastStatus}</span>}
                   <select
                     aria-label={`Status for ${item.title}`}

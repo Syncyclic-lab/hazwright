@@ -94,6 +94,17 @@ describe('one list of each kind', () => {
     expect(mocsOf(after)).toEqual(mocsOf(entries).filter((m) => m.id !== 'p4'));
   });
 
+  it('number, words, node and status can be changed in place, and a line cannot be left without words', () => {
+    let entries = older();
+    for (const at of [{ kind: 'incident', id: 'p2' }, { kind: 'moc', id: 'm1' }] as const) {
+      entries = apply(entries, editPriorAction(entries, at, { number: 'X-9', title: 'Said better', nodeId: 'n1' }));
+      entries = apply(entries, editPriorAction(entries, at, { nodeId: '', status: at.kind === 'moc' ? 'Implemented' : 'verify' }));
+      expect(priorRows(entries).find((r) => r.id === at.id)).toMatchObject({ number: 'X-9', title: 'Said better', nodeIds: [], status: at.kind === 'moc' ? 'Implemented' : 'verify' });
+      expect(editPriorAction(entries, at, { title: '  ' })).toBeNull();
+    }
+    expect(mocsOf(entries)[0]).toMatchObject({ date: '2024-02-01', reviewer: 'B. Eng' });
+  });
+
   it('saving something else in Prep work, or a prior item, loses no older MOC', () => {
     let entries = older();
     entries = apply(entries, editPrepAction(entries, () => ({ scope: 'Unit 200' })));
