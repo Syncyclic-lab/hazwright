@@ -115,7 +115,7 @@ const checks = {
     await sleep(700);
     await focusLabel('Add cause');
     await sleep(300);
-    await focusLabel('Design intent');
+    await focusLabel('Node name');
     await sleep(700);
     await stop();
     const saved = read(path, "SELECT text FROM record WHERE kind = 'scenario'")[0].text;
@@ -167,7 +167,7 @@ const checks = {
       `failed save of a new cause: the words are ${kept ? 'still on screen, marked not saved' : 'GONE from the screen'}`,
     );
     await shot('failed-save');
-    await focusLabel('Design intent');
+    await focusLabel('Node name');
     await type(' ok', Key.ENTER);
     await sleep(1000);
     report(`after the next good save the notice is ${(await notice()) ? 'still there' : 'gone'}`);

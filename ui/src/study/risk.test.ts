@@ -313,11 +313,10 @@ describe('auto-advance, per-category clear, and viewport clamping', () => {
 });
 
 describe('NodeBanner fold decisions (item 10)', () => {
-  it('folds by default under 820 px unless saved open', () => {
-    expect(defaultBannerFolded(null, 768)).toBe(true);
-    expect(defaultBannerFolded(null, 820)).toBe(false);
-    expect(defaultBannerFolded('open', 760)).toBe(false);
-    expect(defaultBannerFolded('folded', 1080)).toBe(true);
+  it('folds by default unless saved open', () => {
+    expect(defaultBannerFolded(null)).toBe(true);
+    expect(defaultBannerFolded('open')).toBe(false);
+    expect(defaultBannerFolded('folded')).toBe(true);
   });
 
   it('unfolds when a new node is added and stays unfolded while filling its fields', () => {
@@ -341,6 +340,11 @@ describe('NodeBanner fold decisions (item 10)', () => {
       { count: 2, nodeKey: 'n1:text', preview: 'Design intent: Remove liquid' },
     );
     expect(afterSwitch).toBe(false);
+
+    // Going to an older node with nothing filled in does not open it either
+    expect(
+      nextUnfoldForNew({ count: 2, nodeKey: 'n2:text', unfoldNew: true }, { count: 2, nodeKey: 'n1:text', preview: '' }),
+    ).toBe(false);
   });
 });
 

@@ -25,33 +25,25 @@ type Props = {
 /** Folded or not is this computer's choice, like the row spacing. */
 const KEY = 'hazwright.nodeHeader';
 
-/** Whether the user's or viewport's default state is folded. */
-export function defaultBannerFolded(saved: string | null, viewportHeight: number): boolean {
-  if (saved === 'folded') return true;
-  if (saved === 'open') return false;
-  return viewportHeight < 820;
-}
+/** Folded until the user opens it: the rows need the height more than the details do. */
+export const defaultBannerFolded = (saved: string | null): boolean => saved !== 'open';
 
 /**
- * Pure decision for whether a node should stay unfolded because it is new/blank.
- * Item 10: when a node is new, unfold the node fields even under 820 px tall so Tab
- * from Node name goes straight to Design intent instead of skipping past folded fields.
+ * Whether the details stay open because this node has just been added, so that Tab from
+ * Node name goes straight to Design intent. An older node with nothing filled in stays folded.
  */
 export function nextUnfoldForNew(
   prev: { count: number; nodeKey: string; unfoldNew: boolean },
   next: { count: number; nodeKey: string; preview: string },
 ): boolean {
   if (next.count > prev.count && !next.preview) return true;
-  if (next.nodeKey !== prev.nodeKey) return !next.preview;
+  if (next.nodeKey !== prev.nodeKey) return false;
   return prev.unfoldNew;
 }
 
 export function NodeBanner(props: Props) {
   const [chosen, setFolded] = useState(() =>
-    defaultBannerFolded(
-      typeof localStorage !== 'undefined' ? localStorage.getItem(KEY) : null,
-      typeof window !== 'undefined' ? window.innerHeight : 900,
-    ),
+    defaultBannerFolded(typeof localStorage !== 'undefined' ? localStorage.getItem(KEY) : null),
   );
   const nodeKey = isValidElement(props.name) && props.name.key !== null ? String(props.name.key) : '';
   const propNameText =
@@ -61,9 +53,9 @@ export function NodeBanner(props: Props) {
   const [domNameText, setDomNameText] = useState('');
   const nameText = propNameText ?? domNameText;
 
-  // Item 10: new/blank nodes start unfolded even on windows under 820 px tall.
-  const [unfoldNew, setUnfoldNew] = useState(() => !props.preview);
-  const prevRef = useRef({ count: props.count, nodeKey, unfoldNew: !props.preview });
+  // The first node of a new study has just been added when this header first appears.
+  const [unfoldNew, setUnfoldNew] = useState(() => props.count === 1 && !props.preview);
+  const prevRef = useRef({ count: props.count, nodeKey, unfoldNew });
   const nodeMenuRef = useRef<HTMLDivElement>(null);
   const nodeNameRef = useRef<HTMLDivElement>(null);
 
@@ -111,7 +103,9 @@ export function NodeBanner(props: Props) {
           aria-label="Node details"
           title={folded ? 'Show node details' : 'Hide node details'}
           onClick={() => fold(!folded)}
-        />
+        >
+          Node details
+        </button>
         <label>
           <span>
             Node {props.number} of {props.count}
