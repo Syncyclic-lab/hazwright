@@ -12,9 +12,11 @@ import {
   NO_SUCH_LEVEL,
   placeBeside,
   rankAt,
+  rankSource,
   ratingOf,
   ratingText,
   readEntry,
+  shortNames,
   textOn,
   typeCode,
   unsetRankRequirements,
@@ -115,6 +117,29 @@ describe('rating a cause', () => {
   it('picks readable text for a colour', () => {
     expect(textOn('#f1c21b')).toBe('#000000');
     expect(textOn('#000000')).toBe('#ffffff');
+  });
+});
+
+describe('where a rank comes from', () => {
+  const source = (values: Record<string, string>) => rankSource(numericMatrix, ratingOf(numericMatrix, { values }, 'before'));
+
+  it('names the category and both levels', () => {
+    expect(source({ 'risk.before.l': 'l2', 'risk.before.s.employee': 's5' })).toBe('EMP 5 / 2');
+    const worst = rated({ 'risk.before.l': 'l2', 'risk.before.s.people': 's1', 'risk.before.s.assets': 's2' });
+    expect(rankSource(matrix, worst)).toBe('ASS 2 / B');
+  });
+  it('puts a dash for what is not chosen yet', () => {
+    expect(source({ 'risk.before.s.employee': 's5' })).toBe('EMP 5 / –');
+    expect(source({ 'risk.before.l': 'l2' })).toBe('– / 2');
+    expect(source({})).toBe('');
+  });
+  it('gives two categories different short names', () => {
+    const names = shortNames([
+      { id: 'a', name: 'Environment' },
+      { id: 'b', name: 'Environmental cost' },
+      { id: 'c', name: 'Business loss' },
+    ]);
+    expect([...names.values()]).toEqual(['ENVIRONMENT', 'ENVIRONMENTA', 'BUS']);
   });
 });
 
