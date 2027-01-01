@@ -43,6 +43,8 @@
 .chk-question-card,.chk-card{padding:12px 16px;gap:8px}
 .chk-card{gap:12px;h3{font-size:15px}}
 .chk-question-card{&.status-gap{border-left:3px solid var(--hw-danger)}&.status-compliant{border-left:3px solid var(--hw-success)}&.status-na{border-left:3px solid var(--hw-stroke-strong)}}
+.chk-io-wide{grid-column:1/-1}
+.chk-last-time{margin:0;padding:6px 8px;border-left:3px solid var(--hw-stroke-strong);background:var(--hw-surface-2);font-size:13px;white-space:pre-line;strong{color:var(--hw-ink-2);margin-right:4px}}
 .chk-question-prompt{flex:1;font-size:14px;font-weight:500;line-height:1.4}
 .chk-question-badges{flex:none}
 .chk-status-pill,.chk-priority-pill,.chk-promoted-pill{font-size:11px;padding:2px 8px}

@@ -1040,108 +1040,177 @@ fn native_phapro_multi_category_consequence_stays_on_one_row_with_all_safeguards
     assert_eq!(of(&created.opened.records, Kind::Recommendation).len(), 1);
 }
 
-#[test]
-fn native_phapro_reports_unimported_checklists_and_missing_core_tables() {
-    use md5::{Digest, Md5};
-    use std::io::{Cursor, Write};
+/// Builds a made-up native `.pha` file table by table, as the reader expects it.
+#[derive(Default)]
+struct Native {
+    body: Vec<u8>,
+}
 
-    fn push_varint16(out: &mut Vec<u8>, val: u32) {
-        out.extend_from_slice(&(val as u16).to_le_bytes());
+/// What a made-up cell holds.
+enum Cell<'a> {
+    Words(&'a str),
+    Row(u64),
+}
+
+impl Native {
+    fn new() -> Native {
+        let mut body = vec![0u8; 0x33];
+        body.extend_from_slice(&[0, 0, 0, 0, 0, 0, b'0', 0, 0]);
+        body.extend_from_slice(b"\x00\x00EDIT_HISTORY\x00\x00");
+        Native { body }
     }
-    fn push_uleb(out: &mut Vec<u8>, mut val: u64) {
-        loop {
-            let mut b = (val & 0x7F) as u8;
-            val >>= 7;
-            if val != 0 {
-                b |= 0x80;
+
+    fn short(&mut self, value: u32) {
+        assert!(value < 0x8000, "made-up ids stay small");
+        self.body.extend_from_slice(&(value as u16).to_le_bytes());
+    }
+
+    /// One table. Every row fills every column; rows are (id, parent, cells), both rising.
+    fn table(mut self, id: &str, columns: &[u8], rows: &[(u32, u32, &[Cell<'_>])]) -> Native {
+        self.body.extend_from_slice(&[0, 0]);
+        self.body.extend_from_slice(id.as_bytes());
+        self.body.push(0);
+        self.body.extend_from_slice(columns);
+        self.body.push(0);
+        // A row under the same parent as the row before does not repeat it. Its mask then
+        // turns the parent off, and that moves the parent to the front of the order.
+        let (mut before, mut parent_on, mut parent_at) = ((0, 0), true, 0);
+        for (at, (row, parent, cells)) in rows.iter().enumerate() {
+            if at == 0 {
+                parent_at = cells.len();
+                self.short((row << 2) | 1);
+                self.body.push(((1u32 << (cells.len() + 1)) - 2) as u8);
+            } else if (*parent != before.1) == parent_on {
+                self.short((row - before.0) << 2);
+            } else {
+                self.short(((row - before.0) << 2) | 1);
+                self.body.push(1 << parent_at);
+                (parent_on, parent_at) = (!parent_on, 0);
             }
-            out.push(b);
-            if val == 0 {
-                break;
+            if parent_on {
+                self.short(parent - before.1 - 1);
+            }
+            before = (*row, *parent);
+            for cell in *cells {
+                match cell {
+                    Cell::Words(words) => {
+                        self.body.extend_from_slice(words.as_bytes());
+                        self.body.push(0);
+                    }
+                    Cell::Row(id) => self.body.extend_from_slice(&[
+                        (id & 0x7F) as u8 | 0x80,
+                        ((id >> 7) & 0x7F) as u8 | 0x80,
+                        ((id >> 14) & 0x7F) as u8,
+                    ]),
+                }
             }
         }
-    }
-    fn push_cstr(out: &mut Vec<u8>, s: &str) {
-        out.extend_from_slice(s.as_bytes());
-        out.push(0);
-    }
-    fn push_row0_hdr(out: &mut Vec<u8>, row_id: u32, col_mask: u64, parent_id: u32) {
-        push_varint16(out, (row_id << 2) | 1);
-        push_uleb(out, col_mask);
-        push_varint16(out, parent_id - 1);
+        self
     }
 
-    let mut body = vec![0u8; 0x33];
-    body.extend_from_slice(&[0, 0, 0, 0, 0, 0, b'0', 0, 0]);
-    body.extend_from_slice(b"\x00\x00EDIT_HISTORY\x00\x00");
-
-    // Table 27: Facility Siting checklist questions (2 rows)
-    body.extend_from_slice(b"\x00\x0027\x00\x15\x00");
-    push_row0_hdr(&mut body, 200, 0b10, 1);
-    push_cstr(&mut body, "Are control rooms sited away from toxic hazards?");
-    push_varint16(&mut body, 1 << 2);
-    push_varint16(&mut body, 0);
-    push_cstr(&mut body, "Is blast-resistant construction provided?");
-
-    // Table 40: Human Factors checklist questions (1 row)
-    body.extend_from_slice(b"\x00\x0040\x00\x15\x00");
-    push_row0_hdr(&mut body, 300, 0b10, 1);
-    push_cstr(&mut body, "Are emergency shutoff valves clearly labeled?");
-
-    // Table 45: Nodes, Table 48: Deviations, Table 49: Causes, Table 51: Consequences
-    // Intentionally OMIT Safeguards (50), Recommendations (53), and Risk Ratings (52)!
-    body.extend_from_slice(b"\x00\x0045\x00\x15\x00");
-    push_row0_hdr(&mut body, 800, 0b10, 1);
-    push_cstr(&mut body, "Node 1: Reactor");
-
-    body.extend_from_slice(b"\x00\x0048\x00\x15\x00");
-    push_row0_hdr(&mut body, 900, 0b10, 800);
-    push_cstr(&mut body, "High Temp");
-
-    body.extend_from_slice(b"\x00\x0049\x00\x15\x00");
-    push_row0_hdr(&mut body, 1000, 0b10, 900);
-    push_cstr(&mut body, "Cooling failure");
-
-    body.extend_from_slice(b"\x00\x0051\x00\x15\x00");
-    push_row0_hdr(&mut body, 1100, 0b10, 1000);
-    push_cstr(&mut body, "Runaway reaction");
-
-    body.extend_from_slice(&[0, 0, 0]);
-
-    let mut cursor = Cursor::new(Vec::new());
-    {
-        let mut comp = cfb::CompoundFile::create(&mut cursor).unwrap();
-        let digest = Md5::digest(&body);
-        let mut contents = comp.create_stream("/CONTENTS").unwrap();
-        contents.write_all(&body).unwrap();
-        contents.write_all(&digest).unwrap();
-        let mut md5sums = comp.create_stream("/MD5SUMS").unwrap();
-        md5sums.write_all(&1u32.to_le_bytes()).unwrap();
+    fn save(mut self, dir: &std::path::Path) -> std::path::PathBuf {
+        use md5::{Digest, Md5};
+        use std::io::Write;
+        self.body.extend_from_slice(&[0, 0, 0]);
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        {
+            let mut comp = cfb::CompoundFile::create(&mut cursor).unwrap();
+            let mut contents = comp.create_stream("/CONTENTS").unwrap();
+            contents.write_all(&self.body).unwrap();
+            contents.write_all(&Md5::digest(&self.body)).unwrap();
+            comp.create_stream("/MD5SUMS").unwrap().write_all(&1u32.to_le_bytes()).unwrap();
+        }
+        let path = dir.join("made-up.pha");
+        std::fs::write(&path, cursor.into_inner()).unwrap();
+        path
     }
+}
+
+const WORDS: u8 = 0x15;
+const LINK: u8 = 0xa5;
+
+/// The HAZOP part every made-up file needs: one node, deviation, cause and consequence.
+fn with_one_row(native: Native) -> Native {
+    native
+        .table("45", &[WORDS], &[(800, 1, &[Cell::Words("Node 1: Reactor")])])
+        .table("48", &[WORDS], &[(900, 800, &[Cell::Words("High Temp")])])
+        .table("49", &[WORDS], &[(1000, 900, &[Cell::Words("Cooling failure")])])
+        .table("51", &[WORDS], &[(1100, 1000, &[Cell::Words("Runaway reaction")])])
+}
+
+#[test]
+fn native_phapro_checklists_come_in_with_last_times_answers() {
     let dir = tempfile::tempdir().unwrap();
-    let pha_path = dir.path().join("checklists-and-missing.pha");
-    std::fs::write(&pha_path, cursor.into_inner()).unwrap();
+    let native = Native::new()
+        .table("28", &[WORDS, 0x03], &[(50, 1, &[Cell::Words("N"), Cell::Words("No")])])
+        .table(
+            "26",
+            &[WORDS],
+            &[(100, 1, &[Cell::Words("Control room")]), (101, 1, &[Cell::Words("Temporary buildings")])],
+        )
+        .table(
+            "27",
+            &[WORDS],
+            &[
+                (200, 100, &[Cell::Words("\u{1}\u{19}<b>Is the control room upwind?</b>")]),
+                (201, 100, &[Cell::Words("Is there a second way out?")]),
+                (202, 101, &[Cell::Words("Are trailers outside the blast zone?")]),
+            ],
+        )
+        // The second question was never answered; the third was answered twice.
+        .table(
+            "34",
+            &[WORDS],
+            &[
+                (300, 200, &[Cell::Words("Yes, seen on site.")]),
+                (301, 202, &[Cell::Words("No trailers.")]),
+                (302, 202, &[Cell::Words("One expected next year.")]),
+            ],
+        )
+        .table("39", &[WORDS], &[(400, 1, &[Cell::Words("Labels")])])
+        .table("40", &[WORDS], &[(500, 400, &[Cell::Words("Are valves labelled?")])])
+        // Another template: an answer picked from the Yes / No list, with a comment.
+        .table("41", &[LINK, 0x03], &[(600, 500, &[Cell::Row(50), Cell::Words("HV-9 has no tag")])]);
+    let path = with_one_row(native).save(dir.path());
 
-    let prev = preview(&pha_path, None, None).unwrap();
-    let checklist_group = prev
-        .report
-        .left_out
-        .iter()
-        .find(|g| g.title == "Checklists (not imported)")
-        .expect("checklists must be reported in left_out");
-    assert!(
-        checklist_group
-            .lines
-            .iter()
-            .any(|l| l.contains("Facility Siting checklist questions") && l.contains("2 entries")),
-        "missing Facility Siting count in left_out: {:?}",
-        checklist_group.lines
-    );
-    assert!(
-        checklist_group.lines.iter().any(|l| l.contains("Human Factors checklist questions") && l.contains("1 entry")),
-        "missing Human Factors count in left_out: {:?}",
-        checklist_group.lines
-    );
+    let prev = preview(&path, None, None).unwrap();
+    assert_eq!((prev.report.counts.checklists, prev.report.counts.questions), (2, 4));
+    assert!(!prev.report.left_out.iter().any(|g| g.title.contains("hecklist")), "{:?}", prev.report.left_out);
+
+    let created = create(&path, None, None, &dir.path().join("Lists.hazw"), "Lists").unwrap();
+    assert!(created.opened.notice.as_ref().unwrap().contains("4 checklist questions"));
+    let report = std::fs::read_to_string(&created.report).unwrap();
+    assert!(report.contains("2 checklists with 4 questions"), "{report}");
+
+    let record = created.opened.records.iter().find(|r| r.id == "setup:checklists").unwrap();
+    let data: serde_json::Value = serde_json::from_str(&record.detail).unwrap();
+    let lists = data["checklists"].as_array().unwrap();
+    assert_eq!(lists[0]["title"], "Facility Siting");
+    assert_eq!(lists[0]["sections"], serde_json::json!(["Control room", "Temporary buildings"]));
+    assert_eq!(lists[1]["title"], "Human Factors");
+    let questions = lists[0]["questions"].as_array().unwrap();
+    assert_eq!(questions.len(), 3);
+    assert_eq!(questions[0]["prompt"], "Is the control room upwind?");
+    assert_eq!(questions[0]["section"], "Control room");
+    assert_eq!(questions[0]["type"], "yes-no-na");
+    assert_eq!(questions[0]["lastTime"], serde_json::json!({ "answer": "Yes, seen on site.", "comment": "" }));
+    assert!(questions[0].get("answer").is_none(), "the new answer starts blank");
+    assert!(questions[1].get("lastTime").is_none());
+    assert_eq!(questions[2]["lastTime"]["answer"], "No trailers.; One expected next year.");
+    let picked = serde_json::json!({ "answer": "No", "comment": "HV-9 has no tag" });
+    assert_eq!(lists[1]["questions"][0]["lastTime"], picked);
+}
+
+#[test]
+fn native_phapro_reports_tables_left_out_and_missing_core_tables() {
+    let dir = tempfile::tempdir().unwrap();
+    // A sessions table, and no Safeguards (50), Recommendations (53) or Risk Ratings (52).
+    let sessions: &[(u32, u32, &[Cell<'_>])] = &[(200, 1, &[Cell::Words("Kick-off meeting")])];
+    let path = with_one_row(Native::new().table("8", &[WORDS], sessions)).save(dir.path());
+
+    let prev = preview(&path, None, None).unwrap();
+    let group = prev.report.left_out.iter().find(|g| g.title == "Sessions / study metadata (not imported)").unwrap();
+    assert!(group.lines[0].contains("1 entry"), "{:?}", group.lines);
 
     for missing_table in ["Safeguards", "Recommendations", "Risk Ratings"] {
         assert!(

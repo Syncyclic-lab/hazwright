@@ -13,6 +13,7 @@ import {
   createDefaultChecklists,
   exportChecklistTemplate,
   inferStatusFromAnswer,
+  lastTimeText,
   migrateFromGovernance,
   newChecklistQuestion,
   newCustomChecklist,
@@ -442,6 +443,29 @@ describe('.hazcheck export & strict import validation', () => {
     expect(parsed.checklist.questions[1]!.choices).toEqual(['Low', 'Medium', 'High']);
   });
 
+  it('carries answers only when asked, and brings them back', () => {
+    const source = newCustomChecklist({ title: 'Siting', questions: [
+      newChecklistQuestion({ prompt: 'Is the muster point upwind?', answer: 'no', evidence: 'Plot plan', notes: 'Move it', lastTime: { answer: 'Yes, no issues.', comment: 'Walked in May' } }),
+      newChecklistQuestion({ prompt: 'Any trailers?' }),
+    ] });
+    const bare = exportChecklistTemplate(source);
+    expect(bare).not.toContain('Move it');
+    expect(bare).not.toContain('Yes, no issues.');
+
+    const back = parseChecklistTemplate(exportChecklistTemplate(source, undefined, true));
+    if (!back.ok) throw new Error(back.error);
+    const [first, second] = back.checklist.questions;
+    expect(first).toMatchObject({ answer: 'no', status: 'gap', evidence: 'Plot plan', notes: 'Move it', lastTime: { answer: 'Yes, no issues.', comment: 'Walked in May' } });
+    expect(second).toMatchObject({ answer: '', status: 'unanswered' });
+    expect(second).not.toHaveProperty('lastTime');
+  });
+
+  it('rejects an answer that is not text', () => {
+    const file = (q: object) => JSON.stringify({ format: 'hazwright-checklist', version: 1, checklist: { title: 'A', questions: [{ prompt: 'B', type: 'text', ...q }] } });
+    expect(parseChecklistTemplate(file({ answer: 4 }))).toMatchObject({ ok: false });
+    expect(parseChecklistTemplate(file({ status: 'maybe' }))).toMatchObject({ ok: false });
+  });
+
   it('rejects invalid .hazcheck payloads with descriptive errors', () => {
     expect(parseChecklistTemplate('').ok).toBe(false);
     expect(parseChecklistTemplate('{bad').ok).toBe(false);
@@ -575,5 +599,27 @@ describe('checklistStats & allChecklistsSummary', () => {
   it('builds safe .hazcheck download filenames', () => {
     expect(checklistFilename('Human Factors (OSHA 1910.119)')).toBe('human-factors-osha-1910-119.hazcheck');
     expect(checklistFilename('   ')).toBe('checklist.hazcheck');
+  });
+});
+
+describe('last time', () => {
+  // What the importer writes: no answer, status or notes at all.
+  const imported = JSON.stringify({ checklists: [{ id: 'c', title: 'Siting', sections: ['Roads'], questions: [
+    { id: 'q1', section: 'Roads', prompt: 'Two ways out?', type: 'yes-no-na', lastTime: { answer: 'Yes, no issues.', comment: 'Gate 2' } },
+    { id: 'q2', section: 'Roads', prompt: 'Signs up?', type: 'yes-no-na' },
+  ] }] });
+
+  it('starts imported questions unanswered with the old answer beside them', () => {
+    const data = parseChecklistsData(imported);
+    const [q1, q2] = data.checklists[0]!.questions;
+    expect(q1).toMatchObject({ answer: '', status: 'unanswered' });
+    expect(lastTimeText(q1!)).toBe('Yes, no issues. · Gate 2');
+    expect(lastTimeText(q2!)).toBeNull();
+    expect(checklistStats(data.checklists[0]!)).toMatchObject({ total: 2, answered: 0 });
+  });
+
+  it('keeps the old answer when the new one is given', () => {
+    const next = applyChecklistEdit(parseChecklistsData(imported), { change: 'answerQuestion', checklistId: 'c', questionId: 'q1', answer: 'no' });
+    expect(next.checklists[0]!.questions[0]).toMatchObject({ answer: 'no', status: 'gap', lastTime: { answer: 'Yes, no issues.', comment: 'Gate 2' } });
   });
 });

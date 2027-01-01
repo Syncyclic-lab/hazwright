@@ -257,6 +257,9 @@ pub fn create(
         report::number(c.deviations, "deviation"),
         report::number(c.nodes, "node")
     );
+    if c.questions > 0 {
+        notice.push_str(&format!(" {} came in too.", report::number(c.questions, "checklist question")));
+    }
     if wrote_report && (!report.left_out.is_empty() || !report.warnings.is_empty()) {
         let report_name = path.file_name().unwrap_or_default().to_string_lossy();
         notice.push_str(&format!(" “{report_name}”, beside the study, lists what to look at."));
@@ -289,6 +292,7 @@ pub(crate) fn count(records: &[Record]) -> Counts {
         safeguards: of(Kind::Safeguard),
         recommendations: of(Kind::Recommendation),
         lopa: of(Kind::Lopa),
+        ..Counts::default()
     }
 }
 

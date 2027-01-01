@@ -1492,7 +1492,7 @@ impl Reader<'_> {
         let records = self.build.records;
         report.counts = crate::count(&records);
         let matrix = self.matrix_changed.then_some(self.matrix);
-        let imported = Imported { matrix, hazop: Some(setup), lopa: None, records };
+        let imported = Imported { matrix, hazop: Some(setup), lopa: None, records, ..Imported::default() };
         (Outcome { imported, report: self.report }, self.ratings.into_values().collect())
     }
 }

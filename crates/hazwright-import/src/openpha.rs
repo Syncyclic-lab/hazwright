@@ -939,5 +939,5 @@ pub fn convert(
         report.warn("Check each LOPA sheet's sum against Open-PHA's: Hazwright counts a layer by its own rules.");
         LopaSetup { checks: imported_lopa_checks(), require_checks: true, targets, columns, ..base_lopa.clone() }
     });
-    Outcome { imported: Imported { matrix, hazop: Some(hazop), lopa, records }, report }
+    Outcome { imported: Imported { matrix, hazop: Some(hazop), lopa, records, ..Imported::default() }, report }
 }

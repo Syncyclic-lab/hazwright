@@ -3,7 +3,7 @@ import { api } from '../study/api';
 import {
   CHECKLIST_TEMPLATES, QUESTION_PRIORITIES, QUESTION_PRIORITY_LABELS, QUESTION_STATUSES, QUESTION_STATUS_LABELS,
   QUESTION_TYPES, QUESTION_TYPE_LABELS, allChecklistsSummary, checklistFilename, checklistStats, checklistsOf,
-  createChecklistFromTemplate, exportChecklistTemplate, newChecklistQuestion, parseChecklistTemplate,
+  createChecklistFromTemplate, exportChecklistTemplate, lastTimeText, newChecklistQuestion, parseChecklistTemplate,
   type ChecklistEdit, type ChecklistQuestion, type ChecklistQuestionPatch, type ChecklistTemplateId,
   type ChecklistsData, type CustomChecklist, type QuestionPriority, type QuestionStatus, type QuestionType,
 } from './checklists';
@@ -76,22 +76,22 @@ export function ChecklistsScreen({ entries, data: dataProp, onEdit, onPromoteToR
     setMsg({ kind: 'info', text: `Added "${c.title}".` });
   };
 
-  async function onExport() {
+  async function onExport(withAnswers: boolean) {
     if (!active) return;
-    const json = exportChecklistTemplate(active), fn = checklistFilename(active.title);
+    const json = exportChecklistTemplate(active, undefined, withAnswers), fn = checklistFilename(active.title);
     if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
       try {
         const p = await api.pickExportFile(fn, 'Hazwright checklist', 'hazcheck');
         if (!p) return;
         await api.saveBytes(p, new TextEncoder().encode(json));
-        setMsg({ kind: 'info', text: `Exported "${active.title}" as .hazcheck template.` });
+        setMsg({ kind: 'info', text: `Exported "${active.title}" ${withAnswers ? 'with its answers' : 'without answers'}.` });
       } catch (e) { setMsg({ kind: 'error', text: `Export failed: ${e instanceof Error ? e.message : String(e)}` }); }
       return;
     }
     const u = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
     const a = Object.assign(document.createElement('a'), { href: u, download: fn });
     document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(u);
-    setMsg({ kind: 'info', text: `Exported "${active.title}" as .hazcheck template.` });
+    setMsg({ kind: 'info', text: `Exported "${active.title}" ${withAnswers ? 'with its answers' : 'without answers'}.` });
   }
 
   async function onImport(e: ChangeEvent<HTMLInputElement>) {
@@ -111,7 +111,7 @@ export function ChecklistsScreen({ entries, data: dataProp, onEdit, onPromoteToR
     const order = [...active.sections], map = new Map<string, ChecklistQuestion[]>();
     for (const q of active.questions) {
       if ((stF !== 'all' && q.status !== stF) || (secF !== 'all' && q.section !== secF)) continue;
-      if (ql && !`${q.prompt} ${q.section} ${q.evidence} ${q.notes} ${q.answer}`.toLowerCase().includes(ql)) continue;
+      if (ql && !`${q.prompt} ${q.section} ${q.evidence} ${q.notes} ${q.answer} ${lastTimeText(q) ?? ''}`.toLowerCase().includes(ql)) continue;
       if (!order.includes(q.section)) order.push(q.section);
       map.set(q.section, [...(map.get(q.section) ?? []), q]);
     }
@@ -148,8 +148,9 @@ export function ChecklistsScreen({ entries, data: dataProp, onEdit, onPromoteToR
             )}
           </div>
           <div className="chk-io-row">
-            <Button onClick={() => fileRef.current?.click()}>Import .hazcheck</Button>
-            <Button disabled={!active} onClick={() => void onExport()}>Export .hazcheck</Button>
+            <Button className="chk-io-wide" onClick={() => fileRef.current?.click()}>Import .hazcheck</Button>
+            <Button disabled={!active} onClick={() => void onExport(false)}>Export questions</Button>
+            <Button disabled={!active} onClick={() => void onExport(true)}>Export with answers</Button>
             <input ref={fileRef} type="file" accept=".hazcheck,.json,application/json" className="chk-sr-only" onChange={onImport} />
           </div>
         </div>
@@ -236,7 +237,7 @@ export function ChecklistsScreen({ entries, data: dataProp, onEdit, onPromoteToR
 function AnswerCard({ cid, q, nodes, onEdit, onPromote, onJump }: { cid: string; q: ChecklistQuestion; nodes: Entry[]; onEdit: (e: ChecklistEdit) => void; onPromote: () => void; onJump?: (nid: string) => void }) {
   const ans = (answer: string) => onEdit({ change: 'answerQuestion', checklistId: cid, questionId: q.id, answer });
   const patch = (p: ChecklistQuestionPatch) => onEdit({ change: 'updateQuestion', checklistId: cid, questionId: q.id, patch: p });
-  const seg = SEGS[q.type];
+  const seg = SEGS[q.type], last = lastTimeText(q);
   return (
     <article className={`chk-question-card status-${q.status}`}>
       <div className="chk-question-top">
@@ -247,6 +248,7 @@ function AnswerCard({ cid, q, nodes, onEdit, onPromote, onJump }: { cid: string;
           {q.promotedItemId && <span className="chk-promoted-pill">Promoted ✓</span>}
         </div>
       </div>
+      {last !== null && <p className="chk-last-time"><strong>Last time</strong> <span>{last}</span></p>}
       <div className="chk-answer-row">
         {seg && <div className="chk-segmented" role="group" aria-label={seg[0]}>{seg[1].map(([v, l, t]) => <button key={v} type="button" className={t} aria-pressed={q.answer === v} onClick={() => ans(q.answer === v ? '' : v)}>{l}</button>)}</div>}
         {q.type === 'select' && <select aria-label="Select answer" value={q.answer} onChange={(e) => ans(e.target.value)}><option value="">Choose an option...</option>{(q.choices ?? []).map((ch) => <option key={ch} value={ch}>{ch}</option>)}</select>}

@@ -7,6 +7,8 @@
 
 use std::path::Path;
 
+use serde::Serialize;
+
 use crate::actions::Action;
 use crate::error::{Error, Result};
 use crate::hazop::{self, HazopEdit, HazopSetup};
@@ -16,6 +18,58 @@ use crate::matrix::{self, Matrix, MatrixEdit};
 use crate::model::{Kind, Record, clean};
 use crate::study::Study;
 
+/// A checklist from the old study. Its questions come in unanswered, so that the team
+/// answers each one again with the old answer beside it. The shape matches
+/// `CustomChecklist` in `ui/src/checklists/checklists.ts`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct OldChecklist {
+    pub id: String,
+    pub title: String,
+    pub standard: String,
+    pub description: String,
+    pub sections: Vec<String>,
+    pub questions: Vec<OldQuestion>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct OldQuestion {
+    pub id: String,
+    pub section: String,
+    pub prompt: String,
+    /// How it is answered, such as "yes-no-na".
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// What was answered last time, if anything was.
+    #[serde(rename = "lastTime", skip_serializing_if = "Option::is_none")]
+    pub last_time: Option<LastAnswer>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct LastAnswer {
+    pub answer: String,
+    pub comment: String,
+}
+
+impl OldChecklist {
+    pub fn new(title: &str, sections: Vec<String>, questions: Vec<OldQuestion>) -> OldChecklist {
+        let id = uuid::Uuid::new_v4().to_string();
+        OldChecklist { id, title: title.to_owned(), sections, questions, ..OldChecklist::default() }
+    }
+}
+
+impl OldQuestion {
+    /// A question answered Yes, No or N/A.
+    pub fn new(section: &str, prompt: &str, last_time: Option<LastAnswer>) -> OldQuestion {
+        OldQuestion {
+            id: uuid::Uuid::new_v4().to_string(),
+            section: section.to_owned(),
+            prompt: prompt.to_owned(),
+            kind: "yes-no-na".to_owned(),
+            last_time,
+        }
+    }
+}
+
 /// Everything a new study is filled with. Settings left as `None` stay as the
 /// study would have them anyway: the standard ones, or those of the template.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -23,6 +77,7 @@ pub struct Imported {
     pub matrix: Option<Matrix>,
     pub hazop: Option<HazopSetup>,
     pub lopa: Option<LopaSetup>,
+    pub checklists: Vec<OldChecklist>,
     /// A record's `parent` and `item` point at other records in this list.
     pub records: Vec<Record>,
 }
@@ -56,6 +111,10 @@ impl Study {
         }
         if let Some(setup) = imported.lopa.clone() {
             self.apply(Action::Lopa { edit: LopaEdit::Replace { setup: Box::new(setup) } })?;
+        }
+        if !imported.checklists.is_empty() {
+            let json = serde_json::json!({ "checklists": imported.checklists }).to_string();
+            self.apply(Action::SetSection { section: "checklists".into(), json })?;
         }
         self.write(|| {
             let mut put =

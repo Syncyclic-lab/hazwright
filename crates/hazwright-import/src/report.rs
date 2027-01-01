@@ -25,6 +25,9 @@ pub struct Counts {
     pub safeguards: usize,
     pub recommendations: usize,
     pub lopa: usize,
+    pub checklists: usize,
+    /// Questions in all the checklists together.
+    pub questions: usize,
 }
 
 /// A group of words that are in the file but not in the study.
@@ -74,6 +77,14 @@ impl Report {
             c.recommendations,
             c.lopa
         );
+        if c.checklists > 0 {
+            let _ = writeln!(
+                text,
+                "Checklists: {} with {}. Each answer in the file is shown as last time's, beside a blank new one.",
+                number(c.checklists, "checklist"),
+                number(c.questions, "question")
+            );
+        }
         let _ = writeln!(text, "Check the study against the original before relying on it.");
         for (title, lines) in [("Warnings", &self.warnings), ("How the file was read", &self.notes)] {
             if !lines.is_empty() {

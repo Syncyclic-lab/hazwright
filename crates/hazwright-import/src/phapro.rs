@@ -9,7 +9,8 @@ use std::io::{Cursor, Read};
 use std::path::Path;
 
 use hazwright_core::{
-    HazopSetup, Imported, Kind, Level, LopaSetup, Matrix, Named, Record, RiskLevel, clean, match_key,
+    HazopSetup, Imported, Kind, LastAnswer, Level, LopaSetup, Matrix, Named, OldChecklist, OldQuestion, Record,
+    RiskLevel, clean, match_key,
 };
 use md5::{Digest, Md5};
 use quick_xml::events::{BytesStart, Event};
@@ -60,6 +61,7 @@ pub struct PhaProStudy {
     pub matrix: Option<Matrix>,
     pub nodes: Vec<PhaNode>,
     pub lopa_sheets: Vec<PhaLopa>,
+    pub checklists: Vec<OldChecklist>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -629,6 +631,81 @@ fn build_native_matrix(tables: &BTreeMap<String, NativeTable>) -> Option<Matrix>
     matrix.check().ok().map(|()| matrix)
 }
 
+/// PHA-Pro keeps each checklist in three tables: categories, the questions under them,
+/// and the answers under those. Returns the checklists with every answer as last time's.
+fn native_checklists(
+    tables: &BTreeMap<String, NativeTable>,
+    left_out: &mut Vec<(String, String)>,
+) -> Vec<OldChecklist> {
+    let rows = |id: &str| tables.get(id).map_or(&[][..], |t| &t.rows[..]);
+    let words = |vals: &HashMap<usize, NativeVal>, col: usize| {
+        strip_phapro_rich_text(vals.get(&col).map(NativeVal::as_str).unwrap_or(""))
+    };
+    // An answer picked from the file's Yes / No list points at a row of table 28.
+    let picks: HashMap<u64, String> = rows("28")
+        .iter()
+        .map(|(rid, _, vals)| (*rid as u64, [words(vals, 1), words(vals, 0)]))
+        .filter_map(|(rid, names)| names.into_iter().find(|n| !n.is_empty()).map(|n| (rid, n)))
+        .collect();
+    let mut found = Vec::new();
+    for (title, categories, questions, answers) in
+        [("Facility Siting", "26", "27", "34"), ("Human Factors", "39", "40", "41")]
+    {
+        let mut last: HashMap<i64, LastAnswer> = HashMap::new();
+        for (_, question, vals) in rows(answers) {
+            let mut cols: Vec<usize> = vals.keys().copied().collect();
+            cols.sort_unstable();
+            let picked = cols.iter().filter_map(|c| vals[c].as_ref_id()).find_map(|id| picks.get(&id).cloned());
+            let mut texts = picked.into_iter().chain(cols.iter().map(|c| words(vals, *c)).filter(|t| !t.is_empty()));
+            let Some(answer) = texts.next() else { continue };
+            let comment = texts.collect::<Vec<_>>().join("; ");
+            // A question answered more than once keeps every answer.
+            let kept = last.entry(*question).or_default();
+            for (to, text) in [(&mut kept.answer, answer), (&mut kept.comment, comment)] {
+                if !to.is_empty() && !text.is_empty() {
+                    to.push_str("; ");
+                }
+                to.push_str(&text);
+            }
+        }
+        let names: HashMap<i64, String> = rows(categories)
+            .iter()
+            .map(|(rid, _, vals)| (*rid, words(vals, 0)))
+            .filter(|(_, name)| !name.is_empty())
+            .collect();
+        let mut sections: Vec<String> = Vec::new();
+        for (rid, _, _) in rows(categories) {
+            if let Some(name) = names.get(rid)
+                && !sections.contains(name)
+            {
+                sections.push(name.clone());
+            }
+        }
+        let mut asked = Vec::new();
+        for (rid, category, vals) in rows(questions) {
+            let (mut prompt, last_time) = (words(vals, 0), last.remove(rid));
+            if prompt.is_empty() {
+                if last_time.is_none() {
+                    continue;
+                }
+                prompt = "(no wording in the file)".into();
+            }
+            let section = names.get(category).cloned().unwrap_or_else(|| "General".into());
+            if !sections.contains(&section) {
+                sections.push(section.clone());
+            }
+            asked.push(OldQuestion::new(&section, &prompt, last_time));
+        }
+        for answer in last.into_values() {
+            left_out.push((format!("{title} checklist answers without a question"), answer.answer));
+        }
+        if !asked.is_empty() {
+            found.push(OldChecklist::new(title, sections, asked));
+        }
+    }
+    found
+}
+
 pub(crate) fn read_native_phapro(bytes: &[u8]) -> Result<Source, String> {
     let body = extract_verified_contents(bytes)?;
     let tables = parse_native_numeric_tables(&body).map_err(|err| {
@@ -875,6 +952,7 @@ pub(crate) fn read_native_phapro(bytes: &[u8]) -> Result<Source, String> {
 
     let mut warnings = Vec::new();
     let mut left_out = Vec::new();
+    let checklists = native_checklists(&tables, &mut left_out);
     if let Some(t7) = tables.get("7") {
         for (_, _, vals) in &t7.rows {
             let parts: Vec<String> = [3usize, 0, 4, 1, 2]
@@ -887,10 +965,12 @@ pub(crate) fn read_native_phapro(bytes: &[u8]) -> Result<Source, String> {
         }
     }
 
-    // Report all other non-empty user/study tables (checklists, sessions, etc.) in `left_out`
+    // Report all other non-empty user/study tables (sessions, etc.) in `left_out`
     // so nothing in the `.pha` file is omitted silently.
-    const IMPORTED_TABLES: &[&str] =
-        &["1", "2", "4", "10", "13", "14", "25", "45", "47", "48", "49", "50", "51", "52", "53", "54"];
+    const IMPORTED_TABLES: &[&str] = &[
+        "1", "2", "4", "10", "13", "14", "25", "26", "27", "34", "39", "40", "41", "45", "47", "48", "49", "50", "51",
+        "52", "53", "54",
+    ];
     const LOOKUP_TABLES: &[&str] = &["5", "20", "21", "24", "28", "38"];
     let mut unimported_study_tables = 0usize;
     for (tid, table) in &tables {
@@ -901,12 +981,6 @@ pub(crate) fn read_native_phapro(bytes: &[u8]) -> Result<Source, String> {
         }
         unimported_study_tables += 1;
         let (group, desc) = match tid.as_str() {
-            "26" => ("Checklists (not imported)", "Facility Siting checklist categories"),
-            "27" => ("Checklists (not imported)", "Facility Siting checklist questions"),
-            "34" => ("Checklists (not imported)", "Facility Siting checklist answers / comments"),
-            "39" => ("Checklists (not imported)", "Human Factors checklist categories"),
-            "40" => ("Checklists (not imported)", "Human Factors checklist questions"),
-            "41" => ("Checklists (not imported)", "Human Factors checklist answers / comments"),
             "6" | "8" | "9" => ("Sessions / study metadata (not imported)", "Study session / attendance table"),
             _ => ("Other PHA-Pro tables (not imported)", "Unmapped study table"),
         };
@@ -937,8 +1011,8 @@ pub(crate) fn read_native_phapro(bytes: &[u8]) -> Result<Source, String> {
     }
     if unimported_study_tables > 0 {
         warnings.push(
-            "Some PHA-Pro tables (such as checklists or other non-HAZOP sections) were not imported into the worksheet \
-             and are listed in the import report."
+            "Some PHA-Pro tables (such as sessions or other non-HAZOP sections) were not imported and are listed in the \
+             import report."
                 .into(),
         );
     }
@@ -975,7 +1049,7 @@ pub(crate) fn read_native_phapro(bytes: &[u8]) -> Result<Source, String> {
         }
     }
 
-    let study = PhaProStudy { matrix, nodes, lopa_sheets: Vec::new() };
+    let study = PhaProStudy { matrix, nodes, lopa_sheets: Vec::new(), checklists };
     Ok(Source::PhaPro(Box::new(PhaProData {
         format: "PHA-Pro study (.pha)",
         payload: PhaProPayload::Structured(Box::new(study)),
@@ -3193,6 +3267,15 @@ pub(crate) fn convert_structured(
     build.settle_cause_side(&hazop);
     let records = build.records;
     report.counts = crate::count(&records);
+    report.counts.checklists = study.checklists.len();
+    report.counts.questions = study.checklists.iter().map(|c| c.questions.len()).sum();
     let lopa = (report.counts.lopa > 0).then(|| LopaSetup { checks: imported_lopa_checks(), ..base_lopa.clone() });
-    Outcome { imported: Imported { matrix: study.matrix.clone(), hazop: Some(hazop), lopa, records }, report }
+    let imported = Imported {
+        matrix: study.matrix.clone(),
+        hazop: Some(hazop),
+        lopa,
+        checklists: study.checklists.clone(),
+        records,
+    };
+    Outcome { imported, report }
 }

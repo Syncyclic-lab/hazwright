@@ -44,6 +44,11 @@ describe('words on the screen', () => {
       .toBe('Nothing yet');
   });
 
+  it('says how many checklists and questions come in', () => {
+    const counts = { nodes: 1, deviations: 1, causes: 0, safeguards: 0, recommendations: 0, lopa: 0, checklists: 2, questions: 30 };
+    expect(countsText(counts)).toBe('1 node, 1 deviation, 2 checklists, 30 checklist questions');
+  });
+
   it('names the new study after the old file', () => {
     expect(suggestedName('C:\\work\\Unit 4 HAZOP 2021.xlsx')).toBe('Unit 4 HAZOP 2021 update.hazw');
   });
