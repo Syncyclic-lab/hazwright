@@ -34,6 +34,8 @@ export type ParkingLotItem = {
   scenarioId?: string;
   cellKey?: string;
   promotedItemId?: string;
+  /** The PSI item on the Prep work list that this gap was logged from. */
+  psiItemId?: string;
   owner: string;
   resolved: boolean;
   createdAt: string;
@@ -80,7 +82,7 @@ function cleanPark(r: unknown): ParkingLotItem | null {
   if (!isO(r)) return null;
   const title = tr(r.title);
   if (!title) return null;
-  const nodeId = str(r.nodeId), deviationId = str(r.deviationId), scenarioId = str(r.scenarioId), cellKey = str(r.cellKey), promotedItemId = str(r.promotedItemId), resolvedAt = str(r.resolvedAt), sessionId = str(r.sessionId);
+  const nodeId = str(r.nodeId), deviationId = str(r.deviationId), scenarioId = str(r.scenarioId), cellKey = str(r.cellKey), promotedItemId = str(r.promotedItemId), resolvedAt = str(r.resolvedAt), sessionId = str(r.sessionId), psiItemId = str(r.psiItemId);
   return {
     id: str(r.id) || newId(), category: asC(r.category), title, detail: str(r.detail),
     ...(nodeId ? { nodeId } : {}),
@@ -88,6 +90,7 @@ function cleanPark(r: unknown): ParkingLotItem | null {
     ...(scenarioId ? { scenarioId } : {}),
     ...(cellKey ? { cellKey } : {}),
     ...(promotedItemId ? { promotedItemId } : {}),
+    ...(psiItemId ? { psiItemId } : {}),
     owner: str(r.owner), resolved: Boolean(r.resolved),
     createdAt: str(r.createdAt) || new Date().toISOString(), ...(resolvedAt ? { resolvedAt } : {}), ...(sessionId ? { sessionId } : {}),
   };
@@ -244,6 +247,7 @@ export type AddParkingLotInput = {
   scenarioId?: string;
   cellKey?: string;
   promotedItemId?: string;
+  psiItemId?: string;
   owner?: string;
   sessionId?: string;
   createdAt?: string;
@@ -265,6 +269,7 @@ export function addParkingLotItem(d: SessionLogData, i: AddParkingLotInput): Ses
         ...(i.scenarioId ? { scenarioId: i.scenarioId } : {}),
         ...(i.cellKey ? { cellKey: i.cellKey } : {}),
         ...(i.promotedItemId ? { promotedItemId: i.promotedItemId } : {}),
+        ...(i.psiItemId ? { psiItemId: i.psiItemId } : {}),
         owner: (i.owner ?? '').trim(),
         resolved: false,
         createdAt: i.createdAt ?? new Date().toISOString(),

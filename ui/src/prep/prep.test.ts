@@ -1,15 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { toEntries } from '../study/model';
+import { toEntries, type Entries } from '../study/model';
+import { deleteParkingLotItem, SESSIONS_ID, sessionsOf, setSessionsAction, updateParkingLotItem } from '../study/session-log';
+import { entry } from '../study/walk-fixture';
 import {
   computePrepReadiness,
   defaultPrepData,
   editPrepAction,
+  logPsiGapAction,
   parsePrepData,
   PREP_ID,
   PREP_NODE_CONDITIONS_KEY,
   PREP_NODE_PID_KEY,
   prepNodeField,
   prepOf,
+  psiGapLogged,
   readPrepNodeValue,
   setPrepAction,
 } from './prep';
@@ -140,5 +144,28 @@ describe('prep (Gate 5 A23)', () => {
       at(editPrepAction(entries, (p) => ({ readyChecklist: p.readyChecklist.map((x) => (x.id === id ? { ...x, done: true } : x)) })).json);
     const both = tick('rdy-nodes')(tick('rdy-scope')(at('{}')));
     expect(prepOf(both).readyChecklist.filter((x) => x.done).map((x) => x.id)).toEqual(['rdy-scope', 'rdy-nodes']);
+  });
+
+  it('logs a PSI gap once, knows it after a reopen or a new title, and again once it is deleted', () => {
+    const item = defaultPrepData().psiChecklist[0]!;
+    const log = (entries: Entries): Entries => {
+      const action = logPsiGapAction(entries, item.id);
+      return action ? new Map(entries).set(SESSIONS_ID, entry(SESSIONS_ID, 'setup', { detail: action.json })) : entries;
+    };
+    const lot = (entries: Entries) => sessionsOf(entries).parkingLot;
+    const once = log(toEntries([entry(PREP_ID, 'setup', { detail: '{}' })]));
+    expect(lot(log(once))).toHaveLength(1);
+
+    const edit = (change: (d: ReturnType<typeof sessionsOf>) => ReturnType<typeof sessionsOf>) =>
+      new Map(once).set(SESSIONS_ID, entry(SESSIONS_ID, 'setup', { detail: setSessionsAction(change(sessionsOf(once))).json }));
+    const id = lot(once)[0]!.id;
+    expect(psiGapLogged(sessionsOf(edit((d) => updateParkingLotItem(d, id, { title: 'P&IDs out of date' }))), item)).toBe(true);
+    const deleted = edit((d) => deleteParkingLotItem(d, id));
+    expect(psiGapLogged(sessionsOf(deleted), item)).toBe(false);
+    expect(lot(log(deleted))).toHaveLength(1);
+
+    // Logged before the gap carried the item's id.
+    const old = { parkingLot: [{ id: 'p1', category: 'psi-gap', title: `Missing PSI: ${item.label}` }] };
+    expect(psiGapLogged(sessionsOf(toEntries([entry(SESSIONS_ID, 'setup', { detail: JSON.stringify(old) })])), item)).toBe(true);
   });
 });

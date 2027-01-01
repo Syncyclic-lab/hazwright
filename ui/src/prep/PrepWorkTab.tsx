@@ -10,10 +10,12 @@ import { pidStudioOf } from '../pid/pid-studio';
 import {
   computePrepReadiness,
   editPrepAction,
+  logPsiGapAction,
   PREP_NODE_CONDITIONS_KEY,
   PREP_NODE_PID_KEY,
   prepNodeField,
   prepOf,
+  psiGapLogged,
   readPrepNodeValue,
   type PrepData,
   type PrepPsiItem,
@@ -24,10 +26,8 @@ import {
   type PsiStatus,
 } from './prep';
 import {
-  addParkingLotItem,
   ATTENDEE_DISCIPLINES,
   sessionsOf,
-  setSessionsAction,
   type AttendeeDiscipline,
 } from '../study/session-log';
 import { SettingsExpander, SettingsGroup } from '../shared/SettingsCard';
@@ -36,6 +36,7 @@ import { Button } from '../shared/ui';
 
 export function PrepWorkTab({ entries, send, change, onOpenPidStudio }: SetupProps) {
   const prep = useMemo(() => prepOf(entries), [entries]);
+  const sessions = sessionsOf(entries);
   const index = useMemo(() => buildIndex(entries), [entries]);
   const hazop = useMemo(() => hazopOf(entries), [entries]);
   const pidData = useMemo(() => pidStudioOf(entries), [entries]);
@@ -139,16 +140,9 @@ export function PrepWorkTab({ entries, send, change, onOpenPidStudio }: SetupPro
     setNote(`Added node “${trimmed}” with ${deviations.length} deviations.`);
   };
 
-  const sendPsiGapToParkingLot = (itemLabel: string, refDoc: string, owner: string) => {
-    const sessions = sessionsOf(entries);
-    const next = addParkingLotItem(sessions, {
-      category: 'psi-gap',
-      title: `Missing PSI: ${itemLabel}`,
-      detail: refDoc ? `Reference: ${refDoc}` : 'Flagged during Pre-PHA preparation.',
-      owner,
-    });
-    send(setSessionsAction(next));
-    setNote(`Sent PSI gap “${itemLabel}” to Parking Lot & PSI Gaps.`);
+  const logPsiGap = (item: PrepPsiItem) => {
+    change((latest) => logPsiGapAction(latest, item.id));
+    setNote(`Sent PSI gap “${item.label}” to Parking Lot & PSI Gaps.`);
   };
 
   const uploadedPids = pidData.documents.map((d) => d.name);
@@ -446,11 +440,8 @@ export function PrepWorkTab({ entries, send, change, onOpenPidStudio }: SetupPro
                     </td>
                     <td>
                       {item.status === 'gap' ? (
-                        <Button
-                          kind="subtle"
-                          onClick={() => sendPsiGapToParkingLot(item.label, item.refDoc, item.owner)}
-                        >
-                          Log PSI Gap
+                        <Button kind="subtle" disabled={psiGapLogged(sessions, item)} onClick={() => logPsiGap(item)}>
+                          {psiGapLogged(sessions, item) ? 'Logged' : 'Log PSI Gap'}
                         </Button>
                       ) : (
                         <span className="prep-muted">—</span>

@@ -3,7 +3,7 @@ import { newId, type Column } from '../study/columns';
 import type { HazopSetup } from '../study/hazop';
 import type { Entries, Entry } from '../study/model';
 import type { PidStudioData } from '../pid/pid-studio';
-import type { AttendeeDiscipline } from '../study/session-log';
+import { addParkingLotItem, sessionsOf, setSessionsAction, type AttendeeDiscipline, type SessionLogData } from '../study/session-log';
 
 export const PREP_ID = 'setup:prep';
 export const PREP_SECTION = 'prep' as const;
@@ -203,6 +203,27 @@ export const setPrepAction = (data: PrepData) => ({
 export function editPrepAction(latest: Entries, edit: (prep: PrepData) => Partial<PrepData>) {
   const prep = prepOf(latest);
   return setPrepAction({ ...prep, ...edit(prep) });
+}
+
+const psiGapTitle = (item: PrepPsiItem) => `Missing PSI: ${item.label}`;
+
+/** Is this item's gap on the parking lot? Gaps logged before they carried the item's id are known by their title. */
+export const psiGapLogged = (log: SessionLogData, item: PrepPsiItem): boolean =>
+  log.parkingLot.some((p) => (p.psiItemId ? p.psiItemId === item.id : p.category === 'psi-gap' && p.title === psiGapTitle(item)));
+
+/** Puts a PSI item's gap on the parking lot, once. */
+export function logPsiGapAction(latest: Entries, id: string) {
+  const item = prepOf(latest).psiChecklist.find((x) => x.id === id), log = sessionsOf(latest);
+  if (!item || psiGapLogged(log, item)) return null;
+  return setSessionsAction(
+    addParkingLotItem(log, {
+      category: 'psi-gap',
+      title: psiGapTitle(item),
+      detail: item.refDoc ? `Reference: ${item.refDoc}` : 'Flagged during Pre-PHA preparation.',
+      owner: item.owner,
+      psiItemId: item.id,
+    }),
+  );
 }
 
 export const PREP_NODE_PID_KEY = 'prep.pids';
