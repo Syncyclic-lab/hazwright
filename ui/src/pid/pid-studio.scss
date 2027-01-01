@@ -24,6 +24,7 @@ $ink2: var(--hw-ink-2);
 
   &-toolbar-label, &-page-select, &-zoom-readout, &-node-select, &-tool-btn, &-layer-chip, &-segmented button, &-drawer-tabs button, &-selection-bar, &-popover label, &-return-meta { font-size: 12px; }
   &-page-select { min-width: 78px; }
+  &-drawing-no { width: 130px; }
   &-zoom-readout { min-width: 48px; padding: 0 6px; text-align: center; }
   &-node-select { max-width: 190px; }
   &-tool-btn { padding: 0 8px; white-space: nowrap; }

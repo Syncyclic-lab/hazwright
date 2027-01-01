@@ -563,11 +563,12 @@ function pidBlocks(study: Study, section: Section, orient: PageOrientation): Blo
       ),
     ];
     const pageLabel = totalPages > 1 ? ` — Page ${p} of ${totalPages}` : '';
+    const number = doc.drawingNumbers?.[p];
     const nodeSuffix = highlightedNodes.length ? `  |  Highlighted: ${highlightedNodes.join(', ')}` : '';
     out.push({
       type: 'image',
       key: pidImageKey(doc.id, p),
-      caption: `${doc.name}${pageLabel}${nodeSuffix}`,
+      caption: `${number ? `${number}  |  ` : ''}${doc.name}${pageLabel}${nodeSuffix}`,
       docName: doc.name,
       pageNum: p,
     });

@@ -488,7 +488,7 @@ describe('the PDF', () => {
         id: 'setup:pid',
         detail: JSON.stringify({
           version: 1,
-          documents: [{ id: 'doc-1', name: 'PID-100.pdf', pageCount: 1 }],
+          documents: [{ id: 'doc-1', name: 'PID-100.pdf', pageCount: 1, drawingNumbers: { 1: 'D-100-PID-001' } }],
           markups: [{ id: 'm1', docId: 'doc-1', page: 1, kind: 'node-highlight', nodeId: node.id, color: '#2563eb', points: [{ x: 0.1, y: 0.1 }, { x: 0.8, y: 0.2 }], layer: 'nodes', visible: true }],
           bookmarks: [],
           quickLinks: [],
@@ -499,6 +499,8 @@ describe('the PDF', () => {
       }),
     );
 
+    const caption = blocksOf(entries, 'Mixed PDF', '2026-12-30').find((b) => b.type === 'image');
+    expect(caption).toMatchObject({ caption: expect.stringMatching(/^D-100-PID-001  \|  PID-100\.pdf/) });
     const { bytes, pages } = await makeReport(entries, 'Mixed PDF', '2026-12-30', fonts, {
       [pidImageKey('doc-1', 1)]: { png: pngBytes, width: 1200, height: 800 },
     });

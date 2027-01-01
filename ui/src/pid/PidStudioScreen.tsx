@@ -5,11 +5,13 @@ import { api } from '../study/api';
 import { newId } from '../study/columns';
 import { DEFAULT_DEVIATIONS, type Entries, type Entry, type Index } from '../study/model';
 import { drawingRegister, legacyDrawings, type DrawingEdit } from './pid-drawings';
+import { readDrawingNumbers } from './drawing-number';
 import { PidDrawingsTab } from './PidDrawingsTab';
 import * as PS from './pid-studio';
 import type { MarkupKind, MarkupTool, NodeLinetype, NormalizedPoint, PidEdit, PidLayoutMode, PidMarkup, PidNavHistory, PidPhaPin, PidQuickLink, PidStudioData, PidViewport, PinMode } from './pid-studio';
 import { boundsOfNodeMarkups, markupsForNode, pagesWithNode, type PageSize } from './pid-tiled';
 import { PidTiledCanvas, type PidCanvasSelection, type PidDraftStroke } from './pid-tiled-canvas';
+import { Field } from '../shared/Field';
 import { Button } from '../shared/ui';
 import './pid-studio.scss';
 
@@ -319,7 +321,8 @@ export function PidStudioScreen({
   const ingestPdf = async (mode: 'add' | 'relink', name: string, bytes: Uint8Array, filePath?: string, file?: File) => {
     if (mode === 'relink' && !activeDoc) return;
     const task = getDocument({ data: bytes.slice() });
-    const pageCount = (await task.promise).numPages;
+    const opened = await task.promise, pageCount = opened.numPages;
+    const drawingNumbers = await readDrawingNumbers(opened, 4000);
     await task.destroy();
 
     let assetId: string | undefined;
@@ -331,7 +334,7 @@ export function PidStudioScreen({
     const safePath = filePath && !PS.isNetworkPath(filePath) ? filePath : undefined;
     const dataBase64 = !assetId && PS.shouldInlinePdf(bytes.byteLength, safePath) ? PS.bytesToBase64(bytes) : undefined;
     const doc = mode === 'add'
-      ? PS.newPidDocument(name, pageCount, { filePath: assetId ? undefined : safePath, assetId, sizeBytes: bytes.byteLength, dataBase64 })
+      ? PS.newPidDocument(name, pageCount, { filePath: assetId ? undefined : safePath, assetId, sizeBytes: bytes.byteLength, dataBase64, drawingNumbers })
       : activeDoc!;
     setLocalBytes((p) => new Map(p).set(doc.id, bytes));
     if (mode === 'relink') clearMissing(doc.id);
@@ -346,9 +349,19 @@ export function PidStudioScreen({
       onEdit({
         change: 'updateDocument',
         id: doc.id,
-        patch: { filePath: assetId ? undefined : safePath, assetId, pageCount, sizeBytes: bytes.byteLength, dataBase64 },
+        patch: { filePath: assetId ? undefined : safePath, assetId, pageCount, sizeBytes: bytes.byteLength, dataBase64, drawingNumbers: { ...drawingNumbers, ...doc.drawingNumbers } },
       });
     }
+  };
+
+  const [reading, setReading] = useState(false);
+  const readNumbers = async () => {
+    if (!pdfProxy || !activeDoc) return;
+    setReading(true);
+    const numbers = await readDrawingNumbers(pdfProxy).finally(() => setReading(false));
+    const blank = Object.keys(numbers).filter((p) => !activeDoc.drawingNumbers?.[Number(p)]);
+    if (blank.length) onEdit({ change: 'fillDrawingNumbers', id: activeDoc.id, numbers });
+    else setErrMsg('No new drawing numbers could be read from this PDF. Type them in the Drawing no. box.');
   };
 
   const runLoad = async (mode: 'add' | 'relink', list: { name: string; fp?: string; f?: File; load: () => Promise<Uint8Array> }[]) => {
@@ -536,9 +549,15 @@ export function PidStudioScreen({
         <div className="pid-toolbar-group">
           <Button disabled={!activeDoc || page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>◀</Button>
           <select className="pid-page-select" aria-label="Page number" disabled={!activeDoc} value={page} onChange={(e) => setPage(Number(e.target.value))}>
-            {Array.from({ length: pageCount }, (_, i) => <option key={i + 1} value={i + 1}>Page {i + 1} / {pageCount}</option>)}
+            {Array.from({ length: pageCount }, (_, i) => <option key={i + 1} value={i + 1}>Page {i + 1} / {pageCount}{activeDoc?.drawingNumbers?.[i + 1] ? ` · ${activeDoc.drawingNumbers[i + 1]}` : ''}</option>)}
           </select>
           <Button disabled={!activeDoc || page >= pageCount} onClick={() => setPage((p) => Math.min(pageCount, p + 1))}>▶</Button>
+          {activeDoc && (
+            <label className="pid-toolbar-label">
+              Drawing no.
+              <Field key={`${docId}:${page}`} className="pid-drawing-no" label="Drawing no." placeholder={`p.${page}`} value={activeDoc.drawingNumbers?.[page] ?? ''} onCommit={(number) => onEdit({ change: 'setDrawingNumber', id: docId, page, number })} />
+            </label>
+          )}
         </div>
         <div className="pid-toolbar-group">
           <Button disabled={!activeDoc} onClick={() => stepZoom(-1)} aria-label="Zoom out">−</Button>
@@ -591,10 +610,13 @@ export function PidStudioScreen({
                     {!data.documents.length && <p className="pid-drawer-meta">No P&amp;ID PDFs loaded yet. Upload one or more PDF drawings.</p>}
                     {data.documents.map((doc) => (
                       <Card key={doc.id} active={doc.id === docId} title={doc.name} onOpen={() => jumpTo({ docId: doc.id, page: 1, x: 0.5, y: 0.5, zoom })} del={`Remove ${doc.name}`} onDel={() => onEdit({ change: 'removeDocument', id: doc.id })} meta={`${doc.pageCount} ${doc.pageCount === 1 ? 'page' : 'pages'}${doc.assetId ? ' · Embedded in study' : doc.filePath ? ' · Linked file' : ''}`}>
+                        {doc.id === docId && Array.from({ length: doc.pageCount }, (_, i) => i + 1).some((p) => !doc.drawingNumbers?.[p]) && (
+                          <Button disabled={!pdfProxy || reading} title="Reads the number in each title block. What you typed is kept." onClick={() => void readNumbers()}>{reading ? 'Reading…' : 'Read drawing numbers'}</Button>
+                        )}
                         {doc.pageCount > 1 && (
                           <div className="pid-page-pills">
                             {Array.from({ length: doc.pageCount }, (_, i) => i + 1).map((p) => (
-                              <button key={p} type="button" className={doc.id === docId && page === p ? 'is-active' : ''} onClick={() => jumpTo({ docId: doc.id, page: p, x: 0.5, y: 0.5, zoom })}>p.{p}</button>
+                              <button key={p} type="button" className={doc.id === docId && page === p ? 'is-active' : ''} onClick={() => jumpTo({ docId: doc.id, page: p, x: 0.5, y: 0.5, zoom })} title={`Page ${p}`}>{PS.pageLabel(doc, p)}</button>
                             ))}
                           </div>
                         )}
@@ -604,20 +626,20 @@ export function PidStudioScreen({
                 )}
                 {tab === 'bookmarks' && (
                   <>
-                    <Button disabled={!activeDoc} onClick={() => setBmForm((f) => ({ open: !f.open, label: `${activeDoc?.name ?? 'P&ID'} p.${page}`, notes: '' }))}>+ Bookmark current view</Button>
+                    <Button disabled={!activeDoc} onClick={() => setBmForm((f) => ({ open: !f.open, label: `${activeDoc?.name ?? 'P&ID'} ${PS.pageLabel(activeDoc ?? undefined, page)}`, notes: '' }))}>+ Bookmark current view</Button>
                     {bmForm.open && (
                       <div className="pid-inline-form">
                         <TxtField label="Label" v={bmForm.label} set={(label) => setBmForm((f) => ({ ...f, label }))} ph="e.g. Feed Pump Suction (P-101)" />
                         <TxtField label="Notes (optional)" v={bmForm.notes} set={(notes) => setBmForm((f) => ({ ...f, notes }))} ph="Off-page tie-in details" />
                         <div className="pid-form-actions">
                           <Button kind="subtle" onClick={() => setBmForm((f) => ({ ...f, open: false }))}>Cancel</Button>
-                          <Button kind="primary" onClick={() => { if (!docId) return; onEdit({ change: 'addBookmark', bookmark: { id: newId(), label: bmForm.label.trim() || `${activeDoc?.name ?? 'P&ID'} p.${page}`, ...curVp(), nodeId: nodeId || undefined, notes: bmForm.notes.trim() || undefined } }); setBmForm({ open: false, label: '', notes: '' }); }}>Save</Button>
+                          <Button kind="primary" onClick={() => { if (!docId) return; onEdit({ change: 'addBookmark', bookmark: { id: newId(), label: bmForm.label.trim() || `${activeDoc?.name ?? 'P&ID'} ${PS.pageLabel(activeDoc ?? undefined, page)}`, ...curVp(), nodeId: nodeId || undefined, notes: bmForm.notes.trim() || undefined } }); setBmForm({ open: false, label: '', notes: '' }); }}>Save</Button>
                         </div>
                       </div>
                     )}
                     {!data.bookmarks.length && <p className="pid-drawer-meta">Save bookmarks for key equipment or off-page tie-ins, then link them with Quick Links.</p>}
                     {data.bookmarks.map((bm) => (
-                      <Card key={bm.id} title={bm.label} onOpen={() => jumpTo(PS.bookmarkToViewport(bm))} del={`Delete bookmark ${bm.label}`} onDel={() => onEdit({ change: 'removeBookmark', id: bm.id })} meta={`${data.documents.find((d) => d.id === bm.docId)?.name ?? 'Drawing'} · p.${bm.page} · ${Math.round(bm.zoom * 100)}%`} extra={bm.notes} />
+                      <Card key={bm.id} title={bm.label} onOpen={() => jumpTo(PS.bookmarkToViewport(bm))} del={`Delete bookmark ${bm.label}`} onDel={() => onEdit({ change: 'removeBookmark', id: bm.id })} meta={`${data.documents.find((d) => d.id === bm.docId)?.name ?? 'Drawing'} · ${PS.pageLabel(data.documents.find((d) => d.id === bm.docId), bm.page)} · ${Math.round(bm.zoom * 100)}%`} extra={bm.notes} />
                     ))}
                   </>
                 )}
@@ -628,7 +650,7 @@ export function PidStudioScreen({
                       const live = PS.livePin(entries, pin);
                       const ne = entries.get(live.nodeId);
                       return (
-                        <Card key={pin.id} active={sel?.kind === 'pin' && sel.id === pin.id} badge={<span className={`pid-badge is-${pin.pinMode}`}>{pin.pinMode === 'cause' ? 'Cause' : 'Conseq.'}</span>} title={pin.label} onOpen={() => { setSel({ kind: 'pin', id: pin.id }); onSelectPin?.(live); jumpTo(PS.pinToViewport(pin, Math.max(zoom, 1.25))); }} action={<Button kind="subtle" title="Open in Full Worksheet" onClick={() => openFull(live)}>↗</Button>} del={`Remove pin ${pin.label}`} onDel={() => onEdit({ change: 'removePin', id: pin.id })} meta={`${ne?.text ? `${ne.text} · ` : ''}p.${pin.page}`} extra={PS.pinDescription(entries, pin, pinTargetById)} />
+                        <Card key={pin.id} active={sel?.kind === 'pin' && sel.id === pin.id} badge={<span className={`pid-badge is-${pin.pinMode}`}>{pin.pinMode === 'cause' ? 'Cause' : 'Conseq.'}</span>} title={pin.label} onOpen={() => { setSel({ kind: 'pin', id: pin.id }); onSelectPin?.(live); jumpTo(PS.pinToViewport(pin, Math.max(zoom, 1.25))); }} action={<Button kind="subtle" title="Open in Full Worksheet" onClick={() => openFull(live)}>↗</Button>} del={`Remove pin ${pin.label}`} onDel={() => onEdit({ change: 'removePin', id: pin.id })} meta={`${ne?.text ? `${ne.text} · ` : ''}${PS.pageLabel(data.documents.find((d) => d.id === pin.docId), pin.page)}`} extra={PS.pinDescription(entries, pin, pinTargetById)} />
                       );
                     })}
                   </>

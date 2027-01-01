@@ -949,9 +949,9 @@ function SectionChoices({
                 >
                   <option value="0">All pages{selectedDoc ? ` (1–${selectedPageCount})` : ''}</option>
                   <option value="marked">Marked pages only</option>
-                  {Array.from({ length: selectedPageCount }, (_, idx) => (
+                  {selectedDoc && Array.from({ length: selectedPageCount }, (_, idx) => (
                     <option key={idx + 1} value={String(idx + 1)}>
-                      Page {idx + 1}
+                      Page {idx + 1}{selectedDoc.drawingNumbers?.[idx + 1] ? ` · ${selectedDoc.drawingNumbers[idx + 1]}` : ''}
                     </option>
                   ))}
                 </select>
