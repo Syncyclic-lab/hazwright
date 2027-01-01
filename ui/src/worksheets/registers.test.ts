@@ -204,6 +204,15 @@ describe('buildRegisters numbering matches report-content.ts', () => {
 });
 
 describe('Recommendation Register', () => {
+  it('shows the number a recommendation had before the import, in a column of its own', () => {
+    const entries = new Map(buildFixture());
+    const rec = [...entries.values()].find((e) => e.text === 'Add independent LSHH trip')!;
+    entries.set(rec.id, { ...rec, values: { ...rec.values, 'rec.previous_number': '14' } });
+    const reg = buildRegisters(entries);
+    expect(reg.recommendationCustomColumns).toContainEqual({ key: 'rec.previous_number', label: 'Previous number' });
+    expect(reg.recommendations.find((r) => r.ref === 'R1')!.customFields['rec.previous_number']).toBe('14');
+  });
+
   it('aggregates linked causes, worst before/after risk, LOPA gaps, and custom columns', () => {
     const reg = buildRegisters(buildFixture());
     const r1 = reg.recommendations.find((r) => r.ref === 'R1')!;

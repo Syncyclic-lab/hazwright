@@ -15,6 +15,8 @@ import './setup.scss';
 export type SetupProps = {
   entries: Entries;
   send: (action: Action, after?: (patch: Patch) => void) => void;
+  /** For a part saved as one record: builds the action from the study as it is when its turn comes. */
+  change: (build: (latest: Entries) => Action | null) => void;
   files: { saveMatrix: () => void; loadMatrix: () => void };
   onOpenPidStudio?: () => void;
 };

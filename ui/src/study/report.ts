@@ -5,6 +5,7 @@ import type { Entries, Entry } from './model';
 export type Paper = 'letter' | 'a4';
 export type Orientation = 'inherit' | 'portrait' | 'landscape';
 export type TextAlign = 'left' | 'center' | 'right';
+export type SectionDepth = 'full' | 'summary';
 export type SectionKind =
   | 'cover'
   | 'contents'
@@ -19,9 +20,11 @@ export type SectionKind =
   | 'recommendations'
   | 'safeguards'
   | 'signoff'
+  | 'changes'
   | 'attendance'
   | 'parkinglot'
   | 'moc'
+  | 'prior'
   | 'sce'
   | 'attachments'
   | 'checklists'
@@ -32,9 +35,11 @@ export const isRepeatableSection = (kind: SectionKind): boolean =>
   kind === 'text' || kind === 'table' || kind === 'pid' || kind === 'pagebreak';
 
 export const APPENDIX_SECTIONS: readonly Section[] = [
+  { id: 'changes', kind: 'changes', title: 'Changes since last study', text: '', on: true, newPage: true },
   { id: 'attendance', kind: 'attendance', title: 'Team Attendance & Qualification Matrix', text: '', on: true, newPage: true },
   { id: 'parkinglot', kind: 'parkinglot', title: 'Parking Lot & PSI Gaps', text: '', on: true, newPage: true },
   { id: 'moc', kind: 'moc', title: 'Management of Change (MOC) Register', text: '', on: true, newPage: true },
+  { id: 'prior', kind: 'prior', title: 'Prior Recommendations and Incidents', text: '', on: true, newPage: true },
   { id: 'sce', kind: 'sce', title: 'Safety-Critical Equipment (SCE) Register', text: '', on: true, newPage: true },
   { id: 'attachments', kind: 'attachments', title: 'Attachments & Appendices', text: '', on: true, newPage: true },
   { id: 'checklists', kind: 'checklists', title: 'Compliance Checklists', text: '', on: true, newPage: true },
@@ -53,6 +58,10 @@ export type Section = {
   align?: TextAlign;
   pidDocId?: string;
   pidPage?: number;
+  /** Only for `changes`: everything, or the counts alone. */
+  depth?: SectionDepth;
+  /** Only the P&ID pages that carry marks or pins, when no one page is chosen. */
+  pidMarkedOnly?: boolean;
 };
 /** Millimetres. */
 export type Margins = { top: number; bottom: number; left: number; right: number };
@@ -86,7 +95,7 @@ export type ReportOption =
   | 'footer'
   | 'pageNumbers'
   | 'emptyDeviations';
-export type SectionField = 'title' | 'text' | 'on' | 'newPage' | 'orientation' | 'align' | 'pidDocId' | 'pidPage';
+export type SectionField = 'title' | 'text' | 'on' | 'newPage' | 'orientation' | 'align' | 'pidDocId' | 'pidPage' | 'depth';
 
 export type ReportEdit =
   | { change: 'set'; option: ReportOption; value: string }
@@ -170,6 +179,12 @@ export const DETAIL_FIELDS: { key: string; label: string; long?: boolean }[] = [
 ];
 
 export const nodeKey = (node: string) => `node:${node}`;
+/** Holds 'out' when the team leaves an equipment tag out of the SCE register. */
+export const sceTagKey = (tag: string) => `sce:${tag}`;
+
+/** Puts some nodes or tags in the report, or leaves them out: the edits for one step. */
+export const includeEdits = (keys: string[], on: boolean): ReportEdit[] =>
+  keys.map((key) => ({ change: 'detail', key, value: on ? '' : 'out' }));
 
 /**
  * The words that can stand in a header, footer or section, as in `{{client}}`.

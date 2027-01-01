@@ -12,17 +12,23 @@ import { useSyncedText } from '../shared/useSyncedText';
 import { scientific } from '../study/lopa';
 import { methodologiesOf } from '../worksheets/methodologies';
 import { buildIndex, type Entries } from '../study/model';
-import { renderReportPidImages, type RenderedReportImage } from './pid-render';
+import { inTurn } from './in-turn';
+import { notYetSent, type ReportImages } from './pid-pages';
+import { renderReportPidImages } from './pid-render';
 import { pidStudioOf } from '../pid/pid-studio';
 import type { Answer, Ask } from './report-worker';
 import {
-  DETAIL_FIELDS, detailsOf, isRepeatableSection, nodeKey, pictureOf, reportOf,
+  DETAIL_FIELDS, detailsOf, includeEdits, isRepeatableSection, nodeKey, pictureOf, reportOf, sceTagKey,
   type Margins, type Orientation, type Paper, type ReportEdit, type ReportOption, type ReportSetup, type Section, type SectionField, type SectionKind, type Slot, type TextAlign,
 } from '../study/report';
+import { TickList } from './TickList';
 import { ReportAppendicesManager } from './ReportAppendicesManager';
-import { attachmentsOf, revalidationOf, serializeAttachmentsData, type AttachmentsData } from './revalidation';
+import { baselineOf } from './baseline';
+import { mocsOf, priorItemsOf } from '../study/prior';
+import { attachmentsOf, serializeAttachmentsData, type AttachmentsData } from './revalidation';
 import { matrixOf } from '../study/risk';
 import { buildAttendanceMatrix, formatAttendanceMatrixMarkdown, formatParkingLotAppendix, sessionsOf } from '../study/session-log';
+import { TAG_CATEGORIES } from '../study/tags';
 import { buildSceRegister } from '../worksheets/tag-catalog';
 import { Button } from '../shared/ui';
 import './report.scss';
@@ -64,8 +70,10 @@ function useBuilder() {
   const worker = useRef<Worker>(null);
   const waiting = useRef(new Map<number, (answer: Answer) => void>());
   const next = useRef(0);
+  const sent = useRef<ReportImages>({});
 
   useEffect(() => {
+    sent.current = {};
     const started = new Worker(new URL('./report-worker.ts', import.meta.url), { type: 'module' });
     started.onmessage = ({ data }: MessageEvent<Answer>) => {
       waiting.current.get(data.id)?.(data);
@@ -76,11 +84,13 @@ function useBuilder() {
   }, []);
 
   return useMemo(
-    () => (entries: Entries, title: string, images?: Record<string, RenderedReportImage>) =>
+    () => (entries: Entries, title: string, images: ReportImages) =>
       new Promise<Made>((resolve, reject) => {
         const id = ++next.current;
         waiting.current.set(id, (a) => ('error' in a ? reject(a.error) : resolve(a)));
-        worker.current!.postMessage({ id, entries, title, today: today(), images } satisfies Ask);
+        const fresh = notYetSent(images, sent.current);
+        worker.current!.postMessage({ id, entries, title, today: today(), images: fresh, uses: Object.keys(images) } satisfies Ask);
+        sent.current = images;
       }),
     [],
   );
@@ -99,7 +109,8 @@ function Lines({ label, value, onCommit, placeholder }: { label: string; value: 
       onBlur={(e) => {
         if (document.activeElement !== e.currentTarget && text.trim() !== value) onCommit(text.trim());
       }}
-      onKeyDown={(e) => e.key === 'Escape' && setText(value)}
+      // Escape keeps the words and leaves the box, as in every other box (BufferedInput.tsx).
+      onKeyDown={(e) => e.key === 'Escape' && !e.nativeEvent.isComposing && e.currentTarget.blur()}
     />
   );
 }
@@ -158,6 +169,9 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
   const report = reportOf(entries);
   const details = detailsOf(entries);
   const edit = (change: ReportEdit) => send({ do: 'report', edit: change });
+  /** Several edits that are undone together. */
+  const editAll = (label: string, edits: ReportEdit[]) =>
+    send(edits.length === 1 ? { do: 'report', edit: edits[0]! } : { do: 'batch', label, actions: edits.map((e) => ({ do: 'report', edit: e })) });
   const set = (option: ReportOption, value: string) => edit({ change: 'set', option, value });
   const build = useBuilder();
 
@@ -171,7 +185,6 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
     let lopa = 0;
     for (const e of entries.values()) if (e.kind === 'lopa') lopa++;
     const sessionData = sessionsOf(entries);
-    const reval = revalidationOf(entries);
     const sce = buildSceRegister(entries, index).length;
     const checklists = entries.has(CHECKLISTS_ID) ? checklistsOf(entries).checklists.length : 0;
     const bowties = bowtiesOf(entries).diagrams.length;
@@ -185,7 +198,8 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
       safeguards: index.items.safeguard.length,
       sessions: sessionData.sessions.length,
       parkingLot: sessionData.parkingLot.length,
-      mocs: reval.mocs.length,
+      mocs: mocsOf(entries).length,
+      priors: priorItemsOf(entries).length,
       sce,
       checklists,
       bowties,
@@ -263,29 +277,38 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
     });
   };
 
+  // One report is built at a time. An edit stops the one under way, and the edits that
+  // wait behind it are passed over, so quick typing never piles up copies of the drawings.
+  const [takeTurn] = useState(inTurn);
+  const makePdf = (from: Entries, signal?: AbortSignal) =>
+    takeTurn(async () => {
+      signal?.throwIfAborted();
+      const images = await renderReportPidImages(from, signal);
+      signal?.throwIfAborted();
+      return build(from, title, images);
+    });
+
   useEffect(() => {
-    let stale = false;
+    const stop = new AbortController();
     setDrawing(true);
     const timer = setTimeout(() => {
-      void (async () => {
-        try {
-          const images = await renderReportPidImages(entries);
-          if (stale) return;
-          const next = await build(entries, title, images);
-          if (stale) return;
+      makePdf(entries, stop.signal).then(
+        (next) => {
+          if (stop.signal.aborted) return;
           setMade(next);
           setMadeFor(entries);
           setDrawing(false);
           setProblem('');
-        } catch (reason) {
-          if (stale) return;
+        },
+        (reason) => {
+          if (stop.signal.aborted) return;
           setDrawing(false);
           setProblem(`The report could not be built: ${reason}`);
-        }
-      })();
+        },
+      );
     }, 350);
     return () => {
-      stale = true;
+      stop.abort();
       clearTimeout(timer);
     };
   }, [entries, title, build]);
@@ -314,8 +337,7 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
       if (!drawing && made && madeFor === cur) built = made;
       else {
         setSaid('Building the PDF…');
-        const images = await renderReportPidImages(cur);
-        built = await build(cur, title, images);
+        built = await makePdf(cur);
       }
       await api.savePdf(path, built.bytes);
       setSaid(`Saved ${built.pages} ${built.pages === 1 ? 'page' : 'pages'} to ${path}.`);
@@ -350,7 +372,7 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
       const cur = latest.current;
       const suggested = `${safeBaseName(detailsOf(cur).title || title)} report.html`;
       setSaid('Building interactive HTML report…');
-      const [{ makeInteractiveHtmlReport }, { attachmentsOf, formatAttachmentsForReport, revalidationOf }] =
+      const [{ makeInteractiveHtmlReport }, { attachmentsOf, formatAttachmentsForReport }] =
         await Promise.all([import('./export-html'), import('./revalidation')]);
 
       const sessionData = sessionsOf(cur);
@@ -368,7 +390,7 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
         Warnings: row.warningCount > 0 ? `${row.warningCount}` : 'OK',
         'Performance Standard': row.performanceStandard,
       }));
-      const mocRows = revalidationOf(cur).mocs.map((m) => ({
+      const mocRows = mocsOf(cur).map((m) => ({
         'MOC #': m.mocNumber || '—',
         Title: m.title,
         Date: m.date || '—',
@@ -452,12 +474,18 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
         return sectionCounts.recommendations > 0 ? { label: `${sectionCounts.recommendations}` } : { label: 'Empty', empty: true };
       case 'safeguards':
         return sectionCounts.safeguards > 0 ? { label: `${sectionCounts.safeguards}` } : { label: 'Empty', empty: true };
+      case 'changes': {
+        const last = baselineOf(entries);
+        return last ? { label: `${last.rowCount} ${last.rowCount === 1 ? 'row' : 'rows'}` } : { label: 'Empty', empty: true };
+      }
       case 'attendance':
         return sectionCounts.sessions > 0 ? { label: `${sectionCounts.sessions}` } : { label: 'Empty', empty: true };
       case 'parkinglot':
         return sectionCounts.parkingLot > 0 ? { label: `${sectionCounts.parkingLot}` } : { label: 'Empty', empty: true };
       case 'moc':
         return sectionCounts.mocs > 0 ? { label: `${sectionCounts.mocs}` } : { label: 'Empty', empty: true };
+      case 'prior':
+        return sectionCounts.priors > 0 ? { label: `${sectionCounts.priors}` } : { label: 'Empty', empty: true };
       case 'sce':
         return sectionCounts.sce > 0 ? { label: `${sectionCounts.sce}` } : { label: 'Empty', empty: true };
       case 'attachments':
@@ -602,6 +630,7 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
                         isOpen={isOpen}
                         onToggleOpen={(open) => setOpenSectionId((prev) => (open ? section.id : prev === section.id ? null : prev))}
                         edit={edit}
+                        editAll={editAll}
                         attachments={attachments}
                         onSaveAttachments={saveAttachments}
                       />
@@ -805,6 +834,7 @@ function SectionChoices({
   isOpen,
   onToggleOpen,
   edit,
+  editAll,
   attachments,
   onSaveAttachments,
 }: {
@@ -816,6 +846,7 @@ function SectionChoices({
   isOpen: boolean;
   onToggleOpen: (open: boolean) => void;
   edit: (c: ReportEdit) => void;
+  editAll: (label: string, edits: ReportEdit[]) => void;
   attachments: AttachmentsData;
   onSaveAttachments: (next: AttachmentsData) => void;
 }) {
@@ -901,7 +932,7 @@ function SectionChoices({
                 value={section.pidDocId ?? ''}
                 onChange={(e) => {
                   set('pidDocId', e.target.value);
-                  set('pidPage', '0');
+                  if (section.pidPage) set('pidPage', '0');
                 }}
               >
                 <option value="">All uploaded P&amp;IDs ({studio.documents.length})</option>
@@ -912,18 +943,19 @@ function SectionChoices({
                 ))}
               </select>
             </label>
-            {selectedDoc && selectedPageCount > 1 && (
+            {(selectedDoc ? selectedPageCount > 1 : studio.documents.length > 0) && (
               <label>
-                P&amp;ID page
+                P&amp;ID pages
                 <select
-                  aria-label="P&ID page"
-                  value={String(section.pidPage ?? 0)}
+                  aria-label="P&ID pages"
+                  value={section.pidPage ? String(section.pidPage) : section.pidMarkedOnly ? 'marked' : '0'}
                   onChange={(e) => set('pidPage', e.target.value)}
                 >
-                  <option value="0">All pages (1–{selectedPageCount})</option>
-                  {Array.from({ length: selectedPageCount }, (_, idx) => (
+                  <option value="0">All pages{selectedDoc ? ` (1–${selectedPageCount})` : ''}</option>
+                  <option value="marked">Marked pages only</option>
+                  {selectedDoc && Array.from({ length: selectedPageCount }, (_, idx) => (
                     <option key={idx + 1} value={String(idx + 1)}>
-                      Page {idx + 1}
+                      Page {idx + 1}{selectedDoc.drawingNumbers?.[idx + 1] ? ` · ${selectedDoc.drawingNumbers[idx + 1]}` : ''}
                     </option>
                   ))}
                 </select>
@@ -933,6 +965,23 @@ function SectionChoices({
               {studio.documents.length
                 ? `Embeds highlighted P&IDs with visible node highlights, clouds, tags, and pins from P&ID Studio (${studio.markups.length} markups).`
                 : 'No P&ID PDFs attached yet. Upload and highlight P&IDs in P&ID Studio to embed them here.'}
+            </p>
+          </>
+        )}
+
+        {section.kind === 'changes' && (
+          <>
+            <label>
+              How much to show
+              <select aria-label="How much to show" value={section.depth ?? 'full'} onChange={(e) => set('depth', e.target.value)}>
+                <option value="full">Counts and every change, node by node</option>
+                <option value="summary">Counts only</option>
+              </select>
+            </label>
+            <p className="hint">
+              {baselineOf(entries)
+                ? 'Compares this study with the last one, for the nodes ticked under HAZOP worksheets.'
+                : 'No last study is loaded, so this section is left out. Load one under Tools, Revalidation & MOC.'}
             </p>
           </>
         )}
@@ -968,7 +1017,9 @@ function SectionChoices({
           </label>
         )}
 
-        {section.kind === 'hazop' && <Worksheet entries={entries} report={report} edit={edit} />}
+        {section.kind === 'hazop' && <Worksheet entries={entries} report={report} edit={edit} editAll={editAll} />}
+
+        {section.kind === 'sce' && isOpen && <SceTags entries={entries} editAll={editAll} />}
 
         {section.kind === 'text' && <p className="hint">A section with no words is left out of the report.</p>}
         {section.kind === 'table' && <p className="hint">Separate columns with | or Tab. The first line becomes the header row.</p>}
@@ -982,7 +1033,26 @@ function SectionChoices({
   );
 }
 
-function Worksheet({ entries, report, edit }: { entries: Entries; report: ReportSetup; edit: (c: ReportEdit) => void }) {
+/** The tags of the SCE register, by category. The ones unticked are left out of it. */
+function SceTags({ entries, editAll }: { entries: Entries; editAll: (label: string, edits: ReportEdit[]) => void }) {
+  const details = detailsOf(entries);
+  const register = useMemo(() => buildSceRegister(entries, buildIndex(entries), undefined, true), [entries]);
+  if (!register.length) return null;
+  const tags = register.map((r) => ({ id: r.tag, label: r.tag, category: r.category, on: details[sceTagKey(r.tag)] !== 'out' })).sort((a, b) => a.label.localeCompare(b.label));
+  return (
+    <>
+      <p className="hint">Untick a tag to leave it out of the SCE register, here and under Registers.</p>
+      {TAG_CATEGORIES.map((category) => {
+        const ticks = tags.filter((t) => t.category === category);
+        return ticks.length > 0 && (
+          <TickList key={category} name={category} ticks={ticks} onSet={(ids, on) => editAll('change SCE register', includeEdits(ids.map(sceTagKey), on))} />
+        );
+      })}
+    </>
+  );
+}
+
+function Worksheet({ entries, report, edit, editAll }: { entries: Entries; report: ReportSetup; edit: (c: ReportEdit) => void; editAll: (label: string, edits: ReportEdit[]) => void }) {
   const details = detailsOf(entries);
   const tick = (label: string, checked: boolean, onChange: (on: boolean) => void, key = label) => (
     <label key={key} className="tick">
@@ -998,12 +1068,11 @@ function Worksheet({ entries, report, edit }: { entries: Entries; report: Report
           .filter((c) => !c.hidden)
           .map((col) => tick(col.name, !report.leftOutColumns.includes(col.id), (on) => edit({ change: 'column', id: col.id, on }), col.id))}
       </fieldset>
-      <fieldset>
-        <legend>Nodes</legend>
-        {buildIndex(entries).nodes.map((node) =>
-          tick(node.text || 'Unnamed node', details[nodeKey(node.id)] !== 'out', (on) => edit({ change: 'detail', key: nodeKey(node.id), value: on ? '' : 'out' }), node.id),
-        )}
-      </fieldset>
+      <TickList
+        name="Nodes"
+        ticks={buildIndex(entries).nodes.map((node) => ({ id: node.id, label: node.text || 'Unnamed node', on: details[nodeKey(node.id)] !== 'out' }))}
+        onSet={(ids, on) => editAll('change report nodes', includeEdits(ids.map(nodeKey), on))}
+      />
       {tick('List deviations that have no causes', report.emptyDeviations, (on) => edit({ change: 'set', option: 'emptyDeviations', value: String(on) }))}
     </>
   );

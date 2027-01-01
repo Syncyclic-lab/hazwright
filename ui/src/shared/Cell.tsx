@@ -1,10 +1,13 @@
 // One editable cell of the worksheet:
-// Enter saves & steps on; Down+Enter picks earlier wording; Escape restores; Ctrl+E toggles shared scope.
+// Enter and Tab save what was typed & step on; Down first picks earlier wording or a tag;
+// Escape keeps the words and leaves the box; Ctrl+E toggles shared scope.
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { fit } from './fit';
+import { fitSoon } from './fit';
 import { useSyncedText } from './useSyncedText';
+import { breakAtSlashes, withoutBreaks } from './wrap';
 import type { Entry } from '../study/model';
 import { suggestTags, type TagCatalogEntry } from '../study/tags';
+import { activeTagTokenAt, tagToInsert } from './tag-typing';
 
 type Props = {
   cell: string;
@@ -31,18 +34,6 @@ type Props = {
   onFocusText: (text: string) => void;
 };
 
-const TAG_TOKEN_RE = /(?:^|[\s([,;:/])([A-Za-z]{1,5}(?:[-_][0-9A-Za-z]*)?)$/;
-const TAG_START_RE = /^[A-Za-z]/;
-
-function extractActiveTagToken(value: string, cursor: number): { token: string; start: number; end: number } | null {
-  if (cursor < 2 || cursor > value.length) return null;
-  const c = value.charCodeAt(cursor - 1);
-  if (!((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 45 || c === 95)) return null;
-  const match = TAG_TOKEN_RE.exec(value.slice(Math.max(0, cursor - 24), cursor));
-  const token = match?.[1];
-  return token && token.length >= 2 && TAG_START_RE.test(token) ? { token, start: cursor - token.length, end: cursor } : null;
-}
-
 export function step(from: HTMLElement, by: number) {
   const cells = [...document.querySelectorAll<HTMLElement>('[data-cell]')];
   cells[cells.indexOf(from) + by]?.focus();
@@ -63,16 +54,19 @@ export const Cell = memo(
     const skipBlur = useRef(false);
     const isEditing = !props.managedSelection || Boolean(props.editing);
     const dirty = text !== props.value;
+    // Only while it cannot be typed in, so the break points never reach the study.
+    const readOnly = Boolean(props.managedSelection && !isEditing);
+    const shown = readOnly ? breakAtSlashes(text) : text;
     const list = focused && isEditing && dirty && props.suggestions ? props.suggestions(text) : [];
 
     const activeTagToken = useMemo(
-      () => (!focused || !isEditing || list.length > 0 || tagDismissed || !props.tagCatalog?.length ? null : extractActiveTagToken(text, cursorPos)),
+      () => (!focused || !isEditing || list.length > 0 || tagDismissed || !props.tagCatalog?.length ? null : activeTagTokenAt(text, cursorPos)),
       [focused, isEditing, list.length, tagDismissed, props.tagCatalog, text, cursorPos],
     );
 
     const tagList = useMemo(() => {
       const token = activeTagToken?.token;
-      if (!token || token.length < 2 || !TAG_START_RE.test(token) || !props.tagCatalog?.length) return [];
+      if (!token || !props.tagCatalog?.length) return [];
       const matches = suggestTags(token, props.tagCatalog, props.preferredNodeId, 6);
       return matches.length === 1 && matches[0]!.tag === token.toUpperCase() ? [] : matches;
     }, [activeTagToken, props.tagCatalog, props.preferredNodeId]);
@@ -84,8 +78,19 @@ export const Cell = memo(
     };
 
     useLayoutEffect(() => {
-      if (box.current) fit(box.current);
-    }, [text]);
+      if (box.current) fitSoon(box.current);
+    }, [shown]);
+
+    // The cursor moves as the tag is drawn. A frame later would be too late: keys pressed
+    // in between went to the end of the box, and the rest then landed in the middle of them.
+    const cursorAfterTag = useRef<number | null>(null);
+    useLayoutEffect(() => {
+      const at = cursorAfterTag.current;
+      if (at === null) return;
+      cursorAfterTag.current = null;
+      box.current?.focus();
+      box.current?.setSelectionRange(at, at);
+    });
 
     const insertTag = (tag: string) => {
       if (!activeTagToken) return;
@@ -97,10 +102,7 @@ export const Cell = memo(
       setCursorPos(nextCursor);
       props.onDraft(props.cell, nextText);
       props.onFocusText(nextText);
-      requestAnimationFrame(() => {
-        box.current?.focus();
-        box.current?.setSelectionRange(nextCursor, nextCursor);
-      });
+      cursorAfterTag.current = nextCursor;
     };
 
     const commit = (typed: string) => {
@@ -191,19 +193,16 @@ export const Cell = memo(
         setTagChoice((c) => c - 1);
       } else if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) {
         e.preventDefault();
-        if (!e.shiftKey && tagList.length) {
-          insertTag(tagList[Math.max(0, tagChoice)]!.tag);
-          return;
-        }
+        const tag = tagToInsert(e.key, e.shiftKey, tagList, tagChoice);
+        if (tag) return insertTag(tag.tag);
         const picked = choice >= 0 ? list[choice]?.text : undefined;
         commit(picked ?? text);
         skipBlur.current = true;
         step(e.currentTarget, e.shiftKey ? -1 : 1);
-      } else if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && tagList.length && tagChoice >= 0) {
-        e.preventDefault();
-        insertTag(tagList[tagChoice]!.tag);
       } else if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey) {
         e.preventDefault();
+        const tag = tagToInsert(e.key, false, tagList, tagChoice);
+        if (tag) return insertTag(tag.tag);
         const picked = choice >= 0 ? list[choice]?.text : undefined;
         const chosen = picked ?? text;
         if (props.isAdd && chosen.trim()) commit(chosen);
@@ -308,11 +307,11 @@ export const Cell = memo(
           data-dirty={dirty || undefined}
           aria-label={props.label}
           placeholder={props.placeholder}
-          value={text}
-          readOnly={Boolean(props.managedSelection && !isEditing)}
+          value={shown}
+          readOnly={readOnly}
           spellCheck={focused && isEditing}
           onChange={(e) => {
-            const val = e.target.value;
+            const val = withoutBreaks(e.target.value);
             setText(val);
             setChoice(-1);
             setTagChoice(-1);

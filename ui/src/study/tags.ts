@@ -12,18 +12,20 @@ const SIS = setOf('SIS SIF ESD ESDV SDV HS UZ XZ');
 const VALVE = setOf('XV FV LV PV TV AV CV HV ZV UV KV BV GV DV SV MOV SOV AOV POV FCV LCV PCV TCV ACV BDV CKV NRV EFV');
 const EQ1 = setOf('P R E V T C K D H B F M S G A W');
 const EQN = setOf('TK HX HE EX RX PU CP BL FN AG MX FL SEP COL DR VS ST EQ COMP PUMP');
+/** Flame arrestors. By the ISA letters FA would be a flow alarm, but on plants it is the arrestor. */
+const FLAME_ARRESTOR = 'FA';
 const OTHER = setOf('BPCS DCS PLC UPS MCC SWG GEN PKG SKD UTL FLR INC');
 const ISA_V = setOf('A B D E F G H I J K L M P Q R S T U V W X Y Z');
 const ISA_FN = /^(?:[DFQ])?(?:T|IT|IC|C|I|R|RC|E|G|Y|K|A|AH|AL|AHH|ALL|AHL|S|SH|SL|SHH|SLL|SHL|V|CV|SO|SC)$/;
 
-const isIsa = (p: string) => p.length >= 2 && p.length <= 5 && !RELIEF.has(p) && !SIS.has(p) && !EQN.has(p) && !OTHER.has(p) && ISA_V.has(p[0]) && ISA_FN.test(p.slice(1));
-const isKnown = (p: string, sep: boolean) => !REJECTED.has(p) && (p.length === 1 ? sep && EQ1.has(p) : RELIEF.has(p) || SIS.has(p) || VALVE.has(p) || EQN.has(p) || OTHER.has(p) || isIsa(p));
+const isIsa = (p: string) => p !== FLAME_ARRESTOR && p.length >= 2 && p.length <= 5 && !RELIEF.has(p) && !SIS.has(p) && !EQN.has(p) && !OTHER.has(p) && ISA_V.has(p[0]) && ISA_FN.test(p.slice(1));
+const isKnown = (p: string, sep: boolean) => !REJECTED.has(p) && (p.length === 1 ? sep && EQ1.has(p) : RELIEF.has(p) || SIS.has(p) || VALVE.has(p) || EQN.has(p) || OTHER.has(p) || p === FLAME_ARRESTOR || isIsa(p));
 
 function classify(p: string): [TagCategory, boolean] {
   if (RELIEF.has(p)) return ['Relief/PSV', false];
   if (SIS.has(p)) return ['SIS/Interlock', false];
   if (VALVE.has(p)) return ['Valve', /^(?:[FLPTA]V|[FLPTA]CV|XV|ZV)$/.test(p)];
-  if (EQ1.has(p) || EQN.has(p)) return ['Rotating/Fixed Equipment', false];
+  if (EQ1.has(p) || EQN.has(p) || p === FLAME_ARRESTOR) return ['Rotating/Fixed Equipment', false];
   if (p === 'BPCS' || p === 'DCS' || p === 'PLC') return ['BPCS/Control', false];
   if (isIsa(p)) {
     const r = p.slice(1).replace(/^[DFQ](?=[A-Z])/, '');
@@ -83,7 +85,7 @@ const ROTATING_EQ = setOf('P PU PUMP K CP COMP BL FN AG MX');
 
 /**
  * Extracts credited safeguard / IPL device tags from a safeguard or LOPA layer description.
- * When the text names at least one valve, instrument, or relief tag, equipment tags that
+ * When the text names at least one valve, instrument, relief or flame arrestor tag, equipment tags that
  * only appear after location prepositions ("on", "at", "in", "of") are excluded so the
  * protected vessel/equipment (e.g. "PSV-101 relief on V-101") is not credited as a safeguard.
  * Rotating/agitation equipment tags (P, PU, PUMP, K, CP, COMP, BL, FN, AG, MX) after "of"
@@ -107,7 +109,7 @@ export function extractSafeguardTags(text: string): string[] {
     for (const part of s.includes('/') ? s.split('/').filter(Boolean) : [s]) {
       const tag = `${p}-${num}${part}`;
       const parsed = parseTagLoop(tag);
-      if (PROTECTIVE_CATEGORIES.has(parsed.category)) hasProtective = true;
+      if (PROTECTIVE_CATEGORIES.has(parsed.category) || p === FLAME_ARRESTOR) hasProtective = true;
       occurrences.push({ tag, parsed, afterPrep });
     }
   }
@@ -145,8 +147,13 @@ export const lopaSheets = (entries: Entries) => {
 export type TagSourceKind = 'node' | 'cause' | 'safeguard' | 'recommendation' | 'lopa' | 'pid';
 export type TagCatalogEntry = { tag: string; parsed: ParsedTag; count: number; nodeIds: string[]; inPid: boolean; sources: TagSourceKind[] };
 
+/**
+ * Tags that start with what was typed, by tag (`psv 2`), by loop (`F-110` finds FIC-110) or by
+ * loop number. Ordinary words such as “alarm” or “valve” are not a way to ask for a tag.
+ */
 export function suggestTags(query: string, catalog: TagCatalogEntry[], preferredNodeId?: string, limit = 10): TagCatalogEntry[] {
-  const nq = query.trim().toUpperCase().replace(/[\s_]+/g, '-'), rq = query.trim().toUpperCase(), cq = nq.replace(/-/g, '');
+  const nq = query.trim().toUpperCase().replace(/[\s_]+/g, '-'), cq = nq.replace(/-/g, '');
+  const digits = /^\d+$/.test(nq);
   const out: { e: TagCatalogEntry; r: number; l: number }[] = [];
   for (const e of catalog) {
     let r = 0;
@@ -154,7 +161,7 @@ export function suggestTags(query: string, catalog: TagCatalogEntry[], preferred
       const ct = e.tag.replace(/-/g, '');
       if (e.tag === nq || ct === cq) r = 0;
       else if (e.tag.startsWith(nq) || ct.startsWith(cq)) r = 1;
-      else if (e.tag.includes(nq) || e.parsed.family.includes(nq) || e.parsed.loopNumber.includes(rq) || e.parsed.category.toUpperCase().includes(rq)) r = 2;
+      else if (e.parsed.family.startsWith(nq) || (digits && e.parsed.loopNumber.startsWith(nq))) r = 2;
       else continue;
     }
     out.push({ e, r, l: preferredNodeId && e.nodeIds.includes(preferredNodeId) ? (e.inPid ? 0 : 1) : e.inPid ? 2 : 3 });

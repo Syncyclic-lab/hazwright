@@ -168,7 +168,7 @@ try {
 
   // The node header folds down to one line, and Enter skips the folded boxes.
   const intent = async () => (await driver.findElements(By.css('[aria-label="Design intent"]'))).length;
-  // An earlier run that stopped half way may have left it folded: the choice is kept.
+  // It starts folded, and the button opens it. An earlier run may have left it open: the choice is kept.
   if (!(await intent())) await driver.findElement(By.css('button[aria-label="Node details"]')).click();
   await driver.findElement(By.css('button[aria-label="Node details"]')).click();
   assert.equal(await intent(), 0);
@@ -616,6 +616,10 @@ try {
   await type('FAILSAVE pump trips', Key.ENTER);
   await pause();
   assert.match(await notice(), /FAILSAVE pump trips/, 'the words are still shown');
+  await driver.executeScript(() => {
+    if (!document.querySelector('[aria-label="Design intent"]')) document.querySelector('button[aria-label="Node details"]').click();
+  });
+  await driver.wait(until.elementLocated(By.css('[aria-label="Design intent"]')), 5000);
   await driver.executeScript(() => document.querySelector('[aria-label="Design intent"]').focus());
   await type(' too', Key.ENTER);
   await pause();

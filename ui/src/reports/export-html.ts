@@ -6,9 +6,11 @@ import { asChance, causeOf, frequencyWords, KEY, layerInput, notCounted, rowsOf,
 import { METHOD_CODE_LABELS, cellDisplayText, computeRpn, methodologiesOf, resolveRiskStage, rpnBand, type RiskAssessment } from '../worksheets/methodologies';
 import { linkedItems, type Entries, type ItemKind } from '../study/model';
 import { normHex } from '../study/ooxml';
-import { columnText, lettered, read, reportColumns, studyCountLabel } from './report-content';
+import { columnText, lettered, priorBlocks, read, reportColumns, studyCountLabel } from './report-content';
 import { rankAt, ratingOf, textOn, type Matrix, type RiskLevel } from '../study/risk';
 import { formatIndependenceJustification } from '../study/tags';
+import type { Block } from './report-blocks';
+import { changesBlocks } from './report-changes';
 
 export type SceAppendixRow = Record<string, string | undefined>;
 export type MocAppendixRow = Record<string, string | undefined>;
@@ -61,6 +63,21 @@ function renderObjTable(rows: Record<string, string | undefined>[], pref: string
   if (!keys.length) return '<p class="muted">No records included.</p>';
   const lbl = (k: string) => k.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').replace(/^./, (c) => c.toUpperCase());
   return `<div class="table-wrap"><table class="data-table"><thead><tr>${ths(keys.map(lbl))}</tr></thead><tbody>${rows.map((r) => `<tr>${tds(keys.map((k) => r[k] ?? ''))}</tr>`).join('')}</tbody></table></div>`;
+}
+
+/** Report blocks as HTML: headings, words and tables, which is all the sections shown this way use. */
+function blocksHtml(blocks: Block[]): string {
+  return blocks.map((b) => {
+    if (b.type === 'heading') return b.level === 2 ? `<h2 class="card-title" style="margin:20px 0 8px">${esc(b.text)}</h2>` : `<h3 class="md-heading">${esc(b.text)}</h3>`;
+    if (b.type === 'text') return `<p class="md-para pre-wrap${b.muted ? ' muted' : ''}">${esc(b.text)}</p>`;
+    if (b.type !== 'table') return '';
+    const body = b.rows.map((row) => `<tr>${row.cells.map((c) => {
+      if (c.cont) return '';
+      const runs = c.runs.map((r) => `<div${r.muted ? ' class="muted"' : ''}${r.color ? ` style="color:${hex(r.color)}"` : ''}>${r.bold ? `<strong>${esc(r.text)}</strong>` : esc(r.text)}</div>`).join('');
+      return `<td${c.span && c.span > 1 ? ` rowspan="${c.span}"` : ''} class="pre-wrap"${c.fill ? ` style="background:${hex(c.fill)}"` : ''}>${runs}</td>`;
+    }).join('')}</tr>`).join('');
+    return `<div class="table-wrap"><table class="data-table">${b.head ? `<thead><tr>${ths(b.head)}</tr></thead>` : ''}<tbody>${body}</tbody></table></div>`;
+  }).join('');
 }
 
 const fmtVal = (v: number | null, s: LopaSetup) => (v === null || !Number.isFinite(v) ? '—' : s.numbers === 'factor' ? frequencyWords(v, 'factor') : `${scientific(v)} /yr`);
@@ -286,7 +303,11 @@ export function makeInteractiveHtmlReport(entries: Entries, studyTitle: string, 
   if (extras.parkingLotMarkdown?.trim()) apps.push({ id: 'appendix-parking-lot', title: 'PSI & Parking Lot', html: renderMd(extras.parkingLotMarkdown) });
   if (extras.sceRows?.length) apps.push({ id: 'appendix-sce', title: 'Safety-Critical Elements (SCE)', html: renderObjTable(extras.sceRows, ['tag', 'name', 'criticality', 'performanceStandard', 'linkedSafeguard', 'notes']) });
   if (extras.mocRows?.length) apps.push({ id: 'appendix-moc', title: 'Management of Change (MOC)', html: renderObjTable(extras.mocRows, ['mocNumber', 'title', 'status', 'owner', 'linkedRef', 'notes']) });
+  const prior = report.sections.find((s) => s.kind === 'prior'), priorHtml = prior?.on === false ? '' : blocksHtml(priorBlocks(study));
+  if (priorHtml) apps.push({ id: 'appendix-prior', title: prior?.title || 'Prior Recommendations and Incidents', html: priorHtml });
   extras.extraAppendices?.forEach((ex, i) => apps.push({ id: `appendix-extra-${i + 1}`, title: ex.title || `Appendix ${i + 1}`, html: renderMd(ex.content) }));
+
+  const changes = report.sections.find((s) => s.kind === 'changes'), changesHtml = changes?.on === false ? '' : blocksHtml(changesBlocks(study, changes?.depth ?? 'full'));
 
   const metaFacts = ([['Client', words.client ?? ''], ['Site / Unit', words.site ?? ''], ['Project No.', words.project ?? ''], ['Revision', words.revision ?? ''], ['Date', words.date ?? today], ['Facilitator', words.facilitator ?? ''], ['Scribe', words.scribe ?? '']] as [string, string][]).filter(([, v]) => v.trim());
   const title = words.title || studyTitle || 'HAZOP / LOPA Study Report';
@@ -298,7 +319,7 @@ export function makeInteractiveHtmlReport(entries: Entries, studyTitle: string, 
 
   return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/><title>${esc(title)} — Interactive Report</title><style>${CSS(accent, accentInk)}</style></head><body>` +
     `<header class="report-header"><div class="report-header-inner"><div class="report-kicker">Process Hazard Analysis — Interactive Client Report</div><h1 class="report-title">${esc(title)}</h1>${words.subtitle ? `<p class="report-subtitle">${esc(words.subtitle)}</p>` : ''}${metaFacts.length ? `<div class="meta-strip">${metaFacts.map(([k, v]) => `<span class="meta-item"><strong>${esc(k)}:</strong>${esc(v)}</span>`).join('')}</div>` : ''}</div></header>` +
-    `<nav class="nav-bar" aria-label="Report sections"><div class="nav-inner"><div class="tabs" role="tablist">${tabBtn('summary', 'Executive Summary', undefined, true)}${tabBtn('hazop', 'HAZOP Scenarios', scenCount)}${tabBtn('actions', 'Action Register', actCount)}${tabBtn('lopa', 'LOPA Summary', sheets.length)}${checklists.length ? tabBtn('checklists', 'Checklists', checklists.length) : ''}${diagrams.length ? tabBtn('bowties', 'Bowties', diagrams.length) : ''}${assessments.length ? tabBtn('methodologies', 'Methodologies', assessments.length) : ''}${apps.length ? tabBtn('appendices', 'Appendices', apps.length) : ''}</div><button type="button" class="print-btn" id="hw-print-btn">Print / Save PDF</button></div></nav>` +
+    `<nav class="nav-bar" aria-label="Report sections"><div class="nav-inner"><div class="tabs" role="tablist">${tabBtn('summary', 'Executive Summary', undefined, true)}${tabBtn('hazop', 'HAZOP Scenarios', scenCount)}${tabBtn('actions', 'Action Register', actCount)}${tabBtn('lopa', 'LOPA Summary', sheets.length)}${changesHtml ? tabBtn('changes', 'Changes') : ''}${checklists.length ? tabBtn('checklists', 'Checklists', checklists.length) : ''}${diagrams.length ? tabBtn('bowties', 'Bowties', diagrams.length) : ''}${assessments.length ? tabBtn('methodologies', 'Methodologies', assessments.length) : ''}${apps.length ? tabBtn('appendices', 'Appendices', apps.length) : ''}</div><button type="button" class="print-btn" id="hw-print-btn">Print / Save PDF</button></div></nav>` +
     `<main class="main"><div class="filter-bar" id="hw-filter-bar"><input type="search" id="hw-search" placeholder="Search scenarios, causes, recommendations, LOPA..." aria-label="Search report"/>` +
     sel('hw-filter-node', 'Filter by node', 'All Nodes', nodes.map(({ node, number }) => [node.id, `${number}. ${node.text}`.trim()])) +
     sel('hw-filter-risk', 'Filter by priority or risk band', 'All Risk Bands / Priorities', [...priSet].map((r) => [r.toLowerCase(), r])) +
@@ -311,6 +332,7 @@ export function makeInteractiveHtmlReport(entries: Entries, studyTitle: string, 
     panelTbl('hazop', 'HAZOP Scenarios', 'hw-scenarios-table', ['No.', 'Node', 'Deviation', 'Cause', ...causeSideCols.map((c) => c.name), 'Consequence', preLbl, 'Safeguards', postLbl, 'Recommendations', 'LOPA Notes', ...rightExtraCols.map((c) => c.name)], scenBodies, 'No HAZOP scenarios recorded.', true) +
     panelTbl('actions', 'Action Register', 'hw-actions-table', ['Ref', 'Recommendation', 'Priority', 'Owner', 'Status', 'Due Date', 'Closure Date', 'Closure Notes', 'Linked Causes', 'Nodes', 'LOPA Status'], actRows, 'No recommendations recorded.') +
     panelTbl('lopa', 'LOPA Summary', 'hw-lopa-table', ['Sheet', 'Title', 'Cause Ref', 'Consequence', 'Severity', 'Initiating Event', 'Frequency', 'Target', 'Counted Layers', 'Mitigated', 'Verdict', 'SIL Band', 'Warnings / Notes'], lopaRows, 'No LOPA sheets recorded in this study.') +
+    `${changesHtml ? `<section class="tab-panel" data-panel="changes"><div class="card"><div class="card-head"><h2 class="card-title">${esc(changes?.title || 'Changes since last study')}</h2></div>${changesHtml}</div></section>` : ''}` +
     `${checklists.length ? `<section class="tab-panel" data-panel="checklists">${checklistsHtml}</section>` : ''}` +
     `${diagrams.length ? `<section class="tab-panel" data-panel="bowties">${bowtiesHtml}</section>` : ''}` +
     `${assessments.length ? `<section class="tab-panel" data-panel="methodologies">${methodologiesHtml}</section>` : ''}` +

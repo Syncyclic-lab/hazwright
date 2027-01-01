@@ -37,7 +37,11 @@ export const defaultLayerForKind = (k: MarkupKind): MarkupLayer =>
   k === 'node-highlight' ? 'nodes' : k === 'flow-arrow' ? 'flow' : k === 'tag' ? 'tags' : 'notes';
 
 export type NormalizedPoint = { x: number; y: number };
-export type PidDocument = { id: string; name: string; filePath?: string; assetId?: string; pageCount: number; dataBase64?: string; sizeBytes?: number };
+export type PidDocument = {
+  id: string; name: string; filePath?: string; assetId?: string; pageCount: number; dataBase64?: string; sizeBytes?: number;
+  /** Page -> the drawing number on it, read from its title block or typed. */
+  drawingNumbers?: Record<number, string>;
+};
 export type PidMarkup = {
   id: string; docId: string; page: number; kind: MarkupKind; nodeId?: string; color: string;
   linetype?: NodeLinetype; points: NormalizedPoint[]; text?: string; strokeWidth?: number; layer: MarkupLayer; visible?: boolean;
@@ -62,6 +66,9 @@ export type PidEdit =
   | { change: 'addDocument'; document: PidDocument }
   | { change: 'updateDocument'; id: string; patch: Patch<PidDocument> }
   | { change: 'removeDocument'; id: string }
+  | { change: 'setDrawingNumber'; id: string; page: number; number: string }
+  /** Numbers read from the pages: they fill blanks and never replace what was typed. */
+  | { change: 'fillDrawingNumbers'; id: string; numbers: Record<number, string> }
   | { change: 'addMarkup'; markup: PidMarkup }
   | { change: 'updateMarkup'; id: string; patch: Patch<PidMarkup> }
   | { change: 'removeMarkup'; id: string }
@@ -141,6 +148,10 @@ export const sanitizePidStudioForSave = (data: PidStudioData, maxBytes = MAX_INL
   }),
 });
 
+/** True when a stroke is only a slip of the mouse. A loop that ends where it began is not. */
+export const isStrayStroke = (pts: readonly NormalizedPoint[]): boolean =>
+  !pts.some((p) => Math.hypot(p.x - pts[0]!.x, p.y - pts[0]!.y) >= 0.006);
+
 export const clamp01 = (v: number): number => (Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0);
 export const normalizePoint = (px: number, py: number, w: number, h: number): NormalizedPoint => ({ x: w > 0 ? clamp01(px / w) : 0, y: h > 0 ? clamp01(py / h) : 0 });
 export const denormalizePoint = (p: NormalizedPoint, w: number, h: number) => ({ x: clamp01(p.x) * w, y: clamp01(p.y) * h });
@@ -159,6 +170,14 @@ export function applyPidEdit(d: PidStudioData, e: PidEdit): PidStudioData {
       return { ...d, documents: d.documents.some((x) => x.id === e.document.id) ? d.documents.map((x) => (x.id === e.document.id ? e.document : x)) : [...d.documents, e.document] };
     case 'updateDocument':
       return { ...d, documents: d.documents.map((x) => (x.id === e.id ? { ...x, ...e.patch } : x)) };
+    case 'setDrawingNumber':
+      return { ...d, documents: d.documents.map((x) => {
+        if (x.id !== e.id) return x;
+        const { [e.page]: _, ...rest } = x.drawingNumbers ?? {}, number = e.number.trim();
+        return { ...x, drawingNumbers: number ? { ...rest, [e.page]: number } : rest };
+      }) };
+    case 'fillDrawingNumbers':
+      return { ...d, documents: d.documents.map((x) => (x.id === e.id ? { ...x, drawingNumbers: { ...e.numbers, ...x.drawingNumbers } } : x)) };
     case 'removeDocument': {
       const bms = new Set(d.bookmarks.filter((b) => b.docId === e.id).map((b) => b.id));
       return {
@@ -206,6 +225,9 @@ export function applyPidEdit(d: PidStudioData, e: PidEdit): PidStudioData {
       return { ...d, drawings: applyDrawingEdit(d.drawings ?? e.legacy ?? [], e.edit) };
   }
 }
+
+/** What to call a page: its drawing number, or "p.2" when it has none. */
+export const pageLabel = (doc: Pick<PidDocument, 'drawingNumbers'> | undefined, page: number): string => doc?.drawingNumbers?.[page] || `p.${page}`;
 
 export const MAX_NAV_HISTORY = 50;
 export const emptyNavHistory = (init?: PidViewport): PidNavHistory => (init ? { entries: [init], index: 0 } : { entries: [], index: -1 });

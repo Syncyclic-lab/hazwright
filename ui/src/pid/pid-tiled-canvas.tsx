@@ -2,10 +2,11 @@ import Konva from 'konva';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { useEffect, useRef, useState } from 'react';
 import {
-  buildRevisionCloudPath, DEFAULT_FLOW_COLOR, DEFAULT_NOTE_COLOR, denormalizePoint, normalizePoint,
+  DEFAULT_FLOW_COLOR, DEFAULT_NOTE_COLOR, normalizePoint,
   REDLINE_COLOR, type MarkupTool, type NodeLinetype, type NormalizedPoint, type PidMarkup, type PidPhaPin, type PidQuickLink,
 } from './pid-studio';
-import { computeVisibleTiles, linetypeDashArray, MAX_CACHED_TILES, TILE_SIZE, TileCache, type PageSize } from './pid-tiled';
+import { markupShapes, pagePixels as sDim, PID_FONT, pinShapes, quickLinkShapes, type PidShape } from './pid-shapes';
+import { computeVisibleTiles, MAX_CACHED_TILES, TILE_SIZE, TileCache, type PageSize } from './pid-tiled';
 
 export type PidCanvasSelection = { kind: 'markup'; id: string } | { kind: 'quicklink'; id: string } | { kind: 'pin'; id: string } | null;
 export type PidDraftStroke = { kind: 'node-highlight' | 'flow-arrow' | 'cloud' | 'callout'; points: NormalizedPoint[] };
@@ -23,9 +24,7 @@ export type PidTiledCanvasProps = {
   onCompleteDraft: (draft: PidDraftStroke) => void;
 };
 
-const FONT = 'IBM Plex Sans, Segoe UI, sans-serif', ACC = '#0f6cbd';
 const clampZ = (z: number) => (!Number.isFinite(z) || z <= 0 ? 1 : Math.max(0.25, Math.min(6, Math.round(z * 100) / 100)));
-const sDim = (ps: PageSize, z: number) => [Math.max(1, Math.round(ps.width * z)), Math.max(1, Math.round(ps.height * z))] as const;
 
 function wire(node: Konva.Node, on: boolean, click?: () => void, hover?: (h: boolean) => void) {
   if (!on) return void node.listening(false);
@@ -36,50 +35,32 @@ function wire(node: Konva.Node, on: boolean, click?: () => void, hover?: (h: boo
   if (hover) { node.on('mouseenter', () => hover(true)); node.on('mouseleave', () => hover(false)); }
 }
 
-function mkLabel(x: number, y: number, text: string, tag: Konva.TagConfig, txtCfg: Konva.TextConfig, opacity = 1) {
-  const l = new Konva.Label({ x, y, opacity }), t = new Konva.Text({ text, fontFamily: FONT, fontStyle: 'bold', ...txtCfg });
-  l.add(new Konva.Tag(tag), t); l.offset({ x: t.width() / 2, y: t.height() / 2 });
-  return l;
+const shadowOf = (s: PidShape) => (s.shadow ? { shadowColor: s.shadow.color, shadowBlur: s.shadow.blur, shadowOffsetY: s.shadow.y ?? 0, shadowOpacity: s.shadow.opacity ?? 1 } : {});
+
+function shapeNode(s: PidShape): Konva.Shape | Konva.Label {
+  const common = { opacity: s.opacity ?? 1, listening: s.hit !== 0, ...shadowOf(s) };
+  switch (s.shape) {
+    case 'line':
+      return new Konva.Line({ ...common, points: s.points.flatMap((p) => [p.x, p.y]), stroke: s.stroke, strokeWidth: s.width, dash: s.dash, closed: s.closed, fill: s.fill, lineCap: 'round', lineJoin: 'round', hitStrokeWidth: s.hit });
+    case 'path':
+      return new Konva.Path({ ...common, data: s.data, stroke: s.stroke, strokeWidth: s.width, fill: s.fill, lineCap: 'round', lineJoin: 'round', hitStrokeWidth: s.hit });
+    case 'circle':
+      return new Konva.Circle({ ...common, x: s.x, y: s.y, radius: s.radius, fill: s.fill, stroke: s.stroke, strokeWidth: s.width, dash: s.dash });
+    case 'label': {
+      const l = new Konva.Label({ x: s.x, y: s.y }), t = new Konva.Text({ text: s.text, fontFamily: PID_FONT, fontStyle: 'bold', fontSize: s.fontSize, fill: s.color, padding: s.padding });
+      l.add(new Konva.Tag({ ...shadowOf(s), fill: s.fill, stroke: s.stroke, strokeWidth: s.width, cornerRadius: s.radius }), t); l.offset({ x: t.width() / 2, y: t.height() / 2 });
+      return l;
+    }
+    case 'text':
+      return new Konva.Text({ ...common, x: s.x, y: s.y, text: s.text, fontFamily: PID_FONT, fontSize: s.fontSize, fontStyle: 'bold', fill: s.color, align: 'center', verticalAlign: 'middle', width: s.boxWidth, height: s.boxWidth, offsetX: s.boxWidth / 2, offsetY: s.boxWidth / 2 });
+  }
 }
 
-function buildMarkupNode(
-  m: PidMarkup, sw: number, sh: number, zoom: number,
-  o: { draft?: boolean; sel?: boolean; act?: boolean; dim?: boolean; hit?: boolean; onClick?: () => void; onHover?: (h: boolean) => void },
-): Konva.Shape | Konva.Group | null {
-  const { draft = false, sel = false, act = false, dim = false, hit = false } = o;
-  const pts = m.points.map((p) => denormalizePoint(p, sw, sh)), p0 = pts[0], pN = pts[pts.length - 1];
-  const opacity = dim ? 0.25 : 1, hi = sel || act, shCol = sel ? ACC : act ? m.color : undefined;
-  let out: Konva.Shape | Konva.Group | null = null;
-
-  if (m.kind === 'node-highlight' && pts.length >= 2) {
-    const flat = pts.flatMap((p) => [p.x, p.y]), bw = (m.strokeWidth ?? 14) * zoom, w = act ? bw + Math.max(3, 2 * zoom) : bw;
-    const g = new Konva.Group({ opacity });
-    if (hi && !draft) g.add(new Konva.Line({ points: flat, stroke: sel ? ACC : m.color, strokeWidth: w + 6, opacity: sel ? 0.35 : 0.22, lineCap: 'round', lineJoin: 'round', listening: false }));
-    g.add(new Konva.Line({ points: flat, stroke: m.color, strokeWidth: w, opacity: act ? 0.56 : 0.38, lineCap: 'round', lineJoin: 'round', dash: linetypeDashArray(m.linetype, zoom), hitStrokeWidth: Math.max(18, w), shadowColor: shCol, shadowBlur: sel ? 10 : act ? 12 : 0, shadowOpacity: hi ? 0.8 : 0 }));
-    out = g;
-  } else if (m.kind === 'flow-arrow' && pts.length >= 2) {
-    const sc = Math.max(0.8, zoom);
-    out = new Konva.Arrow({ points: [p0.x, p0.y, pN.x, pN.y], stroke: m.color, fill: m.color, strokeWidth: ((m.strokeWidth ?? 3) + (act ? 1 : 0)) * sc, pointerLength: 12 * sc, pointerWidth: 10 * sc, lineCap: 'round', lineJoin: 'round', hitStrokeWidth: 16, opacity, shadowColor: shCol, shadowBlur: hi ? 8 : 0, shadowOpacity: hi ? 0.85 : 0 });
-  } else if (m.kind === 'cloud' && pts.length >= 2) {
-    const data = buildRevisionCloudPath(m.points, sw, sh);
-    if (data) {
-      const g = new Konva.Group({ opacity });
-      g.add(new Konva.Path({ data, fill: m.color, opacity: 0.08, listening: false }), new Konva.Path({ data, stroke: m.color, strokeWidth: act ? 3 : 2.2, hitStrokeWidth: 14, shadowColor: shCol, shadowBlur: hi ? 8 : 0 }));
-      out = g;
-    }
-  } else if (m.kind === 'callout' && pts.length >= 2) {
-    const g = new Konva.Group({ opacity });
-    g.add(
-      new Konva.Line({ points: [p0.x, p0.y, pN.x, pN.y], stroke: m.color, strokeWidth: act ? 2.6 : 2, hitStrokeWidth: 12 }),
-      new Konva.Circle({ x: p0.x, y: p0.y, radius: 3.5, fill: m.color }),
-      mkLabel(pN.x, pN.y, m.text || (draft ? 'Note…' : 'Note'), { fill: '#fff', stroke: sel ? ACC : m.color, strokeWidth: hi ? 2.4 : 1.8, cornerRadius: 4, shadowColor: shCol ?? 'rgba(0,0,0,0.12)', shadowBlur: hi ? 8 : 4, shadowOffsetY: 1 }, { fontSize: 12, fill: '#18212d', padding: 6 }),
-    );
-    out = g;
-  } else if (m.kind === 'tag' && p0) {
-    out = mkLabel(p0.x, p0.y, m.text || 'TAG', { fill: '#fef3c7', stroke: sel ? ACC : m.color, strokeWidth: hi ? 2.5 : 1.8, cornerRadius: 11, shadowColor: shCol, shadowBlur: hi ? 8 : 0 }, { fontSize: 11, fill: m.color, padding: 5 }, opacity);
-  }
-  if (out) wire(out, hit && !draft, o.onClick, o.onHover);
-  return out;
+function groupOf(shapes: PidShape[], opacity = 1): Konva.Group | null {
+  if (!shapes.length) return null;
+  const g = new Konva.Group({ opacity });
+  g.add(...shapes.map(shapeNode));
+  return g;
 }
 
 export function PidTiledCanvas(props: PidTiledCanvasProps) {
@@ -137,7 +118,7 @@ export function PidTiledCanvas(props: PidTiledCanvasProps) {
       if (d) {
         const cur = latestRef.current, [dw, dh] = sDim(cur.pageSize, cur.zoom);
         const color = d.kind === 'node-highlight' ? cur.activeColor : d.kind === 'cloud' ? REDLINE_COLOR : d.kind === 'flow-arrow' ? DEFAULT_FLOW_COLOR : DEFAULT_NOTE_COLOR;
-        const n = buildMarkupNode({ id: '__draft__', docId: cur.docId, page: cur.page, kind: d.kind, color, linetype: d.kind === 'node-highlight' ? cur.activeLinetype : undefined, points: d.points, strokeWidth: d.kind === 'node-highlight' ? 14 : 3, layer: 'nodes' }, dw, dh, cur.zoom, { draft: true });
+        const n = groupOf(markupShapes({ id: '__draft__', docId: cur.docId, page: cur.page, kind: d.kind, color, linetype: d.kind === 'node-highlight' ? cur.activeLinetype : undefined, points: d.points, strokeWidth: d.kind === 'node-highlight' ? 14 : 3, layer: 'nodes' }, dw, dh, cur.zoom, { draft: true }));
         if (n) draftGroup.add(n);
       }
       markup.batchDraw();
@@ -306,20 +287,19 @@ export function PidTiledCanvas(props: PidTiledCanvasProps) {
       const act = Boolean(activeNodeId && m.nodeId && m.nodeId === activeNodeId);
       const dim = Boolean(dimOtherNodes && activeNodeId && m.nodeId !== activeNodeId);
       const sig = `${bSig}:${m.kind}:${m.color}:${m.linetype ?? ''}:${m.strokeWidth ?? ''}:${m.text ?? ''}:${m.points.map((p) => `${p.x.toFixed(4)},${p.y.toFixed(4)}`).join(';')}:${+sel}${+act}${+dim}${+isSel}`;
-      put(`m:${m.id}`, sig, () => buildMarkupNode(m, sw, sh, zoom, {
-        sel, act, dim, hit: isSel,
-        onClick: () => { latestRef.current.onSelectItem({ kind: 'markup', id: m.id }); if (m.nodeId) latestRef.current.onSelectNode?.(m.nodeId); },
-        onHover: setHoverHit,
-      }));
+      put(`m:${m.id}`, sig, () => {
+        const g = groupOf(markupShapes(m, sw, sh, zoom, { selected: sel, active: act }), dim ? 0.25 : 1);
+        if (g) wire(g, isSel, () => { latestRef.current.onSelectItem({ kind: 'markup', id: m.id }); if (m.nodeId) latestRef.current.onSelectNode?.(m.nodeId); }, setHoverHit);
+        return g;
+      });
     }
 
     for (const ql of quickLinks) {
       const sel = selection?.kind === 'quicklink' && selection.id === ql.id;
       put(`q:${ql.id}`, `${sw}x${sh}:${ql.x.toFixed(4)},${ql.y.toFixed(4)}:${ql.label}:${+sel}`, () => {
-        const pt = denormalizePoint(ql, sw, sh);
-        const l = mkLabel(pt.x, pt.y, `↗ ${ql.label}`, { fill: ACC, stroke: sel ? '#fde047' : '#fff', strokeWidth: sel ? 2.5 : 1.5, cornerRadius: 10, shadowColor: 'rgba(15,23,42,0.25)', shadowBlur: 6, shadowOffsetY: 2 }, { fontSize: 11, fill: '#fff', padding: 6 });
-        wire(l, true, () => latestRef.current.onClickQuickLink(ql), setHoverHit);
-        return l;
+        const g = groupOf(quickLinkShapes(ql, sw, sh, { selected: sel }))!;
+        wire(g, true, () => latestRef.current.onClickQuickLink(ql), setHoverHit);
+        return g;
       });
     }
 
@@ -328,12 +308,7 @@ export function PidTiledCanvas(props: PidTiledCanvasProps) {
       const act = Boolean(activeNodeId && pin.nodeId === activeNodeId);
       const dim = Boolean(dimOtherNodes && activeNodeId && pin.nodeId !== activeNodeId);
       put(`p:${pin.id}`, `${sw}x${sh}:${pin.x.toFixed(4)},${pin.y.toFixed(4)}:${pin.pinMode}:${pin.label}:${+sel}${+act}${+dim}`, () => {
-        const pt = denormalizePoint(pin, sw, sh), g = new Konva.Group({ x: pt.x, y: pt.y, opacity: dim ? 0.35 : 1 });
-        if (act || sel) g.add(new Konva.Circle({ radius: 19, stroke: sel ? ACC : '#f59e0b', strokeWidth: 2, dash: sel ? undefined : [4, 3], listening: false }));
-        g.add(
-          new Konva.Circle({ radius: 14, fill: pin.pinMode === 'cause' ? '#b45309' : '#881337', stroke: sel ? ACC : '#fff', strokeWidth: sel ? 3 : 2, shadowColor: 'rgba(15,23,42,0.28)', shadowBlur: 6, shadowOffsetY: 2 }),
-          new Konva.Text({ text: pin.label, fontFamily: FONT, fontSize: 10, fontStyle: 'bold', fill: '#fff', align: 'center', verticalAlign: 'middle', width: 28, height: 28, offsetX: 14, offsetY: 14, listening: false }),
-        );
+        const g = groupOf(pinShapes(pin, sw, sh, { selected: sel, active: act }), dim ? 0.35 : 1)!;
         wire(g, true, () => latestRef.current.onClickPin(pin), setHoverHit);
         return g;
       });

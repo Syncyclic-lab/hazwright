@@ -38,6 +38,31 @@ pub struct AutoLopaRule {
     pub cause_category_column_id: String,
 }
 
+/// What the progress count on the HAZOP screen counts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProgressBy {
+    /// Nobody has chosen: the Review column when there is one, else causes.
+    #[default]
+    Auto,
+    /// Deviations that have a cause.
+    Causes,
+    /// Rows with an answer in one pick-list column.
+    Column,
+    /// No count is shown.
+    Hidden,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ProgressRule {
+    pub by: ProgressBy,
+    /// The pick-list column, when counting by column. The screen counts as `Auto` while it is missing.
+    pub column: String,
+    /// The choices of that column that count as done. Empty means any of them.
+    pub done: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct HazopSetup {
@@ -50,6 +75,7 @@ pub struct HazopSetup {
     pub parameters: Vec<String>,
     /// Optional rule to auto-bring high-severity scenarios with matched cause categories into LOPA.
     pub auto_lopa: AutoLopaRule,
+    pub progress: ProgressRule,
 }
 
 impl Default for HazopSetup {
@@ -132,6 +158,7 @@ impl Default for HazopSetup {
                 "Time",
             ]),
             auto_lopa: AutoLopaRule::default(),
+            progress: ProgressRule::default(),
         }
     }
 }
@@ -181,6 +208,9 @@ pub enum HazopEdit {
     AutoLopa {
         rule: AutoLopaRule,
     },
+    Progress {
+        rule: ProgressRule,
+    },
     /// Takes a setup from somewhere else, such as a file saved from another study.
     Replace {
         setup: Box<HazopSetup>,
@@ -205,6 +235,7 @@ pub(crate) fn apply(step: &mut Step, edit: HazopEdit) -> Result<()> {
                 cause_category_column_id: clean(&rule.cause_category_column_id),
             };
         }
+        HazopEdit::Progress { rule } => new.progress = rule,
         HazopEdit::Replace { setup } => new = *setup,
     }
     check_setup(&mut new)?;

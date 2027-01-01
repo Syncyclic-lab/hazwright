@@ -1,7 +1,6 @@
 // Drives the real program through an import: choose a file, check, create.
 // It types into the file boxes with xdotool, so this test runs on Linux only.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { By, until } from 'selenium-webdriver';
@@ -17,23 +16,11 @@ const click = async (xpath) => (await find(xpath)).click();
 const button = (name) => `//button[normalize-space()="${name}"]`;
 const words = () => driver.executeScript(() => document.body.innerText);
 const values = () => driver.executeScript(() => [...document.querySelectorAll('tbody textarea')].map((t) => t.value));
-const xdotool = (...args) => execFileSync('xdotool', args);
-/** Types a path into the file box that has just opened, and accepts it. */
-const answer = async (path) => {
-  await app.pause(1500);
-  // With no window manager under xvfb, the box has to be given the keyboard.
-  xdotool('search', '--sync', '--onlyvisible', '--name', '^(Open|Save) File$', 'windowfocus', '--sync');
-  xdotool('key', 'ctrl+l', 'ctrl+a');
-  xdotool('type', '--delay', '5', path);
-  await app.pause(500);
-  xdotool('key', 'Return');
-  await app.pause(500);
-};
 
 /** Picks the file and the standard templates, and waits for what was understood. */
 const choose = async (file) => {
   await click(button('Choose a file…'));
-  await answer(file);
+  await app.answerFileBox(file);
   await click('//input[@type="radio" and @value="equipment"]');
   await click('//input[@type="radio" and @value="harm"]');
   await click('//input[@type="radio" and @value="factor"]'); // how to write LOPA numbers
@@ -64,7 +51,7 @@ try {
   await shot('3-ratings-and-preview');
 
   await click(button('Create study'));
-  await answer(study);
+  await app.answerFileBox(study);
   await driver.wait(until.elementLocated(By.css('tbody textarea')), 20000);
   await app.pause(500);
   assert.ok((await values()).includes('Pump P-101 stops'));
@@ -84,7 +71,7 @@ try {
   assert.match(await words(), /1 LOPA sheet/);
   await shot('5-open-pha');
   await click(button('Create study'));
-  await answer(second);
+  await app.answerFileBox(second);
   await driver.wait(until.elementLocated(By.css('tbody textarea')), 20000);
   await app.pause(500);
   assert.ok((await values()).includes('Cooling fails'));

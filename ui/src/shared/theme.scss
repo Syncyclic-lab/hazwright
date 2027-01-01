@@ -292,3 +292,28 @@ body {
   background: var(--hw-danger-tint);
   color: var(--hw-danger);
 }
+
+// What the progress count counts (ProgressSettings.tsx).
+.progress-settings {
+  display: grid;
+  gap: 12px;
+  max-width: 420px;
+
+  > label {
+    display: grid;
+    gap: 4px;
+  }
+  fieldset {
+    display: grid;
+    gap: 6px;
+    margin: 0;
+    padding: 8px 12px 12px;
+    border: 1px solid var(--hw-stroke);
+    border-radius: var(--hw-radius);
+  }
+  .tick {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+}

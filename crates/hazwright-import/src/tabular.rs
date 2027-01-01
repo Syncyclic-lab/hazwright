@@ -13,7 +13,7 @@ use hazwright_core::{
 use serde::{Deserialize, Serialize};
 
 use crate::Outcome;
-use crate::build::Builder;
+use crate::build::{Builder, drawing_box};
 use crate::columns::{self, Role};
 use crate::read::Table;
 use crate::report::Report;
@@ -266,6 +266,9 @@ enum Banner {
     Other,
 }
 
+/// Marks a line of drawing numbers until the study's own box for them is known.
+const DRAWINGS: &str = "node_drawings";
+
 fn banner_cell(cell: &str, next: Option<&str>) -> Option<(Banner, bool)> {
     let text = clean(cell);
     let lower = text.to_lowercase();
@@ -281,7 +284,7 @@ fn banner_cell(cell: &str, next: Option<&str>) -> Option<(Banner, bool)> {
         None => (lower.clone(), String::new()),
     };
     let field = match label.as_str() {
-        "drawings / references" | "drawing references" => Some(("node_drawings", "Drawings / References")),
+        "drawings / references" | "drawing references" => Some((DRAWINGS, "Drawings / References")),
         "design conditions/parameters" | "design conditions / parameters" => {
             Some(("node_design", "Design Conditions/Parameters"))
         }
@@ -515,18 +518,26 @@ fn unnumbered(line: &str) -> Option<&str> {
 
 /// The entries of a numbered box. A line without a number carries on the one above.
 fn numbered_entries(text: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
+    numbered_pairs(text).into_iter().map(|(_, words)| words).collect()
+}
+
+/// The same entries, each with its number ("" when it had none).
+fn numbered_pairs(text: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
     for line in text.lines().filter(|l| !l.trim().is_empty()) {
         match (unnumbered(line), out.last_mut()) {
-            (Some(rest), _) => out.push(rest.to_owned()),
-            (None, Some(last)) => {
+            (Some(rest), _) => {
+                let number = line.trim_start().split('.').next().unwrap_or("");
+                out.push((number.to_owned(), rest.to_owned()));
+            }
+            (None, Some((_, last))) => {
                 last.push(' ');
                 last.push_str(line);
             }
-            (None, None) => out.push(line.to_owned()),
+            (None, None) => out.push((String::new(), line.to_owned())),
         }
     }
-    out.iter().map(|one| clean(one)).filter(|one| !one.is_empty()).collect()
+    out.into_iter().map(|(number, one)| (number, clean(&one))).filter(|(_, one)| !one.is_empty()).collect()
 }
 
 /// Whether the program that wrote this table numbered its entries.
@@ -850,7 +861,8 @@ struct Row {
     /// A sub-row letter attached to the reference, such as "a" from "1.1.1a".
     ref_letter: Option<String>,
     safeguards: Vec<String>,
-    recommendations: Vec<String>,
+    /// The number each had in the file ("" when it had none), and its words.
+    recommendations: Vec<(String, String)>,
     /// Heading and words, for columns of the team's own.
     own: Vec<(String, String)>,
     /// Name of the value on the cause, and the id of the level.
@@ -977,14 +989,14 @@ impl Reader<'_> {
                     }
                 }
                 Role::Recommendations if numbered && self.split => {
-                    row.recommendations.extend(numbered_entries(words));
+                    row.recommendations.extend(numbered_pairs(words));
                 }
                 Role::Recommendations => {
                     let list = entries(words, self.split);
                     if self.hazwright {
-                        row.recommendations.extend(list.into_iter().map(|r| strip_item_ref(&r, 'R')));
+                        row.recommendations.extend(list.into_iter().map(|r| (String::new(), strip_item_ref(&r, 'R'))));
                     } else {
-                        row.recommendations.extend(list);
+                        row.recommendations.extend(list.into_iter().map(|r| (String::new(), r)));
                     }
                 }
                 Role::Category => {
@@ -1118,7 +1130,9 @@ impl Reader<'_> {
             }
         }
         for (id, name, words) in &context.fields {
-            self.layout.node_field(id, name);
+            let (id, name) =
+                if id == DRAWINGS { drawing_box(self.base_setup) } else { (id.to_owned(), name.to_owned()) };
+            self.layout.node_field(&id, &name);
             // The same line is printed again at the head of every page.
             let key = format!("col.{id}");
             if !self.build.get(&node).values.get(&key).is_some_and(|there| there.contains(words.as_str())) {
@@ -1214,14 +1228,29 @@ impl Reader<'_> {
         for text in &row.safeguards {
             self.build.item(&scenario, Kind::Safeguard, text);
         }
-        for text in &row.recommendations {
-            self.build.item(&scenario, Kind::Recommendation, text);
+        for (number, text) in &row.recommendations {
+            if let Some(id) = self.build.item(&scenario, Kind::Recommendation, text) {
+                self.build.previous_number(&id, number);
+            }
         }
         for (heading, words) in &row.own {
             let column = self.layout.own(heading, words);
             self.build.value(&scenario, &format!("col.{column}"), words);
         }
     }
+}
+
+/// The rating points these tables have a column for, by id.
+pub(crate) fn stages_in(plans: &[TablePlan], matrix: &Matrix) -> Vec<String> {
+    let roles: HashSet<Role> = plans.iter().filter(|p| p.include).flat_map(|p| p.roles.iter().copied()).collect();
+    let before = [Role::SeverityBefore, Role::LikelihoodBefore, Role::RiskBefore].iter().any(|r| roles.contains(r));
+    let after = [Role::Severity, Role::Likelihood, Role::Risk].iter().any(|r| roles.contains(r));
+    let (first, second) = (matrix.stages.first(), matrix.stages.get(1).or(matrix.stages.first()));
+    [(before, first), (after, second)]
+        .into_iter()
+        .filter(|(has, _)| *has)
+        .filter_map(|(_, s)| Some(s?.id.clone()))
+        .collect()
 }
 
 pub struct Input<'a> {
@@ -1388,6 +1417,7 @@ impl Reader<'_> {
     }
 
     fn finish(mut self, base: &HazopSetup, review_column: bool) -> (Outcome, Vec<RatingValue>) {
+        self.build.settle_previous_numbers();
         let report = &mut self.report;
         if self.repeated_headings > 0 {
             report.notes.push(format!("{} repeated rows of column headings were passed over.", self.repeated_headings));
@@ -1492,7 +1522,7 @@ impl Reader<'_> {
         let records = self.build.records;
         report.counts = crate::count(&records);
         let matrix = self.matrix_changed.then_some(self.matrix);
-        let imported = Imported { matrix, hazop: Some(setup), lopa: None, records };
+        let imported = Imported { matrix, hazop: Some(setup), lopa: None, records, ..Imported::default() };
         (Outcome { imported, report: self.report }, self.ratings.into_values().collect())
     }
 }
@@ -1596,6 +1626,41 @@ pub(crate) fn distinct_names(columns: &mut [Column]) {
 mod tests {
     use super::*;
 
+    fn recommendation_numbers(boxes: [&str; 2]) -> Vec<Option<String>> {
+        let row = |cells: &[&str]| cells.iter().map(|c| (*c).to_owned()).collect::<Vec<_>>();
+        let tables = [Table {
+            name: "Table 1".into(),
+            rows: vec![
+                row(&["Deviations", "Causes", "Consequences", "Recommendations"]),
+                row(&["1. No flow", "1. Valve shut", "1. Pump damage", boxes[0]]),
+                row(&["1. No flow", "2. Pipe blocked", "1. Pump damage", boxes[1]]),
+            ],
+        }];
+        let (outcome, _) = convert(Input {
+            tables: &tables,
+            plans: &plan(&tables, true),
+            document: true,
+            hazwright: false,
+            stem: "test",
+            matrix: &Matrix::default(),
+            setup: &HazopSetup::default(),
+            choices: &RatingChoices::default(),
+            split_lines: true,
+            review_column: false,
+        });
+        let records = outcome.imported.records;
+        let recs = records.iter().filter(|r| r.kind == Kind::Recommendation);
+        recs.map(|r| r.values.get("rec.previous_number").cloned()).collect()
+    }
+
+    #[test]
+    fn recommendation_numbers_are_kept_when_they_run_through_the_study() {
+        let numbers = recommendation_numbers(["4. Add a trip\n7. Test the alarm", "4. Add a trip"]);
+        assert_eq!(numbers, [Some("4".to_owned()), Some("7".to_owned())]);
+        // Each box counts from 1, so "1" says nothing about which one is meant.
+        assert_eq!(recommendation_numbers(["1. Add a trip", "1. Test the alarm"]), [None, None]);
+    }
+
     /// The shape of a PHA-Pro Word worksheet, with made-up words.
     #[test]
     fn a_numbered_worksheet_with_categories_keeps_everything() {
@@ -1648,7 +1713,7 @@ mod tests {
         assert_eq!(of(Kind::Link).len(), 3);
         assert!(of(Kind::Scenario)[0].values.contains_key("risk.after.s.env"));
         let node = of(Kind::Node)[0];
-        assert_eq!(node.values.get("col.node_drawings").map(String::as_str), Some("D-1"));
+        assert_eq!(node.values.get("col.drawing").map(String::as_str), Some("D-1"));
         assert_eq!(node.values.get("col.node_design").map(String::as_str), Some("cold"));
     }
 

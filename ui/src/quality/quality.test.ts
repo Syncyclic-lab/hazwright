@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { HazopSetup } from '../study/hazop';
 import { KEY as LOPA_KEY, type LopaSetup } from '../study/lopa';
 import { buildIndex, toEntries, type Entry } from '../study/model';
-import { auditStudy, deviationOverviews, filterFindings, healthLabel, isOperatorOrAlarmLayer, mentionsBpcs, qualitySummaryText, ruleSummaryCounts } from './quality';
+import { auditStudy, deviationOverviews, filterFindings, groupFindings, healthLabel, isOperatorOrAlarmLayer, mentionsBpcs, qualitySummaryText, ruleSummaryCounts, type Finding } from './quality';
+import { parseQualityConfig, statesNoCause } from './quality-rules';
 import { DEVIATION_STATUS_KEY, deviationStatusOf, isDeviationResolved } from '../study/deviation-status';
 import { likelihoodKey, severityKey, type Matrix } from '../study/risk';
 
@@ -184,7 +185,7 @@ describe('auditStudy baseline cases', () => {
         values: { [DEVIATION_STATUS_KEY]: 'not-applicable' },
       }),
       entry('sg1', 'safeguard', { text: 'PSV-101' }),
-      entry('rec1', 'recommendation', { text: 'Add independent pressure switch' }),
+      entry('rec1', 'recommendation', { text: 'Add independent pressure switch', values: { owner: 'Dana', dueDate: '2027-03-01' } }),
       entry('c1', 'scenario', {
         parent: 'd1',
         text: 'Blocked outlet',
@@ -1071,4 +1072,97 @@ describe('Gate 4 — Matrix-driven quality checks & customizable rules (A25, A26
   });
 });
 
+describe('warnings a person should act on', () => {
+  const base = (...more: Entry[]) => [
+    ...setups(),
+    entry('n1', 'node', { text: 'Feed drum', position: 1 }),
+    entry('n2', 'node', { text: 'Reflux drum', position: 2 }),
+    entry('d1', 'deviation', { parent: 'n1', text: 'High level' }),
+    entry('d2', 'deviation', { parent: 'n2', text: 'Low level' }),
+    ...more,
+  ];
 
+  it('passes over a row that says no cause was found, and counts it', () => {
+    const res = audit(
+      base(
+        entry('c1', 'cause', { parent: 'd1', text: '- No new causes identified.' }),
+        entry('s1', 'scenario', { parent: 'c1' }),
+        entry('c2', 'cause', { parent: 'd2', text: 'None' }),
+        entry('s2', 'scenario', { parent: 'c2' }),
+      ),
+    );
+    expect(res.findings).toEqual([]);
+    expect(res.health).toMatchObject({ statedNoCause: 2, causes: 0, consequences: 0, deviationsEmpty: 0 });
+  });
+
+  it('still checks such a row once something is recorded against it', () => {
+    const res = audit(
+      base(
+        entry('c1', 'cause', { parent: 'd1', text: 'No new causes' }),
+        entry('s1', 'scenario', { parent: 'c1', detail: 'Drum overfills' }),
+        entry('c2', 'cause', { parent: 'd2', text: 'No causes' }),
+        entry('s2', 'scenario', { parent: 'c2', values: rated('l1', 's1', 'l1', 's1') }),
+      ),
+    );
+    expect(res.health.statedNoCause).toBe(0);
+    expect(res.findings.some((f) => f.target.scenarioId === 's1')).toBe(true);
+    expect(res.findings.some((f) => f.target.scenarioId === 's2')).toBe(true);
+  });
+
+  it('matches whole words at the start, and a single word only alone', () => {
+    expect(statesNoCause('No causes')).toBe(true);
+    expect(statesNoCause('NO  CAUSES: see node 2')).toBe(true);
+    expect(statesNoCause('N/A')).toBe(true);
+    expect(statesNoCause('None of the pumps start')).toBe(false);
+    expect(statesNoCause('No flow from upstream')).toBe(false);
+    expect(statesNoCause('LT-101 fails; no causes upstream')).toBe(false);
+    expect(statesNoCause('')).toBe(false);
+  });
+
+  it('uses the list the team saved', () => {
+    const own = parseQualityConfig(JSON.stringify({ disabledBuiltins: [], rules: [], noCausePhrases: ['Nothing found', ' '] }));
+    expect(own.noCausePhrases).toEqual(['Nothing found']);
+    expect(statesNoCause('Nothing found today', own.noCausePhrases)).toBe(true);
+    expect(statesNoCause('No causes', own.noCausePhrases)).toBe(false);
+  });
+
+  it('flags every open recommendation without an owner or due date, once, at any rank', () => {
+    const res = audit(
+      base(
+        entry('c1', 'cause', { parent: 'd1', text: 'LT-101 reads low' }),
+        entry('s1', 'scenario', { parent: 'c1', detail: 'Drum overfills', values: rated('l1', 's1', 'l1', 's1') }),
+        entry('s2', 'scenario', { parent: 'c1', detail: 'Carryover', values: rated('l1', 's1', 'l1', 's1') }),
+        entry('r1', 'recommendation', { text: 'Add a level alarm' }),
+        entry('r2', 'recommendation', { text: 'Test PSV-200', values: { owner: 'Dana' } }),
+        entry('r3', 'recommendation', { text: 'Done already', values: { status: 'Closed' } }),
+        entry('r4', 'recommendation', { text: 'Owned and dated', values: { owner: 'Dana', dueDate: '2027-03-01' } }),
+        ...['r1', 'r2', 'r3', 'r4'].map((r) => entry(`k-${r}`, 'link', { parent: 's1', item: r })),
+        entry('k-again', 'link', { parent: 's2', item: 'r1' }),
+      ),
+    );
+    const found = res.findings.filter((f) => f.rule === 'missing-owner-due');
+    expect(found.map((f) => f.title)).toEqual(['Recommendation has no owner or due date', 'Recommendation has no due date']);
+  });
+
+  it('groups by check and then node, with counts', () => {
+    const res = audit(
+      base(
+        ...['d1', 'd1', 'd2'].flatMap((d, i) => [
+          entry(`c${i}`, 'cause', { parent: d, text: `Valve ${i} closes`, position: i }),
+          entry(`s${i}`, 'scenario', { parent: `c${i}`, detail: 'Overfill', values: rated('l1', 's1', 'l1', 's1') }),
+        ]),
+      ),
+    );
+    const entries = [entry('n1', 'node', { text: 'Feed drum' }), entry('n2', 'node', { text: 'Reflux drum' })];
+    const group = groupFindings(res.findings, entries).find((g) => g.key === 'missing-safeguard')!;
+    expect(group).toMatchObject({ count: 3, severity: 'warning' });
+    expect(group.nodes.map((n) => [n.name, n.findings.length])).toEqual([['Feed drum', 2], ['Reflux drum', 1]]);
+    // Nothing is lost by grouping.
+    expect(groupFindings(res.findings, entries).reduce((n, g) => n + g.count, 0)).toBe(res.findings.length);
+  });
+
+  it('keeps each custom check in a group of its own', () => {
+    const f = (id: string, customRuleId: string) => ({ id, rule: 'custom-rule', customRuleId, severity: 'warning', category: 'risk', title: customRuleId, detail: '', location: '', target: { view: 'hazop' } }) as Finding;
+    expect(groupFindings([f('1', 'A'), f('2', 'B'), f('3', 'A')], []).map((g) => [g.label, g.count])).toEqual([['A', 2], ['B', 1]]);
+  });
+});

@@ -610,7 +610,7 @@ try {
   await pause(450);
 
   const customFindings = await js(() =>
-    [...document.querySelectorAll('.quality-finding-title')].map((el) => el.textContent?.trim() ?? ''),
+    [...document.querySelectorAll('.quality-group-title, .quality-finding-title')].map((el) => el.textContent?.trim() ?? ''),
   );
   assert.ok(
     customFindings.some((t) => t.includes('Every scenario needs 2 safeguards')),

@@ -61,6 +61,9 @@ export type Report = {
     safeguards: number;
     recommendations: number;
     lopa: number;
+    checklists?: number;
+    /** Questions in all the checklists together. */
+    questions?: number;
   };
   warnings: string[];
   leftOut: { title: string; lines: string[] }[];
@@ -127,6 +130,8 @@ export function countsText(counts: Report['counts']): string {
     [counts.safeguards, 'safeguard', 'safeguards'],
     [counts.recommendations, 'recommendation', 'recommendations'],
     [counts.lopa, 'LOPA sheet', 'LOPA sheets'],
+    [counts.checklists ?? 0, 'checklist', 'checklists'],
+    [counts.questions ?? 0, 'checklist question', 'checklist questions'],
   ];
   const found = words.filter(([n]) => n > 0).map(([n, one, many]) => `${n} ${n === 1 ? one : many}`);
   return found.length ? found.join(', ') : 'Nothing yet';

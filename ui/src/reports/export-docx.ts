@@ -187,12 +187,13 @@ export function makeDocx(
     const { cw, ch } = dimsOf(curOrient);
     if (b.type === 'cover') body.push(renderCover(b, cw, accent, logo));
     else if (b.type === 'contents') {
-      const hs = blocks.filter((x): x is Extract<Block, { type: 'heading' }> => x.type === 'heading');
+      const hs = blocks.filter((x): x is Extract<Block, { type: 'heading' }> => x.type === 'heading' && x.level < 3);
       const s0 = '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \\o &quot;1-2&quot; \\h \\z \\u </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>', s1 = '<w:r><w:fldChar w:fldCharType="end"/></w:r>';
       body.push(wP(wRun(b.title, { bold: true, color: accent, sizeHalfPt: 32 }), { style: 'Heading1', keepNext: true, spaceBefore: 120, spaceAfter: 160 }));
       if (!hs.length) body.push(wP(`${s0}${wRun('No sections included.', { italic: true, color: MUTED, sizeHalfPt: 18 })}${s1}`));
       else hs.forEach((h, idx) => body.push(wP(`${idx === 0 ? s0 : ''}${wRun(h.level === 2 ? `    ${h.text}` : h.text, { bold: h.level === 1, color: h.level === 1 ? INK : MUTED, sizeHalfPt: h.level === 1 ? 19 : 17 })}${idx === hs.length - 1 ? s1 : ''}`, { spaceAfter: h.level === 1 ? 70 : 40 })));
-    } else if (b.type === 'heading') body.push(b.level === 1 ? wP(wRun(b.text, { bold: true, color: accent, sizeHalfPt: 32 }), { style: 'Heading1', keepNext: true, outlineLvl: 0, align: b.align }) : wP(wRun(b.text, { bold: true, color: INK, sizeHalfPt: 23 }), { style: 'Heading2', keepNext: true, outlineLvl: 1, align: b.align }));
+    } else if (b.type === 'heading') body.push(b.level === 1 ? wP(wRun(b.text, { bold: true, color: accent, sizeHalfPt: 32 }), { style: 'Heading1', keepNext: true, outlineLvl: 0, align: b.align }) : b.level === 2 ? wP(wRun(b.text, { bold: true, color: INK, sizeHalfPt: 23 }), { style: 'Heading2', keepNext: true, outlineLvl: 1, align: b.align })
+      : wP(wRun(b.text, { bold: true, color: INK, sizeHalfPt: 19 }), { keepNext: true, spaceBefore: 100, spaceAfter: 60, align: b.align }));
     else if (b.type === 'text') for (const l of cleanXmlText(b.text).split('\n')) body.push(wP(l ? wRun(l, { bold: b.bold, color: b.muted ? MUTED : INK, sizeHalfPt: 19 }) : '', { spaceAfter: 80, align: b.align }));
     else if (b.type === 'table') body.push(renderTable(b, cw, accent));
     else if (b.type === 'image') {

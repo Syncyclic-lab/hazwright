@@ -1,14 +1,13 @@
 // Projector-ready Highlighted P&ID panel for Room view (full-screen or split-screen, A12).
 // Loads the active node's P&ID PDF asset directly via `api.loadPidAsset`, renders the page
-// onto a crisp canvas via pdfjs-dist, and draws all visible vector markups, node highlights,
-// and PHA pins in a synchronized SVG overlay.
+// onto a crisp canvas via pdfjs-dist, and lays the markups and pins over it (RoomPidMarks.tsx).
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../study/api';
 import type { RoomPidContext } from '../study/model';
-import { linetypeDash, type NodeLinetype } from '../pid/pid-studio';
 import { Button } from '../shared/ui';
+import { RoomPidMarks } from './RoomPidMarks';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -42,7 +41,7 @@ export function RoomPidPanel({ context, compact }: Props) {
   const [page, setPage] = useState(defaultTarget.page);
   const [zoom, setZoom] = useState(1);
   const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
-  const [pageDims, setPageDims] = useState<{ w: number; h: number }>({ w: 600, h: 400 });
+  const [pageDims, setPageDims] = useState({ w: 600, h: 400, zoom: 1, size: { width: 600, height: 400 } });
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -135,7 +134,7 @@ export function RoomPidPanel({ context, compact }: Props) {
         canvas.height = Math.max(1, Math.ceil(viewport.height));
         canvas.style.width = `${cssW}px`;
         canvas.style.height = `${cssH}px`;
-        setPageDims({ w: cssW, h: cssH });
+        setPageDims({ w: cssW, h: cssH, zoom: displayScale, size: { width: unitVp.width, height: unitVp.height } });
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
         ctx.fillStyle = '#ffffff';
@@ -160,22 +159,6 @@ export function RoomPidPanel({ context, compact }: Props) {
     },
     [],
   );
-
-  const visibleMarkups = useMemo(() => {
-    if (!context || !activeDoc) return [];
-    return context.markups.filter(
-      (m) =>
-        m.docId === activeDoc.id &&
-        m.page === page &&
-        m.visible !== false &&
-        context.layers[m.layer] !== false,
-    );
-  }, [context, activeDoc, page]);
-
-  const visiblePins = useMemo(() => {
-    if (!context || !activeDoc) return [];
-    return context.pins.filter((p) => p.docId === activeDoc.id && p.page === page);
-  }, [context, activeDoc, page]);
 
   const pageCount = activeDoc?.pageCount ?? 1;
 
@@ -253,64 +236,7 @@ export function RoomPidPanel({ context, compact }: Props) {
           {loadError && <div className="room-pid-status is-err">{loadError}</div>}
           <div className="room-pid-canvas-wrap" style={{ width: pageDims.w, height: pageDims.h }}>
             <canvas ref={canvasRef} />
-            <svg
-              className="room-pid-overlay"
-              viewBox={`0 0 ${pageDims.w} ${pageDims.h}`}
-              width={pageDims.w}
-              height={pageDims.h}
-              aria-label="P&ID markups and node highlights"
-            >
-              {visibleMarkups.map((m) => {
-                const pts = m.points.map((pt) => `${pt.x * pageDims.w},${pt.y * pageDims.h}`).join(' ');
-                const dash = linetypeDash(m.linetype as NodeLinetype | undefined);
-                const isActiveNode = Boolean(m.nodeId && m.nodeId === activeNodeId);
-                const sw = (m.strokeWidth ?? (m.kind === 'node-highlight' ? 10 : 3)) * zoom;
-                if (m.kind === 'tag' || m.kind === 'callout') {
-                  const p0 = m.points[0];
-                  if (!p0) return null;
-                  const x = p0.x * pageDims.w;
-                  const y = p0.y * pageDims.h;
-                  return (
-                    <g key={m.id}>
-                      {m.points.length >= 2 && (
-                        <polyline points={pts} fill="none" stroke={m.color} strokeWidth={Math.max(2, sw * 0.5)} />
-                      )}
-                      <rect x={x - 4} y={y - 18} width={Math.max(54, (m.text?.length ?? 3) * 9 + 14)} height={22} rx={4} fill={m.color} opacity={0.92} />
-                      <text x={x + 3} y={y - 3} fill="#fff" fontSize={13} fontWeight={700}>
-                        {m.text || m.kind}
-                      </text>
-                    </g>
-                  );
-                }
-                return (
-                  <polyline
-                    key={m.id}
-                    points={pts}
-                    fill="none"
-                    stroke={m.color}
-                    strokeWidth={isActiveNode ? sw * 1.25 : sw}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeDasharray={dash}
-                    opacity={m.kind === 'node-highlight' ? (isActiveNode ? 0.65 : 0.35) : 0.9}
-                  />
-                );
-              })}
-              {visiblePins.map((p) => {
-                const cx = p.x * pageDims.w;
-                const cy = p.y * pageDims.h;
-                const isCurrent = p.scenarioId === context?.activeScenarioId;
-                return (
-                  <g key={p.id} className={isCurrent ? 'pid-pin is-current' : 'pid-pin'}>
-                    {isCurrent && <circle cx={cx} cy={cy} r={18} fill="#2563eb" opacity={0.28} />}
-                    <circle cx={cx} cy={cy} r={10} fill={isCurrent ? '#2563eb' : '#0f766e'} stroke="#fff" strokeWidth={2.5} />
-                    <text x={cx + 14} y={cy + 5} fill="#0f172a" fontSize={13} fontWeight={700}>
-                      {p.label}
-                    </text>
-                  </g>
-                );
-              })}
-            </svg>
+            {context && <RoomPidMarks context={context} docId={activeDoc.id} page={page} size={pageDims.size} zoom={pageDims.zoom} />}
           </div>
         </div>
       )}

@@ -308,6 +308,41 @@ describe('buildTagCatalog & suggestTags', () => {
   });
 });
 
+describe('what counts as asking for a tag', () => {
+  const catalog = ['FA-300', 'LAH-101', 'TCV-210', 'PSV-200', 'FIC-1160'].map((tag) => ({
+    tag, parsed: parseTagLoop(tag), count: 1, nodeIds: [], inPid: false, sources: [],
+  }));
+  const found = (query: string) => suggestTags(query, catalog).map((e) => e.tag);
+
+  it('does not match the name of a category', () => {
+    for (const word of ['alarm', 'valve', 'relief', 'control', 'equipment', 'other']) expect(found(word)).toEqual([]);
+  });
+
+  it('does not match a number inside a longer drawing number, or the middle of a tag', () => {
+    expect(found('12-345')).toEqual([]);
+    expect(found('450')).toEqual([]);
+    expect(found('sv')).toEqual([]);
+  });
+
+  it('matches the start of a tag, its loop and its loop number', () => {
+    expect(found('psv')).toEqual(['PSV-200']);
+    expect(found('F-116')).toEqual(['FIC-1160']);
+    expect(found('210')).toEqual(['TCV-210']);
+  });
+});
+
+describe('flame arrestor tags', () => {
+  it('are equipment, not alarms, and not part of a flow loop', () => {
+    expect(parseTagLoop('FA-300')).toMatchObject({ category: 'Rotating/Fixed Equipment', isInstrumentLoop: false, family: 'FA-300' });
+    expect(parseTagLoop('FAL-300').category).toBe('Alarm');
+    expect(extractTags('Flame arrestor FA-300 fitted')).toEqual(['FA-300']);
+  });
+
+  it('are still credited as the safeguard, without the vessel they protect', () => {
+    expect(extractSafeguardTags('Flame arrestor FA-300 on TK-101')).toEqual(['FA-300']);
+  });
+});
+
 describe('auditTagIndependence & auditLopaSheetTagIndependence', () => {
   it('detects duplicate tags, shared ISA loops, and cause-IPL common-cause failures while ignoring uncounted IPLs', () => {
     const { entries, index } = buildSampleStudy();

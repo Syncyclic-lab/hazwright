@@ -139,6 +139,14 @@ export function matrixOf(entries: Entries): Matrix {
 export const likelihoodKey = (stage: string) => `risk.${stage}.l`;
 export const severityKey = (stage: string, category: string) => `risk.${stage}.s.${category}`;
 
+/** How many rows are rated at one rating point (one column of the worksheet). A frequency or a severity alone counts. */
+export function ratingsAt(entries: Entries, stage: string): number {
+  const mine = `risk.${stage}.`;
+  let count = 0;
+  for (const e of entries.values()) if (e.kind === 'scenario' && Object.entries(e.values).some(([k, v]) => v && k.startsWith(mine))) count++;
+  return count;
+}
+
 /** What one cell of the grid means. */
 export function rankAt(matrix: Matrix, likelihood: string, severity: string): RiskLevel | undefined {
   const row = matrix.likelihoods.findIndex((l) => l.id === likelihood);
@@ -176,6 +184,31 @@ export function ratingText(rating: Rating): string {
   if (worst && likelihood) return `${worst.severity.code}${likelihood.code} ${worst.risk.name}`;
   const severity = Object.values(rating.severities)[0];
   return severity || likelihood ? `${severity?.code ?? '?'}${likelihood?.code ?? '?'}` : '';
+}
+
+/** A few letters for each category, such as `EMP` for Employee health. Longer where two would read the same. */
+export function shortNames(categories: readonly Named[]): Map<string, string> {
+  const letters = categories.map((c) => c.name.replace(/[^\p{L}\p{N}]/gu, '').toUpperCase());
+  return new Map(
+    categories.map((c, i) => {
+      const mine = letters[i]!;
+      let size = Math.min(3, mine.length);
+      while (size < mine.length && letters.some((other, at) => at !== i && other.slice(0, size) === mine.slice(0, size))) size++;
+      return [c.id, mine.slice(0, size) || c.name];
+    }),
+  );
+}
+
+/**
+ * Where the rank comes from, such as `EMP 5 / 2`: the category that decides it, its severity and
+ * the frequency. Before both are chosen, a dash stands for what is missing.
+ */
+export function rankSource(matrix: Matrix, rating: Rating): string {
+  const category = rating.worst?.category ?? matrix.categories.find((c) => rating.severities[c.id]);
+  if (!category && !rating.likelihood) return '';
+  const severity = category && rating.severities[category.id];
+  const name = category ? `${shortNames(matrix.categories).get(category.id)} ` : '';
+  return `${name}${severity?.code ?? '–'} / ${rating.likelihood?.code ?? '–'}`;
 }
 
 /** A level as the lists show it, such as `4 Major`. */

@@ -3,7 +3,7 @@ import { api } from '../study/api';
 import { scientific } from '../study/lopa';
 import { buildIndex, type Entries, type Index } from '../study/model';
 import type { PidStudioData } from '../pid/pid-studio';
-import { detailsOf } from '../study/report';
+import { detailsOf, sceTagKey } from '../study/report';
 import type { JumpTarget } from './search';
 import { buildSceRegister, exportSceCsv, exportSceXlsx, type SceEntry } from './tag-catalog';
 import { TAG_CATEGORIES, type TagCategory } from '../study/tags';
@@ -43,6 +43,11 @@ export function SceScreen({ entries, index: idxProp, pidState, studyTitle, onJum
   const index = useMemo(() => idxProp ?? buildIndex(entries), [idxProp, entries]);
   const reg = useMemo(() => buildSceRegister(entries, index, pidState), [entries, index, pidState]);
   const title = useMemo(() => studyTitle?.trim() || detailsOf(entries).title || 'Hazwright Study', [studyTitle, entries]);
+
+  const leftOut = useMemo(() => {
+    const choices = detailsOf(entries);
+    return buildSceRegister(entries, index, pidState, true).filter((r) => choices[sceTagKey(r.tag)] === 'out').length;
+  }, [entries, index, pidState]);
 
   const { counts, lopaN, warnN, pidN } = useMemo(() => {
     const c = new Map<TagCategory, number>();
@@ -161,6 +166,7 @@ export function SceScreen({ entries, index: idxProp, pidState, studyTitle, onJum
         <span className="sce-stat"><strong>{lopaN}</strong> credited in LOPA</span>
         <span className="sce-stat"><strong>{pidN}</strong> tagged on P&amp;IDs</span>
         <span className={`sce-stat${warnN > 0 ? ' warn' : ''}`}><strong>{warnN}</strong> with independence warnings</span>
+        {leftOut > 0 && <span className="sce-stat"><strong>{leftOut}</strong> left out (change in Report, SCE Register section)</span>}
       </div>
 
       {status && <div className={`sce-status${status.kind === 'error' ? ' error' : ''}`} role="status">{status.text}</div>}

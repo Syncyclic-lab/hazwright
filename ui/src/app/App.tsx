@@ -25,7 +25,7 @@ import { applyPidEdit, pidStudioOf, sanitizePidStudioForSave, type PidEdit, type
 import type { CreatePhaFromPinRequest, CreatePhaFromPinResult } from '../pid/PidStudioScreen';
 import { defaultModulesForMode, projectOf, serializeProjectConfig, type LinkedFileKind, type ProjectConfig } from '../prep/projects';
 import { auditStudy, qualitySummaryText, type JumpTarget } from '../quality/quality';
-import { DEVIATION_STATUS_KEY, isDeviationResolved, type DeviationStatus } from '../study/deviation-status';
+import { DEVIATION_STATUS_KEY, type DeviationStatus } from '../study/deviation-status';
 import { setQualityConfigAction } from '../quality/quality-rules';
 import { addTemplate, remember, sortDropped, tally } from '../study/recent';
 import type { RegisterTab } from '../worksheets/registers';
@@ -41,11 +41,12 @@ import {
 import { SessionStampBar } from './SessionStampBar';
 import { Setup, TABS } from '../prep/Setup';
 import { pasteCauseNote, type CellClipboard, type CopiedCause, type ProceedingSlice } from '../worksheets/scenario-copy';
-import { Sheet, type CopiedConsequence, type Edits, type ParkCellTarget } from '../worksheets/Sheet';
+import { Sheet, type CopiedConsequence, type Edits, type ParkCellTarget, type SheetScope } from '../worksheets/Sheet';
 import { computeDeleteImpact, cutCauseNote, planDuplicateCauseMerges, resolveActiveRowTarget } from '../worksheets/sheet-model';
 import { withNumbers } from '../prep/standard';
 import { StatusBar } from './StatusBar';
 import { causeGroups, deviationCounts } from '../study/study-walk';
+import { measureOf, progressOf, progressSentence } from '../study/progress';
 import { StudyTree } from '../worksheets/StudyTree';
 import { buildTagCatalog } from '../worksheets/tag-catalog';
 import { type TagCatalogEntry } from '../study/tags';
@@ -131,7 +132,8 @@ export function App() {
   const [density, switchDensity] = useDensity();
   const [activeScenarioId, setActiveScenarioId] = useState<string | null>(null);
   const [selectedFieldId, setSelectedFieldId] = useState<string | null>(null);
-  const [allDeviationsView, setAllDeviationsView] = useState(false);
+  const [sheetScope, setSheetScope] = useState<SheetScope>('deviation');
+  const toggleWholeStudy = () => setSheetScope((cur) => (cur === 'study' ? 'deviation' : 'study'));
   const [copiedConsequence, setCopiedConsequence] = useState<CopiedConsequence | null>(null);
   const [copiedSlice, setCopiedSlice] = useState<ProceedingSlice | null>(null);
   const [copiedCell, setCopiedCell] = useState<CellClipboard | null>(null);
@@ -217,6 +219,8 @@ export function App() {
 
   const queue = useRef(Promise.resolve());
   const focusNext = useRef<string | null>(null);
+  const revealCell = useRef<((cell: string) => boolean) | null>(null);
+  const [, lookAgain] = useState(0);
   const selectNext = useRef(false);
   const typing = useRef<{ scenario: string | null; cell: string | null; text: string }>({ scenario: null, cell: null, text: '' });
   const stayOpen = useRef(false);
@@ -306,19 +310,28 @@ export function App() {
     [applyInQueue, clearTransientNotice, draftCopy, run],
   );
 
-  const updateSection = useCallback(
-    (section: SectionName, buildJson: (curEntries: Entries) => string | null, after?: (patch: Patch) => void) => {
+  /** Builds the action when its turn comes, from the study as it is then, so two quick changes both stay. */
+  const change = useCallback(
+    (build: (curEntries: Entries) => Action | null, after?: (patch: Patch) => void) => {
       setRestored(null);
       draftCopy.cancel();
       run(async () => {
-        const curEntries = studyRef.current?.entries ?? entriesRef.current;
-        const json = buildJson(curEntries);
-        if (json === null) return;
+        const action = build(studyRef.current?.entries ?? entriesRef.current);
+        if (!action) return;
         clearTransientNotice();
-        await applyInQueue({ do: 'setSection', section, json }, after);
+        await applyInQueue(action, after);
       });
     },
     [applyInQueue, clearTransientNotice, draftCopy, run],
+  );
+
+  const updateSection = useCallback(
+    (section: SectionName, buildJson: (curEntries: Entries) => string | null, after?: (patch: Patch) => void) =>
+      change((curEntries) => {
+        const json = buildJson(curEntries);
+        return json === null ? null : { do: 'setSection', section, json };
+      }, after),
+    [change],
   );
 
   // Before the new screen is painted, so that it does not jump up as the message goes.
@@ -444,6 +457,9 @@ export function App() {
       }
       focusNext.current = null;
       selectNext.current = false;
+    } else if (revealCell.current?.(target)) {
+      // The row was off the screen and not drawn. It will be on the next pass.
+      lookAgain((n) => n + 1);
     }
   });
 
@@ -494,12 +510,12 @@ export function App() {
     if (!stayOpen.current) fn();
   };
 
-  const goDeviation = (id: string, inNode?: string) => {
+  const goDeviation = (id: string, inNode?: string, wholeNode = false) => {
     flush();
     setView('hazop');
     if (inNode) setNodeId(inNode);
     setDeviationId(id);
-    setAllDeviationsView(false);
+    setSheetScope((cur) => (wholeNode && cur === 'node' ? cur : 'deviation'));
     setActiveScenarioId(null);
     setSelectedFieldId(null);
     setRestored(null);
@@ -517,7 +533,7 @@ export function App() {
       });
     }
   };
-  const goNode = (id: string) => goDeviation(index.childrenOf(id)[0]?.id ?? '', id);
+  const goNode = (id: string) => goDeviation(index.childrenOf(id)[0]?.id ?? '', id, true);
   const goView = (next: View) => {
     flush();
     setRestored(null);
@@ -1181,9 +1197,14 @@ export function App() {
         { name: 'Move consequence up', keys: 'Alt+Shift+Up', run: () => onActiveScenario((id) => ({ do: 'move', id, by: -1 })) },
         { name: 'Move consequence down', keys: 'Alt+Shift+Down', run: () => onActiveScenario((id) => ({ do: 'move', id, by: 1 })) },
         {
-          name: allDeviationsView ? 'Exit view all deviations' : 'View all deviations (whole workbook)',
+          name: sheetScope === 'study' ? 'Exit view all deviations' : 'View all deviations (whole workbook)',
           keywords: 'all deviations workbook sheet nodes combine',
-          run: () => setAllDeviationsView((v) => !v),
+          run: toggleWholeStudy,
+        },
+        {
+          name: sheetScope === 'node' ? 'Exit this node only' : 'View this node only (all its deviations)',
+          keywords: 'node deviations one sheet combine',
+          run: () => setSheetScope((cur) => (cur === 'node' ? 'deviation' : 'node')),
         },
         { name: 'Merge rows with the same cause', keywords: 'dedupe duplicate combine subrows sub-rows', run: openMergeDuplicates },
         {
@@ -1235,7 +1256,7 @@ export function App() {
                 'View all deviations (whole workbook)',
                 () => {
                   goView('hazop');
-                  setAllDeviationsView(true);
+                  setSheetScope('study');
                 },
                 undefined,
                 'all deviations workbook sheet nodes combine',
@@ -1373,12 +1394,13 @@ export function App() {
   }
 
   const nodeCounts = deviations.map((d) => ({ dev: d, ...deviationCounts(index, d.id, study.entries) }));
-  const started = nodeCounts.filter((x) => x.causes > 0 || isDeviationResolved(x.dev)).length;
+  const measure = measureOf(setup);
+  const howFar = measure.by === 'hidden' ? '' : `${progressSentence(progressOf(index, deviations, measure), measure)}, `;
   const causeTotal = nodeCounts.reduce((sum, x) => sum + x.causes, 0);
   const consequenceTotal = nodeCounts.reduce((sum, x) => sum + x.consequences, 0);
   const progress =
     view === 'hazop' && node
-      ? `${node.text || 'Unnamed node'}: ${started} of ${deviations.length} deviations done, ${causeCountLabel(causeTotal, consequenceTotal)}`
+      ? `${node.text || 'Unnamed node'}: ${howFar}${causeCountLabel(causeTotal, consequenceTotal)}`
       : '';
   const met = sheets.filter((s) => s.verdict.state === 'met').length;
   const lopaTally = sheets.length ? `LOPA: ${met} of ${sheets.length} meet target` : '';
@@ -1404,6 +1426,7 @@ export function App() {
     copiedSlice, onCopySlice: setCopiedSlice,
     copiedCell, onCopyCell: setCopiedCell,
     copiedCause, onCopyCause: setCopiedCause,
+    revealRef: revealCell,
     parkingLot: sessionsData.parkingLot,
     onParkCell: (target: ParkCellTarget) => { setParkCellTarget(target); setQuickParkingOpen(true); },
     onOpenParkingLot: () => setPsiDrawerOpen(true),
@@ -1473,27 +1496,30 @@ export function App() {
         onOpenWrapUp={() => setWrapUpOpen(true)}
         onOpenPsiDrawer={() => setPsiDrawerOpen((o) => !o)}
       />
-      {damagedErrorBanner ?? (error && <Message kind="error" text={error} onClose={clearError} />)}
-      {note && (
-        noteUndo && study.undo ? (
-          <div className="message info" role="status">
-            <p>{note}</p>
-            <Button kind="primary" onClick={() => { setNote(''); setNoteUndo(false); history('undo'); }}>Undo</Button>
-            <Button kind="subtle" aria-label="Close message" onClick={() => { setNote(''); setNoteUndo(false); }}>✕</Button>
+      {/* Over the drawing, not above it: a message that comes or goes must not move the page being marked up. */}
+      <div className={view === 'pid' ? 'messages is-over' : 'messages'}>
+        {damagedErrorBanner ?? (error && <Message kind="error" text={error} onClose={clearError} />)}
+        {note && (
+          noteUndo && study.undo ? (
+            <div className="message info" role="status">
+              <p>{note}</p>
+              <Button kind="primary" onClick={() => { setNote(''); setNoteUndo(false); history('undo'); }}>Undo</Button>
+              <Button kind="subtle" aria-label="Close message" onClick={() => { setNote(''); setNoteUndo(false); }}>✕</Button>
+            </div>
+          ) : (
+            <Message kind="info" text={note} onClose={() => { setNote(''); setNoteUndo(false); }} />
+          )
+        )}
+        {unsaved.map((entry, i) => (
+          <div className="unsaved" role="alert" key={i}>
+            <p><strong>Not saved:</strong> “{entry.words}”<small>{entry.reason}</small></p>
+            <Button kind="primary" onClick={() => send(entry.action)}>Try again</Button>
+            <Button kind="subtle" onClick={() => setUnsaved((list) => list.filter((u) => u !== entry))}>Discard</Button>
           </div>
-        ) : (
-          <Message kind="info" text={note} onClose={() => { setNote(''); setNoteUndo(false); }} />
-        )
-      )}
-      {unsaved.map((entry, i) => (
-        <div className="unsaved" role="alert" key={i}>
-          <p><strong>Not saved:</strong> “{entry.words}”<small>{entry.reason}</small></p>
-          <Button kind="primary" onClick={() => send(entry.action)}>Try again</Button>
-          <Button kind="subtle" onClick={() => setUnsaved((list) => list.filter((u) => u !== entry))}>Discard</Button>
-        </div>
-      ))}
+        ))}
+      </div>
       {view === 'setup' ? (
-        <Setup first={setupTab} entries={study.entries} send={send} files={files} onOpenPidStudio={() => goView('pid')} />
+        <Setup first={setupTab} entries={study.entries} send={send} change={change} files={files} onOpenPidStudio={() => goView('pid')} />
       ) : view === 'report' ? (
         <ReportScreen entries={study.entries} title={study.title} send={send} onExportStudy={saveCopy} onOpenQuality={() => goView('quality')}
           qualityNote={audit && audit.counts.error + audit.counts.warning > 0 ? qualitySummaryText(audit.counts).replace(/^Quality:\s*/i, '') : undefined} />
@@ -1532,14 +1558,14 @@ export function App() {
                 deviationId={deviation?.id ?? ''} onNode={goNode} onDeviation={goDeviation}
                 onAddNode={newNode} onAddDeviation={newDeviation}
                 onSetDeviationStatus={handleSetDeviationStatus}
-                viewAllDeviations={allDeviationsView}
-                onToggleViewAllDeviations={() => setAllDeviationsView((v) => !v)}
+                onProgressRule={(rule) => send({ do: 'hazop', edit: { change: 'progress', rule } })}
+                viewAllDeviations={sheetScope === 'study'}
+                onToggleViewAllDeviations={toggleWholeStudy}
               />
               {deviation ? (
                 <Sheet
                   {...sheetProps} node={node} deviation={deviation}
-                  viewAllDeviations={allDeviationsView}
-                  onToggleViewAllDeviations={() => setAllDeviationsView((v) => !v)}
+                  scope={sheetScope} onScope={setSheetScope}
                 />
               ) : (
                 <main className="welcome">
@@ -1625,7 +1651,7 @@ export function App() {
               onOpenBowtieFromScenario={handleOpenBowtieFromScenario}
             />
           ) : view === 'revalidation' ? (
-            <LazyRevalidationScreen entries={study.entries} studyTitle={study.title} onSaveSection={saveSection} onLoadBaseline={handleLoadBaseline} onJumpToNode={goNode} />
+            <LazyRevalidationScreen entries={study.entries} encrypted={study.encrypted} studyTitle={study.title} onSaveSection={saveSection} onSend={(action) => send(action)} onChange={change} onLoadBaseline={handleLoadBaseline} onJumpToNode={goNode} />
           ) : view === 'cmms' ? (
             <LazyCmmsScreen entries={study.entries} studyTitle={study.title} transport={(req) => api.aiRequest(req)} onMarkSynced={(id, values) => send({ do: 'setValues', id, values })} onJump={handleJump} />
           ) : (

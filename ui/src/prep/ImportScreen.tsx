@@ -169,7 +169,7 @@ export function Import({ onDone, onCancel }: Props) {
               </li>
               <li>
                 <strong>PHA-Pro:</strong> choose a native .pha file directly (reads the risk matrix, nodes, deviations,
-                causes, consequences, safeguards, recommendations, and ratings), or import a PHA-Pro Word, Excel, CSV,
+                causes, consequences, safeguards, recommendations, ratings, and checklists), or import a PHA-Pro Word, Excel, CSV,
                 or XML export.
               </li>
               <li>
@@ -196,6 +196,9 @@ export function Import({ onDone, onCancel }: Props) {
               <p className="counts" role="status">
                 {busy ? 'Reading…' : countsText(report.counts)}
               </p>
+              {Boolean(report.counts.questions) && (
+                <p>Checklist questions come in unanswered. The old answer is shown beside each one as “Last time”.</p>
+              )}
               {report.warnings.length > 0 && (
                 <ul className="warnings">
                   {report.warnings.map((w) => (

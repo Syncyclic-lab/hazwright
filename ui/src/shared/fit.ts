@@ -22,3 +22,36 @@ export function fit(box: HTMLElement) {
   box.style.height = `${box.scrollHeight}px`;
   fitted.set(box, { text, width });
 }
+
+const waiting = new Set<HTMLElement>();
+
+/**
+ * `fit`, for a box that has just been drawn. All the boxes drawn together are measured in one
+ * go before the screen is painted: one at a time, each would lay the whole sheet out again.
+ */
+export function fitSoon(box: HTMLElement) {
+  if (boxesFitThemselves) return;
+  if (!waiting.size) queueMicrotask(fitWaiting);
+  waiting.add(box);
+}
+
+function fitWaiting() {
+  const todo: { box: HTMLElement; text: string; width: number; height: number }[] = [];
+  for (const box of waiting) {
+    if (!box.isConnected) continue;
+    const text = (box as HTMLTextAreaElement).value ?? box.textContent ?? '';
+    if (text) todo.push({ box, text, width: box.clientWidth, height: 0 });
+    else fit(box);
+  }
+  waiting.clear();
+  const changed = todo.filter(({ box, text, width }) => {
+    const prev = fitted.get(box);
+    return !(prev && prev.text === text && prev.width === width && width > 0);
+  });
+  for (const { box } of changed) box.style.height = 'auto';
+  for (const item of changed) item.height = item.box.scrollHeight;
+  for (const { box, text, width, height } of changed) {
+    box.style.height = `${height}px`;
+    fitted.set(box, { text, width });
+  }
+}

@@ -852,6 +852,13 @@
     min-width: 130px;
   }
 }
+.prep-fill {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $spacing-03;
+  margin-bottom: $spacing-03;
+}
 .prep-card-list {
   display: flex;
   flex-direction: column;
@@ -872,6 +879,13 @@
   .prep-card-text {
     flex: 1 1 200px;
     color: var(--hw-ink);
+  }
+  .prep-card-number {
+    flex: 0 1 130px;
+    min-width: 0;
+  }
+  select {
+    max-width: 220px;
   }
 }
 .prep-pill {
@@ -912,7 +926,7 @@
   }
 }
 .prep-muted {
-  color: var(--hw-ink-disabled);
+  color: var(--hw-ink-2);
   font-size: 12px;
 }
 

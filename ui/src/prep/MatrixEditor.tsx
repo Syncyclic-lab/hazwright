@@ -11,6 +11,7 @@ import {
   rankRequiresLopa,
   rankRequiresOwnerDueDate,
   rankRequiresRecommendation,
+  ratingsAt,
   textOn,
   type Axis,
   type Level,
@@ -22,7 +23,7 @@ import {
 import type { SetupProps } from './Setup';
 
 /** A change that would leave some causes unrated, waiting for a yes. */
-type Question = { heading: string; body: string; edit?: MatrixEdit; load?: boolean };
+type Question = { heading: string; body: string; edit?: MatrixEdit; load?: boolean; yes?: string };
 
 /** How many causes are rated using something that passes `uses`. */
 function ratedWith(entries: Entries, uses: (key: string, value: string) => boolean): number {
@@ -47,6 +48,17 @@ export function MatrixEditor({ entries, send, files }: SetupProps) {
       heading: `Remove ${name}?`,
       body: `${causes(count)} rated with it, and will show that rating as missing. Undo brings it back.`,
       edit,
+    });
+  };
+
+  /** A rating column takes its ratings with it, so it always asks. */
+  const removeColumn = (edit: MatrixEdit, name: string) => {
+    const lost = edit.change === 'removeName' ? ratingsAt(entries, edit.id) : 0;
+    setQuestion({
+      heading: `Remove the rating column “${name}”?`,
+      body: `${lost === 0 ? 'No ratings will be lost.' : `${lost} ${lost === 1 ? 'rating' : 'ratings'} in it will be deleted too.`} Undo brings it back.`,
+      edit,
+      yes: 'Remove column',
     });
   };
 
@@ -260,7 +272,7 @@ export function MatrixEditor({ entries, send, files }: SetupProps) {
             list="stages"
             matrix={matrix}
             change={change}
-            remove={remove}
+            remove={removeColumn}
             max={4}
           />
         </SettingsExpander>
@@ -350,8 +362,9 @@ export function MatrixEditor({ entries, send, files }: SetupProps) {
       {question && (
         <Dialog
           title={question.heading}
-          primaryText={question.load ? 'Choose a file' : 'Yes'}
+          primaryText={question.yes ?? (question.load ? 'Choose a file' : 'Yes')}
           secondaryText="Cancel"
+          secondaryFirst
           onClose={() => setQuestion(null)}
           onSecondary={() => setQuestion(null)}
           onPrimary={() => {

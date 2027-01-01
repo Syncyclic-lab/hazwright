@@ -18,10 +18,6 @@
   justify-content: space-between;
   align-items: baseline;
   padding: 0 $spacing-02 $spacing-03;
-
-  span {
-    font-weight: 400;
-  }
 }
 
 .tree-head {
@@ -33,6 +29,29 @@
   input {
     width: 100%;
     font-size: 13px;
+  }
+}
+
+.tree-progress {
+  flex: 0 1 auto;
+  min-width: 0;
+  min-height: 24px;
+  margin: -4px 0;
+  padding: 0 $spacing-02;
+  border: 1px solid transparent;
+  border-radius: var(--hw-radius);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 400;
+  text-align: right;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+
+  &:hover {
+    border-color: var(--hw-stroke-strong);
+    background: var(--hw-surface);
+    color: var(--hw-accent);
   }
 }
 
@@ -286,6 +305,11 @@
   padding-bottom: $spacing-13;
   // Keeps a box reached with Shift+Tab clear of the column titles.
   scroll-padding-top: $spacing-08;
+
+  // useRowWindow.ts keeps the place itself, because not every web view can.
+  &.is-windowed {
+    overflow-anchor: none;
+  }
 }
 
 .node-banner {
@@ -400,16 +424,16 @@
 }
 .banner-toggle {
   flex: none;
-  width: 24px;
-  padding: 0;
-  border: 0;
-  background: transparent;
+  display: flex;
+  align-items: center;
+  gap: $spacing-03;
+  padding: 0 $spacing-03;
+  font-size: 12px;
 }
-// Lines the labels of the other rows up with the node's.
 .banner-details,
 .banner-deviation,
 .banner-preview {
-  padding-left: 32px;
+  padding-left: $spacing-03;
 }
 .banner-tally {
   flex: none;
@@ -422,41 +446,51 @@
   grid-row: 2;
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   gap: $spacing-02 $spacing-05;
   // A very long design intent scrolls here instead of pushing the rows off screen.
-  max-height: 30vh;
+  max-height: 40vh;
   overflow: auto;
 
+  // The name goes above its box when there is no room beside it, so the box is never squeezed.
   label {
     display: flex;
-    flex: 1 1 220px;
+    flex: 1 1 260px;
+    flex-wrap: wrap;
     align-items: center;
-    gap: $spacing-03;
+    gap: 0 $spacing-03;
+
+    > span {
+      max-width: 100%;
+      white-space: normal;
+    }
+    > .cell,
+    > select {
+      flex: 1 1 160px;
+      min-width: 0;
+    }
   }
   .intent {
     flex: 3 1 420px;
   }
 }
 
-// Folded: node and deviation side by side, with the details in one line under them.
+// Folded: node and deviation side by side while there is room, then one under the other,
+// with the details in one line under them.
 .node-banner.folded {
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  column-gap: $spacing-03;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
 
   .banner-node {
-    grid-column: 1;
-    grid-row: 1;
-  }
-  .banner-node-menu {
-    grid-column: 2;
-    grid-row: 1;
-    margin-right: $spacing-03;
+    flex: 1 1 400px;
   }
   .banner-deviation {
-    grid-column: 3;
-    grid-row: 1;
+    flex: 1 1 440px;
     padding-left: 0;
+  }
+  .banner-preview {
+    flex: 1 1 100%;
   }
   // Half a line has no room for the tally; the status bar still counts.
   .banner-tally {

@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { Entries, Entry } from '../study/model';
 import type { Matrix } from '../study/risk';
 import { entry, subrowRecords } from '../study/walk-fixture';
-import { ATTACHMENTS_ID, REVALIDATION_ID, addAttachment, addMoc, attachmentsOf, createDefaultAttachmentsData, createDefaultRevalidationData, diffStudies, formatAttachmentsForReport, formatRevalidationChangeLog, mergeImportedMocs, newMocItem, newReportAttachment, parseAttachmentFile, parseAttachmentsData, parseMocList, parseRevalidationData, removeAttachment, removeMoc, reorderAttachment, revalidationOf, serializeAttachmentsData, serializeRevalidationData, setMocNodeLink, toggleAttachmentInReport, updateMoc, updateRevalidationMeta } from './revalidation';
+import { ATTACHMENTS_ID, REVALIDATION_ID, addAttachment, addMoc, attachmentsOf, createDefaultAttachmentsData, createDefaultRevalidationData, formatAttachmentsForReport, formatRevalidationChangeLog, mergeImportedMocs, newMocItem, newReportAttachment, parseAttachmentFile, parseAttachmentsData, parseMocList, parseRevalidationData, removeAttachment, removeMoc, reorderAttachment, revalidationOf, serializeAttachmentsData, serializeRevalidationData, setMocNodeLink, toggleAttachmentInReport, updateMoc, updateRevalidationMeta } from './revalidation';
+import { diffStudies } from './revalidation-diff';
 import { type StudyRecord } from '../study/model';
 
 function rec(partial: Partial<Entry> & Pick<Entry, 'id' | 'kind'>): StudyRecord {

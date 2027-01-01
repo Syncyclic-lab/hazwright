@@ -26,6 +26,7 @@ import {
   NO_SUCH_LEVEL,
   placeBeside,
   rankAt,
+  rankSource,
   ratingOf,
   readEntry,
   severityKey,
@@ -82,10 +83,7 @@ export function RiskCell(props: Props) {
 
   if (compactMulti) {
     const ratedCats = matrix.categories.filter((c) => Boolean(rating.severities[c.id]));
-    const summaryParts: string[] = [];
-    if (ratedCats.length > 0) summaryParts.push(`${ratedCats.length}/${matrix.categories.length} cat`);
-    if (rating.likelihood) summaryParts.push(`Freq ${rating.likelihood.code}`);
-    const ratedSummary = summaryParts.join(' · ');
+    const ratedSummary = rankSource(matrix, rating);
     const fullTipLines = [
       ...ratedCats.map((c) => `${c.name}: ${levelLabel(rating.severities[c.id]!)}`),
       ...(rating.likelihood ? [`Frequency: ${levelLabel(rating.likelihood)}`] : []),

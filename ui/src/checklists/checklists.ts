@@ -18,7 +18,9 @@ export const QUESTION_TYPE_LABELS: Record<QuestionType, string> = { 'yes-no-na':
 export const QUESTION_STATUS_LABELS: Record<QuestionStatus, string> = { unanswered: 'Unanswered', compliant: 'Compliant', gap: 'Gap', na: 'N/A' };
 export const QUESTION_PRIORITY_LABELS: Record<QuestionPriority, string> = { '': 'None', low: 'Low', medium: 'Medium', high: 'High' };
 
-export type ChecklistQuestion = { id: string; section: string; prompt: string; type: QuestionType; choices?: string[]; answer: string; status: QuestionStatus; evidence: string; notes: string; priority: QuestionPriority; recommendationText?: string; promotedItemId?: string; linkedNodeId?: string };
+/** The answer given in the study this one updates, shown beside the blank new one. */
+export type LastAnswer = { answer: string; comment: string };
+export type ChecklistQuestion = { id: string; section: string; prompt: string; type: QuestionType; choices?: string[]; answer: string; status: QuestionStatus; evidence: string; notes: string; priority: QuestionPriority; recommendationText?: string; promotedItemId?: string; linkedNodeId?: string; lastTime?: LastAnswer };
 export type CustomChecklist = { id: string; title: string; standard: string; description: string; sections: string[]; questions: ChecklistQuestion[]; templateId?: string };
 export type ChecklistsData = { checklists: CustomChecklist[] };
 export type ChecklistTemplateId = 'human-factors' | 'facility-siting' | 'previous-incidents' | 'blank';
@@ -142,10 +144,25 @@ export function inferStatusFromAnswer(type: QuestionType, answer: string): Quest
   return 'compliant';
 }
 
+const lastAnswerOf = (v: unknown): LastAnswer | undefined => {
+  if (!isObj(v)) return undefined;
+  const answer = str(v.answer).trim(), comment = str(v.comment).trim();
+  return answer || comment ? { answer, comment } : undefined;
+};
+
+const ANSWER_WORDS: Record<string, string> = { yes: 'Yes', no: 'No', na: 'N/A', pass: 'Pass', fail: 'Fail' };
+/** Last time's answer as the card shows it, or null when the question had none. */
+export function lastTimeText(q: Pick<ChecklistQuestion, 'lastTime'>): string | null {
+  if (!q.lastTime) return null;
+  const { answer, comment } = q.lastTime;
+  return [ANSWER_WORDS[answer] ?? answer, comment].filter(Boolean).join(' · ');
+}
+
 function normQ(r: Partial<ChecklistQuestion> | null | undefined, defCh = false): ChecklistQuestion {
   const type: QuestionType = isQT(r?.type) ? r.type : 'yes-no-na', answer = str(r?.answer);
   const rc = Array.isArray(r?.choices) ? uniq(r.choices.filter((c): c is string => typeof c === 'string')) : undefined;
   const choices = type === 'select' && defCh && !rc ? ['Option 1', 'Option 2'] : rc;
+  const lastTime = lastAnswerOf(r?.lastTime);
   return {
     id: str(r?.id).trim() ? r!.id! : newId(), section: str(r?.section).trim() || 'General', prompt: str(r?.prompt), type,
     ...(choices && (type === 'select' || choices.length > 0 || defCh) ? { choices } : {}), answer,
@@ -154,6 +171,7 @@ function normQ(r: Partial<ChecklistQuestion> | null | undefined, defCh = false):
     ...(typeof r?.recommendationText === 'string' ? { recommendationText: r.recommendationText } : {}),
     ...(str(r?.promotedItemId) ? { promotedItemId: r!.promotedItemId } : {}),
     ...(str(r?.linkedNodeId) ? { linkedNodeId: r!.linkedNodeId } : {}),
+    ...(lastTime ? { lastTime } : {}),
   };
 }
 export const newChecklistQuestion = (f: Pick<ChecklistQuestion, 'prompt'> & Partial<Omit<ChecklistQuestion, 'prompt'>>): ChecklistQuestion => normQ({ ...f, prompt: f.prompt.trim() }, true);
@@ -278,12 +296,19 @@ export function applyChecklistEdit(data: ChecklistsData, e: ChecklistEdit): Chec
   }
 }
 
-export type HazcheckTemplateQuestion = { section: string; prompt: string; type: QuestionType; choices?: string[]; priority?: QuestionPriority; recommendationText?: string };
+export type HazcheckTemplateQuestion = { section: string; prompt: string; type: QuestionType; choices?: string[]; priority?: QuestionPriority; recommendationText?: string;
+  /** Only in a file exported with its answers. */
+  answer?: string; status?: QuestionStatus; evidence?: string; notes?: string; lastTime?: LastAnswer };
 export type HazcheckFile = { format: typeof HAZCHECK_FORMAT; version: typeof HAZCHECK_VERSION; exportedAt: string; checklist: { title: string; standard: string; description: string; sections: string[]; questions: HazcheckTemplateQuestion[] } };
 
-export const exportChecklistTemplate = (c: CustomChecklist, exportedAt?: string): string => JSON.stringify({
+const answersOf = (q: ChecklistQuestion) => ({
+  ...(q.answer ? { answer: q.answer } : {}), ...(q.status !== 'unanswered' ? { status: q.status } : {}),
+  ...(q.evidence ? { evidence: q.evidence } : {}), ...(q.notes ? { notes: q.notes } : {}), ...(q.lastTime ? { lastTime: q.lastTime } : {}),
+});
+
+export const exportChecklistTemplate = (c: CustomChecklist, exportedAt?: string, withAnswers = false): string => JSON.stringify({
   format: HAZCHECK_FORMAT, version: HAZCHECK_VERSION, exportedAt: exportedAt ?? new Date().toISOString(),
-  checklist: { title: c.title, standard: c.standard, description: c.description, sections: [...c.sections], questions: c.questions.map((q) => ({ section: q.section, prompt: q.prompt, type: q.type, ...(q.type === 'select' && q.choices ? { choices: [...q.choices] } : {}), ...(q.priority ? { priority: q.priority } : {}), ...(q.recommendationText ? { recommendationText: q.recommendationText } : {}) })) },
+  checklist: { title: c.title, standard: c.standard, description: c.description, sections: [...c.sections], questions: c.questions.map((q) => ({ section: q.section, prompt: q.prompt, type: q.type, ...(q.type === 'select' && q.choices ? { choices: [...q.choices] } : {}), ...(q.priority ? { priority: q.priority } : {}), ...(q.recommendationText ? { recommendationText: q.recommendationText } : {}), ...(withAnswers ? answersOf(q) : {}) })) },
 } satisfies HazcheckFile, null, 2);
 
 export type ParseTemplateResult = { ok: true; checklist: CustomChecklist } | { ok: false; error: string };
@@ -316,7 +341,9 @@ export function parseChecklistTemplate(json: string): ParseTemplateResult {
     } else if (q.choices !== undefined && (!Array.isArray(q.choices) || !q.choices.every((c) => typeof c === 'string'))) return fail(`Question #${n} "choices" must be an array of strings.`);
     if (q.priority !== undefined && !isQP(q.priority)) return fail(`Question #${n} has invalid "priority".`);
     if (q.recommendationText !== undefined && typeof q.recommendationText !== 'string') return fail(`Question #${n} "recommendationText" must be a string.`);
-    questions.push(newChecklistQuestion({ section: str(q.section).trim() || 'General', prompt: q.prompt.trim(), type: q.type, choices: Array.isArray(q.choices) ? (q.choices as string[]) : undefined, priority: (q.priority as QuestionPriority | undefined) ?? '', recommendationText: typeof q.recommendationText === 'string' ? q.recommendationText : undefined }));
+    for (const key of ['answer', 'evidence', 'notes'] as const) if (q[key] !== undefined && typeof q[key] !== 'string') return fail(`Question #${n} "${key}" must be a string.`);
+    if (q.status !== undefined && !isQS(q.status)) return fail(`Question #${n} has invalid "status".`);
+    questions.push(newChecklistQuestion({ answer: str(q.answer), status: q.status as QuestionStatus | undefined, evidence: str(q.evidence), notes: str(q.notes), lastTime: lastAnswerOf(q.lastTime), section: str(q.section).trim() || 'General', prompt: q.prompt.trim(), type: q.type, choices: Array.isArray(q.choices) ? (q.choices as string[]) : undefined, priority: (q.priority as QuestionPriority | undefined) ?? '', recommendationText: typeof q.recommendationText === 'string' ? q.recommendationText : undefined }));
   }
   return { ok: true, checklist: newCustomChecklist({ title: rc.title.trim(), standard: str(rc.standard).trim(), description: str(rc.description).trim(), sections: (rc.sections as string[] | undefined) ?? [], questions }) };
 }

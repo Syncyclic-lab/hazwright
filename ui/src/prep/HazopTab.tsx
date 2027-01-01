@@ -10,6 +10,7 @@ import { EMPTY_AUTO_LOPA, layout, newNodeType, setupOf, valueKey, type AutoLopaR
 import { setupOf as lopaOf } from '../study/lopa';
 import type { Entries, Kind } from '../study/model';
 import { matrixOf } from '../study/risk';
+import { ProgressSettings, progressSummary } from '../shared/ProgressSettings';
 import { SettingsExpander, SettingsGroup } from '../shared/SettingsCard';
 import { columnsSummary, count } from './setup-summary';
 import { Button } from '../shared/ui';
@@ -110,6 +111,13 @@ export function HazopTab({ entries, send }: Props) {
             used={used('cause', 'scenario')}
             lopaEvents={lopaEvents}
           />
+        </SettingsExpander>
+        <SettingsExpander
+          title="Progress"
+          about="What the count beside the study tree counts. A revalidation can count the rows answered in its Review column, or in a column of your own."
+          state={progressSummary(setup)}
+        >
+          <ProgressSettings setup={setup} onChange={(rule) => change({ change: 'progress', rule })} />
         </SettingsExpander>
         <SettingsExpander
           title="Auto-bring to LOPA"

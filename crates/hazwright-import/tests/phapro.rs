@@ -1040,108 +1040,312 @@ fn native_phapro_multi_category_consequence_stays_on_one_row_with_all_safeguards
     assert_eq!(of(&created.opened.records, Kind::Recommendation).len(), 1);
 }
 
-#[test]
-fn native_phapro_reports_unimported_checklists_and_missing_core_tables() {
-    use md5::{Digest, Md5};
-    use std::io::{Cursor, Write};
+/// Builds a made-up native `.pha` file table by table, as the reader expects it.
+#[derive(Default)]
+struct Native {
+    body: Vec<u8>,
+}
 
-    fn push_varint16(out: &mut Vec<u8>, val: u32) {
-        out.extend_from_slice(&(val as u16).to_le_bytes());
+/// What a made-up cell holds.
+enum Cell<'a> {
+    Words(&'a str),
+    Row(u64),
+}
+
+impl Native {
+    fn new() -> Native {
+        let mut body = vec![0u8; 0x33];
+        body.extend_from_slice(&[0, 0, 0, 0, 0, 0, b'0', 0, 0]);
+        body.extend_from_slice(b"\x00\x00EDIT_HISTORY\x00\x00");
+        Native { body }
     }
-    fn push_uleb(out: &mut Vec<u8>, mut val: u64) {
-        loop {
-            let mut b = (val & 0x7F) as u8;
-            val >>= 7;
-            if val != 0 {
-                b |= 0x80;
+
+    fn short(&mut self, value: u32) {
+        assert!(value < 0x8000, "made-up ids stay small");
+        self.body.extend_from_slice(&(value as u16).to_le_bytes());
+    }
+
+    /// One table. Every row fills every column; rows are (id, parent, cells), both rising.
+    fn table(mut self, id: &str, columns: &[u8], rows: &[(u32, u32, &[Cell<'_>])]) -> Native {
+        self.body.extend_from_slice(&[0, 0]);
+        self.body.extend_from_slice(id.as_bytes());
+        self.body.push(0);
+        self.body.extend_from_slice(columns);
+        self.body.push(0);
+        // A row under the same parent as the row before does not repeat it. Its mask then
+        // turns the parent off, and that moves the parent to the front of the order.
+        let (mut before, mut parent_on, mut parent_at) = ((0, 0), true, 0);
+        for (at, (row, parent, cells)) in rows.iter().enumerate() {
+            if at == 0 {
+                parent_at = cells.len();
+                self.short((row << 2) | 1);
+                self.body.push(((1u32 << (cells.len() + 1)) - 2) as u8);
+            } else if (*parent != before.1) == parent_on {
+                self.short((row - before.0) << 2);
+            } else {
+                self.short(((row - before.0) << 2) | 1);
+                self.body.push(1 << parent_at);
+                (parent_on, parent_at) = (!parent_on, 0);
             }
-            out.push(b);
-            if val == 0 {
-                break;
+            if parent_on {
+                self.short(parent - before.1 - 1);
+            }
+            before = (*row, *parent);
+            for cell in *cells {
+                match cell {
+                    Cell::Words(words) => {
+                        self.body.extend_from_slice(words.as_bytes());
+                        self.body.push(0);
+                    }
+                    Cell::Row(id) => self.body.extend_from_slice(&[
+                        (id & 0x7F) as u8 | 0x80,
+                        ((id >> 7) & 0x7F) as u8 | 0x80,
+                        ((id >> 14) & 0x7F) as u8,
+                    ]),
+                }
             }
         }
-    }
-    fn push_cstr(out: &mut Vec<u8>, s: &str) {
-        out.extend_from_slice(s.as_bytes());
-        out.push(0);
-    }
-    fn push_row0_hdr(out: &mut Vec<u8>, row_id: u32, col_mask: u64, parent_id: u32) {
-        push_varint16(out, (row_id << 2) | 1);
-        push_uleb(out, col_mask);
-        push_varint16(out, parent_id - 1);
+        self
     }
 
-    let mut body = vec![0u8; 0x33];
-    body.extend_from_slice(&[0, 0, 0, 0, 0, 0, b'0', 0, 0]);
-    body.extend_from_slice(b"\x00\x00EDIT_HISTORY\x00\x00");
-
-    // Table 27: Facility Siting checklist questions (2 rows)
-    body.extend_from_slice(b"\x00\x0027\x00\x15\x00");
-    push_row0_hdr(&mut body, 200, 0b10, 1);
-    push_cstr(&mut body, "Are control rooms sited away from toxic hazards?");
-    push_varint16(&mut body, 1 << 2);
-    push_varint16(&mut body, 0);
-    push_cstr(&mut body, "Is blast-resistant construction provided?");
-
-    // Table 40: Human Factors checklist questions (1 row)
-    body.extend_from_slice(b"\x00\x0040\x00\x15\x00");
-    push_row0_hdr(&mut body, 300, 0b10, 1);
-    push_cstr(&mut body, "Are emergency shutoff valves clearly labeled?");
-
-    // Table 45: Nodes, Table 48: Deviations, Table 49: Causes, Table 51: Consequences
-    // Intentionally OMIT Safeguards (50), Recommendations (53), and Risk Ratings (52)!
-    body.extend_from_slice(b"\x00\x0045\x00\x15\x00");
-    push_row0_hdr(&mut body, 800, 0b10, 1);
-    push_cstr(&mut body, "Node 1: Reactor");
-
-    body.extend_from_slice(b"\x00\x0048\x00\x15\x00");
-    push_row0_hdr(&mut body, 900, 0b10, 800);
-    push_cstr(&mut body, "High Temp");
-
-    body.extend_from_slice(b"\x00\x0049\x00\x15\x00");
-    push_row0_hdr(&mut body, 1000, 0b10, 900);
-    push_cstr(&mut body, "Cooling failure");
-
-    body.extend_from_slice(b"\x00\x0051\x00\x15\x00");
-    push_row0_hdr(&mut body, 1100, 0b10, 1000);
-    push_cstr(&mut body, "Runaway reaction");
-
-    body.extend_from_slice(&[0, 0, 0]);
-
-    let mut cursor = Cursor::new(Vec::new());
-    {
-        let mut comp = cfb::CompoundFile::create(&mut cursor).unwrap();
-        let digest = Md5::digest(&body);
-        let mut contents = comp.create_stream("/CONTENTS").unwrap();
-        contents.write_all(&body).unwrap();
-        contents.write_all(&digest).unwrap();
-        let mut md5sums = comp.create_stream("/MD5SUMS").unwrap();
-        md5sums.write_all(&1u32.to_le_bytes()).unwrap();
+    fn save(mut self, dir: &std::path::Path) -> std::path::PathBuf {
+        use md5::{Digest, Md5};
+        use std::io::Write;
+        self.body.extend_from_slice(&[0, 0, 0]);
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        {
+            let mut comp = cfb::CompoundFile::create(&mut cursor).unwrap();
+            let mut contents = comp.create_stream("/CONTENTS").unwrap();
+            contents.write_all(&self.body).unwrap();
+            contents.write_all(&Md5::digest(&self.body)).unwrap();
+            comp.create_stream("/MD5SUMS").unwrap().write_all(&1u32.to_le_bytes()).unwrap();
+        }
+        let path = dir.join("made-up.pha");
+        std::fs::write(&path, cursor.into_inner()).unwrap();
+        path
     }
+}
+
+const WORDS: u8 = 0x15;
+const LINK: u8 = 0xa5;
+
+/// The HAZOP part every made-up file needs: one node, deviation, cause and consequence.
+fn with_one_row(native: Native) -> Native {
+    native
+        .table("45", &[WORDS], &[(800, 1, &[Cell::Words("Node 1: Reactor")])])
+        .table("48", &[WORDS], &[(900, 800, &[Cell::Words("High Temp")])])
+        .table("49", &[WORDS], &[(1000, 900, &[Cell::Words("Cooling failure")])])
+        .table("51", &[WORDS], &[(1100, 1000, &[Cell::Words("Runaway reaction")])])
+}
+
+#[test]
+fn native_phapro_checklists_come_in_with_last_times_answers() {
     let dir = tempfile::tempdir().unwrap();
-    let pha_path = dir.path().join("checklists-and-missing.pha");
-    std::fs::write(&pha_path, cursor.into_inner()).unwrap();
+    let native = Native::new()
+        .table("28", &[WORDS, 0x03], &[(50, 1, &[Cell::Words("N"), Cell::Words("No")])])
+        .table(
+            "26",
+            &[WORDS],
+            &[(100, 1, &[Cell::Words("Control room")]), (101, 1, &[Cell::Words("Temporary buildings")])],
+        )
+        .table(
+            "27",
+            &[WORDS],
+            &[
+                (200, 100, &[Cell::Words("\u{1}\u{19}<b>Is the control room upwind?</b>")]),
+                (201, 100, &[Cell::Words("Is there a second way out?")]),
+                (202, 101, &[Cell::Words("Are trailers outside the blast zone?")]),
+            ],
+        )
+        // The second question was never answered; the third was answered twice.
+        .table(
+            "34",
+            &[WORDS],
+            &[
+                (300, 200, &[Cell::Words("Yes, seen on site.")]),
+                (301, 202, &[Cell::Words("No trailers.")]),
+                (302, 202, &[Cell::Words("One expected next year.")]),
+            ],
+        )
+        .table("39", &[WORDS], &[(400, 1, &[Cell::Words("Labels")])])
+        .table("40", &[WORDS], &[(500, 400, &[Cell::Words("Are valves labelled?")])])
+        // Another template: an answer picked from the Yes / No list, with a comment.
+        .table("41", &[LINK, 0x03], &[(600, 500, &[Cell::Row(50), Cell::Words("HV-9 has no tag")])]);
+    let path = with_one_row(native).save(dir.path());
 
-    let prev = preview(&pha_path, None, None).unwrap();
-    let checklist_group = prev
-        .report
-        .left_out
+    let prev = preview(&path, None, None).unwrap();
+    assert_eq!((prev.report.counts.checklists, prev.report.counts.questions), (2, 4));
+    assert!(!prev.report.left_out.iter().any(|g| g.title.contains("hecklist")), "{:?}", prev.report.left_out);
+
+    let created = create(&path, None, None, &dir.path().join("Lists.hazw"), "Lists").unwrap();
+    assert!(created.opened.notice.as_ref().unwrap().contains("4 checklist questions"));
+    let report = std::fs::read_to_string(&created.report).unwrap();
+    assert!(report.contains("2 checklists with 4 questions"), "{report}");
+
+    let record = created.opened.records.iter().find(|r| r.id == "setup:checklists").unwrap();
+    let data: serde_json::Value = serde_json::from_str(&record.detail).unwrap();
+    let lists = data["checklists"].as_array().unwrap();
+    assert_eq!(lists[0]["title"], "Facility Siting");
+    assert_eq!(lists[0]["sections"], serde_json::json!(["Control room", "Temporary buildings"]));
+    assert_eq!(lists[1]["title"], "Human Factors");
+    let questions = lists[0]["questions"].as_array().unwrap();
+    assert_eq!(questions.len(), 3);
+    assert_eq!(questions[0]["prompt"], "Is the control room upwind?");
+    assert_eq!(questions[0]["section"], "Control room");
+    assert_eq!(questions[0]["type"], "yes-no-na");
+    assert_eq!(questions[0]["lastTime"], serde_json::json!({ "answer": "Yes, seen on site.", "comment": "" }));
+    assert!(questions[0].get("answer").is_none(), "the new answer starts blank");
+    assert!(questions[1].get("lastTime").is_none());
+    assert_eq!(questions[2]["lastTime"]["answer"], "No trailers.; One expected next year.");
+    let picked = serde_json::json!({ "answer": "No", "comment": "HV-9 has no tag" });
+    assert_eq!(lists[1]["questions"][0]["lastTime"], picked);
+}
+
+/// The matrix tables: two severities, two frequencies, two categories, two ranks.
+fn with_matrix(native: Native) -> Native {
+    native
+        .table(
+            "1",
+            &[0x03, WORDS, WORDS],
+            &[
+                (10, 1, &[Cell::Words(""), Cell::Words(""), Cell::Words("1")]),
+                (11, 1, &[Cell::Words(""), Cell::Words(""), Cell::Words("2")]),
+            ],
+        )
+        .table(
+            "4",
+            &[WORDS, 0x03],
+            &[(20, 1, &[Cell::Words("1"), Cell::Words("Rare")]), (21, 1, &[Cell::Words("2"), Cell::Words("Yearly")])],
+        )
+        .table(
+            "13",
+            &[WORDS, 0x03],
+            &[
+                (30, 1, &[Cell::Words("SAF"), Cell::Words("Safety")]),
+                (31, 1, &[Cell::Words("ENV"), Cell::Words("Environment")]),
+            ],
+        )
+        .table(
+            "14",
+            &[0x03, WORDS, 0x03],
+            &[
+                (40, 1, &[Cell::Words(""), Cell::Words("High"), Cell::Words("Act")]),
+                (41, 1, &[Cell::Words(""), Cell::Words("Low"), Cell::Words("Accept")]),
+            ],
+        )
+        .table("2", &[LINK, 0x2b], &[(50, 11, &[Cell::Row(21), Cell::Row(40)])])
+}
+
+#[test]
+fn a_study_rated_once_gets_one_rating_column() {
+    let dir = tempfile::tempdir().unwrap();
+    let rating: &[(u32, u32, &[Cell<'_>])] = &[(1500, 1100, &[Cell::Row(21), Cell::Row(11), Cell::Row(30)])];
+    let path = with_one_row(with_matrix(Native::new())).table("52", &[LINK, 0x2b, LINK], rating).save(dir.path());
+    let created = create(&path, None, None, &dir.path().join("Once.hazw"), "Once").unwrap();
+    let records = &created.opened.records;
+    let setting = |id: &str| records.iter().find(|r| r.id == id).unwrap().detail.clone();
+    let matrix: hazwright_core::Matrix = serde_json::from_str(&setting("setup:matrix")).unwrap();
+    assert_eq!(matrix.stages.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["after"]);
+    let hazop: hazwright_core::HazopSetup = serde_json::from_str(&setting("setup:hazop")).unwrap();
+    let columns: Vec<&str> = hazop.columns.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(columns[..5], ["cause", "consequence", "safeguards", "risk:after", "recommendations"]);
+    let scenario = records.iter().find(|r| r.kind == Kind::Scenario).unwrap();
+    assert_eq!(scenario.values["risk.after.s.cat1"], "s2");
+}
+
+#[test]
+fn severity_descriptions_go_to_the_category_they_are_about() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut native = Native::new();
+    // The template's list of headings comes before the tables.
+    let at = native.body.len() - b"\x00\x00EDIT_HISTORY\x00\x00".len();
+    let list = b"\xDD\x02\x08S\x00\x02Severity\x00\x01\xDD\x04\x08S\x00\x02Safety\x00\x01\
+        \xDD\x06\x08\x02Environmental harm\x00\x01\xDD\x08\x08\x02Mystery\x00\x01\xDD\x02\x08L\x00\x02Likelihood\x00";
+    native.body.splice(at..at, list.iter().copied());
+    // Columns named 2, 3 and 4, which the template added: an even code, text, the name.
+    let columns = [&[0x03u8, 0x15, 0x15][..], b"\x04\x092\x00", b"\x06\x093\x00", b"\x08\x094\x00"].concat();
+    let level = |code, safety, business, mystery| ["", "", code, safety, business, mystery].map(Cell::Words);
+    let native = with_matrix(native).table(
+        "1",
+        &columns,
+        &[
+            (10, 1, &level("1", "First aid", "Small spill", "Small")),
+            (11, 1, &level("2", "Lost time", "Large spill", "Large")),
+        ],
+    );
+    let path = with_one_row(native).save(dir.path());
+    let created = create(&path, None, None, &dir.path().join("Words.hazw"), "Words").unwrap();
+    let setting = created.opened.records.iter().find(|r| r.id == "setup:matrix").unwrap();
+    let matrix: hazwright_core::Matrix = serde_json::from_str(&setting.detail).unwrap();
+    assert_eq!(matrix.severities[1].by_category["cat1"], "Lost time");
+    assert_eq!(matrix.severities[0].by_category["cat2"], "Small spill", "matched by the code ENV");
+    assert_eq!(matrix.severities[0].description, "Mystery: Small", "no category fits, so nothing is guessed");
+    assert_eq!(matrix.likelihoods[0].name, "Rare");
+    let notes = std::fs::read_to_string(&created.report).unwrap();
+    assert!(notes.contains("“Environmental harm” are under the category “ENV"), "{notes}");
+}
+
+#[test]
+fn drawing_numbers_go_in_the_pid_box_the_study_has() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = with_one_row(Native::new().table(
+        "10",
+        &[WORDS],
+        &[(60, 1, &[Cell::Words("FA-300")]), (61, 1, &[Cell::Words("FA-301")])],
+    ))
+    .table("47", &[LINK], &[(810, 800, &[Cell::Row(60)]), (811, 800, &[Cell::Row(61)])])
+    .save(dir.path());
+    let standard = hazwright_core::standard_setup("equipment", "harm").unwrap();
+    for (at, setup) in [None, Some(standard.as_str())].into_iter().enumerate() {
+        let created = create(&path, None, setup, &dir.path().join(format!("Box{at}.hazw")), "Box").unwrap();
+        let records = &created.opened.records;
+        let node = records.iter().find(|r| r.kind == Kind::Node).unwrap();
+        assert_eq!(node.values["col.drawing"], "FA-300; FA-301");
+        let setting = &records.iter().find(|r| r.id == "setup:hazop").unwrap().detail;
+        let hazop: hazwright_core::HazopSetup = serde_json::from_str(setting).unwrap();
+        let boxes = hazop.node_fields.iter().filter(|f| f.name.contains("P&ID") || f.name.contains("rawing"));
+        assert_eq!(boxes.count(), 1, "one box for drawings: {:?}", hazop.node_fields);
+    }
+}
+
+#[test]
+fn recommendations_keep_the_number_they_had() {
+    let dir = tempfile::tempdir().unwrap();
+    let native = with_one_row(Native::new())
+        .table(
+            "25",
+            &[WORDS],
+            &[
+                (70, 1, &[Cell::Words("Add a low flow trip")]),
+                (71, 1, &[Cell::Words("Repaint the line")]),
+                (72, 1, &[Cell::Words("Test PSV-200 yearly")]),
+            ],
+        )
+        .table("53", &[LINK], &[(1300, 1100, &[Cell::Row(72)]), (1301, 1100, &[Cell::Row(70)])]);
+    let path = native.save(dir.path());
+    let created = create(&path, None, None, &dir.path().join("Numbers.hazw"), "Numbers").unwrap();
+    let recs: Vec<(&str, &str)> = created
+        .opened
+        .records
         .iter()
-        .find(|g| g.title == "Checklists (not imported)")
-        .expect("checklists must be reported in left_out");
-    assert!(
-        checklist_group
-            .lines
-            .iter()
-            .any(|l| l.contains("Facility Siting checklist questions") && l.contains("2 entries")),
-        "missing Facility Siting count in left_out: {:?}",
-        checklist_group.lines
-    );
-    assert!(
-        checklist_group.lines.iter().any(|l| l.contains("Human Factors checklist questions") && l.contains("1 entry")),
-        "missing Human Factors count in left_out: {:?}",
-        checklist_group.lines
-    );
+        .filter(|r| r.kind == Kind::Recommendation)
+        .map(|r| (r.text.as_str(), r.values["rec.previous_number"].as_str()))
+        .collect();
+    assert_eq!(recs, [("Test PSV-200 yearly", "3"), ("Add a low flow trip", "1")]);
+    let report = std::fs::read_to_string(&created.report).unwrap();
+    assert!(report.contains("2. Repaint the line"), "one that nothing uses is listed, not dropped: {report}");
+}
+
+#[test]
+fn native_phapro_reports_tables_left_out_and_missing_core_tables() {
+    let dir = tempfile::tempdir().unwrap();
+    // A sessions table, and no Safeguards (50), Recommendations (53) or Risk Ratings (52).
+    let sessions: &[(u32, u32, &[Cell<'_>])] = &[(200, 1, &[Cell::Words("Kick-off meeting")])];
+    let path = with_one_row(Native::new().table("8", &[WORDS], sessions)).save(dir.path());
+
+    let prev = preview(&path, None, None).unwrap();
+    let group = prev.report.left_out.iter().find(|g| g.title == "Sessions / study metadata (not imported)").unwrap();
+    assert!(group.lines[0].contains("1 entry"), "{:?}", group.lines);
 
     for missing_table in ["Safeguards", "Recommendations", "Risk Ratings"] {
         assert!(

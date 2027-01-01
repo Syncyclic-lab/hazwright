@@ -272,6 +272,7 @@ impl Action {
                 "quality" => "edit quality checks",
                 "appearance" => "edit worksheet appearance",
                 "prep" => "edit pre-PHA prep work",
+                "baseline" => "change last study",
                 _ => "edit section",
             },
             Action::UseSetup { .. } => "load setup file",

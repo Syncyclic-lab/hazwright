@@ -17,6 +17,17 @@ export const EMPTY_AUTO_LOPA: AutoLopaRule = {
   causeCategoryColumnId: '',
 };
 
+/** What the progress count counts. `auto` until someone chooses. `progress.ts` reads it. */
+export type ProgressRule = {
+  by: 'auto' | 'causes' | 'column' | 'hidden';
+  /** The pick-list column, when counting by column. */
+  column: string;
+  /** The choices that count as done; empty means any answer. */
+  done: string[];
+};
+
+export const AUTO_PROGRESS: ProgressRule = { by: 'auto', column: '', done: [] };
+
 export type HazopSetup = {
   columns: Column[];
   nodeFields: Column[];
@@ -24,6 +35,7 @@ export type HazopSetup = {
   guidewords: string[];
   parameters: string[];
   autoLopa?: AutoLopaRule;
+  progress?: ProgressRule;
 };
 
 export type HazopEdit =
@@ -31,7 +43,8 @@ export type HazopEdit =
   | { change: 'nodeFields'; fields: Column[] }
   | { change: 'nodeTypes'; types: NodeType[] }
   | { change: 'words'; guidewords: string[]; parameters: string[] }
-  | { change: 'autoLopa'; rule: AutoLopaRule };
+  | { change: 'autoLopa'; rule: AutoLopaRule }
+  | { change: 'progress'; rule: ProgressRule };
 
 export const HAZOP_ID = 'setup:hazop';
 const EMPTY: HazopSetup = {

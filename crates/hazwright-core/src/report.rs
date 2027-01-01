@@ -62,9 +62,13 @@ pub enum SectionKind {
     Recommendations,
     Safeguards,
     Signoff,
+    /// What changed since the last study, which the study file holds as `setup:baseline`.
+    Changes,
     Attendance,
     ParkingLot,
     Moc,
+    /// Recommendations of the last PHA, and incidents.
+    Prior,
     Sce,
     Attachments,
     Checklists,
@@ -80,9 +84,11 @@ impl SectionKind {
     pub fn is_appendix(self) -> bool {
         matches!(
             self,
-            Self::Attendance
+            Self::Changes
+                | Self::Attendance
                 | Self::ParkingLot
                 | Self::Moc
+                | Self::Prior
                 | Self::Sce
                 | Self::Attachments
                 | Self::Checklists
@@ -100,6 +106,16 @@ pub enum Orientation {
     Inherit,
     Portrait,
     Landscape,
+}
+
+/// How much a section prints. Only `SectionKind::Changes` offers the choice.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Depth {
+    #[default]
+    Full,
+    /// The counts, without the changes one by one.
+    Summary,
 }
 
 /// Text alignment for custom text blocks (A19).
@@ -128,6 +144,9 @@ pub struct Section {
     pub pid_doc_id: String,
     /// For `SectionKind::Pid`: 1-based page number (0 = all pages of the chosen drawing).
     pub pid_page: u32,
+    pub depth: Depth,
+    /// For `SectionKind::Pid`: only the pages that carry marks or pins. Used when `pid_page` is 0.
+    pub pid_marked_only: bool,
 }
 
 /// The white edge of the page, in millimetres. A letterhead needs a deeper one.
@@ -181,6 +200,8 @@ impl Default for ReportSetup {
             align: TextAlign::Left,
             pid_doc_id: String::new(),
             pid_page: 0,
+            depth: Depth::Full,
+            pid_marked_only: false,
         };
         use SectionKind::*;
         ReportSetup {
@@ -214,9 +235,11 @@ impl Default for ReportSetup {
                 section(Recommendations, "recommendations", "Recommendations", "", true, true),
                 section(Safeguards, "safeguards", "Safeguards", "", false, false),
                 section(Signoff, "signoff", "Team sign-off", "", false, false),
+                section(Changes, "changes", "Changes since last study", "", true, true),
                 section(Attendance, "attendance", "Team Attendance & Qualification Matrix", "", true, true),
                 section(ParkingLot, "parkinglot", "Parking Lot & PSI Gaps", "", true, true),
                 section(Moc, "moc", "Management of Change (MOC) Register", "", true, true),
+                section(Prior, "prior", "Prior Recommendations and Incidents", "", true, true),
                 section(Sce, "sce", "Safety-Critical Equipment (SCE) Register", "", true, true),
                 section(Attachments, "attachments", "Attachments & Appendices", "", true, true),
                 section(Checklists, "checklists", "Compliance Checklists", "", true, true),
@@ -275,6 +298,7 @@ pub enum SectionField {
     Align,
     PidDocId,
     PidPage,
+    Depth,
 }
 
 /// One change to the report. As elsewhere, the screen sends what changed and never
@@ -456,10 +480,14 @@ impl ReportSetup {
                 return Err(Error::Rule("Two sections of the report are the same. Remove one."));
             }
         }
-        // A section that is missing comes back switched off, so it can be switched on.
+        // A section that is missing comes back switched off, so it can be switched on. Two that
+        // were added later stay on: they print only once the study has something to put in them.
         for standard in ReportSetup::default().sections {
             if !standard.kind.is_repeatable() && !kinds.contains(&(standard.kind as u8)) {
-                self.sections.push(Section { on: false, ..standard });
+                self.sections.push(Section {
+                    on: matches!(standard.kind, SectionKind::Changes | SectionKind::Prior),
+                    ..standard
+                });
             }
         }
         Ok(())
@@ -503,8 +531,13 @@ impl ReportSetup {
                     }
                     SectionField::PidDocId => section.pid_doc_id = clean(&value),
                     SectionField::PidPage => {
+                        // A page number, "0" for every page, or "marked".
+                        section.pid_marked_only = value.trim() == "marked";
                         let parsed = value.trim().parse::<u32>().unwrap_or(0);
                         section.pid_page = parsed.min(999);
+                    }
+                    SectionField::Depth => {
+                        section.depth = if value.trim() == "summary" { Depth::Summary } else { Depth::Full };
                     }
                 }
             }
@@ -545,6 +578,8 @@ impl ReportSetup {
                     align: TextAlign::Left,
                     pid_doc_id: clean(pid_doc_id.as_deref().unwrap_or("")),
                     pid_page: pid_page.unwrap_or(0).min(999),
+                    depth: Depth::Full,
+                    pid_marked_only: false,
                 };
                 if let Some(after_id) = after.as_deref().filter(|s| !s.is_empty()) {
                     if let Some(pos) = self.sections.iter().position(|s| s.id == after_id) {
@@ -578,7 +613,7 @@ impl ReportSetup {
         }
         self.check()
     }
-    /// Backfills the 8 appendix sections for older studies saved before they became first-class sections.
+    /// Backfills the appendix sections for older studies saved before they became first-class sections.
     fn ensure_appendix_sections(&mut self) {
         let existing: HashSet<u8> = self.sections.iter().map(|s| s.kind as u8).collect();
         for standard in ReportSetup::default().sections {
@@ -679,6 +714,31 @@ mod tests {
         layout.check().unwrap();
         assert!(layout.sections.iter().any(|s| s.kind == SectionKind::Hazop && !s.on));
         assert!(layout.sections.iter().all(|s| !s.kind.is_repeatable()));
+    }
+
+    #[test]
+    fn a_layout_from_before_the_changes_section_gets_it_switched_on() {
+        let mut layout = ReportSetup::default();
+        layout.sections.retain(|s| s.kind != SectionKind::Changes);
+        layout.check().unwrap();
+        assert!(layout.sections.iter().any(|s| s.kind == SectionKind::Changes && s.on));
+        let change = |value: &str| ReportEdit::SetSection {
+            id: "changes".into(),
+            field: SectionField::Depth,
+            value: value.into(),
+        };
+        layout.change(change("summary")).unwrap();
+        assert_eq!(layout.section("changes").unwrap().depth, Depth::Summary);
+        layout.change(change("full")).unwrap();
+        assert_eq!(layout.section("changes").unwrap().depth, Depth::Full);
+    }
+
+    #[test]
+    fn a_layout_from_before_the_prior_items_section_gets_it_switched_on() {
+        let mut layout = ReportSetup::default();
+        layout.sections.retain(|s| s.kind != SectionKind::Prior);
+        layout.check().unwrap();
+        assert!(layout.sections.iter().any(|s| s.kind == SectionKind::Prior && s.on));
     }
 
     #[test]

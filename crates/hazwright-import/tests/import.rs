@@ -1407,3 +1407,26 @@ fn hazwright_excel_stricter_or_custom_rank_keeps_text_and_warns_without_setup() 
     assert_eq!(scen.values.get("risk.before.s.people").map(String::as_str), Some("s4"));
     assert_eq!(scen.values.get("risk.before.l").map(String::as_str), Some("l3"));
 }
+
+#[test]
+fn a_rating_point_the_file_never_had_is_not_added() {
+    let dir = tempfile::tempdir().unwrap();
+    let stages = |name: &str, text: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        let done = create(&path, None, None, &path.with_extension("hazw"), "Stages").unwrap();
+        let detail = done.opened.records.iter().find(|r| r.id == "setup:matrix").unwrap().detail.clone();
+        let matrix: hazwright_core::Matrix = serde_json::from_str(&detail).unwrap();
+        (matrix.stages.into_iter().map(|s| s.id).collect::<Vec<_>>(), std::fs::read_to_string(done.report).unwrap())
+    };
+    let row = "Feed drum,High level,Valve sticks,Overflow";
+    let (once, report) =
+        stages("once.csv", &format!("Node,Deviation,Cause,Consequence,Severity,Likelihood\n{row},3,C\n"));
+    assert_eq!(once, ["after"]);
+    assert!(report.contains("no “Before safeguards” ratings"), "{report}");
+    // A column that is there but blank is one the team meant to fill.
+    let heads = "Node,Deviation,Cause,Consequence,Severity before,Likelihood before,Severity,Likelihood";
+    assert_eq!(stages("blank.csv", &format!("{heads}\n{row},,,3,C\n")).0, ["before", "after"]);
+    // No ratings at all: the template decides.
+    assert_eq!(stages("none.csv", &format!("Node,Deviation,Cause,Consequence\n{row}\n")).0, ["before", "after"]);
+}

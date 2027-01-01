@@ -1,8 +1,8 @@
 //! A team building its own HAZOP worksheet.
 
 use hazwright_core::{
-    Action, Choice, Column, ColumnType, HazopEdit, HazopSetup, Kind, MatrixEdit, Patch, Record, Study, standard_setup,
-    value_key,
+    Action, Choice, Column, ColumnType, HazopEdit, HazopSetup, Kind, MatrixEdit, Patch, ProgressBy, ProgressRule,
+    Record, Study, standard_setup, value_key,
 };
 
 fn study() -> (tempfile::TempDir, Study) {
@@ -171,4 +171,38 @@ fn a_blank_template_starts_empty() {
     assert!(blank.guidewords.is_empty() && blank.parameters.is_empty());
     assert_eq!(blank.node_types.len(), 1);
     assert!(blank.node_types[0].deviations.is_empty());
+}
+
+#[test]
+fn the_progress_rule_is_kept_with_the_study_and_undo_takes_it_back() {
+    let (folder, mut study, _cause) = filled();
+    assert_eq!(setup(&study).progress, ProgressRule::default(), "a new study leaves the choice to the screen");
+
+    let rule = ProgressRule { by: ProgressBy::Column, column: "status".into(), done: vec!["d".into()] };
+    study.apply(Action::Hazop { edit: HazopEdit::Progress { rule: rule.clone() } }).unwrap();
+    drop(study);
+    let mut study = Study::open(&folder.path().join("a.hazw")).unwrap();
+    assert_eq!(setup(&study).progress, rule);
+
+    study
+        .apply(Action::Hazop {
+            edit: HazopEdit::Progress { rule: ProgressRule { by: ProgressBy::Hidden, ..rule.clone() } },
+        })
+        .unwrap();
+    study.undo().unwrap();
+    assert_eq!(setup(&study).progress, rule);
+    study.undo().unwrap();
+    assert_eq!(setup(&study).progress, ProgressRule::default());
+}
+
+#[test]
+fn a_study_saved_before_the_progress_rule_still_opens() {
+    let mut old = serde_json::to_value(HazopSetup::default()).unwrap();
+    old.as_object_mut().unwrap().remove("progress");
+    let read: HazopSetup = serde_json::from_value(old).unwrap();
+    assert_eq!(read, HazopSetup::default());
+    // The words the screen sends and reads (ui/src/study/progress.ts).
+    let sent = r#"{"change":"progress","rule":{"by":"column","column":"review","done":["valid"]}}"#;
+    let edit: HazopEdit = serde_json::from_str(sent).unwrap();
+    assert_eq!(serde_json::to_string(&edit).unwrap(), sent);
 }

@@ -19,6 +19,8 @@ type DialogProps = {
   primaryText: string;
   secondaryText: string;
   primaryDisabled?: boolean;
+  /** Put the cursor on the secondary button, for a question where a stray Enter must change nothing. */
+  secondaryFirst?: boolean;
   onPrimary: () => void;
   onSecondary: () => void;
   /** Escape, or the close button. Nothing should change. */
@@ -71,7 +73,7 @@ export function Dialog(props: DialogProps) {
       </header>
       <div className="dialog-body">{props.children}</div>
       <footer>
-        <Button onClick={props.onSecondary}>{props.secondaryText}</Button>
+        <Button data-autofocus={props.secondaryFirst || undefined} onClick={props.onSecondary}>{props.secondaryText}</Button>
         <Button kind="primary" disabled={props.primaryDisabled} onClick={props.onPrimary}>
           {props.primaryText}
         </Button>

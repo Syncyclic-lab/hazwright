@@ -360,6 +360,9 @@ table {
     width: 100%;
     min-height: var(--hw-row-min);
     field-sizing: content; // as tall as the text, without any script (see fit.ts)
+    // Lines break at spaces, slashes and hyphens. A word is split only when it is wider than the box.
+    word-break: normal;
+    overflow-wrap: break-word;
     resize: none;
     overflow: hidden;
     border: 0;
@@ -441,6 +444,28 @@ table {
 }
 
 /* Words that could not be saved stay here until they are. */
+.messages {
+  display: contents;
+
+  // Laid over the page, clear of the toolbar above and the selection bar below.
+  &.is-over {
+    position: fixed;
+    bottom: 96px;
+    left: 50%;
+    z-index: 35;
+    display: flex;
+    flex-direction: column;
+    width: min(640px, calc(100vw - 32px));
+    transform: translateX(-50%);
+    pointer-events: none;
+
+    > * {
+      pointer-events: auto;
+      box-shadow: var(--hw-shadow-flyout);
+    }
+  }
+}
+
 .unsaved {
   display: flex;
   align-items: center;
@@ -593,7 +618,20 @@ select.choice-box:focus-visible {
 
   select {
     font-size: 13px;
-    padding: 2px 6px;
+    padding: 2px 26px 2px 8px; // room for the arrow
+  }
+  .bulk-set {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-weight: 600;
+  }
+  .bulk-answer {
+    border-color: var(--hw-accent);
+  }
+  .bulk-hint {
+    color: var(--hw-ink-2);
   }
   .bulk-danger {
     color: var(--hw-danger);

@@ -136,6 +136,11 @@ function useBufferedText(
   return { draft, handleChange, handleFocus, handleBlur, commitNow };
 }
 
+/** Escape keeps the words and leaves the box, as in a worksheet cell (Cell.tsx). Leaving saves them. */
+const leaveOnEscape = (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+  if (event.key === 'Escape' && !event.nativeEvent.isComposing && !event.defaultPrevented) event.currentTarget.blur();
+};
+
 export const BufferedInput = forwardRef<HTMLInputElement, BufferedInputProps>(function BufferedInput(
   {
     value,
@@ -180,6 +185,7 @@ export const BufferedInput = forwardRef<HTMLInputElement, BufferedInputProps>(fu
           commitNow(trimOnBlur);
         }
         onKeyDown?.(e);
+        leaveOnEscape(e);
       }}
     />
   );
@@ -195,6 +201,7 @@ export const BufferedTextarea = forwardRef<HTMLTextAreaElement, BufferedTextarea
     onDraftChange,
     onFocus,
     onBlur,
+    onKeyDown,
     ...rest
   },
   ref,
@@ -221,6 +228,10 @@ export const BufferedTextarea = forwardRef<HTMLTextAreaElement, BufferedTextarea
       onBlur={(e: FocusEvent<HTMLTextAreaElement>) => {
         handleBlur();
         onBlur?.(e);
+      }}
+      onKeyDown={(e: KeyboardEvent<HTMLTextAreaElement>) => {
+        onKeyDown?.(e);
+        leaveOnEscape(e);
       }}
     />
   );

@@ -262,6 +262,21 @@ function drawGroupChunk(
   pages.y = y0 + totalH;
 }
 
+/**
+ * The room a table needs before it starts: its column titles and as much of its first row as is
+ * drawn in one piece. With less, the titles would be left alone at the foot of the page.
+ */
+function leadOf(pages: Pages, block: Extract<Block, { type: 'table' }>): number {
+  const widths = block.widths.map((share) => share * pages.width), total = widths.reduce((sum, w) => sum + w, 0);
+  const linesOf = (row: Row) => lay(row, widths, total, pages.measure).lines;
+  const head = block.head ? heightOf(linesOf({ cells: block.head.map((text) => ({ runs: [{ text, bold: true }] })) })) : 0;
+  const [first, second] = block.rows;
+  if (!first) return 0;
+  const row = heightOf(linesOf(first)) + (first.band && second ? heightOf(Math.min(3, linesOf(second))) : 0);
+  // A row taller than a page is cut between lines, so it can start anywhere.
+  return head + (row <= pages.bottom - pages.sheet.margins.top - head ? row : heightOf(4));
+}
+
 function table(pages: Pages, block: Extract<Block, { type: 'table' }>) {
   const widths = block.widths.map((share) => share * pages.width);
   const total = widths.reduce((sum, w) => sum + w, 0);
@@ -312,6 +327,7 @@ function table(pages: Pages, block: Extract<Block, { type: 'table' }>) {
     }
   };
 
+  pages.need(leadOf(pages, block));
   for (let i = 0; i < rows.length; ) {
     const { row, band, laid } = rows[i]!;
     if (row.group && row.group > 1 && i + row.group <= rows.length) {
@@ -336,7 +352,6 @@ function table(pages: Pages, block: Extract<Block, { type: 'table' }>) {
           });
           return heightOf(maxL);
         });
-        if (i === 0) pages.need(headHeight + Math.min(Math.max(subHeights[0]!, mergedHeight), heightOf(4)));
         let idx = 0;
         while (idx < groupLen) {
           start();
@@ -369,10 +384,8 @@ function table(pages: Pages, block: Extract<Block, { type: 'table' }>) {
       }
     }
 
-    const height = heightOf(laid.lines);
     // A band stays with the first lines of what it names.
     const after = band && rows[i + 1] ? heightOf(Math.min(3, rows[i + 1]!.laid.lines)) : 0;
-    if (i === 0) pages.need(headHeight + Math.min(height + after, heightOf(4)));
     start();
     drawSingle(laid, after);
     i++;
@@ -548,9 +561,9 @@ export function paginate(
 ): Page[] {
   const pages = new Pages(sheet, measure);
   const entries: Entry[] = [];
-  const headings = blocks.filter((b) => b.type === 'heading').length;
+  const headings = blocks.filter((b) => b.type === 'heading' && b.level < 3).length;
   let contents: { at: number[]; title: string } | undefined;
-  for (const block of blocks) {
+  for (const [at, block] of blocks.entries()) {
     if (block.type === 'page') pages.turn(block.orientation);
     else if (block.type === 'cover') cover(pages, block);
     else if (block.type === 'table') table(pages, block);
@@ -559,11 +572,18 @@ export function paginate(
       contents = { at: reserveContents(pages, headings), title: block.title };
       pages.turn();
     } else if (block.type === 'heading') {
-      const size = block.level === 1 ? 15 : 11.5;
-      // A heading is never left alone at the foot of a page.
-      pages.need(size * 1.4 + 70);
+      const size = block.level === 1 ? 15 : block.level === 2 ? 11.5 : BODY;
+      // A heading is never left alone at the foot of a page: the headings under it and the
+      // start of a table go with it.
+      pages.page();
+      let under = at + 1, more = 0;
+      for (let b = blocks[under]; b?.type === 'heading'; b = blocks[++under]) more += 32;
+      const next = blocks[under];
+      if (next?.type === 'table') more += leadOf(pages, next) + 12;
+      const wanted = size * 1.4 + Math.max(70, more);
+      pages.need(wanted <= pages.bottom - sheet.margins.top ? wanted : size * 1.4 + 70);
       if (!pages.atTop) pages.y += block.level === 1 ? 10 : 6;
-      entries.push({ text: block.text, level: block.level, page: pages.pages.length });
+      if (block.level < 3) entries.push({ text: block.text, level: block.level === 1 ? 1 : 2, page: pages.pages.length });
       pages.paragraph(block.text, size, 'bold', block.level === 1 ? sheet.accent : INK, pages.width, pages.left, block.align);
       pages.y += 4;
     } else {

@@ -284,6 +284,23 @@ describe('pages', () => {
     expect(all.filter((w) => w.startsWith('line'))).toHaveLength(200);
   });
 
+  test('headings and column titles are never left at the foot of a page without the first row', () => {
+    const tall = (n: number) => ({ runs: [{ text: Array.from({ length: n }, (_, i) => `part${i}`).join('\n') }] });
+    const single = [{ cells: [tall(12), { runs: [{ text: 'x' }] }] }];
+    const merged = [{ group: 2, cells: [{ ...tall(12), span: 2 }, { runs: [{ text: 'x' }] }] }, { sub: true, cells: [{ runs: [], cont: true }, { runs: [{ text: 'y' }] }] }];
+    for (const rows of [single, merged]) for (let filler = 20; filler < 40; filler++) {
+      const pages = paginate([
+        { type: 'text', text: Array.from({ length: filler }, () => 'filler').join('\n') },
+        { type: 'heading', level: 2, text: 'The node' }, { type: 'heading', level: 3, text: 'Its rows' },
+        { type: 'table', widths: [0.5, 0.5], head: ['Titles', 'Other'], rows },
+      ], sheet, measure);
+      const pagesWith = (w: string) => pages.flatMap((p, i) => (words(p.items).includes(w) ? [i] : []));
+      expect(pagesWith('Titles'), `after ${filler} lines`).toEqual(pagesWith('part0'));
+      expect(pagesWith('The node')).toEqual(pagesWith('part0'));
+      expect(pagesWith('Its rows')).toEqual(pagesWith('part0'));
+    }
+  });
+
   test('the contents page gives the page each heading is on', () => {
     const pages = paginate(
       [
@@ -471,7 +488,7 @@ describe('the PDF', () => {
         id: 'setup:pid',
         detail: JSON.stringify({
           version: 1,
-          documents: [{ id: 'doc-1', name: 'PID-100.pdf', pageCount: 1 }],
+          documents: [{ id: 'doc-1', name: 'PID-100.pdf', pageCount: 1, drawingNumbers: { 1: 'D-100-PID-001' } }],
           markups: [{ id: 'm1', docId: 'doc-1', page: 1, kind: 'node-highlight', nodeId: node.id, color: '#2563eb', points: [{ x: 0.1, y: 0.1 }, { x: 0.8, y: 0.2 }], layer: 'nodes', visible: true }],
           bookmarks: [],
           quickLinks: [],
@@ -482,6 +499,8 @@ describe('the PDF', () => {
       }),
     );
 
+    const caption = blocksOf(entries, 'Mixed PDF', '2026-12-30').find((b) => b.type === 'image');
+    expect(caption).toMatchObject({ caption: expect.stringMatching(/^D-100-PID-001  \|  PID-100\.pdf/) });
     const { bytes, pages } = await makeReport(entries, 'Mixed PDF', '2026-12-30', fonts, {
       [pidImageKey('doc-1', 1)]: { png: pngBytes, width: 1200, height: 800 },
     });

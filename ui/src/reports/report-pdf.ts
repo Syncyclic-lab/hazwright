@@ -1,9 +1,10 @@
 // Writes the finished report as a PDF. Everything happens on this computer: the
 // fonts travel inside the program, and nothing is sent anywhere.
 import fontkit from '@pdf-lib/fontkit';
-import { PDFDocument, rgb, type PDFEmbeddedPage, type PDFFont, type PDFImage } from 'pdf-lib';
+import { degrees, drawImage, PDFDocument, rgb, type PDFEmbeddedPage, type PDFFont, type PDFImage, type PDFPage, type PDFRef } from 'pdf-lib';
 import type { Entries } from '../study/model';
 import { blocksOf, read } from './report-content';
+import { plainPng } from './report-png';
 import { paginate, type Page, type Sheet, type Style } from './report-pages';
 import { fill, pictureOf, type Paper, type ReportSetup } from '../study/report';
 
@@ -80,14 +81,27 @@ export async function makeReport(
     under = await pdf.embedPdf(source, source.getPageCount() > 1 ? [0, 1] : [0]);
   }
 
-  const embeddedImages = new Map<string, PDFImage>();
+  const pictures = new Map<string, (out: PDFPage, x: number, y: number, width: number, height: number) => void>();
   const imageDims: Record<string, { width: number; height: number }> = {};
   for (const [key, img] of Object.entries(images)) {
     if (!img?.png?.length) continue;
     try {
-      const embedded = await pdf.embedPng(img.png);
-      embeddedImages.set(key, embedded);
-      imageDims[key] = { width: embedded.width || img.width, height: embedded.height || img.height };
+      const plain = plainPng(img.png);
+      if (plain) {
+        const { width, height, data } = plain;
+        const ref: PDFRef = pdf.context.register(pdf.context.stream(data, {
+          Type: 'XObject', Subtype: 'Image', Width: width, Height: height, ColorSpace: 'DeviceRGB', BitsPerComponent: 8,
+          Filter: 'FlateDecode', DecodeParms: { Predictor: 15, Colors: 3, BitsPerComponent: 8, Columns: width },
+        }));
+        pictures.set(key, (out, x, y, width, height) =>
+          out.pushOperators(...drawImage(out.node.newXObject('Image', ref), { x, y, width, height, rotate: degrees(0), xSkew: degrees(0), ySkew: degrees(0) })));
+        imageDims[key] = { width, height };
+      } else {
+        const embedded = await pdf.embedPng(img.png);
+        await embedded.embed(); // lets go of the unpacked pixels before the next picture
+        pictures.set(key, (out, x, y, width, height) => out.drawImage(embedded, { x, y, width, height }));
+        imageDims[key] = { width: embedded.width || img.width, height: embedded.height || img.height };
+      }
     } catch {
       // Ignore corrupt/unreadable rasterized image rather than failing the whole report.
     }
@@ -138,8 +152,7 @@ export async function makeReport(
           ...(item.stroke ? { borderColor: colour(item.stroke), borderWidth: 0.5 } : {}),
         });
       } else if (item.kind === 'image') {
-        const embedded = embeddedImages.get(item.key);
-        if (embedded) out.drawImage(embedded, { x: item.x, y: ph - item.y - item.h, width: item.w, height: item.h });
+        pictures.get(item.key)?.(out, item.x, ph - item.y - item.h, item.w, item.h);
       } else if (logo) {
         out.drawImage(logo, { x: item.x, y: ph - item.y - item.h, width: item.w, height: item.h });
       }

@@ -2,37 +2,59 @@
 // Covers study scope/boundaries, bulk node setup (name, type, design intent, conditions, P&IDs),
 // PSI readiness checklist (with one-click gap -> Parking Lot), prior PHA actions/incidents/MOCs,
 // PHA team roster, and a "Ready to meet" gate checklist.
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type KeyboardEvent } from 'react';
 import { newId } from '../study/columns';
 import { setupOf as hazopOf } from '../study/hazop';
 import { buildIndex, DEFAULT_DEVIATIONS } from '../study/model';
 import { pidStudioOf } from '../pid/pid-studio';
 import {
   computePrepReadiness,
+  editPrepAction,
+  logPsiGapAction,
   PREP_NODE_CONDITIONS_KEY,
   PREP_NODE_PID_KEY,
   prepNodeField,
   prepOf,
+  psiGapLogged,
   readPrepNodeValue,
-  setPrepAction,
   type PrepData,
-  type PriorItemKind,
-  type PriorItemStatus,
+  type PrepPsiItem,
+  type PrepTeamMember,
   type PsiStatus,
 } from './prep';
 import {
-  addParkingLotItem,
   ATTENDEE_DISCIPLINES,
   sessionsOf,
-  setSessionsAction,
   type AttendeeDiscipline,
 } from '../study/session-log';
+import { baselineOf } from '../study/baseline';
+import {
+  addPriorAction,
+  editPriorAction,
+  fillFromLastStudyAction,
+  missingFromLastStudy,
+  PRIOR_KIND_NAMES,
+  priorRows,
+  removePriorAction,
+  statusChoices,
+  type NewPrior,
+  type PriorItemKind,
+} from '../study/prior';
 import { SettingsExpander, SettingsGroup } from '../shared/SettingsCard';
 import type { SetupProps } from './Setup';
 import { Button } from '../shared/ui';
 
-export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
+/** Enter and Escape leave the box, which saves the words, as in every other box. */
+const leaveBox = (e: KeyboardEvent<HTMLInputElement>) => {
+  if (!e.nativeEvent.isComposing && (e.key === 'Enter' || e.key === 'Escape')) e.currentTarget.blur();
+};
+
+export function PrepWorkTab({ entries, send, change, onOpenPidStudio }: SetupProps) {
   const prep = useMemo(() => prepOf(entries), [entries]);
+  const sessions = sessionsOf(entries);
+  const priors = useMemo(() => priorRows(entries), [entries]);
+  const hasLastStudy = baselineOf(entries) !== null;
+  const toFill = useMemo(() => missingFromLastStudy(entries).length, [entries]);
   const index = useMemo(() => buildIndex(entries), [entries]);
   const hazop = useMemo(() => hazopOf(entries), [entries]);
   const pidData = useMemo(() => pidStudioOf(entries), [entries]);
@@ -62,8 +84,11 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
   // Toast note inside prep tab
   const [note, setNote] = useState('');
 
-  const savePrep = (next: PrepData) => send(setPrepAction(next));
-  const patchPrep = (part: Partial<PrepData>) => savePrep({ ...prep, ...part });
+  /** One change to the prep record as it is when the change is saved, not as it was last drawn. */
+  const patchPrep = (edit: (latest: PrepData) => Partial<PrepData>) => change((latest) => editPrepAction(latest, edit));
+  const saveText = (field: 'scope' | 'boundaries' | 'operatingModes', text: string) => patchPrep(() => ({ [field]: text }));
+  const patchPsi = (id: string, part: Partial<PrepPsiItem>) =>
+    patchPrep((p) => ({ psiChecklist: p.psiChecklist.map((x) => (x.id === id ? { ...x, ...part } : x)) }));
 
   const ensureNodeFieldId = (kind: 'drawing' | 'conditions'): string => {
     const existing = kind === 'drawing' ? drawingField : conditionsField;
@@ -133,16 +158,9 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
     setNote(`Added node “${trimmed}” with ${deviations.length} deviations.`);
   };
 
-  const sendPsiGapToParkingLot = (itemLabel: string, refDoc: string, owner: string) => {
-    const sessions = sessionsOf(entries);
-    const next = addParkingLotItem(sessions, {
-      category: 'psi-gap',
-      title: `Missing PSI: ${itemLabel}`,
-      detail: refDoc ? `Reference: ${refDoc}` : 'Flagged during Pre-PHA preparation.',
-      owner,
-    });
-    send(setSessionsAction(next));
-    setNote(`Sent PSI gap “${itemLabel}” to Parking Lot & PSI Gaps.`);
+  const logPsiGap = (item: PrepPsiItem) => {
+    change((latest) => logPsiGapAction(latest, item.id));
+    setNote(`Sent PSI gap “${item.label}” to Parking Lot & PSI Gaps.`);
   };
 
   const uploadedPids = pidData.documents.map((d) => d.name);
@@ -198,7 +216,7 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
                 placeholder="e.g. Full HAZOP + LOPA of Unit 100 Gas Compression & Suction Drum V-101..."
                 defaultValue={prep.scope}
                 key={`scope:${prep.scope}`}
-                onBlur={(e) => e.target.value !== prep.scope && patchPrep({ scope: e.target.value })}
+                onBlur={(e) => e.target.value !== prep.scope && saveText('scope', e.target.value)}
               />
             </label>
             <label>
@@ -209,7 +227,7 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
                 placeholder="e.g. From inlet ESD valve XV-101 flange to compressor K-101 discharge check valve..."
                 defaultValue={prep.boundaries}
                 key={`bounds:${prep.boundaries}`}
-                onBlur={(e) => e.target.value !== prep.boundaries && patchPrep({ boundaries: e.target.value })}
+                onBlur={(e) => e.target.value !== prep.boundaries && saveText('boundaries', e.target.value)}
               />
             </label>
             <label className="prep-span-2">
@@ -220,7 +238,7 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
                 placeholder="Normal operation, Startup, Shutdown, Turnaround, Emergency"
                 defaultValue={prep.operatingModes}
                 key={`modes:${prep.operatingModes}`}
-                onBlur={(e) => e.target.value !== prep.operatingModes && patchPrep({ operatingModes: e.target.value })}
+                onBlur={(e) => e.target.value !== prep.operatingModes && saveText('operatingModes', e.target.value)}
               />
             </label>
           </div>
@@ -389,7 +407,7 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
                 <tr>
                   <th>PSI package</th>
                   <th style={{ width: 118 }}>Status</th>
-                  <th style={{ width: 165 }}>Doc / Rev</th>
+                  <th style={{ width: 280 }}>Doc / Rev</th>
                   <th style={{ width: 115 }}>Owner</th>
                   <th style={{ width: 130 }}>Action</th>
                 </tr>
@@ -403,11 +421,7 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
                         aria-label={`PSI status for ${item.label}`}
                         value={item.status}
                         onChange={(e) =>
-                          patchPrep({
-                            psiChecklist: prep.psiChecklist.map((x) =>
-                              x.id === item.id ? { ...x, status: e.target.value as PsiStatus } : x,
-                            ),
-                          })
+                          patchPsi(item.id, { status: e.target.value as PsiStatus })
                         }
                       >
                         <option value="pending">Pending</option>
@@ -425,11 +439,7 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
                         key={`ref:${item.id}:${item.refDoc}`}
                         onBlur={(e) =>
                           e.target.value !== item.refDoc &&
-                          patchPrep({
-                            psiChecklist: prep.psiChecklist.map((x) =>
-                              x.id === item.id ? { ...x, refDoc: e.target.value } : x,
-                            ),
-                          })
+                          patchPsi(item.id, { refDoc: e.target.value })
                         }
                       />
                     </td>
@@ -442,21 +452,14 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
                         key={`own:${item.id}:${item.owner}`}
                         onBlur={(e) =>
                           e.target.value !== item.owner &&
-                          patchPrep({
-                            psiChecklist: prep.psiChecklist.map((x) =>
-                              x.id === item.id ? { ...x, owner: e.target.value } : x,
-                            ),
-                          })
+                          patchPsi(item.id, { owner: e.target.value })
                         }
                       />
                     </td>
                     <td>
                       {item.status === 'gap' ? (
-                        <Button
-                          kind="subtle"
-                          onClick={() => sendPsiGapToParkingLot(item.label, item.refDoc, item.owner)}
-                        >
-                          Log PSI Gap
+                        <Button kind="subtle" disabled={psiGapLogged(sessions, item)} onClick={() => logPsiGap(item)}>
+                          {psiGapLogged(sessions, item) ? 'Logged' : 'Log PSI Gap'}
                         </Button>
                       ) : (
                         <span className="prep-muted">—</span>
@@ -472,12 +475,8 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
             onSubmit={(e) => {
               e.preventDefault();
               if (!psiLabel.trim()) return;
-              patchPrep({
-                psiChecklist: [
-                  ...prep.psiChecklist,
-                  { id: newId(), label: psiLabel.trim(), status: 'pending', refDoc: '', owner: '', notes: '' },
-                ],
-              });
+              const added: PrepPsiItem = { id: newId(), label: psiLabel.trim(), status: 'pending', refDoc: '', owner: '', notes: '' };
+              patchPrep((p) => ({ psiChecklist: [...p.psiChecklist, added] }));
               setPsiLabel('');
             }}
           >
@@ -498,33 +497,40 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
       <SettingsGroup title="4. Prior PHA actions, incidents & MOCs">
         <SettingsExpander
           title="Historical items to review"
-          about="List open recommendations from previous PHAs, past process safety incidents, and MOCs since the last revalidation."
-          state={`${prep.priorItems.length} item${prep.priorItems.length === 1 ? '' : 's'}`}
+          about="Recommendations of the last PHA, past incidents, and MOCs since then. The Revalidation screen and the report show these same lists."
+          state={`${priors.length} item${priors.length === 1 ? '' : 's'}`}
         >
+          <div className="prep-fill">
+            <Button
+              disabled={!toFill}
+              onClick={() => {
+                change(fillFromLastStudyAction);
+                setNote(`Added ${toFill} ${toFill === 1 ? 'recommendation' : 'recommendations'} from the last study.`);
+              }}
+            >
+              Fill from last study
+            </Button>
+            <span className="prep-muted">
+              {!hasLastStudy
+                ? 'Load the last study on the Revalidation & MOC screen first.'
+                : toFill
+                  ? `Adds ${toFill} ${toFill === 1 ? 'recommendation' : 'recommendations'} with the status each had.`
+                  : 'Every recommendation of the last study is on the list.'}
+            </span>
+          </div>
           <form
             className="prep-inline-add"
             onSubmit={(e) => {
               e.preventDefault();
               if (!priorSummary.trim()) return;
-              patchPrep({
-                priorItems: [
-                  ...prep.priorItems,
-                  {
-                    id: newId(),
-                    kind: priorKind,
-                    refCode: priorRef.trim(),
-                    summary: priorSummary.trim(),
-                    status: 'open',
-                    ...(priorNodeId ? { linkedNodeId: priorNodeId } : {}),
-                  },
-                ],
-              });
+              const added: NewPrior = { id: newId(), kind: priorKind, number: priorRef, title: priorSummary, nodeId: priorNodeId };
+              change((latest) => addPriorAction(latest, added));
               setPriorRef('');
               setPriorSummary('');
             }}
           >
             <select aria-label="Prior item type" value={priorKind} onChange={(e) => setPriorKind(e.target.value as PriorItemKind)}>
-              <option value="action">Prior PHA action</option>
+              <option value="action">Prior recommendation</option>
               <option value="incident">Past incident / near-miss</option>
               <option value="moc">MOC since last PHA</option>
             </select>
@@ -556,34 +562,73 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
             </Button>
           </form>
 
-          {prep.priorItems.length > 0 && (
+          {priors.length > 0 && (
             <ul className="prep-card-list">
-              {prep.priorItems.map((item) => (
-                <li key={item.id} className="prep-card-row">
-                  <span className={`prep-pill kind-${item.kind}`}>
-                    {item.kind === 'moc' ? 'MOC' : item.kind === 'incident' ? 'Incident' : 'Prior Action'}
-                  </span>
-                  {item.refCode && <strong>{item.refCode}</strong>}
-                  <span className="prep-card-text">{item.summary}</span>
+              {priors.map((item) => (
+                <li key={`${item.kind}:${item.id}`} className="prep-card-row">
+                  <span className={`prep-pill kind-${item.kind}`}>{PRIOR_KIND_NAMES[item.kind]}</span>
+                  <input
+                    type="text"
+                    className="prep-card-number"
+                    aria-label={`Number of ${item.title}`}
+                    placeholder="Ref #"
+                    defaultValue={item.number}
+                    key={`no:${item.number}`}
+                    onBlur={(e) => {
+                      const number = e.target.value.trim();
+                      if (number !== item.number) change((latest) => editPriorAction(latest, item, { number }));
+                    }}
+                    onKeyDown={leaveBox}
+                  />
+                  <input
+                    type="text"
+                    className="prep-card-text"
+                    aria-label={`Summary of ${item.title}`}
+                    defaultValue={item.title}
+                    key={`ti:${item.title}`}
+                    onBlur={(e) => {
+                      const title = e.target.value.trim();
+                      if (!title) e.target.value = item.title; // Remove takes a line off; an empty box does not.
+                      else if (title !== item.title) change((latest) => editPriorAction(latest, item, { title }));
+                    }}
+                    onKeyDown={leaveBox}
+                  />
                   <select
-                    aria-label={`Status for ${item.summary}`}
-                    value={item.status}
-                    onChange={(e) =>
-                      patchPrep({
-                        priorItems: prep.priorItems.map((x) =>
-                          x.id === item.id ? { ...x, status: e.target.value as PriorItemStatus } : x,
-                        ),
-                      })
-                    }
+                    aria-label={`Node for ${item.title}`}
+                    value={item.nodeIds.length > 1 ? 'several' : (item.nodeIds[0] ?? '')}
+                    onChange={(e) => {
+                      const nodeId = e.target.value;
+                      change((latest) => editPriorAction(latest, item, { nodeId }));
+                    }}
                   >
-                    <option value="open">Open</option>
-                    <option value="verify">Verify in meeting</option>
-                    <option value="closed">Closed</option>
+                    <option value="">Any node</option>
+                    {item.nodeIds.length > 1 && (
+                      <option value="several" disabled>
+                        {item.nodeIds.length} nodes
+                      </option>
+                    )}
+                    {index.nodes.map((n, i) => (
+                      <option key={n.id} value={n.id}>
+                        Node {i + 1}: {n.text}
+                      </option>
+                    ))}
                   </select>
-                  <Button
-                    kind="subtle"
-                    onClick={() => patchPrep({ priorItems: prep.priorItems.filter((x) => x.id !== item.id) })}
+                  {item.lastStatus && <span className="prep-muted">Last study: {item.lastStatus}</span>}
+                  <select
+                    aria-label={`Status for ${item.title}`}
+                    value={item.status}
+                    onChange={(e) => {
+                      const status = e.target.value;
+                      change((latest) => editPriorAction(latest, item, { status }));
+                    }}
                   >
+                    {statusChoices(item).map(([value, name]) => (
+                      <option key={value} value={value}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                  <Button kind="subtle" onClick={() => change((latest) => removePriorAction(latest, item))}>
                     Remove
                   </Button>
                 </li>
@@ -604,19 +649,15 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
             onSubmit={(e) => {
               e.preventDefault();
               if (!memberName.trim()) return;
-              patchPrep({
-                teamRoster: [
-                  ...prep.teamRoster,
-                  {
-                    id: newId(),
-                    name: memberName.trim(),
-                    role: memberRole.trim(),
-                    discipline: memberDisc,
-                    company: memberCompany.trim(),
-                    confirmed: true,
-                  },
-                ],
-              });
+              const added: PrepTeamMember = {
+                id: newId(),
+                name: memberName.trim(),
+                role: memberRole.trim(),
+                discipline: memberDisc,
+                company: memberCompany.trim(),
+                confirmed: false,
+              };
+              patchPrep((p) => ({ teamRoster: [...p.teamRoster, added] }));
               setMemberName('');
               setMemberRole('');
               setMemberCompany('');
@@ -668,13 +709,10 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
                       type="checkbox"
                       aria-label={`Confirmed ${m.name}`}
                       checked={m.confirmed}
-                      onChange={(e) =>
-                        patchPrep({
-                          teamRoster: prep.teamRoster.map((x) =>
-                            x.id === m.id ? { ...x, confirmed: e.target.checked } : x,
-                          ),
-                        })
-                      }
+                      onChange={(e) => {
+                        const confirmed = e.target.checked;
+                        patchPrep((p) => ({ teamRoster: p.teamRoster.map((x) => (x.id === m.id ? { ...x, confirmed } : x)) }));
+                      }}
                     />
                     <strong>{m.name}</strong>
                   </label>
@@ -684,7 +722,7 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
                   </span>
                   <Button
                     kind="subtle"
-                    onClick={() => patchPrep({ teamRoster: prep.teamRoster.filter((x) => x.id !== m.id) })}
+                    onClick={() => patchPrep((p) => ({ teamRoster: p.teamRoster.filter((x) => x.id !== m.id) }))}
                   >
                     Remove
                   </Button>
@@ -710,13 +748,10 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
                     type="checkbox"
                     aria-label={item.label}
                     checked={item.done}
-                    onChange={(e) =>
-                      patchPrep({
-                        readyChecklist: prep.readyChecklist.map((x) =>
-                          x.id === item.id ? { ...x, done: e.target.checked } : x,
-                        ),
-                      })
-                    }
+                    onChange={(e) => {
+                      const done = e.target.checked;
+                      patchPrep((p) => ({ readyChecklist: p.readyChecklist.map((x) => (x.id === item.id ? { ...x, done } : x)) }));
+                    }}
                   />
                   <span className={item.done ? 'prep-done-text' : undefined}>{item.label}</span>
                 </label>

@@ -5,6 +5,7 @@ import { asChance, causeOf, layerInput, notCounted, scientific, setupOf as lopaO
 import { linkedItems, type Entries, type Entry, type Index } from '../study/model';
 import { buildXlsx, XML_DECL, type XlsxCell } from '../study/ooxml';
 import { PID_ID, pidStudioOf, type PidStudioData } from '../pid/pid-studio';
+import { detailsOf, sceTagKey } from '../study/report';
 import { locate, walkScenarios } from '../study/study-walk';
 import {
   auditTagIndependence, bag, formatIndependenceJustification, lopaSheets, parseTagLoop, slotOf,
@@ -79,7 +80,9 @@ export function suggestedPerformanceStandard(category: TagCategory, maxRrf: numb
   }
 }
 
-export function buildSceRegister(entries: Entries, index: Index, pidState?: PidStudioData): SceEntry[] {
+/** The register without the tags the team leaves out, unless `all` asks for those too. */
+export function buildSceRegister(entries: Entries, index: Index, pidState?: PidStudioData, all = false): SceEntry[] {
+  const choices = detailsOf(entries);
   const pid = getPid(entries, pidState), setup = lopaOf(entries), pidSet = new Set<string>();
   const addP = (ts: string[]) => { for (const t of ts) pidSet.add(t); };
   for (const m of pid.markups) addP(pidTags(m, m.text));
@@ -138,7 +141,7 @@ export function buildSceRegister(entries: Entries, index: Index, pidState?: PidS
   const wMap = new Map<string, Map<string, TagIndependenceWarning>>();
   for (const w of auditTagIndependence(entries, index)) for (const t of w.tags) { let m = wMap.get(t); if (!m) wMap.set(t, (m = new Map())); m.set(w.id, w); }
 
-  return [...map.entries()].map(([tag, a]) => {
+  return [...map.entries()].filter(([tag]) => all || choices[sceTagKey(tag)] !== 'out').map(([tag, a]) => {
     let lowestPfd: number | null = null, lopaIplCount = 0;
     for (const l of a.layers) if (l.counted && l.pfdValue !== null) { lopaIplCount++; if (lowestPfd === null || l.pfdValue < lowestPfd) lowestPfd = l.pfdValue; }
     const maxRrf = lowestPfd !== null && lowestPfd > 0 ? Number((1 / lowestPfd).toPrecision(4)) : null;

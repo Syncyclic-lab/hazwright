@@ -25,8 +25,13 @@ use crate::model::{Kind, Record};
 use crate::report::{self, ReportSetup};
 use crate::study::Study;
 
+/// The last study, kept inside this one so that a revalidation can always be compared with it.
+/// The screen packs it (`ui/src/reports/baseline.ts`) down to what the comparison reads. It has
+/// a record of its own, so it is written when it is loaded or removed and at no other time.
+const BASELINE: &str = "baseline";
+
 /// V2/v2.2 study sections stored as validated JSON objects in `setup:<section>`.
-pub(crate) const V2_SECTIONS: [&str; 11] = [
+pub(crate) const V2_SECTIONS: [&str; 12] = [
     "project",
     "pid",
     "checklists",
@@ -38,12 +43,15 @@ pub(crate) const V2_SECTIONS: [&str; 11] = [
     "quality",
     "appearance",
     "prep",
+    BASELINE,
 ];
 
 const MAX_SECTION_BYTES: usize = 4_000_000;
 const MAX_PID_SECTION_BYTES: usize = 16_000_000;
+const MAX_BASELINE_BYTES: usize = 16_000_000;
 
 const DEFAULT_PROJECT: &str = "{}";
+const DEFAULT_BASELINE: &str = "{}";
 const DEFAULT_PID: &str = r#"{"version":1,"documents":[],"markups":[],"bookmarks":[],"quickLinks":[],"pins":[],"defaultPinMode":"cause","layers":{"nodes":true,"flow":true,"tags":true,"notes":true}}"#;
 const DEFAULT_CHECKLISTS: &str = r#"{"checklists":[]}"#;
 const DEFAULT_BOWTIES: &str = r#"{"diagrams":[]}"#;
@@ -82,7 +90,8 @@ pub(crate) fn seed(db: &Connection) -> Result<()> {
     add_raw_if_missing(db, "attachments", DEFAULT_ATTACHMENTS)?;
     add_raw_if_missing(db, "quality", DEFAULT_QUALITY)?;
     add_raw_if_missing(db, "appearance", DEFAULT_APPEARANCE)?;
-    add_raw_if_missing(db, "prep", DEFAULT_PREP)
+    add_raw_if_missing(db, "prep", DEFAULT_PREP)?;
+    add_raw_if_missing(db, BASELINE, DEFAULT_BASELINE)
 }
 
 fn add_if_missing<T: Serialize>(db: &Connection, name: &str, settings: &T) -> Result<()> {
@@ -127,13 +136,13 @@ pub(crate) fn write_section(step: &mut Step, section: &str, json: &str) -> Resul
     if !is_v2_section(section) {
         return Err(Error::Rule("Unknown setup section."));
     }
-    let limit = if section == "pid" { MAX_PID_SECTION_BYTES } else { MAX_SECTION_BYTES };
+    let (limit, too_large) = match section {
+        "pid" => (MAX_PID_SECTION_BYTES, "That P&ID section is too large (over 16 MB)."),
+        BASELINE => (MAX_BASELINE_BYTES, "That last study is too large to keep in this one (over 16 MB)."),
+        _ => (MAX_SECTION_BYTES, "That setup section is too large (over 4 MB)."),
+    };
     if json.len() > limit {
-        return Err(if section == "pid" {
-            Error::Rule("That P&ID section is too large (over 16 MB).")
-        } else {
-            Error::Rule("That setup section is too large (over 4 MB).")
-        });
+        return Err(Error::Rule(too_large));
     }
     let value: serde_json::Value =
         serde_json::from_str(json).map_err(|_| Error::Rule("Setup section must be valid JSON."))?;

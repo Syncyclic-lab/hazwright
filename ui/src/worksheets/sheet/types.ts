@@ -9,6 +9,9 @@ import type { ConsequenceCatalog } from '../sheet-model';
 
 export type Stage = Matrix['stages'][number];
 
+/** What is on the sheet: one deviation, every deviation of one node, or the whole study. */
+export type SheetScope = 'deviation' | 'node' | 'study';
+
 export type CopiedConsequence = { id: string; label: string; causeId: string };
 
 export type SelectedSheetCell = {
@@ -83,7 +86,8 @@ export type LiveCtx = {
   openMoveDialog: (scenarioId: string, sourceCauseId: string, label: string) => void;
 };
 
-export const NARROWEST: Record<Width, number> = { narrow: 96, normal: 124, wide: 164 };
+/** Wide enough that an ordinary long word, such as “instrumentation”, fits on one line. */
+export const NARROWEST: Record<Width, number> = { narrow: 116, normal: 144, wide: 196 };
 export const RATING_WIDTHS: Record<Width, number> = { narrow: 146, normal: 158, wide: 178 };
 export const MULTI_RATING_WIDTHS: Record<Width, number> = { narrow: 184, normal: 196, wide: 214 };
 export const HEAD_WIDTH = 48;

@@ -12,9 +12,12 @@ import {
   NO_SUCH_LEVEL,
   placeBeside,
   rankAt,
+  rankSource,
   ratingOf,
+  ratingsAt,
   ratingText,
   readEntry,
+  shortNames,
   textOn,
   typeCode,
   unsetRankRequirements,
@@ -115,6 +118,29 @@ describe('rating a cause', () => {
   it('picks readable text for a colour', () => {
     expect(textOn('#f1c21b')).toBe('#000000');
     expect(textOn('#000000')).toBe('#ffffff');
+  });
+});
+
+describe('where a rank comes from', () => {
+  const source = (values: Record<string, string>) => rankSource(numericMatrix, ratingOf(numericMatrix, { values }, 'before'));
+
+  it('names the category and both levels', () => {
+    expect(source({ 'risk.before.l': 'l2', 'risk.before.s.employee': 's5' })).toBe('EMP 5 / 2');
+    const worst = rated({ 'risk.before.l': 'l2', 'risk.before.s.people': 's1', 'risk.before.s.assets': 's2' });
+    expect(rankSource(matrix, worst)).toBe('ASS 2 / B');
+  });
+  it('puts a dash for what is not chosen yet', () => {
+    expect(source({ 'risk.before.s.employee': 's5' })).toBe('EMP 5 / –');
+    expect(source({ 'risk.before.l': 'l2' })).toBe('– / 2');
+    expect(source({})).toBe('');
+  });
+  it('gives two categories different short names', () => {
+    const names = shortNames([
+      { id: 'a', name: 'Environment' },
+      { id: 'b', name: 'Environmental cost' },
+      { id: 'c', name: 'Business loss' },
+    ]);
+    expect([...names.values()]).toEqual(['ENVIRONMENT', 'ENVIRONMENTA', 'BUS']);
   });
 });
 
@@ -313,11 +339,10 @@ describe('auto-advance, per-category clear, and viewport clamping', () => {
 });
 
 describe('NodeBanner fold decisions (item 10)', () => {
-  it('folds by default under 820 px unless saved open', () => {
-    expect(defaultBannerFolded(null, 768)).toBe(true);
-    expect(defaultBannerFolded(null, 820)).toBe(false);
-    expect(defaultBannerFolded('open', 760)).toBe(false);
-    expect(defaultBannerFolded('folded', 1080)).toBe(true);
+  it('folds by default unless saved open', () => {
+    expect(defaultBannerFolded(null)).toBe(true);
+    expect(defaultBannerFolded('open')).toBe(false);
+    expect(defaultBannerFolded('folded')).toBe(true);
   });
 
   it('unfolds when a new node is added and stays unfolded while filling its fields', () => {
@@ -341,6 +366,11 @@ describe('NodeBanner fold decisions (item 10)', () => {
       { count: 2, nodeKey: 'n1:text', preview: 'Design intent: Remove liquid' },
     );
     expect(afterSwitch).toBe(false);
+
+    // Going to an older node with nothing filled in does not open it either
+    expect(
+      nextUnfoldForNew({ count: 2, nodeKey: 'n2:text', unfoldNew: true }, { count: 2, nodeKey: 'n1:text', preview: '' }),
+    ).toBe(false);
   });
 });
 
@@ -362,5 +392,20 @@ describe('unsetRankRequirements (Audit-3 Task 10 / H6)', () => {
       risks: wideMatrix.risks.map((r, i) => ({ ...r, requiresRecommendation: i >= 2 })),
     };
     expect(unsetRankRequirements(configured)).toEqual([]);
+  });
+});
+
+describe('ratingsAt', () => {
+  it('counts the rows rated in one rating column, and no others', () => {
+    const row = (id: string, values: Record<string, string>) => [id, { id, kind: 'scenario' as const, parent: null, item: null, position: 0, text: '', detail: '', values }] as const;
+    const entries = new Map([
+      row('a', { 'risk.after.l': 'l1', 'risk.after.s.people': 's1' }),
+      row('b', { 'risk.after.s.people': 's1' }),
+      row('c', { 'risk.before.l': 'l1' }),
+      row('d', { 'risk.after.l': '' }),
+      row('e', { 'risk.after2.l': 'l1' }),
+    ]);
+    expect(ratingsAt(entries, 'after')).toBe(2);
+    expect(ratingsAt(entries, 'unused')).toBe(0);
   });
 });
