@@ -360,6 +360,9 @@ table {
     width: 100%;
     min-height: var(--hw-row-min);
     field-sizing: content; // as tall as the text, without any script (see fit.ts)
+    // Lines break at spaces, slashes and hyphens. A word is split only when it is wider than the box.
+    word-break: normal;
+    overflow-wrap: break-word;
     resize: none;
     overflow: hidden;
     border: 0;

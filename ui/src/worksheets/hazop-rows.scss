@@ -95,6 +95,11 @@ table.sheet tbody.cause-group:is(:hover, :focus-within) .cause-bar-extra {
     flex: 1 1 auto;
     min-width: 0;
   }
+  // The drag handle already keeps the words off the line; the room goes to the words.
+  > .cell textarea {
+    padding-left: 2px;
+    padding-right: 4px;
+  }
 }
 
 .consequence-drag {

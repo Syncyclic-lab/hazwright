@@ -4,6 +4,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { fitSoon } from './fit';
 import { useSyncedText } from './useSyncedText';
+import { breakAtSlashes, withoutBreaks } from './wrap';
 import type { Entry } from '../study/model';
 import { suggestTags, type TagCatalogEntry } from '../study/tags';
 import { activeTagTokenAt, tagToInsert } from './tag-typing';
@@ -53,6 +54,9 @@ export const Cell = memo(
     const skipBlur = useRef(false);
     const isEditing = !props.managedSelection || Boolean(props.editing);
     const dirty = text !== props.value;
+    // Only while it cannot be typed in, so the break points never reach the study.
+    const readOnly = Boolean(props.managedSelection && !isEditing);
+    const shown = readOnly ? breakAtSlashes(text) : text;
     const list = focused && isEditing && dirty && props.suggestions ? props.suggestions(text) : [];
 
     const activeTagToken = useMemo(
@@ -75,7 +79,7 @@ export const Cell = memo(
 
     useLayoutEffect(() => {
       if (box.current) fitSoon(box.current);
-    }, [text]);
+    }, [shown]);
 
     const insertTag = (tag: string) => {
       if (!activeTagToken) return;
@@ -295,11 +299,11 @@ export const Cell = memo(
           data-dirty={dirty || undefined}
           aria-label={props.label}
           placeholder={props.placeholder}
-          value={text}
-          readOnly={Boolean(props.managedSelection && !isEditing)}
+          value={shown}
+          readOnly={readOnly}
           spellCheck={focused && isEditing}
           onChange={(e) => {
-            const val = e.target.value;
+            const val = withoutBreaks(e.target.value);
             setText(val);
             setChoice(-1);
             setTagChoice(-1);
