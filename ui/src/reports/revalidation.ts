@@ -3,10 +3,11 @@
 import { strFromU8 } from 'fflate';
 import { moved, newId } from '../study/columns';
 import type { Entries } from '../study/model';
+import { newMocItem, parseMocs, REVALIDATION_ID, type MocItem } from '../study/prior';
 import { colLetter, excelSerialToIso, parseCsvGrid, readXlsxRows } from '../study/ooxml';
 import { consequenceLabel, isWorthListing, nodeCauseParts, normalizeText, parseIsoDate, reviewCounts, type RevalidationDiff, type RowDelta, type RevalidationDiffSummary } from './revalidation-diff';
 
-export const REVALIDATION_ID = 'setup:revalidation';
+export { MOC_STATUS_OPTIONS, newMocItem, REVALIDATION_ID, type MocItem } from '../study/prior';
 export const REVALIDATION_NAME = 'revalidation' as const;
 export const ATTACHMENTS_ID = 'setup:attachments';
 export const ATTACHMENTS_NAME = 'attachments' as const;
@@ -84,10 +85,8 @@ export async function saveChangeLog(files: Files, studyTitle: string, markdown: 
   return `Saved the change log to ${path}.`;
 }
 
-export type MocStatus = 'Open' | 'In Review' | 'Approved' | 'Implemented' | 'Closed' | 'Cancelled' | string;
-export const MOC_STATUS_OPTIONS: string[] = ['Open', 'In Review', 'Approved', 'Implemented', 'Closed', 'Cancelled'];
-export type MocItem = { id: string; mocNumber: string; title: string; date: string; affectedNodes: string; status: MocStatus; summary: string; reviewer: string; linkedNodeIds: string[] };
 export type RevalidationMetadata = { baselineLabel: string; baselineDate: string; revalidationDate: string; nextDueDate: string; facilitator: string; methodology: string; regulatoryBasis: string; notes: string };
+/** `mocs` is what this record holds. A study from before the lists were joined has more: read them with `mocsOf`. */
 export type RevalidationData = { meta: RevalidationMetadata; mocs: MocItem[] };
 export type MocColumnField = 'mocNumber' | 'title' | 'date' | 'affectedNodes' | 'status' | 'summary' | 'reviewer';
 export type MocImportResult = { items: MocItem[]; detectedColumns: Partial<Record<MocColumnField, string>>; warnings: string[]; totalRows: number; skippedRows: number };
@@ -99,22 +98,13 @@ export const createDefaultRevalidationData = (): RevalidationData => ({
 export const DEFAULT_REVALIDATION_DATA: RevalidationData = createDefaultRevalidationData();
 const trimStr = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 
-export function newMocItem(f: Partial<MocItem> & Pick<MocItem, 'title'>): MocItem {
-  return {
-    id: trimStr(f.id) || newId(), mocNumber: trimStr(f.mocNumber), title: trimStr(f.title), date: trimStr(f.date),
-    affectedNodes: trimStr(f.affectedNodes), status: trimStr(f.status) || 'Open', summary: trimStr(f.summary), reviewer: trimStr(f.reviewer),
-    linkedNodeIds: Array.isArray(f.linkedNodeIds) ? [...new Set(f.linkedNodeIds.filter((x): x is string => typeof x === 'string' && Boolean(x.trim())))] : [],
-  };
-}
-const normMoc = (raw: Partial<MocItem> | null | undefined): MocItem => newMocItem({ ...(raw ?? {}), title: typeof raw?.title === 'string' ? raw.title : '' });
-
 export function normalizeRevalidationData(raw: Partial<RevalidationData> | null | undefined): RevalidationData {
   const def = createDefaultRevalidationData();
   if (!raw || typeof raw !== 'object') return def;
   const m = (raw.meta && typeof raw.meta === 'object' ? raw.meta : {}) as Record<string, unknown>;
   const meta = { ...def.meta };
   for (const k of Object.keys(meta) as (keyof RevalidationMetadata)[]) if (typeof m[k] === 'string') meta[k] = m[k];
-  return { meta, mocs: Array.isArray(raw.mocs) ? raw.mocs.map(normMoc) : [] };
+  return { meta, mocs: parseMocs(raw.mocs) };
 }
 
 export const parseRevalidationData = (json: string): RevalidationData => (json.trim() ? normalizeRevalidationData(JSON.parse(json) as Partial<RevalidationData>) : createDefaultRevalidationData());
@@ -133,8 +123,8 @@ export function revalidationOf(entries: Entries): RevalidationData {
 }
 
 export const updateRevalidationMeta = (data: RevalidationData, patch: Partial<RevalidationMetadata>): RevalidationData => ({ ...data, meta: { ...data.meta, ...patch } });
-export const addMoc = (data: RevalidationData, item: MocItem): RevalidationData => ({ ...data, mocs: [...data.mocs, normMoc(item)] });
-export const updateMoc = (data: RevalidationData, id: string, patch: Partial<Omit<MocItem, 'id'>>): RevalidationData => ({ ...data, mocs: data.mocs.map((m) => (m.id === id ? normMoc({ ...m, ...patch, id: m.id }) : m)) });
+export const addMoc = (data: RevalidationData, item: MocItem): RevalidationData => ({ ...data, mocs: [...data.mocs, newMocItem(item)] });
+export const updateMoc = (data: RevalidationData, id: string, patch: Partial<Omit<MocItem, 'id'>>): RevalidationData => ({ ...data, mocs: data.mocs.map((m) => (m.id === id ? newMocItem({ ...m, ...patch, id: m.id }) : m)) });
 export const removeMoc = (data: RevalidationData, id: string): RevalidationData => ({ ...data, mocs: data.mocs.filter((m) => m.id !== id) });
 export const setMocNodeLink = (data: RevalidationData, mocId: string, nodeId: string, linked: boolean): RevalidationData => ({
   ...data, mocs: data.mocs.map((m) => { if (m.id !== mocId) return m; const s = new Set(m.linkedNodeIds); if (linked) s.add(nodeId); else s.delete(nodeId); return { ...m, linkedNodeIds: [...s] }; }),
@@ -146,8 +136,8 @@ export function mergeImportedMocs(data: RevalidationData, imported: MocItem[]): 
   let added = 0, updated = 0;
   for (const item of imported) {
     const k = normalizeText(item.mocNumber), idx = k ? byNum.get(k) : undefined;
-    if (idx !== undefined) { const ex = next[idx]!; next[idx] = normMoc({ ...ex, ...item, id: ex.id, linkedNodeIds: [...new Set([...ex.linkedNodeIds, ...item.linkedNodeIds])] }); updated++; }
-    else { if (k) byNum.set(k, next.length); next.push(normMoc(item)); added++; }
+    if (idx !== undefined) { const ex = next[idx]!; next[idx] = newMocItem({ ...ex, ...item, id: ex.id, linkedNodeIds: [...new Set([...ex.linkedNodeIds, ...item.linkedNodeIds])] }); updated++; }
+    else { if (k) byNum.set(k, next.length); next.push(newMocItem(item)); added++; }
   }
   return { data: { ...data, mocs: next }, added, updated };
 }

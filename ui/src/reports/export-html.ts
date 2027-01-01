@@ -6,7 +6,7 @@ import { asChance, causeOf, frequencyWords, KEY, layerInput, notCounted, rowsOf,
 import { METHOD_CODE_LABELS, cellDisplayText, computeRpn, methodologiesOf, resolveRiskStage, rpnBand, type RiskAssessment } from '../worksheets/methodologies';
 import { linkedItems, type Entries, type ItemKind } from '../study/model';
 import { normHex } from '../study/ooxml';
-import { columnText, lettered, read, reportColumns, studyCountLabel } from './report-content';
+import { columnText, lettered, priorBlocks, read, reportColumns, studyCountLabel } from './report-content';
 import { rankAt, ratingOf, textOn, type Matrix, type RiskLevel } from '../study/risk';
 import { formatIndependenceJustification } from '../study/tags';
 import type { Block } from './report-blocks';
@@ -303,6 +303,8 @@ export function makeInteractiveHtmlReport(entries: Entries, studyTitle: string, 
   if (extras.parkingLotMarkdown?.trim()) apps.push({ id: 'appendix-parking-lot', title: 'PSI & Parking Lot', html: renderMd(extras.parkingLotMarkdown) });
   if (extras.sceRows?.length) apps.push({ id: 'appendix-sce', title: 'Safety-Critical Elements (SCE)', html: renderObjTable(extras.sceRows, ['tag', 'name', 'criticality', 'performanceStandard', 'linkedSafeguard', 'notes']) });
   if (extras.mocRows?.length) apps.push({ id: 'appendix-moc', title: 'Management of Change (MOC)', html: renderObjTable(extras.mocRows, ['mocNumber', 'title', 'status', 'owner', 'linkedRef', 'notes']) });
+  const prior = report.sections.find((s) => s.kind === 'prior'), priorHtml = prior?.on === false ? '' : blocksHtml(priorBlocks(study));
+  if (priorHtml) apps.push({ id: 'appendix-prior', title: prior?.title || 'Prior Recommendations and Incidents', html: priorHtml });
   extras.extraAppendices?.forEach((ex, i) => apps.push({ id: `appendix-extra-${i + 1}`, title: ex.title || `Appendix ${i + 1}`, html: renderMd(ex.content) }));
 
   const changes = report.sections.find((s) => s.kind === 'changes'), changesHtml = changes?.on === false ? '' : blocksHtml(changesBlocks(study, changes?.depth ?? 'full'));

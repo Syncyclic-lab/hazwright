@@ -13,6 +13,10 @@ const FIELD_ALIASES: Record<TrackingField, string[]> = {
   closureNotes: ['closureNotes', 'closure_notes', 'closeoutNotes', 'closeout_notes', 'rec.closureNotes', 'col.closureNotes'],
 };
 
+const CLOSED = /^(closed|complete|completed|done|implemented|verified|resolved|cancelled|canceled|rejected|superseded|withdrawn)$/i;
+/** Does this status say that nothing is left to do? For comparing a study with the last one. */
+export const isClosedStatus = (status: string): boolean => CLOSED.test(status.trim());
+
 /** Still something to do: not closed, done, or turned down. */
 export function isOpenAction(values: Record<string, string>): boolean {
   return !/^(closed|complete|done|rejected|cancell?ed)/i.test(readTrackingField(values, 'status').trim());

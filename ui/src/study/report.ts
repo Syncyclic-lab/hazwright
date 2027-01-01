@@ -24,6 +24,7 @@ export type SectionKind =
   | 'attendance'
   | 'parkinglot'
   | 'moc'
+  | 'prior'
   | 'sce'
   | 'attachments'
   | 'checklists'
@@ -38,6 +39,7 @@ export const APPENDIX_SECTIONS: readonly Section[] = [
   { id: 'attendance', kind: 'attendance', title: 'Team Attendance & Qualification Matrix', text: '', on: true, newPage: true },
   { id: 'parkinglot', kind: 'parkinglot', title: 'Parking Lot & PSI Gaps', text: '', on: true, newPage: true },
   { id: 'moc', kind: 'moc', title: 'Management of Change (MOC) Register', text: '', on: true, newPage: true },
+  { id: 'prior', kind: 'prior', title: 'Prior Recommendations and Incidents', text: '', on: true, newPage: true },
   { id: 'sce', kind: 'sce', title: 'Safety-Critical Equipment (SCE) Register', text: '', on: true, newPage: true },
   { id: 'attachments', kind: 'attachments', title: 'Attachments & Appendices', text: '', on: true, newPage: true },
   { id: 'checklists', kind: 'checklists', title: 'Compliance Checklists', text: '', on: true, newPage: true },

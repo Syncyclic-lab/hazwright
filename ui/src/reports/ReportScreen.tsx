@@ -24,7 +24,8 @@ import {
 import { TickList } from './TickList';
 import { ReportAppendicesManager } from './ReportAppendicesManager';
 import { baselineOf } from './baseline';
-import { attachmentsOf, revalidationOf, serializeAttachmentsData, type AttachmentsData } from './revalidation';
+import { mocsOf, priorItemsOf } from '../study/prior';
+import { attachmentsOf, serializeAttachmentsData, type AttachmentsData } from './revalidation';
 import { matrixOf } from '../study/risk';
 import { buildAttendanceMatrix, formatAttendanceMatrixMarkdown, formatParkingLotAppendix, sessionsOf } from '../study/session-log';
 import { TAG_CATEGORIES } from '../study/tags';
@@ -184,7 +185,6 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
     let lopa = 0;
     for (const e of entries.values()) if (e.kind === 'lopa') lopa++;
     const sessionData = sessionsOf(entries);
-    const reval = revalidationOf(entries);
     const sce = buildSceRegister(entries, index).length;
     const checklists = entries.has(CHECKLISTS_ID) ? checklistsOf(entries).checklists.length : 0;
     const bowties = bowtiesOf(entries).diagrams.length;
@@ -198,7 +198,8 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
       safeguards: index.items.safeguard.length,
       sessions: sessionData.sessions.length,
       parkingLot: sessionData.parkingLot.length,
-      mocs: reval.mocs.length,
+      mocs: mocsOf(entries).length,
+      priors: priorItemsOf(entries).length,
       sce,
       checklists,
       bowties,
@@ -371,7 +372,7 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
       const cur = latest.current;
       const suggested = `${safeBaseName(detailsOf(cur).title || title)} report.html`;
       setSaid('Building interactive HTML report…');
-      const [{ makeInteractiveHtmlReport }, { attachmentsOf, formatAttachmentsForReport, revalidationOf }] =
+      const [{ makeInteractiveHtmlReport }, { attachmentsOf, formatAttachmentsForReport }] =
         await Promise.all([import('./export-html'), import('./revalidation')]);
 
       const sessionData = sessionsOf(cur);
@@ -389,7 +390,7 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
         Warnings: row.warningCount > 0 ? `${row.warningCount}` : 'OK',
         'Performance Standard': row.performanceStandard,
       }));
-      const mocRows = revalidationOf(cur).mocs.map((m) => ({
+      const mocRows = mocsOf(cur).map((m) => ({
         'MOC #': m.mocNumber || '—',
         Title: m.title,
         Date: m.date || '—',
@@ -483,6 +484,8 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
         return sectionCounts.parkingLot > 0 ? { label: `${sectionCounts.parkingLot}` } : { label: 'Empty', empty: true };
       case 'moc':
         return sectionCounts.mocs > 0 ? { label: `${sectionCounts.mocs}` } : { label: 'Empty', empty: true };
+      case 'prior':
+        return sectionCounts.priors > 0 ? { label: `${sectionCounts.priors}` } : { label: 'Empty', empty: true };
       case 'sce':
         return sectionCounts.sce > 0 ? { label: `${sectionCounts.sce}` } : { label: 'Empty', empty: true };
       case 'attachments':

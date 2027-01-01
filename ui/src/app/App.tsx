@@ -1651,7 +1651,7 @@ export function App() {
               onOpenBowtieFromScenario={handleOpenBowtieFromScenario}
             />
           ) : view === 'revalidation' ? (
-            <LazyRevalidationScreen entries={study.entries} encrypted={study.encrypted} studyTitle={study.title} onSaveSection={saveSection} onSend={(action) => send(action)} onLoadBaseline={handleLoadBaseline} onJumpToNode={goNode} />
+            <LazyRevalidationScreen entries={study.entries} encrypted={study.encrypted} studyTitle={study.title} onSaveSection={saveSection} onSend={(action) => send(action)} onChange={change} onLoadBaseline={handleLoadBaseline} onJumpToNode={goNode} />
           ) : view === 'cmms' ? (
             <LazyCmmsScreen entries={study.entries} studyTitle={study.title} transport={(req) => api.aiRequest(req)} onMarkSynced={(id, values) => send({ do: 'setValues', id, values })} onJump={handleJump} />
           ) : (

@@ -3,8 +3,9 @@ import { api, type Action } from '../study/api';
 import { buildIndex, type Entries } from '../study/model';
 import { baselineOf, baselineTitle, changesSince, loadBaselineAction, removeBaselineAction, type LoadedStudy } from './baseline';
 import { consequenceLabel, isWorthListing, nodeCauseParts, reviewCounts, type ReviewKind, type RowDelta } from './revalidation-diff';
-import { MOC_STATUS_OPTIONS, addMoc, attachmentsOf, formatRevalidationChangeLog, mergeImportedMocs, newMocItem, parseMocList, removeMoc, revalidationOf, saveChangeLog, updateMoc, updateRevalidationMeta, type AttachmentsData, type MocItem, type RevalidationData, type RevalidationMetadata } from './revalidation';
+import { addMoc, attachmentsOf, formatRevalidationChangeLog, mergeImportedMocs, parseMocList, removeMoc, revalidationOf, saveChangeLog, serializeRevalidationData, updateMoc, updateRevalidationMeta, type AttachmentsData, type RevalidationData, type RevalidationMetadata } from './revalidation';
 import { type StudyRecord } from '../study/model';
+import { MOC_STATUS_OPTIONS, PRIOR_KIND_NAMES, editPriorAction, mocsOf, newMocItem, priorItemsOf, saveMocsAction, statusChoices, type MocItem } from '../study/prior';
 import { BufferedInput } from '../shared/BufferedInput';
 import { ReportAppendicesManager } from './ReportAppendicesManager';
 import { Button, Dialog, Message } from '../shared/ui';
@@ -14,8 +15,10 @@ export type RevalidationTab = 'diff' | 'moc' | 'attachments';
 type DeltaFilter = 'all' | 'nodes' | 'causes' | 'safeguards' | 'risk' | 'recommendations';
 
 export type RevalidationScreenProps = {
-  entries: Entries; revalidationData?: RevalidationData; attachmentsData?: AttachmentsData;
-  onSaveRevalidation: (data: RevalidationData) => void; onSaveAttachments: (data: AttachmentsData) => void;
+  entries: Entries; attachmentsData?: AttachmentsData;
+  /** Builds a change from the study as it is when its turn comes to be saved. */
+  onChange: (build: (latest: Entries) => Action | null) => void;
+  onSaveAttachments: (data: AttachmentsData) => void;
   /** Keeps or removes the last study, as one step that Undo can take back. */
   onSend: (action: Action) => void;
   onLoadBaseline?: () => Promise<LoadedStudy | null>;
@@ -88,10 +91,10 @@ const REVIEW_BADGE: Record<ReviewKind, string> = { valid: 'unchanged', changed: 
 const isListed = (r: RowDelta) => isWorthListing(r) && (r.status !== 'modified' || r.changes.length > 0 || (r.review !== undefined && r.review.kind !== 'valid'));
 
 export function RevalidationScreen({
-  entries, revalidationData: revProp, attachmentsData: attProp,
-  onSaveRevalidation: saveRev, onSaveAttachments: saveAtt, onSend, onLoadBaseline, onJumpToNode, initialTab = 'diff', studyTitle, encrypted = false,
+  entries, attachmentsData: attProp,
+  onChange, onSaveAttachments: saveAtt, onSend, onLoadBaseline, onJumpToNode, initialTab = 'diff', studyTitle, encrypted = false,
 }: RevalidationScreenProps) {
-  const rev = revProp ?? revalidationOf(entries), att = attProp ?? attachmentsOf(entries);
+  const rev = revalidationOf(entries), allMocs = mocsOf(entries), att = attProp ?? attachmentsOf(entries);
   const index = useMemo(() => buildIndex(entries), [entries]);
   const base = baselineOf(entries);
   const nodeName = useMemo(() => new Map(index.nodes.map((n) => [n.id, n.text.trim() || '(Untitled node)'])), [index.nodes]);
@@ -116,9 +119,14 @@ export function RevalidationScreen({
   const log = useMemo(() => diff ? formatRevalidationChangeLog(diff, {
     studyTitle, baselineLabel: last?.label, baselineDate: last?.date,
     revalidationDate: rev.meta.revalidationDate, nextDueDate: rev.meta.nextDueDate,
-    facilitator: rev.meta.facilitator, regulatoryBasis: rev.meta.regulatoryBasis, mocs: rev.mocs,
-  }) : null, [diff, studyTitle, rev.meta, rev.mocs, last?.label, last?.date]);
+    facilitator: rev.meta.facilitator, regulatoryBasis: rev.meta.regulatoryBasis, mocs: allMocs,
+  }) : null, [diff, studyTitle, rev.meta, allMocs, last?.label, last?.date]);
   const incCount = useMemo(() => att.attachments.filter((a) => a.includeInReport).length, [att.attachments]);
+
+  /** Every MOC edit: made to the one list as it is when the edit is saved. */
+  const changeMocs = (edit: (data: RevalidationData) => RevalidationData) => onChange((latest) => saveMocsAction(latest, edit({ ...revalidationOf(latest), mocs: mocsOf(latest) }).mocs));
+  const saveMeta = (patch: Partial<RevalidationMetadata>) => onChange((latest) => ({ do: 'setSection', section: 'revalidation', json: serializeRevalidationData(updateRevalidationMeta(revalidationOf(latest), patch)) }));
+  const priors = useMemo(() => priorItemsOf(entries), [entries]);
 
   const info = (text: string) => setNotice({ kind: 'info', text });
   const fail = (err: unknown, fb: string) => setNotice({ kind: 'error', text: err instanceof Error ? err.message : fb });
@@ -141,8 +149,8 @@ export function RevalidationScreen({
 
   const mocs = useMemo(() => {
     const q = mocQ.trim().toLowerCase();
-    return rev.mocs.filter((m) => (mocSt === 'all' || m.status.toLowerCase() === mocSt.toLowerCase()) && (!q || `${m.mocNumber} ${m.title} ${m.affectedNodes} ${m.summary} ${m.reviewer}`.toLowerCase().includes(q)));
-  }, [rev.mocs, mocQ, mocSt]);
+    return allMocs.filter((m) => (mocSt === 'all' || m.status.toLowerCase() === mocSt.toLowerCase()) && (!q || `${m.mocNumber} ${m.title} ${m.affectedNodes} ${m.summary} ${m.reviewer}`.toLowerCase().includes(q)));
+  }, [allMocs, mocQ, mocSt]);
 
   const listedRows = useMemo(() => diff?.rows.filter(isListed).length ?? 0, [diff]);
   const reviewByNode = useMemo(() => diff?.review ? diff.nodes.filter((n) => n.currentId).map((n) => ({ id: n.currentId!, name: n.displayName, ...reviewCounts(diff.rows.filter((r) => r.nodeId === n.currentId), diff.review!.choices) })) : [], [diff]);
@@ -169,13 +177,13 @@ export function RevalidationScreen({
         (prevSuggested !== '' && rev.meta.nextDueDate === prevSuggested);
       if (suggested && canAutoFill) {
         autoNextDueRef.current = suggested;
-        saveRev(updateRevalidationMeta(rev, { revalidationDate: value, nextDueDate: suggested }));
+        saveMeta({ revalidationDate: value, nextDueDate: suggested });
         return;
       }
     } else if (key === 'nextDueDate') {
       autoNextDueRef.current = null;
     }
-    saveRev(updateRevalidationMeta(rev, { [key]: value }));
+    saveMeta({ [key]: value });
   };
 
   return (
@@ -185,7 +193,7 @@ export function RevalidationScreen({
         <div className="rev-tabs" role="tablist" aria-label="Revalidation sections">
           {([
             ['diff', '5-Year Diff & Change Log', diff && diff.summary.recommendationsOverdue > 0 ? <span className="rev-tab-badge is-danger">{diff.summary.recommendationsOverdue} overdue</span> : null],
-            ['moc', 'MOC Register', <span className="rev-tab-badge">{rev.mocs.length}</span>],
+            ['moc', 'MOCs & Prior Items', <span className="rev-tab-badge">{allMocs.length + priors.length}</span>],
             ['attachments', 'Report Appendices', <span className="rev-tab-badge">{incCount}</span>],
           ] as [RevalidationTab, string, ReactNode][]).map(([id, lbl, b]) => (
             <button key={id} type="button" role="tab" className="rev-tab" aria-selected={tab === id} onClick={() => setTab(id)}>{lbl}{b}</button>
@@ -319,7 +327,7 @@ export function RevalidationScreen({
         {tab === 'moc' && (
           <Panel
             title="Management of Change (MOC) Register"
-            desc="Import standard MOC exports (CSV, TSV, or .xlsx) or add records manually, and link each MOC to affected HAZOP nodes."
+            desc="Import standard MOC exports (CSV, TSV, or .xlsx) or add records manually, and link each MOC to affected HAZOP nodes. Prep work in Study setup shows this same list."
             actions={<>
               <Button onClick={() => mocRef.current?.click()}>Import CSV / TSV / XLSX</Button>
               <Button kind="primary" onClick={() => setMocDraft({ mocNumber: '', title: '', date: new Date().toISOString().slice(0, 10), affectedNodes: '', status: 'Open', summary: '', reviewer: '', linkedNodeIds: [] })}>+ Add MOC</Button>
@@ -327,7 +335,7 @@ export function RevalidationScreen({
                 try {
                   const res = parseMocList(await f.arrayBuffer(), f.name);
                   if (!res.items.length) { setNotice({ kind: 'error', text: res.warnings[0] || `No MOC records found in "${f.name}".` }); return; }
-                  const m = mergeImportedMocs(rev, res.items); saveRev(m.data);
+                  const m = mergeImportedMocs({ ...rev, mocs: allMocs }, res.items); changeMocs((data) => mergeImportedMocs(data, res.items).data);
                   info(`Imported ${f.name}: ${m.added} added, ${m.updated} updated.${res.warnings.length ? ` (${res.warnings.join('; ')})` : ''}`);
                 } catch (err) { fail(err, `Failed to import ${f.name}.`); }
               })} />
@@ -335,16 +343,16 @@ export function RevalidationScreen({
           >
             <div className="rev-toolbar">
               <div className="rev-filter-pills">
-                <Pill on={mocSt === 'all'} onClick={() => setMocSt('all')} c={`All (${rev.mocs.length})`} />
+                <Pill on={mocSt === 'all'} onClick={() => setMocSt('all')} c={`All (${allMocs.length})`} />
                 {MOC_STATUS_OPTIONS.map((st) => {
-                  const cnt = rev.mocs.filter((m) => m.status.toLowerCase() === st.toLowerCase()).length;
+                  const cnt = allMocs.filter((m) => m.status.toLowerCase() === st.toLowerCase()).length;
                   return cnt > 0 ? <Pill key={st} on={mocSt === st} onClick={() => setMocSt(st)} c={`${st} (${cnt})`} /> : null;
                 })}
               </div>
               <input type="search" className="rev-search" placeholder="Search MOC #, title, equipment, reviewer…" value={mocQ} onChange={(e) => setMocQ(e.target.value)} />
             </div>
             {mocs.length === 0 ? (
-              <Empty title={rev.mocs.length === 0 ? 'No MOC records yet' : 'No MOCs match your filter'} text="Import a CSV, TSV, or Excel (.xlsx) MOC list with columns such as MOC Number, Title, Date, Affected Nodes/Equipment, Status, Summary, and Reviewer." />
+              <Empty title={allMocs.length === 0 ? 'No MOC records yet' : 'No MOCs match your filter'} text="Import a CSV, TSV, or Excel (.xlsx) MOC list with columns such as MOC Number, Title, Date, Affected Nodes/Equipment, Status, Summary, and Reviewer." />
             ) : (
               <div className="rev-table-wrap"><table className="rev-table">
                 <thead><tr><th>MOC #</th><th>Title &amp; Summary</th><th>Date</th><th>Status</th><th>Affected Equipment / Linked Nodes</th><th>Reviewer</th><th>Actions</th></tr></thead>
@@ -360,7 +368,31 @@ export function RevalidationScreen({
                         {m.linkedNodeIds.length > 0 && <div className="rev-node-chips">{m.linkedNodeIds.map((nid) => <button key={nid} type="button" className="rev-node-chip" onClick={() => onJumpToNode?.(nid)} title={onJumpToNode ? 'Jump to node in HAZOP worksheet' : undefined}>{nodeName.get(nid) ?? nid}</button>)}</div>}
                       </td>
                       <td>{m.reviewer || '—'}</td>
-                      <td><div className="rev-row-actions"><Button kind="subtle" onClick={() => setMocDraft({ ...m, linkedNodeIds: [...m.linkedNodeIds] })}>Edit</Button><Button kind="danger" onClick={() => { saveRev(removeMoc(rev, m.id)); info(`Removed MOC ${m.mocNumber || m.title}.`); }}>Delete</Button></div></td>
+                      <td><div className="rev-row-actions"><Button kind="subtle" onClick={() => setMocDraft({ ...m, linkedNodeIds: [...m.linkedNodeIds] })}>Edit</Button><Button kind="danger" onClick={() => { changeMocs((data) => removeMoc(data, m.id)); info(`Removed MOC ${m.mocNumber || m.title}.`); }}>Delete</Button></div></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table></div>
+            )}
+          </Panel>
+        )}
+
+        {tab === 'moc' && (
+          <Panel title="Prior recommendations and incidents" desc="The same list as in Study setup, Prep work, where items are added, edited and filled from the last study.">
+            {priors.length === 0 ? (
+              <Empty title="None yet" text="Open Study setup, Prep work, to add them or fill them from the last study." />
+            ) : (
+              <div className="rev-table-wrap"><table className="rev-table">
+                <thead><tr><th>Kind</th><th>No.</th><th>Item</th><th>Node</th><th>In the last study</th><th>Status</th></tr></thead>
+                <tbody>
+                  {priors.map((p) => (
+                    <tr key={p.id}>
+                      <td>{PRIOR_KIND_NAMES[p.kind]}</td>
+                      <td><strong>{p.refCode || '—'}</strong></td>
+                      <td>{p.summary}</td>
+                      <td>{(p.linkedNodeId && nodeName.get(p.linkedNodeId)) || '—'}</td>
+                      <td>{p.lastStatus || '—'}</td>
+                      <td><select aria-label={`Status for ${p.summary}`} value={p.status} onChange={(e) => { const status = e.target.value; onChange((latest) => editPriorAction(latest, p, { status })); }}>{statusChoices(p).map(([value, name]) => <option key={value} value={value}>{name}</option>)}</select></td>
                     </tr>
                   ))}
                 </tbody>
@@ -389,7 +421,7 @@ export function RevalidationScreen({
       </div>
 
       {mocDraft && (
-        <Dialog title={mocDraft.id ? 'Edit MOC Record' : 'Add MOC Record'} primaryText={mocDraft.id ? 'Save Changes' : 'Add MOC'} secondaryText="Cancel" primaryDisabled={!mocDraft.title.trim()} onPrimary={() => { if (!mocDraft.title.trim()) return; const { id, ...r } = mocDraft; saveRev(id ? updateMoc(rev, id, r) : addMoc(rev, newMocItem(r))); info(`${id ? 'Updated' : 'Added'} MOC ${mocDraft.mocNumber || mocDraft.title}.`); setMocDraft(null); }} onSecondary={() => setMocDraft(null)} onClose={() => setMocDraft(null)}>
+        <Dialog title={mocDraft.id ? 'Edit MOC Record' : 'Add MOC Record'} primaryText={mocDraft.id ? 'Save Changes' : 'Add MOC'} secondaryText="Cancel" primaryDisabled={!mocDraft.title.trim()} onPrimary={() => { if (!mocDraft.title.trim()) return; const { id, ...r } = mocDraft; const made = newMocItem(r); changeMocs((data) => (id ? updateMoc(data, id, r) : addMoc(data, made))); info(`${id ? 'Updated' : 'Added'} MOC ${mocDraft.mocNumber || mocDraft.title}.`); setMocDraft(null); }} onSecondary={() => setMocDraft(null)} onClose={() => setMocDraft(null)}>
           <div className="rev-dialog-form">
             <div className="rev-dialog-row">
               <InputField id="moc-num" label="MOC Number" autofocus value={mocDraft.mocNumber} placeholder="MOC-2025-042" onChange={(v) => setMocDraft({ ...mocDraft, mocNumber: v })} />
@@ -397,7 +429,7 @@ export function RevalidationScreen({
             </div>
             <InputField id="moc-title" label="Title" value={mocDraft.title} placeholder="Install high-level interlock on Feed Surge Drum V-101" onChange={(v) => setMocDraft({ ...mocDraft, title: v })} />
             <div className="rev-dialog-row">
-              <Field id="moc-status" label="Status"><select id="moc-status" value={MOC_STATUS_OPTIONS.includes(mocDraft.status) ? mocDraft.status : 'Open'} onChange={(e) => setMocDraft({ ...mocDraft, status: e.target.value })}>{MOC_STATUS_OPTIONS.map((st) => <option key={st} value={st}>{st}</option>)}</select></Field>
+              <Field id="moc-status" label="Status"><select id="moc-status" value={mocDraft.status} onChange={(e) => setMocDraft({ ...mocDraft, status: e.target.value })}>{statusChoices({ kind: 'moc', status: mocDraft.status }).map(([st]) => <option key={st} value={st}>{st}</option>)}</select></Field>
               <InputField id="moc-reviewer" label="Reviewer" value={mocDraft.reviewer} placeholder="Process Safety Engineer" onChange={(v) => setMocDraft({ ...mocDraft, reviewer: v })} />
             </div>
             <InputField id="moc-affected" label="Affected Nodes / Equipment" value={mocDraft.affectedNodes} placeholder="Node 1, V-101, P-101A/B" onChange={(v) => setMocDraft({ ...mocDraft, affectedNodes: v })} />

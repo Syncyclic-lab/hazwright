@@ -135,6 +135,7 @@ export const LazyRevalidationScreen = lazy(async () => {
       encrypted: boolean;
       onSaveSection: (s: SectionName, json: string) => void;
       onSend: (action: Action) => void;
+      onChange: (build: (latest: Entries) => Action | null) => void;
       onLoadBaseline: () => Promise<{ label: string; records: StudyRecord[] } | null>;
       onJumpToNode: (id: string) => void;
     }) => (
@@ -145,7 +146,7 @@ export const LazyRevalidationScreen = lazy(async () => {
         onSend={p.onSend}
         onLoadBaseline={p.onLoadBaseline}
         onJumpToNode={p.onJumpToNode}
-        onSaveRevalidation={(n) => p.onSaveSection('revalidation', rev.serializeRevalidationData(n))}
+        onChange={p.onChange}
         onSaveAttachments={(n) => p.onSaveSection('attachments', rev.serializeAttachmentsData(n))}
       />
     ),

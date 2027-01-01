@@ -67,6 +67,8 @@ pub enum SectionKind {
     Attendance,
     ParkingLot,
     Moc,
+    /// Recommendations of the last PHA, and incidents.
+    Prior,
     Sce,
     Attachments,
     Checklists,
@@ -86,6 +88,7 @@ impl SectionKind {
                 | Self::Attendance
                 | Self::ParkingLot
                 | Self::Moc
+                | Self::Prior
                 | Self::Sce
                 | Self::Attachments
                 | Self::Checklists
@@ -236,6 +239,7 @@ impl Default for ReportSetup {
                 section(Attendance, "attendance", "Team Attendance & Qualification Matrix", "", true, true),
                 section(ParkingLot, "parkinglot", "Parking Lot & PSI Gaps", "", true, true),
                 section(Moc, "moc", "Management of Change (MOC) Register", "", true, true),
+                section(Prior, "prior", "Prior Recommendations and Incidents", "", true, true),
                 section(Sce, "sce", "Safety-Critical Equipment (SCE) Register", "", true, true),
                 section(Attachments, "attachments", "Attachments & Appendices", "", true, true),
                 section(Checklists, "checklists", "Compliance Checklists", "", true, true),
@@ -476,11 +480,14 @@ impl ReportSetup {
                 return Err(Error::Rule("Two sections of the report are the same. Remove one."));
             }
         }
-        // A section that is missing comes back switched off, so it can be switched on. The
-        // changes since the last study stay on: they print only once someone loads that study.
+        // A section that is missing comes back switched off, so it can be switched on. Two that
+        // were added later stay on: they print only once the study has something to put in them.
         for standard in ReportSetup::default().sections {
             if !standard.kind.is_repeatable() && !kinds.contains(&(standard.kind as u8)) {
-                self.sections.push(Section { on: standard.kind == SectionKind::Changes, ..standard });
+                self.sections.push(Section {
+                    on: matches!(standard.kind, SectionKind::Changes | SectionKind::Prior),
+                    ..standard
+                });
             }
         }
         Ok(())
@@ -724,6 +731,14 @@ mod tests {
         assert_eq!(layout.section("changes").unwrap().depth, Depth::Summary);
         layout.change(change("full")).unwrap();
         assert_eq!(layout.section("changes").unwrap().depth, Depth::Full);
+    }
+
+    #[test]
+    fn a_layout_from_before_the_prior_items_section_gets_it_switched_on() {
+        let mut layout = ReportSetup::default();
+        layout.sections.retain(|s| s.kind != SectionKind::Prior);
+        layout.check().unwrap();
+        assert!(layout.sections.iter().any(|s| s.kind == SectionKind::Prior && s.on));
     }
 
     #[test]

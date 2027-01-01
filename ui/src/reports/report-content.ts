@@ -14,6 +14,7 @@ import { METHOD_CODE_LABELS, cellDisplayText, computeRpn, methodologiesOf, resol
 import { buildIndex, causeCountLabel, consequenceLetter, linkedItems, type Entries, type Entry, type Index, type ItemKind } from '../study/model';
 import { pidStudioOf } from '../pid/pid-studio';
 import { detailsOf, fill, nodeKey, reportOf, wordsFor, type ReportSetup, type Section } from '../study/report';
+import { mocsOf, PRIOR_KIND_NAMES, PRIOR_STATUS_NAMES, priorItemsOf } from '../study/prior';
 import { attachmentsOf, formatAttachmentsForReport, revalidationOf } from './revalidation';
 import { cell, filled, hdg, pill, tbl, txt, type Block, type Cell, type PageOrientation, type Row, type Run } from './report-blocks';
 import { changesBlocks } from './report-changes';
@@ -297,6 +298,7 @@ const BODY: Partial<Record<Section['kind'], (s: Study, hasBody: boolean, rawHasK
   attendance: (s) => attendanceBlocks(s.entries),
   parkinglot: (s) => parkingBlocks(s),
   moc: (s) => mocBlocks(s),
+  prior: (s) => priorBlocks(s),
   sce: (s, hasBody, rawHasKind) => sceBlocks(s, hasBody || rawHasKind),
   attachments: (s) => attachmentBlocks(s.entries),
   checklists: (s) => checklistBlocks(s.entries),
@@ -304,7 +306,7 @@ const BODY: Partial<Record<Section['kind'], (s: Study, hasBody: boolean, rawHasK
   methodologies: (s) => methodologyBlocks(s.entries),
 };
 const DATA_DRIVEN_KINDS = new Set<Section['kind']>([
-  'lopa', 'changes', 'attendance', 'parkinglot', 'moc', 'sce', 'attachments', 'checklists', 'bowties', 'methodologies',
+  'lopa', 'changes', 'attendance', 'parkinglot', 'moc', 'prior', 'sce', 'attachments', 'checklists', 'bowties', 'methodologies',
 ]);
 const nodeLabels = (study: Study) => new Map(study.index.nodes.map((n, i) => [n.id, `Node ${i + 1}: ${n.text || `Node ${i + 1}`}`]));
 
@@ -342,16 +344,25 @@ function parkingBlocks(study: Study): Block[] {
 }
 
 function mocBlocks(study: Study): Block[] {
-  const reval = revalidationOf(study.entries);
-  if (!reval.mocs.length) return [];
+  const reval = revalidationOf(study.entries), mocs = mocsOf(study.entries);
+  if (!mocs.length) return [];
   const nm = nodeLabels(study), meta = [reval.meta.methodology && `Methodology: ${reval.meta.methodology}`, reval.meta.regulatoryBasis && `Basis: ${reval.meta.regulatoryBasis}`, reval.meta.baselineLabel && `Baseline: ${reval.meta.baselineLabel}`, reval.meta.revalidationDate && `Revalidation Date: ${reval.meta.revalidationDate}`].filter(Boolean).join('  |  ');
   return [
     ...(meta ? [txt(meta, { muted: true })] : []),
-    tbl([0.12, 0.2, 0.1, 0.16, 0.1, 0.1, 0.22], ['MOC #', 'Title', 'Date', 'Affected Nodes', 'Status', 'Reviewer', 'Summary'], reval.mocs.map((m) => {
+    tbl([0.12, 0.2, 0.1, 0.16, 0.1, 0.1, 0.22], ['MOC #', 'Title', 'Date', 'Affected Nodes', 'Status', 'Reviewer', 'Summary'], mocs.map((m) => {
       const aff = [...new Set([...m.linkedNodeIds.map((id) => nm.get(id) ?? id), ...(m.affectedNodes ? [m.affectedNodes] : [])])], st = m.status.toLowerCase();
-      return { cells: [cell(m.mocNumber || '—', { bold: true }), cell(m.title, { bold: true }), cell(m.date || '—'), cell(aff.join('; ') || '—'), st === 'closed' || st === 'implemented' || st === 'approved' ? pill('#dcfce7', '#166534', m.status) : st === 'open' || st === 'in review' ? pill('#fef3c7', '#92400e', m.status) : cell(m.status, { muted: true }), cell(m.reviewer || '—'), cell(m.summary || '—')] };
+      return { cells: [cell(m.mocNumber || '—', { bold: true }), cell(m.title, { bold: true }), cell(m.date || '—'), cell(aff.join('; ') || '—'), st === 'closed' || st === 'implemented' || st === 'approved' ? pill('#dcfce7', '#166534', m.status) : st === 'open' || st === 'in review' || st === 'verify in meeting' ? pill('#fef3c7', '#92400e', m.status) : cell(m.status, { muted: true }), cell(m.reviewer || '—'), cell(m.summary || '—')] };
     })),
   ];
+}
+
+export function priorBlocks(study: Study): Block[] {
+  const items = priorItemsOf(study.entries);
+  if (!items.length) return [];
+  const nm = nodeLabels(study);
+  return [tbl([0.15, 0.1, 0.38, 0.15, 0.11, 0.11], ['Kind', 'No.', 'Item', 'Node', 'Status in the last study', 'Status now'], items.map((p) => ({
+    cells: [cell(PRIOR_KIND_NAMES[p.kind]), cell(p.refCode || '—', { bold: true }), cell(p.summary), cell((p.linkedNodeId && nm.get(p.linkedNodeId)) || '—'), cell(p.lastStatus || '—'), p.status === 'closed' ? pill('#dcfce7', '#166534', PRIOR_STATUS_NAMES.closed) : pill('#fef3c7', '#92400e', PRIOR_STATUS_NAMES[p.status])],
+  })))];
 }
 
 function sceBlocks(study: Study, allowed: boolean): Block[] {

@@ -19,9 +19,6 @@ import {
   readPrepNodeValue,
   type PrepData,
   type PrepPsiItem,
-  type PriorItemKind,
-  type PriorItemStatus,
-  type PriorPhaItem,
   type PrepTeamMember,
   type PsiStatus,
 } from './prep';
@@ -30,6 +27,19 @@ import {
   sessionsOf,
   type AttendeeDiscipline,
 } from '../study/session-log';
+import { baselineOf } from '../study/baseline';
+import {
+  addPriorAction,
+  editPriorAction,
+  fillFromLastStudyAction,
+  missingFromLastStudy,
+  PRIOR_KIND_NAMES,
+  priorRows,
+  removePriorAction,
+  statusChoices,
+  type NewPrior,
+  type PriorItemKind,
+} from '../study/prior';
 import { SettingsExpander, SettingsGroup } from '../shared/SettingsCard';
 import type { SetupProps } from './Setup';
 import { Button } from '../shared/ui';
@@ -37,6 +47,9 @@ import { Button } from '../shared/ui';
 export function PrepWorkTab({ entries, send, change, onOpenPidStudio }: SetupProps) {
   const prep = useMemo(() => prepOf(entries), [entries]);
   const sessions = sessionsOf(entries);
+  const priors = useMemo(() => priorRows(entries), [entries]);
+  const hasLastStudy = baselineOf(entries) !== null;
+  const toFill = useMemo(() => missingFromLastStudy(entries).length, [entries]);
   const index = useMemo(() => buildIndex(entries), [entries]);
   const hazop = useMemo(() => hazopOf(entries), [entries]);
   const pidData = useMemo(() => pidStudioOf(entries), [entries]);
@@ -479,29 +492,40 @@ export function PrepWorkTab({ entries, send, change, onOpenPidStudio }: SetupPro
       <SettingsGroup title="4. Prior PHA actions, incidents & MOCs">
         <SettingsExpander
           title="Historical items to review"
-          about="List open recommendations from previous PHAs, past process safety incidents, and MOCs since the last revalidation."
-          state={`${prep.priorItems.length} item${prep.priorItems.length === 1 ? '' : 's'}`}
+          about="Recommendations of the last PHA, past incidents, and MOCs since then. The Revalidation screen and the report show these same lists."
+          state={`${priors.length} item${priors.length === 1 ? '' : 's'}`}
         >
+          <div className="prep-fill">
+            <Button
+              disabled={!toFill}
+              onClick={() => {
+                change(fillFromLastStudyAction);
+                setNote(`Added ${toFill} ${toFill === 1 ? 'recommendation' : 'recommendations'} from the last study.`);
+              }}
+            >
+              Fill from last study
+            </Button>
+            <span className="prep-muted">
+              {!hasLastStudy
+                ? 'Load the last study on the Revalidation & MOC screen first.'
+                : toFill
+                  ? `Adds ${toFill} ${toFill === 1 ? 'recommendation' : 'recommendations'} with the status each had.`
+                  : 'Every recommendation of the last study is on the list.'}
+            </span>
+          </div>
           <form
             className="prep-inline-add"
             onSubmit={(e) => {
               e.preventDefault();
               if (!priorSummary.trim()) return;
-              const added: PriorPhaItem = {
-                id: newId(),
-                kind: priorKind,
-                refCode: priorRef.trim(),
-                summary: priorSummary.trim(),
-                status: 'open',
-                ...(priorNodeId ? { linkedNodeId: priorNodeId } : {}),
-              };
-              patchPrep((p) => ({ priorItems: [...p.priorItems, added] }));
+              const added: NewPrior = { id: newId(), kind: priorKind, number: priorRef, title: priorSummary, nodeId: priorNodeId };
+              change((latest) => addPriorAction(latest, added));
               setPriorRef('');
               setPriorSummary('');
             }}
           >
             <select aria-label="Prior item type" value={priorKind} onChange={(e) => setPriorKind(e.target.value as PriorItemKind)}>
-              <option value="action">Prior PHA action</option>
+              <option value="action">Prior recommendation</option>
               <option value="incident">Past incident / near-miss</option>
               <option value="moc">MOC since last PHA</option>
             </select>
@@ -533,31 +557,29 @@ export function PrepWorkTab({ entries, send, change, onOpenPidStudio }: SetupPro
             </Button>
           </form>
 
-          {prep.priorItems.length > 0 && (
+          {priors.length > 0 && (
             <ul className="prep-card-list">
-              {prep.priorItems.map((item) => (
-                <li key={item.id} className="prep-card-row">
-                  <span className={`prep-pill kind-${item.kind}`}>
-                    {item.kind === 'moc' ? 'MOC' : item.kind === 'incident' ? 'Incident' : 'Prior Action'}
-                  </span>
-                  {item.refCode && <strong>{item.refCode}</strong>}
-                  <span className="prep-card-text">{item.summary}</span>
+              {priors.map((item) => (
+                <li key={`${item.kind}:${item.id}`} className="prep-card-row">
+                  <span className={`prep-pill kind-${item.kind}`}>{PRIOR_KIND_NAMES[item.kind]}</span>
+                  {item.number && <strong>{item.number}</strong>}
+                  <span className="prep-card-text">{item.title}</span>
+                  {item.lastStatus && <span className="prep-muted">Last study: {item.lastStatus}</span>}
                   <select
-                    aria-label={`Status for ${item.summary}`}
+                    aria-label={`Status for ${item.title}`}
                     value={item.status}
                     onChange={(e) => {
-                      const status = e.target.value as PriorItemStatus;
-                      patchPrep((p) => ({ priorItems: p.priorItems.map((x) => (x.id === item.id ? { ...x, status } : x)) }));
+                      const status = e.target.value;
+                      change((latest) => editPriorAction(latest, item, { status }));
                     }}
                   >
-                    <option value="open">Open</option>
-                    <option value="verify">Verify in meeting</option>
-                    <option value="closed">Closed</option>
+                    {statusChoices(item).map(([value, name]) => (
+                      <option key={value} value={value}>
+                        {name}
+                      </option>
+                    ))}
                   </select>
-                  <Button
-                    kind="subtle"
-                    onClick={() => patchPrep((p) => ({ priorItems: p.priorItems.filter((x) => x.id !== item.id) }))}
-                  >
+                  <Button kind="subtle" onClick={() => change((latest) => removePriorAction(latest, item))}>
                     Remove
                   </Button>
                 </li>

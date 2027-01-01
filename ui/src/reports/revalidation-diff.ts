@@ -11,6 +11,7 @@ import { causeSideColumns, layout, ownText, setupOf as hazopOf, valueKey, type H
 import { buildIndex, causeCountLabel, linkedItems, toEntries, type Entries, type Entry, type Index, type StudyRecord } from '../study/model';
 import { matrixOf, ratingOf, ratingText, type Matrix } from '../study/risk';
 import { locate, walkScenarios, type ScenarioSlot } from '../study/study-walk';
+import { isClosedStatus } from '../study/tracking';
 
 export const normalizeText = (text: string): string => text.trim().replace(/\s+/g, ' ').toLowerCase();
 const same = (a: string, b: string) => a === b || normalizeText(a) === normalizeText(b);
@@ -310,7 +311,6 @@ function stagesOf(base: Matrix, curr: Matrix): { before: string; after: string; 
 
 // ---- Recommendations -------------------------------------------------------------------
 
-const CLOSED_RE = /^(closed|complete|completed|done|implemented|verified|resolved|cancelled|canceled|rejected|superseded|withdrawn)$/i;
 const STATUS_BASE = ['status', 'state', 'rec.status', 'action.status'];
 const DUE_BASE = ['dueDate', 'due_date', 'due', 'targetDate', 'target_date', 'deadline'];
 const OWNER_BASE = ['owner', 'responsible', 'assignee', 'actionParty', 'action_party'];
@@ -325,7 +325,7 @@ function firstVal(values: Record<string, string>, baseKeys: string[]): string {
 const recStatus = (e: Entry) => firstVal(e.values, STATUS_BASE) || 'Open';
 const recOwner = (e: Entry) => firstVal(e.values, OWNER_BASE);
 const recDue = (e: Entry) => { const r = firstVal(e.values, DUE_BASE); return parseIsoDate(r) ?? r; };
-const isClosed = (status: string) => CLOSED_RE.test(status.trim());
+const isClosed = isClosedStatus;
 
 type Used = { nodes: Map<string, string>; refs: string[] };
 /** Where each recommendation is used: its nodes (id to name) and its rows, in worksheet order. */

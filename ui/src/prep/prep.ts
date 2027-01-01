@@ -2,10 +2,11 @@
 import { newId, type Column } from '../study/columns';
 import type { HazopSetup } from '../study/hazop';
 import type { Entries, Entry } from '../study/model';
+import { isPriorClosed, parsePriorItems, PREP_ID, priorRows, type PriorPhaItem } from '../study/prior';
 import type { PidStudioData } from '../pid/pid-studio';
 import { addParkingLotItem, sessionsOf, setSessionsAction, type AttendeeDiscipline, type SessionLogData } from '../study/session-log';
 
-export const PREP_ID = 'setup:prep';
+export { PREP_ID };
 export const PREP_SECTION = 'prep' as const;
 
 export type PsiStatus = 'pending' | 'ready' | 'gap' | 'na';
@@ -17,18 +18,6 @@ export type PrepPsiItem = {
   refDoc: string;
   owner: string;
   notes: string;
-};
-
-export type PriorItemKind = 'action' | 'incident' | 'moc';
-export type PriorItemStatus = 'open' | 'verify' | 'closed';
-
-export type PriorPhaItem = {
-  id: string;
-  kind: PriorItemKind;
-  refCode: string;
-  summary: string;
-  status: PriorItemStatus;
-  linkedNodeId?: string;
 };
 
 export type PrepTeamMember = {
@@ -53,6 +42,7 @@ export type PrepData = {
   operatingModes: string;
   objectives: string;
   psiChecklist: PrepPsiItem[];
+  /** Read and change these through study/prior.ts. They are here so that saving the rest keeps them. */
   priorItems: PriorPhaItem[];
   teamRoster: PrepTeamMember[];
   readyChecklist: ReadyCheckItem[];
@@ -125,20 +115,6 @@ export function parsePrepData(raw: string | undefined): PrepData {
             }))
         : base.psiChecklist;
 
-    const priorItems: PriorPhaItem[] = Array.isArray(p.priorItems)
-      ? p.priorItems
-          .filter((x): x is Record<string, unknown> => isRec(x) && typeof x.summary === 'string')
-          .map((x): PriorPhaItem => ({
-            id: str(x.id) || newId(),
-            kind: x.kind === 'incident' || x.kind === 'moc' ? x.kind : 'action',
-            refCode: str(x.refCode),
-            summary: str(x.summary).trim(),
-            status: x.status === 'closed' || x.status === 'verify' ? x.status : 'open',
-            ...(str(x.linkedNodeId) ? { linkedNodeId: str(x.linkedNodeId) } : {}),
-          }))
-          .filter((x) => x.summary.length > 0)
-      : [];
-
     const teamRoster: PrepTeamMember[] = Array.isArray(p.teamRoster)
       ? p.teamRoster
           .filter((x): x is Record<string, unknown> => isRec(x) && typeof x.name === 'string')
@@ -171,7 +147,7 @@ export function parsePrepData(raw: string | undefined): PrepData {
       operatingModes: p.operatingModes !== undefined ? str(p.operatingModes) : base.operatingModes,
       objectives: str(p.objectives),
       psiChecklist,
-      priorItems,
+      priorItems: parsePriorItems(p.priorItems),
       teamRoster,
       readyChecklist,
     };
@@ -303,7 +279,7 @@ export function computePrepReadiness(
   const psiReady = psiApplicable.filter((i) => i.status === 'ready').length;
   const psiGaps = psiApplicable.filter((i) => i.status === 'gap').length;
   const teamConfirmed = prep.teamRoster.filter((m) => m.confirmed).length;
-  const priorOpen = prep.priorItems.filter((i) => i.status !== 'closed').length;
+  const priorOpen = priorRows(entries).filter((row) => !isPriorClosed(row)).length;
   const readyDone = prep.readyChecklist.filter((i) => i.done).length;
   const readyTotal = prep.readyChecklist.length;
   const percent = readyTotal > 0 ? Math.round((readyDone / readyTotal) * 100) : 0;
