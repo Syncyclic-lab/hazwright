@@ -139,6 +139,14 @@ export function matrixOf(entries: Entries): Matrix {
 export const likelihoodKey = (stage: string) => `risk.${stage}.l`;
 export const severityKey = (stage: string, category: string) => `risk.${stage}.s.${category}`;
 
+/** How many rows are rated at one rating point (one column of the worksheet). A frequency or a severity alone counts. */
+export function ratingsAt(entries: Entries, stage: string): number {
+  const mine = `risk.${stage}.`;
+  let count = 0;
+  for (const e of entries.values()) if (e.kind === 'scenario' && Object.entries(e.values).some(([k, v]) => v && k.startsWith(mine))) count++;
+  return count;
+}
+
 /** What one cell of the grid means. */
 export function rankAt(matrix: Matrix, likelihood: string, severity: string): RiskLevel | undefined {
   const row = matrix.likelihoods.findIndex((l) => l.id === likelihood);

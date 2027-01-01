@@ -14,6 +14,7 @@ import {
   rankAt,
   rankSource,
   ratingOf,
+  ratingsAt,
   ratingText,
   readEntry,
   shortNames,
@@ -391,5 +392,20 @@ describe('unsetRankRequirements (Audit-3 Task 10 / H6)', () => {
       risks: wideMatrix.risks.map((r, i) => ({ ...r, requiresRecommendation: i >= 2 })),
     };
     expect(unsetRankRequirements(configured)).toEqual([]);
+  });
+});
+
+describe('ratingsAt', () => {
+  it('counts the rows rated in one rating column, and no others', () => {
+    const row = (id: string, values: Record<string, string>) => [id, { id, kind: 'scenario' as const, parent: null, item: null, position: 0, text: '', detail: '', values }] as const;
+    const entries = new Map([
+      row('a', { 'risk.after.l': 'l1', 'risk.after.s.people': 's1' }),
+      row('b', { 'risk.after.s.people': 's1' }),
+      row('c', { 'risk.before.l': 'l1' }),
+      row('d', { 'risk.after.l': '' }),
+      row('e', { 'risk.after2.l': 'l1' }),
+    ]);
+    expect(ratingsAt(entries, 'after')).toBe(2);
+    expect(ratingsAt(entries, 'unused')).toBe(0);
   });
 });
