@@ -28,6 +28,10 @@ const SELECTED = '#0f6cbd';
 export const pagePixels = (page: PageSize, zoom: number) =>
   [Math.max(1, Math.round(page.width * zoom)), Math.max(1, Math.round(page.height * zoom))] as const;
 
+/** Labels keep one size on screen at any zoom, so the report and the Room view draw a page as it looks when it is fitted to a window this big. */
+const WINDOW = { width: 1100, height: 850 };
+export const fittedZoom = (page: PageSize): number => Math.min(1, WINDOW.width / page.width, WINDOW.height / page.height);
+
 /** An arrow head with its point at `tip`, on a line that comes from `from`. */
 function arrowHead(from: Point, tip: Point, length: number, width: number): Point[] {
   const angle = Math.atan2(tip.y - from.y, tip.x - from.x), cos = Math.cos(angle), sin = Math.sin(angle);

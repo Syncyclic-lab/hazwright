@@ -1,14 +1,12 @@
 // Draws the marks of one P&ID page for the report. What they look like is decided in
 // pid/pid-shapes.ts, which the screen draws from too.
-import { markupShapes, pagePixels, PID_FONT, pinShapes, quickLinkShapes, type PidShape } from '../pid/pid-shapes';
+import { fittedZoom, markupShapes, pagePixels, PID_FONT, pinShapes, quickLinkShapes, type PidShape } from '../pid/pid-shapes';
 import type { PidMarkup, PidPhaPin, PidQuickLink } from '../pid/pid-studio';
 import type { PageSize } from '../pid/pid-tiled';
 
 export type PageMarks = { markups: PidMarkup[]; quickLinks: PidQuickLink[]; pins: PidPhaPin[] };
 
-/** Labels keep one size on screen at any zoom, so the report draws the page as it looks when it is fitted to a window this big. */
-const WINDOW = { width: 1100, height: 850 };
-export const reportZoom = (page: PageSize): number => Math.min(1, WINDOW.width / page.width, WINDOW.height / page.height);
+export const reportZoom = fittedZoom;
 
 export function marksShapes(marks: PageMarks, w: number, h: number, zoom: number): PidShape[] {
   return [
