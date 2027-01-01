@@ -252,7 +252,7 @@ describe('HAZOP, risk, and revalidation rules', () => {
     });
   });
 
-  it('flags causes missing consequence and missing risk ratings with cell jump targets', () => {
+  it('flags a rated cause missing its consequence, and a half-entered rating, with cell jump targets', () => {
     const result = audit([
       ...setups(),
       entry('n1', 'node', { text: 'Column' }),
@@ -261,7 +261,7 @@ describe('HAZOP, risk, and revalidation rules', () => {
         parent: 'd1',
         text: 'Level transmitter drift',
         detail: '',
-        values: { [severityKey('before', 'safety')]: 's2' }, // missing likelihood for before; missing after completely
+        values: { [severityKey('before', 'safety')]: 's2' }, // missing likelihood for before; after is wholly blank, which is not a finding
       }),
     ]);
 
@@ -274,10 +274,9 @@ describe('HAZOP, risk, and revalidation rules', () => {
     });
 
     const missingRisks = byRule('missing-risk');
-    expect(missingRisks).toHaveLength(2);
+    expect(missingRisks).toHaveLength(1);
     expect(missingRisks[0]?.detail).toContain('missing likelihood');
     expect(missingRisks[0]?.target.cell).toBe('c1:col:risk:before');
-    expect(missingRisks[1]?.target.cell).toBe('c1:col:risk:after');
   });
 
   it('flags after-safeguards risk higher than before-safeguards risk as an error', () => {
@@ -385,7 +384,7 @@ describe('HAZOP, risk, and revalidation rules', () => {
     });
   });
 
-  it('flags missing-risk across all matrix stages including 3+ stages and partial ratings', () => {
+  it('flags a half-entered rating in any of 3+ stages, and not a stage left wholly blank', () => {
     const threeStageMatrix: Matrix = {
       ...MATRIX,
       stages: [
@@ -407,28 +406,22 @@ describe('HAZOP, risk, and revalidation rules', () => {
           [likelihoodKey('before')]: 'l2',
           [severityKey('before', 'safety')]: 's2',
           [likelihoodKey('after')]: 'l1', // partial: missing severity
-          // target completely unrated
+          // target completely unrated: not a finding
         },
       }),
     ]);
 
     const missingRisks = result.findings.filter((f) => f.rule === 'missing-risk');
-    expect(missingRisks).toHaveLength(2);
+    expect(missingRisks).toHaveLength(1);
     expect(missingRisks[0]).toMatchObject({
       severity: 'warning',
       category: 'risk',
       target: { view: 'hazop', nodeId: 'n1', deviationId: 'd1', scenarioId: 'c1', cell: 'c1:col:risk:after' },
     });
     expect(missingRisks[0]?.detail).toContain('missing severity');
-    expect(missingRisks[1]).toMatchObject({
-      severity: 'warning',
-      category: 'risk',
-      target: { view: 'hazop', nodeId: 'n1', deviationId: 'd1', scenarioId: 'c1', cell: 'c1:col:risk:target' },
-    });
-    expect(missingRisks[1]?.detail).toContain('no Post-recommendation risk rating');
   });
 
-  it('flags missing-safeguard for causes with a consequence or rating and zero safeguards, with clean negative cases', () => {
+  it('flags missing-safeguard for rated causes with zero safeguards, and never for an unrated one', () => {
     const result = audit([
       ...setups(),
       entry('n1', 'node', { text: 'Separator' }),
@@ -460,8 +453,10 @@ describe('HAZOP, risk, and revalidation rules', () => {
     ]);
 
     const missingSg = result.findings.filter((f) => f.rule === 'missing-safeguard');
-    expect(missingSg).toHaveLength(2);
-    expect(missingSg.map((f) => f.target.scenarioId)).toEqual(['c-with-cons', 'c-rated-only']);
+    expect(missingSg).toHaveLength(1);
+    expect(missingSg.map((f) => f.target.scenarioId)).toEqual(['c-rated-only']);
+    // The owner's default: a row with no rating raises nothing, whatever else it holds or lacks.
+    expect(result.findings.filter((f) => f.target.scenarioId === 'c-with-cons' || f.target.scenarioId === 'c-bare')).toEqual([]);
     expect(missingSg[0]).toMatchObject({
       severity: 'warning',
       category: 'hazop',
@@ -470,8 +465,8 @@ describe('HAZOP, risk, and revalidation rules', () => {
         view: 'hazop',
         nodeId: 'n1',
         deviationId: 'd1',
-        scenarioId: 'c-with-cons',
-        cell: 'add:safeguard:c-with-cons',
+        scenarioId: 'c-rated-only',
+        cell: 'add:safeguard:c-rated-only',
       },
     });
   });
@@ -860,7 +855,7 @@ describe('sorting, summary text, and filtering', () => {
 
     expect(ruleSummaryCounts(result.findings)).toEqual([
       { rule: 'high-risk-unmitigated', severity: 'error', count: 1, label: '1 high-risk consequence needing action' },
-      { rule: 'missing-consequence', severity: 'warning', count: 1, label: '1 missing consequence' },
+      { rule: 'missing-consequence', severity: 'warning', count: 1, label: '1 rated row with no consequence' },
       { rule: 'empty-deviation', severity: 'info', count: 1, label: '1 untouched deviation' },
     ]);
   });
@@ -1044,31 +1039,59 @@ describe('Gate 4 — Matrix-driven quality checks & customizable rules (A25, A26
     expect(approved.findings.some((f) => f.customRuleId === 'formula-1')).toBe(true);
   });
 
-  it('filters out bulk unrated/empty noise when hideBulkNoise is enabled (Audit-3 M6)', () => {
+  it('filters out bulk empty-deviation noise when hideBulkNoise is enabled (Audit-3 M6)', () => {
     const res = audit([
       ...setups(),
       entry('n1', 'node', { text: 'Feed drum' }),
       entry('d1', 'deviation', { parent: 'n1', text: 'High level' }),
       entry('d2', 'deviation', { parent: 'n1', text: 'Empty deviation' }),
       entry('c1', 'cause', { parent: 'd1', text: 'Level transmitter stuck' }),
-      // Unrated scenario without safeguard or consequence
-      entry('s1', 'scenario', { parent: 'c1', detail: '' }),
+      // Rated scenario without safeguard or consequence
+      entry('s1', 'scenario', { parent: 'c1', detail: '', values: rated('l1', 's1', 'l1', 's1') }),
     ]);
 
     const all = filterFindings(res.findings, {});
     expect(all.some((f) => f.rule === 'empty-deviation')).toBe(true);
-    expect(all.some((f) => f.rule === 'missing-risk')).toBe(true);
     expect(all.some((f) => f.rule === 'missing-consequence')).toBe(true);
 
     const focused = filterFindings(res.findings, { hideBulkNoise: true });
     expect(focused.some((f) => f.rule === 'empty-deviation')).toBe(false);
-    expect(focused.some((f) => f.rule === 'missing-risk')).toBe(false);
     expect(focused.some((f) => f.rule === 'missing-consequence')).toBe(true);
 
     // Explicit rule filter overrides hideBulkNoise so clicking a rule pill always works
     const explicit = filterFindings(res.findings, { hideBulkNoise: true, rule: 'empty-deviation' });
     expect(explicit.length).toBeGreaterThan(0);
     expect(explicit.every((f) => f.rule === 'empty-deviation')).toBe(true);
+  });
+});
+
+describe('the default check: a rated row needs a consequence', () => {
+  const row = (detail: string, values: Record<string, string> = {}) =>
+    audit([
+      ...setups(),
+      entry('n1', 'node', { text: 'Feed drum' }),
+      entry('d1', 'deviation', { parent: 'n1', text: 'High level' }),
+      entry('sg1', 'safeguard', { text: 'LAH-101' }),
+      entry('c1', 'scenario', { parent: 'd1', text: 'Level transmitter reads low', detail, values }),
+      entry('lk', 'link', { parent: 'c1', item: 'sg1' }),
+    ]).findings.map((f) => f.rule);
+
+  it('flags a rated row whose consequence is blank or only a placeholder', () => {
+    for (const detail of ['', '   ', 'TBD', 'tbd.', '?', '-', 'To be determined'])
+      expect(row(detail, rated('l1', 's1', 'l1', 's1')), detail).toEqual(['missing-consequence']);
+  });
+
+  it('flags it as soon as any part of a rating is entered', () => {
+    expect(row('', { [severityKey('before', 'safety')]: 's2' })).toEqual(['missing-risk', 'missing-consequence']);
+  });
+
+  it('raises nothing for a row with no rating, whatever its consequence says', () => {
+    for (const detail of ['', 'TBD', 'No significant consequences', 'Drum overfills']) expect(row(detail), detail).toEqual([]);
+  });
+
+  it('accepts real wording on a rated row', () => {
+    expect(row('Drum overfills', rated('l1', 's1', 'l1', 's1'))).toEqual([]);
+    expect(row('No significant consequences', rated('l1', 's1', 'l1', 's1'))).toEqual([]);
   });
 });
 
@@ -1105,7 +1128,9 @@ describe('warnings a person should act on', () => {
       ),
     );
     expect(res.health.statedNoCause).toBe(0);
-    expect(res.findings.some((f) => f.target.scenarioId === 's1')).toBe(true);
+    expect(res.health.causes).toBe(2);
+    // s1 has a consequence but no rating, so it is counted and raises nothing. s2 is rated, so it is checked.
+    expect(res.findings.some((f) => f.target.scenarioId === 's1')).toBe(false);
     expect(res.findings.some((f) => f.target.scenarioId === 's2')).toBe(true);
   });
 
