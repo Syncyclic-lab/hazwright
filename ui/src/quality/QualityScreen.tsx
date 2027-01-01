@@ -256,7 +256,7 @@ export function QualityScreen({
         <header className="quality-head">
           <div>
             <h1>Study quality</h1>
-            <p>Checks Risk Matrix rules, unrated causes, safeguards, recommendations, revalidation status, HAZOP↔LOPA / IPL rules, and custom checks.</p>
+            <p>Checks Risk Matrix rules, rated rows, safeguards, recommendations, revalidation status, HAZOP↔LOPA / IPL rules, and custom checks.</p>
           </div>
           <div className="quality-head-right">
             {onChangeConfig && (
@@ -627,7 +627,7 @@ export function QualityScreen({
               aria-pressed={hideBulkNoise}
               onClick={() => setHideBulkNoise(!hideBulkNoise)}
             >
-              {hideBulkNoise ? `Hiding ${bulkNoiseCount} unrated/empty · Show all` : `Hide unrated/empty (${bulkNoiseCount})`}
+              {hideBulkNoise ? `Hiding ${bulkNoiseCount} empty or not reviewed · Show all` : `Hide empty or not reviewed (${bulkNoiseCount})`}
             </button>
           )}
           <input

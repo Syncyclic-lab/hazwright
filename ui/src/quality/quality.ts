@@ -56,10 +56,10 @@ return `Quality: ${p.join(', ')}`;
 }
 const RULE_LABELS:Record<FindingRule,[string,string]>={
 'empty-deviation':['untouched deviation','untouched deviations'],
-'missing-consequence':['missing consequence','missing consequences'],
+'missing-consequence':['rated row with no consequence','rated rows with no consequence'],
 'missing-safeguard':['missing safeguard','missing safeguards'],
 'orphan-recommendation':['orphan recommendation','orphan recommendations'],
-'missing-risk':['unrated consequence','unrated consequences'],
+'missing-risk':['incomplete risk rating','incomplete risk ratings'],
 'risk-increased':['risk increase after safeguards','risk increases after safeguards'],
 'high-risk-unmitigated':['high-risk consequence needing action','high-risk consequences needing action'],
 'matrix-requires-lopa':['matrix rank requiring LOPA','matrix ranks requiring LOPA'],
@@ -80,10 +80,10 @@ export const BUILTIN_RULES:readonly BuiltinRuleMeta[]=[
 {rule:'high-risk-unmitigated',label:'Matrix rank requires recommendation',category:'risk',description:'Flags scenarios whose Risk Matrix rank has “Needs recommendation” enabled without a recommendation or LOPA.'},
 {rule:'matrix-requires-lopa',label:'Matrix rank requires LOPA',category:'risk',description:'Flags scenarios whose Risk Matrix rank has “Needs LOPA” enabled without a linked LOPA sheet.'},
 {rule:'missing-owner-due',label:'Recommendation without owner or due date',category:'risk',description:'Flags every open recommendation that has no owner or no due date, and says when its Risk Matrix rank requires them.'},
-{rule:'missing-risk',label:'Missing risk rating',category:'risk',description:'Flags scenarios missing severity or frequency for any matrix rating stage.'},
+{rule:'missing-risk',label:'Incomplete risk rating',category:'risk',description:'Flags a rating that has a severity without a frequency, or a frequency without a severity. A rating that is wholly blank is not flagged.'},
 {rule:'risk-increased',label:'Risk increased after safeguards',category:'risk',description:'Flags scenarios whose risk rank increases between Before and After safeguards.'},
-{rule:'missing-consequence',label:'Missing consequence',category:'hazop',description:'Flags causes that have no consequence text recorded.'},
-{rule:'missing-safeguard',label:'Missing safeguards',category:'hazop',description:'Flags rated or described scenarios that have no safeguards listed.'},
+{rule:'missing-consequence',label:'Rated row with no consequence',category:'hazop',description:'Flags a row that has a risk rating while its consequence is blank or only a placeholder such as TBD. A row with no rating is not flagged.'},
+{rule:'missing-safeguard',label:'Missing safeguards',category:'hazop',description:'Flags rated scenarios that have no safeguards listed. A row with no rating is not flagged.'},
 {rule:'empty-deviation',label:'Untouched empty deviation',category:'hazop',description:'Flags deviations with no causes and no Reviewed / N/A status.'},
 {rule:'repeated-cause',label:'Duplicate cause wording',category:'hazop',description:'Flags two separate causes with identical wording under the same deviation.'},
 {rule:'orphan-recommendation',label:'Orphan or empty recommendation',category:'hazop',description:'Flags recommendations that are unlinked, dangling, or empty.'},
@@ -148,6 +148,12 @@ out.push({nodeId:n.id,nodeName,deviationId:d.id,deviationName:lbl(d,UN_D),causeC
 return out;
 }
 /** A cause box that says nothing was found, with nothing recorded against it either. */
+const PLACEHOLDER_RE=/^(tbd|tba|tbc|to be (determined|confirmed|completed|added)|todo|to do|pending|xxx*)$/i;
+/** False for a consequence that is blank, has no letters or digits, or is only a placeholder such as "TBD". */
+export const consequenceSaysEnough=(text:string):boolean=>{
+const t=text.trim().replace(/[.\s]+$/,'');
+return /[\p{L}\p{N}]/u.test(t)&&!PLACEHOLDER_RE.test(t);
+};
 function foundNothing(index:Index,g:CauseGroup,phrases?:readonly string[]):boolean{
 return statesNoCause(g.text,phrases)&&g.scenarios.every((sc)=>(!sc.detail.trim()||statesNoCause(sc.detail,phrases))&&!Object.keys(sc.values).some((k)=>k.startsWith('risk.'))&&!index.childrenOf(sc.id).some((lk)=>lk.item));
 }
@@ -215,8 +221,7 @@ cons++;
 const letter=consequenceLetter(k,nSub),cq=sc.detail.trim(),hasCons=cq.length>0;
 // "Cause" alone when it has one consequence; otherwise name the sub-row too.
 const qCt=nSub>1?`${qt(ct)} (consequence ${letter}${hasCons?`: ${qt(cq)}`:''})`:qt(ct);
-if(hasCons)consText++;
-else{gCons=false;wn('hazop','missing-consequence',sc.id,nSub>1?'Consequence row is empty':'Cause missing consequence',`${qCt} has no consequence recorded.`,loc,hz(n.id,d.id,sc.id,`${sc.id}:detail`));}
+if(hasCons)consText++;else gCons=false;
 const linkedSgs:Entry[]=[],linkedRecs:Entry[]=[];
 for(const lk of index.childrenOf(sc.id))if(lk.item){const it=entries.get(lk.item);if(it?.kind==='recommendation')linkedRecs.push(it);else if(it?.kind==='safeguard')linkedSgs.push(it);}
 const hasSg=linkedSgs.length>0,hasRec=linkedRecs.length>0;
@@ -228,12 +233,17 @@ if(st.id===bSt?.id)bR=r;
 if(st.id===aSt?.id)aR=r;
 if(!r.worst){
 allR=false;
-const why=hs&&!hl?`is missing likelihood for ${st.name}.`:!hs&&hl?`is missing severity for ${st.name}.`:hs&&hl?`has an incomplete ${st.name} risk rating.`:`has no ${st.name} risk rating yet.`;
-wn('risk','missing-risk',`${sc.id}:${st.id}`,`Missing ${st.name} risk rating`,`${qCt} ${why}`,loc,hz(n.id,d.id,sc.id,`${sc.id}:col:risk:${st.id}`));
+// A rating nobody started is not a finding: only a half-entered one is.
+if(hs||hl){
+const why=hs&&!hl?`is missing likelihood for ${st.name}.`:!hs&&hl?`is missing severity for ${st.name}.`:`has an incomplete ${st.name} risk rating.`;
+wn('risk','missing-risk',`${sc.id}:${st.id}`,`Incomplete ${st.name} risk rating`,`${qCt} ${why}`,loc,hz(n.id,d.id,sc.id,`${sc.id}:col:risk:${st.id}`));
 }
 }
+}
+// The owner's default: a row is checked once it carries a risk rating. Until then it raises nothing, whatever its consequence says.
+if(hasAny&&!consequenceSaysEnough(cq))wn('hazop','missing-consequence',sc.id,hasCons?'Rated consequence is incomplete':nSub>1?'Rated consequence row is empty':'Rated cause missing consequence',hasCons?`${qCt} has a risk rating, but its consequence is only a placeholder.`:`${qCt} has a risk rating but no consequence recorded.`,loc,hz(n.id,d.id,sc.id,`${sc.id}:detail`));
 if(allR)consRated++;else gRated=false;
-if((hasCons||hasAny)&&!hasSg)wn('hazop','missing-safeguard',sc.id,nSub>1?'Consequence has no safeguards':'Cause has no safeguards',`${qCt} has no safeguards recorded.`,loc,hz(n.id,d.id,sc.id,`add:safeguard:${sc.id}`));
+if(hasAny&&!hasSg)wn('hazop','missing-safeguard',sc.id,nSub>1?'Consequence has no safeguards':'Cause has no safeguards',`${qCt} has no safeguards recorded.`,loc,hz(n.id,d.id,sc.id,`add:safeguard:${sc.id}`));
 if(bSt&&aSt&&bR?.worst&&aR?.worst&&(rRank.get(aR.worst.risk.id)??-1)>(rRank.get(bR.worst.risk.id)??-1)){
 er('risk','risk-increased',sc.id,'Risk increased after safeguards',`${qCt} moves from ${bR.worst.severity.code}${bR.likelihood?.code??''} ${bR.worst.risk.name} (${bSt.name}) to ${aR.worst.severity.code}${aR.likelihood?.code??''} ${aR.worst.risk.name} (${aSt.name}).`,loc,hz(n.id,d.id,sc.id,`${sc.id}:col:risk:${aSt.id}`));
 }
@@ -369,7 +379,6 @@ byAllow.set(allowFormulas,res);
 return res;
 }
 export const BULK_NOISE_RULES: ReadonlySet<FindingRule> = new Set<FindingRule>([
-  'missing-risk',
   'empty-deviation',
   'unreviewed-row',
 ]);
