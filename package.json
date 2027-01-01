@@ -9,7 +9,7 @@
     "ui:build": "tsc -p ui && vite build ui",
     "phone:build": "node web/build.mjs",
     "test": "vitest run --root ui",
-    "test:app": "node tests/app.mjs && node tests/report-app.mjs && node tests/lopa-app.mjs",
+    "test:app": "node tests/run-app-tests.mjs",
     "tauri": "tauri"
   },
   "dependencies": {
@@ -31,7 +31,6 @@
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.4.0",
     "@xmldom/xmldom": "0.9.12",
-    "playwright": "^1.66.1",
     "sass": "1.109.0",
     "selenium-webdriver": "4.55.0",
     "typescript": "7.1.2",

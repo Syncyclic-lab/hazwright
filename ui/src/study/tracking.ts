@@ -1,0 +1,19 @@
+// Who owns a recommendation, when it is due and how it was closed. Registers, reports,
+// the action workbook and the quality checks all read it here.
+export type TrackingField = 'owner' | 'status' | 'dueDate' | 'closureDate' | 'closureNotes';
+export const TRACKING_KEYS: Record<TrackingField, string> = { owner: 'owner', status: 'status', dueDate: 'dueDate', closureDate: 'closureDate', closureNotes: 'closureNotes' };
+export const TRACKING_LABELS: Record<TrackingField, string> = { owner: 'Owner', status: 'Status', dueDate: 'Due Date', closureDate: 'Closure Date', closureNotes: 'Closure Notes' };
+export const TRACKING_FIELDS: TrackingField[] = ['owner', 'status', 'dueDate', 'closureDate', 'closureNotes'];
+
+const FIELD_ALIASES: Record<TrackingField, string[]> = {
+  owner: ['owner', 'rec.owner', 'col.owner', 'responsible', 'assignee', 'action_owner'],
+  status: ['status', 'rec.status', 'col.status', 'action_status'],
+  dueDate: ['dueDate', 'due_date', 'due', 'rec.dueDate', 'col.dueDate', 'targetDate', 'target_date'],
+  closureDate: ['closureDate', 'closure_date', 'closedDate', 'closed_date', 'rec.closureDate', 'col.closureDate'],
+  closureNotes: ['closureNotes', 'closure_notes', 'closeoutNotes', 'closeout_notes', 'rec.closureNotes', 'col.closureNotes'],
+};
+
+export function readTrackingField(values: Record<string, string>, field: TrackingField): string {
+  for (const k of FIELD_ALIASES[field]) if (values[k] !== undefined) return values[k]!;
+  return '';
+}

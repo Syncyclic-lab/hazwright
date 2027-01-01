@@ -1,7 +1,7 @@
 // A small made-up study, so there is something to tap on the first visit.
 // It matches crates/hazwright-core/examples/sample.rs, with a second node added.
-import type { Action } from '../ui/src/api';
-import { DEFAULT_DEVIATIONS, type ItemKind, type Patch } from '../ui/src/model';
+import type { Action } from '../ui/src/study/api';
+import { DEFAULT_DEVIATIONS, type ItemKind, type Patch } from '../ui/src/study/model';
 
 type Apply = (action: Action) => Patch;
 

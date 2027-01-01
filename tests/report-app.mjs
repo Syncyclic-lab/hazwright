@@ -4,19 +4,17 @@
 // A test cannot click inside Windows' own "Save as" box, so it stands in for that
 // one box and answers with a file name. Everything else is the real program.
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { strToU8, zipSync } from 'fflate';
 import { PDFDocument, rgb } from 'pdf-lib';
-import { Builder, By, Key, until } from 'selenium-webdriver';
+import { By, Key, until } from 'selenium-webdriver';
+import { appTest } from './harness.mjs';
 
-const exe = resolve(process.argv[2] ?? 'target/release/hazwright');
-const shots = process.env.SHOTS ?? '';
-const folder = mkdtempSync(join(tmpdir(), 'hazwright-'));
-const study = join(folder, 'test.hazw');
-execFileSync('cargo', ['run', '-q', '-p', 'hazwright-core', '--example', 'sample', '--', study]);
+const app = await appTest('report');
+const { folder, shots, shot } = app;
+const study = app.sample('test.hazw');
 
 /** A company's Word template: a title, two headings, a header and margins. */
 function wordTemplate() {
@@ -67,23 +65,13 @@ async function letterhead() {
   writeFileSync(file, await pdf.save());
   return file;
 }
-
-const driverProcess = spawn(join(homedir(), '.cargo/bin/tauri-driver'), [], { stdio: 'ignore' });
 let driver;
 
 const start = async (file) => {
-  driver = await new Builder()
-    .usingServer('http://127.0.0.1:4444')
-    .withCapabilities({ browserName: 'wry', 'tauri:options': { application: exe, args: [file] } })
-    .build();
+  driver = await app.open(file);
   await driver.wait(until.elementLocated(By.css('header .views')), 20000);
 };
-const pause = () => driver.sleep(500);
-const shot = async (name) => {
-  if (!shots) return;
-  mkdirSync(shots, { recursive: true });
-  writeFileSync(join(shots, `${name}.png`), await driver.takeScreenshot(), 'base64');
-};
+const pause = () => app.pause(500);
 const click = async (xpath) => {
   const element = await driver.findElement(By.xpath(xpath));
   await driver.executeScript((e) => e.scrollIntoView({ block: 'center' }), element);
@@ -126,7 +114,6 @@ const answerSaveBox = (path) =>
 const textOf = (pdf) => execFileSync('pdftotext', ['-layout', pdf, '-']).toString();
 
 try {
-  await new Promise((r) => setTimeout(r, 1000));
   await start(study);
   // A LOPA sheet from the sample's cause, so the report has one to show.
   await driver.findElement(By.css('.lopa-pill')).click();
@@ -224,7 +211,5 @@ try {
   assert.ok(readFileSync(copy).includes('Letterhead.pdf'), 'the letterhead travels inside the study');
   console.log('Report test passed');
 } finally {
-  await driver?.quit().catch(() => {});
-  driverProcess.kill();
-  rmSync(folder, { recursive: true, force: true });
+  await app.close();
 }

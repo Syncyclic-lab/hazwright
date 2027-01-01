@@ -1,31 +1,19 @@
 // Drives the real program the way a scribe does: keyboard only.
 // Runs on Linux (and Windows) through tauri-driver. See docs/lessons/08.
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { existsSync, statSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { Builder, By, Key, until } from 'selenium-webdriver';
+import { By, Key, until } from 'selenium-webdriver';
+import { appTest } from './harness.mjs';
 
-const exe = resolve(process.argv[2] ?? 'target/release/hazwright');
-const shots = process.env.SHOTS ?? '';
-const folder = mkdtempSync(join(tmpdir(), 'hazwright-'));
-const sample = (name) => {
-  const file = join(folder, name);
-  execFileSync('cargo', ['run', '-q', '-p', 'hazwright-core', '--example', 'sample', '--', file]);
-  return file;
-};
+const app = await appTest('app');
+const { shot, kill } = app;
+const sample = app.sample;
 const study = sample('test.hazw');
-
-const driverProcess = spawn(join(homedir(), '.cargo/bin/tauri-driver'), [], { stdio: 'ignore' });
 let driver;
 
 const start = async (file = study) => {
-  driver = await new Builder()
-    .usingServer('http://127.0.0.1:4444')
-    .withCapabilities({ browserName: 'wry', 'tauri:options': { application: exe, args: [file] } })
-    .build();
+  driver = await app.open(file);
   await driver.wait(until.elementLocated(By.css('tbody textarea')), 20000);
 };
 const type = (...keys) =>
@@ -36,23 +24,17 @@ const type = (...keys) =>
 const chord = (modifier, key) => driver.actions().keyDown(modifier).sendKeys(key).keyUp(modifier).perform();
 const values = () => driver.executeScript(() => [...document.querySelectorAll('tbody textarea')].map((t) => t.value));
 const focused = () => driver.executeScript(() => document.activeElement.getAttribute('aria-label'));
-const pause = () => driver.sleep(500);
-const shot = async (name) => {
-  if (!shots) return;
-  mkdirSync(shots, { recursive: true });
-  writeFileSync(join(shots, `${name}.png`), await driver.takeScreenshot(), 'base64');
-};
+const pause = () => app.pause(500);
 const has = async (text) => (await values()).includes(text);
 const click = (xpath) => driver.findElement(By.xpath(xpath)).click();
 const addCause = () => driver.executeScript(() => document.querySelector('[aria-label="Add cause"]').focus());
 /** Ends the program without warning, as a crash would. */
 const crash = async () => {
-  execFileSync('pkill', ['-9', '-x', 'hazwright']);
+  kill();
   await driver.quit().catch(() => {});
 };
 
 try {
-  await new Promise((r) => setTimeout(r, 1000));
   await start();
 
   // A new cause and its consequence, without the mouse.
@@ -593,7 +575,7 @@ try {
   // Kill the program while a cell is half typed: the text comes back.
   await driver.executeScript(() => document.querySelector('[aria-label="Add cause"]').focus());
   await type('Half typed wor');
-  await driver.sleep(800);
+  await app.pause(800);
   await crash();
   await start();
   await pause();
@@ -700,6 +682,5 @@ try {
   await driver.wait(async () => (await open()) === 'test.hazw', 10000, 'the dropped study opens');
   console.log('App test passed');
 } finally {
-  await driver?.quit().catch(() => {});
-  driverProcess.kill();
+  await app.close();
 }

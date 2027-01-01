@@ -1,9 +1,14 @@
 # Tests the program and builds the Windows installer on GitHub's machines.
+#
+# The jobs run side by side, and the whole run should stay under 5 minutes once its
+# caches are filled. See docs/DESIGN-PRINCIPLES.md before adding a step.
 name: build
 on:
   push:
     branches: [main]
+    paths-ignore: ['**.md']
   pull_request:
+    paths-ignore: ['**.md']
   workflow_dispatch:
 
 concurrency:
@@ -13,7 +18,13 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # Neither helps on a machine that is thrown away, and both make the caches slow to fetch.
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
 jobs:
+  # The program people download is built once here, and is the same file the app tests drive.
   windows-installer:
     runs-on: windows-latest
     steps:
@@ -22,24 +33,19 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
-      - uses: actions/cache@v4
+      - run: rustup toolchain install stable --no-self-update --profile minimal
+      - uses: actions/cache/restore@v4
+        id: cache
         with:
           path: |
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
+            ~/AppData/Local/tauri/
             target/
-          key: cargo-win-${{ hashFiles('Cargo.lock', 'crates/**/Cargo.toml', 'src-tauri/Cargo.toml') }}
-          restore-keys: |
-            cargo-win-
+          key: win-installer-v4-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml', 'src-tauri/Cargo.toml') }}
+          restore-keys: win-installer-v4-
       - run: npm ci
-      - run: npm test
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Show save times in the optimised build
-        run: cargo test --release -p hazwright-core --test promises an_edit -- --nocapture
-      - run: cargo test --workspace
       - run: npm run build:exe
       - uses: actions/upload-artifact@v4
         with:
@@ -48,104 +54,24 @@ jobs:
             target/release/hazwright.exe
             target/release/bundle/nsis/*.exe
           if-no-files-found: error
-
-  app-test:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
-      - uses: actions/cache@v4
+      # The study makers that the app tests use, built here so that the cache holds their libraries.
+      - run: cargo build --release -p hazwright-core --examples
+      # In this job because it needs the same optimised libraries as the exe, which are slow to build.
+      - name: Show save times in the optimised build
+        run: cargo test --release -p hazwright-core --test promises an_edit -- --nocapture
+      # Saved before the tests, so that a failing test does not cost the next run its cache.
+      - uses: actions/cache/save@v4
+        if: steps.cache.outputs.cache-hit != 'true'
         with:
           path: |
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
-            ~/.cargo/bin/tauri-driver
+            ~/AppData/Local/tauri/
             target/
-          key: cargo-linux-app-${{ hashFiles('Cargo.lock', 'crates/**/Cargo.toml', 'src-tauri/Cargo.toml') }}
-          restore-keys: |
-            cargo-linux-app-
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev xvfb webkit2gtk-driver poppler-utils xdotool
-      - run: command -v tauri-driver || cargo install tauri-driver --locked
-      - run: npm ci
-      - run: npx playwright install --with-deps chromium
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: npm run tauri build -- --no-bundle
-      - run: xvfb-run -a -s "-screen 0 1400x900x24" npm run test:app
-      - run: xvfb-run -a -s "-screen 0 1400x900x24" node tests/import-app.mjs
-      - run: xvfb-run -a -s "-screen 0 1400x900x24" node tests/new-screens-app.mjs
-      - run: xvfb-run -a -s "-screen 0 1400x900x24" node tests/subrows-app.mjs
-      - name: Run Gate acceptance E2E checks (Linux)
-        run: xvfb-run -a -s "-screen 0 1400x900x24" node tests/acceptance-app.mjs
-        env:
-          SHOTS: linux-acceptance-shots
-      - name: Run Audit-3 wide study E2E checks (Linux)
-        run: xvfb-run -a -s "-screen 0 1400x900x24" node tests/audit3-app.mjs
-        env:
-          SHOTS: linux-audit3-shots
-      - name: Run Audit-4 solo HAZOP usability E2E checks (Linux)
-        run: xvfb-run -a -s "-screen 0 1400x900x24" node tests/audit4-app.mjs
-        env:
-          SHOTS: linux-audit4-shots
-      - name: Run LAN Guest real-browser E2E checks (Linux)
-        run: xvfb-run -a -s "-screen 0 1400x900x24" node tests/lan-guest.mjs
-        env:
-          SHOTS: linux-lan-guest-shots
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: linux-acceptance-shots
-          path: linux-acceptance-shots
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: linux-audit3-shots
-          path: linux-audit3-shots
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: linux-audit4-shots
-          path: linux-audit4-shots
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: linux-lan-guest-shots
-          path: linux-lan-guest-shots
-          if-no-files-found: ignore
-
-  windows-app-test:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: rustup toolchain install stable --profile minimal
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: cargo-win-app-${{ hashFiles('Cargo.lock', 'crates/**/Cargo.toml', 'src-tauri/Cargo.toml') }}
-          restore-keys: |
-            cargo-win-app-
-            cargo-win-
-      - run: npm ci
-      - run: npx playwright install chromium
-      - name: Build Windows test binary with WebView2 debug port
-        run: npm run tauri build -- --no-bundle --config tests/windows-debug-port.json
-      - name: Get matching Edge driver for installed WebView2 runtime
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      # The browser driver must be the same version as the WebView2 the program uses.
+      - name: Get the matching Edge driver
         shell: pwsh
         run: |
           $key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
@@ -154,43 +80,107 @@ jobs:
           Invoke-WebRequest "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip" -OutFile driver.zip
           Expand-Archive driver.zip driver
           "NATIVE_DRIVER=$pwd\driver\msedgedriver.exe" >> $env:GITHUB_ENV
-      - name: Run Gate acceptance E2E checks (Windows WebView2)
-        run: node tests/acceptance-app.mjs
+      # Only on this machine, and only for the tests: the program people download opens no port.
+      - name: Let the tests reach the program
+        shell: pwsh
+        run: |
+          $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item $key -Force | Out-Null
+          Set-ItemProperty $key 'hazwright.exe' '--remote-debugging-port=0'
+      - name: Test the built program
+        run: npm run test:app
         env:
-          SHOTS: win-acceptance-shots
-      - name: Run Audit-3 wide study E2E checks (Windows WebView2)
-        run: node tests/audit3-app.mjs
-        env:
-          SHOTS: win-audit3-shots
-      - name: Run Audit-4 solo HAZOP usability E2E checks (Windows WebView2)
-        run: node tests/audit4-app.mjs
-        env:
-          SHOTS: win-audit4-shots
-      - name: Run LAN Guest real-browser E2E checks (Windows WebView2)
-        run: node tests/lan-guest.mjs
-        env:
-          SHOTS: win-lan-guest-shots
+          SHOTS: shots
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: win-acceptance-shots
-          path: win-acceptance-shots
+          name: windows-app-test-shots
+          path: shots
           if-no-files-found: ignore
+
+  windows-checks:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: rustup toolchain install stable --no-self-update --profile minimal --component clippy
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: win-checks-v4-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml', 'src-tauri/Cargo.toml') }}
+          restore-keys: win-checks-v4-
+      - run: npm ci
+      - run: npm test
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: rustup toolchain install stable --no-self-update --profile minimal --component rustfmt --component clippy
+      - uses: actions/cache/restore@v4
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            ~/.cargo/bin/tauri-driver
+            target/
+          key: linux-v4-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml', 'src-tauri/Cargo.toml') }}
+          restore-keys: linux-v4-
+      # Ubuntu's download servers are slow on some days, by minutes, so the packages are kept.
+      - uses: actions/cache@v4
+        with:
+          path: ~/debs
+          key: linux-debs-v2
+      - name: Install the system packages
+        run: |
+          # Copied before they are installed, because installing clears some of them away.
+          if ! ls ~/debs/*.deb; then
+            mkdir -p ~/debs
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends --download-only \
+              libwebkit2gtk-4.1-dev librsvg2-dev xvfb webkit2gtk-driver poppler-utils xdotool
+            cp /var/cache/apt/archives/*.deb ~/debs/
+          fi
+          sudo apt-get install -y --no-install-recommends ~/debs/*.deb ||
+            { sudo apt-get update && sudo apt-get install -y --no-install-recommends \
+              libwebkit2gtk-4.1-dev librsvg2-dev xvfb webkit2gtk-driver poppler-utils xdotool; }
+      - run: command -v tauri-driver || cargo install tauri-driver --locked
+      - run: npm ci
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: npm run tauri build -- --no-bundle
+      - uses: actions/cache/save@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            ~/.cargo/bin/tauri-driver
+            target/
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - name: Test the built program
+        run: npm run test:app
+        env:
+          SHOTS: shots
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: win-audit3-shots
-          path: win-audit3-shots
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: win-audit4-shots
-          path: win-audit4-shots
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: win-lan-guest-shots
-          path: win-lan-guest-shots
+          name: linux-app-test-shots
+          path: shots
           if-no-files-found: ignore

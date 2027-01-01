@@ -1,9 +1,9 @@
 import { lazy, useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
-import type { Action } from '../api';
-import type { BowtieDiagram } from '../bowtie';
-import type { ChecklistQuestion } from '../checklists';
-import { governanceOf } from '../governance';
-import type { Entries, Index } from '../model';
+import type { Action } from '../study/api';
+import type { BowtieDiagram } from '../worksheets/bowtie';
+import type { ChecklistQuestion } from '../checklists/checklists';
+import { governanceOf } from '../study/governance';
+import type { Entries, Index } from '../study/model';
 import {
   applyProjectEdit,
   projectOf,
@@ -11,9 +11,9 @@ import {
   type LinkedFileKind,
   type ModuleKey,
   type ProjectConfig,
-} from '../projects';
-import type { StudyRecord } from '../revalidation';
-import { Button } from '../ui';
+} from '../prep/projects';
+import type { StudyRecord } from '../study/model';
+import { Button } from '../shared/ui';
 
 export type SectionName = Extract<Action, { do: 'setSection' }>['section'];
 
@@ -24,21 +24,21 @@ const lazyPick = <M, K extends keyof M>(load: () => Promise<M>, key: K) =>
     })),
   );
 
-export const LazyImport = lazyPick(() => import('../ImportScreen'), 'Import');
-export const LazyPidStudioScreen = lazyPick(() => import('../PidStudioScreen'), 'PidStudioScreen');
-export const LazyCmmsScreen = lazyPick(() => import('../CmmsScreen'), 'CmmsScreen');
-export const LazyQualityScreen = lazyPick(() => import('../QualityScreen'), 'QualityScreen');
-export const LazyRegistersScreen = lazyPick(() => import('../RegistersScreen'), 'RegistersScreen');
-export const LazyQuickParkingLot = lazyPick(() => import('../GovernanceScreen'), 'QuickParkingLot');
-export const LazyAiAssistant = lazyPick(() => import('../AiAssistant'), 'AiAssistant');
-export const LazyDailyWrapUp = lazyPick(() => import('../DailyWrapUp'), 'DailyWrapUp');
-export const LazyPsiDrawer = lazyPick(() => import('../PsiDrawer'), 'PsiDrawer');
-export const LazyFindReplace = lazyPick(() => import('../FindReplace'), 'FindReplace');
+export const LazyImport = lazyPick(() => import('../prep/ImportScreen'), 'Import');
+export const LazyPidStudioScreen = lazyPick(() => import('../pid/PidStudioScreen'), 'PidStudioScreen');
+export const LazyCmmsScreen = lazyPick(() => import('../connect/CmmsScreen'), 'CmmsScreen');
+export const LazyQualityScreen = lazyPick(() => import('../quality/QualityScreen'), 'QualityScreen');
+export const LazyRegistersScreen = lazyPick(() => import('../worksheets/RegistersScreen'), 'RegistersScreen');
+export const LazyQuickParkingLot = lazyPick(() => import('./GovernanceScreen'), 'QuickParkingLot');
+export const LazyAiAssistant = lazyPick(() => import('../connect/AiAssistant'), 'AiAssistant');
+export const LazyDailyWrapUp = lazyPick(() => import('./DailyWrapUp'), 'DailyWrapUp');
+export const LazyPsiDrawer = lazyPick(() => import('./PsiDrawer'), 'PsiDrawer');
+export const LazyFindReplace = lazyPick(() => import('../worksheets/FindReplace'), 'FindReplace');
 
 export const LazyMethodologyScreen = lazy(async () => {
   const [{ MethodologyScreen }, { applyMethodologyEdit, methodologiesOf }] = await Promise.all([
-    import('../MethodologyScreen'),
-    import('../methodologies'),
+    import('../worksheets/MethodologyScreen'),
+    import('../worksheets/methodologies'),
   ]);
   return {
     default: ({ entries, onUpdate }: { entries: Entries; onUpdate: (build: (cur: Entries) => string) => void }) => {
@@ -55,7 +55,7 @@ export const LazyMethodologyScreen = lazy(async () => {
 });
 
 export const LazyChecklistsScreen = lazy(async () => {
-  const [{ ChecklistsScreen }, cl] = await Promise.all([import('../ChecklistsScreen'), import('../checklists')]);
+  const [{ ChecklistsScreen }, cl] = await Promise.all([import('../checklists/ChecklistsScreen'), import('../checklists/checklists')]);
   return {
     default: (p: {
       entries: Entries;
@@ -95,7 +95,7 @@ export const LazyChecklistsScreen = lazy(async () => {
 });
 
 export const LazyBowtieScreen = lazy(async () => {
-  const [{ BowtieScreen }, { bowtiesOf }] = await Promise.all([import('../BowtieScreen'), import('../bowtie')]);
+  const [{ BowtieScreen }, { bowtiesOf }] = await Promise.all([import('../worksheets/BowtieScreen'), import('../worksheets/bowtie')]);
   return {
     default: (p: {
       activeId: string;
@@ -125,8 +125,8 @@ export const LazyBowtieScreen = lazy(async () => {
 
 export const LazyRevalidationScreen = lazy(async () => {
   const [{ RevalidationScreen }, rev] = await Promise.all([
-    import('../RevalidationScreen'),
-    import('../revalidation'),
+    import('../reports/RevalidationScreen'),
+    import('../reports/revalidation'),
   ]);
   return {
     default: (p: {
@@ -150,10 +150,10 @@ export const LazyRevalidationScreen = lazy(async () => {
 
 export const LazyProjectsScreen = lazy(async () => {
   const [{ ProjectsScreen }, bt, cl, meth] = await Promise.all([
-    import('../ProjectsScreen'),
-    import('../bowtie'),
-    import('../checklists'),
-    import('../methodologies'),
+    import('../prep/ProjectsScreen'),
+    import('../worksheets/bowtie'),
+    import('../checklists/checklists'),
+    import('../worksheets/methodologies'),
   ]);
   return {
     default: (p: {

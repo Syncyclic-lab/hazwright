@@ -7,14 +7,23 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
-# Make the released exe small and fast.
+# Optimised, but without LTO (a second pass over the finished code). LTO took more time
+# than the rest of the compile put together and made no difference to save times.
 [profile.release]
 opt-level = 3
-lto = true
-codegen-units = 1
+lto = "off"
+codegen-units = 16
 strip = true
 
 # Tests use a debug build. Optimising SQLite keeps their speed
 # close to the real program, so the speed test means something.
 [profile.dev.package.libsqlite3-sys]
 opt-level = 3
+
+# The screens are compressed into the exe while it compiles. Unoptimised, that
+# compressor adds about 20 seconds.
+[profile.release.package]
+brotli.opt-level = 3
+brotli-decompressor.opt-level = 3
+alloc-no-stdlib.opt-level = 3
+alloc-stdlib.opt-level = 3

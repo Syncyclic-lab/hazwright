@@ -1,15 +1,15 @@
-// The phone build's stand-in for ui/src/api.ts. The screens call the same
+// The phone build's stand-in for ui/src/study/api.ts. The screens call the same
 // functions; here they reach the Rust engine running inside the browser.
-import type { History } from '../ui/src/lookback';
-import type * as windows from '../ui/src/api';
-import type { Opened, Patch, RoomData } from '../ui/src/model';
+import type { History } from '../ui/src/room/lookback';
+import type * as windows from '../ui/src/study/api';
+import type { Opened, Patch, RoomData } from '../ui/src/study/model';
 import * as engine from './pkg/hazwright_web';
 import wasm from './pkg/hazwright_web_bg.wasm?url';
 import { fillSample } from './sample';
 import { ask, getState, setState } from './state';
 import * as storage from './storage';
 
-export type { Action } from '../ui/src/api';
+export type { Action } from '../ui/src/study/api';
 
 const ready = engine.default({ module_or_path: wasm });
 let isOpen = false;

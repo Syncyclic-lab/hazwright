@@ -1,0 +1,818 @@
+// The report builder: full-width top export bar, streamlined left builder with appendices, live pages on the right.
+@use '../shared/spacing' as *;
+
+.report {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--hw-surface);
+}
+
+// ---- Full-width top export & status bar ----
+.report-actions {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-02;
+  padding: $spacing-03 $spacing-05;
+  border-bottom: 1px solid var(--hw-stroke);
+  background: var(--hw-shell);
+}
+
+.report-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: $spacing-02 $spacing-04;
+}
+
+.report-export-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $spacing-02;
+}
+
+.report-actions-sep {
+  width: 1px;
+  height: 20px;
+  background: var(--hw-stroke);
+  margin: 0 $spacing-01;
+}
+
+.report-quality-chip {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $spacing-02;
+  padding: 2px $spacing-03;
+  border-radius: var(--hw-radius);
+  border: 1px solid var(--hw-warn);
+  background: var(--hw-warn-tint);
+  font-size: 12px;
+  color: var(--hw-ink);
+
+  .btn {
+    min-height: 24px;
+    padding: 0 $spacing-02;
+    font-size: 12px;
+  }
+}
+
+.report-actions-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: $spacing-01 $spacing-04;
+  font-size: 12px;
+
+  .hint {
+    color: var(--hw-ink-2);
+  }
+  .report-status {
+    color: var(--hw-ink);
+    font-weight: 500;
+    overflow-wrap: anywhere;
+  }
+  .report-status:empty {
+    display: none;
+  }
+}
+
+.report-problem {
+  color: var(--hw-danger);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+// ---- Main split workspace: builder sidebar + live PDF preview ----
+.report-workspace {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(340px, 420px) minmax(0, 1fr);
+  min-height: 0;
+}
+
+.report-sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--hw-stroke);
+  background: var(--hw-surface);
+}
+
+// Quick-jump pill strip pinned cleanly above the scrolling .report-choices container.
+.report-jump-bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: $spacing-03 $spacing-04;
+  border-bottom: 1px solid var(--hw-stroke);
+  background: var(--hw-surface-2);
+}
+
+.report-jump-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--hw-stroke);
+  background: var(--hw-surface);
+  color: var(--hw-ink-2);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+
+  &:hover:not(.is-active) {
+    background: var(--hw-hover);
+    color: var(--hw-ink);
+  }
+  &.is-active {
+    background: var(--hw-selected);
+    border-color: var(--hw-accent);
+    color: var(--hw-ink);
+    font-weight: 600;
+  }
+}
+
+.report-jump-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  background: var(--hw-surface-2);
+  color: var(--hw-ink-2);
+
+  .report-jump-pill.is-active & {
+    background: var(--hw-surface);
+    color: var(--hw-accent);
+  }
+}
+
+.report-choices {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding-bottom: $spacing-09;
+  background: var(--hw-surface);
+
+  section {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: $spacing-03;
+    position: relative; // holds the hidden file boxes, which would otherwise lengthen the page
+    padding: $spacing-04 $spacing-05;
+    border-bottom: 1px solid var(--hw-stroke);
+  }
+  h2 {
+    font-size: 14px;
+    font-weight: 600;
+  }
+  h3 {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--hw-ink-2);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+  label {
+    display: flex;
+    flex-direction: column;
+    gap: $spacing-02;
+    font-size: 12px;
+    color: var(--hw-ink-2);
+  }
+  label.tick {
+    flex-direction: row;
+    align-items: center;
+    gap: $spacing-03;
+    font-size: 13px;
+    color: var(--hw-ink);
+  }
+  textarea {
+    width: 100%;
+    resize: vertical;
+    font-size: 13px;
+    color: var(--hw-ink);
+  }
+  input.field,
+  select {
+    width: 100%;
+    min-width: 0;
+    color: var(--hw-ink);
+  }
+  fieldset {
+    display: flex;
+    flex-direction: column;
+    gap: $spacing-02;
+    border: 0;
+
+    legend {
+      padding: 0 0 $spacing-02;
+      font-size: 12px;
+      color: var(--hw-ink-2);
+    }
+  }
+  .hint {
+    font-size: 12px;
+    color: var(--hw-ink-2);
+  }
+}
+
+.report-pane-head {
+  align-self: stretch;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: $spacing-03;
+}
+
+.report-pane-meta {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--hw-ink-2);
+}
+
+.report-subblock {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: $spacing-03;
+  padding-top: $spacing-02;
+
+  & + & {
+    padding-top: $spacing-04;
+    border-top: 1px dashed var(--hw-stroke);
+  }
+}
+
+.report-appendix-off-note {
+  align-self: stretch;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: $spacing-02;
+  padding: $spacing-02 $spacing-03;
+  border-radius: var(--hw-radius);
+  border: 1px solid var(--hw-warn);
+  background: var(--hw-warn-tint);
+  font-size: 12px;
+  color: var(--hw-ink);
+}
+
+.report-notes {
+  align-self: stretch;
+  padding: $spacing-03 $spacing-04;
+  border-radius: var(--hw-radius);
+  background: var(--hw-row-active);
+  font-size: 12px;
+
+  li + li {
+    margin-top: $spacing-02;
+  }
+}
+
+.report-attached {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $spacing-03;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.report-insert-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-self: stretch;
+  padding: 6px;
+  border-radius: var(--hw-radius);
+  border: 1px solid var(--hw-stroke);
+  background: var(--hw-surface-2);
+
+  .btn {
+    min-height: 26px;
+    padding: 2px 9px;
+    font-size: 12px;
+    font-weight: 500;
+    background: var(--hw-surface);
+    border: 1px solid var(--hw-stroke);
+
+    &:hover {
+      border-color: var(--hw-accent);
+      background: var(--hw-row-active);
+      color: var(--hw-ink);
+    }
+  }
+}
+
+// ---- Card-like section rows ----
+// These rows are cards, so they replace the flat row edges and padding of .drag-list (setup.scss).
+.report-sections.drag-list > li {
+  padding: 4px 8px;
+  border-top: 1px solid var(--hw-stroke);
+
+  // The card edge is thinner than a flat row's, so the landing line gets its second pixel here.
+  &[data-drop='before'] {
+    box-shadow: 0 -1px 0 var(--hw-accent);
+  }
+}
+
+.report-sections {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+
+  > li {
+    display: flex;
+    align-items: flex-start;
+    gap: $spacing-02;
+    border: 1px solid var(--hw-stroke);
+    border-radius: var(--hw-radius);
+    background: var(--hw-surface);
+    transition: border-color 120ms ease, background-color 120ms ease;
+
+    &:hover {
+      border-color: var(--hw-stroke-strong);
+      background: var(--hw-surface-2);
+    }
+    &.is-open {
+      border-color: var(--hw-accent);
+      background: var(--hw-surface);
+      box-shadow: 0 1px 4px rgb(15 108 189 / 10%);
+    }
+    &.is-off {
+      opacity: 0.62;
+      background: var(--hw-surface-2);
+    }
+  }
+  > li > input.report-sec-toggle {
+    margin: 7px 0 0;
+    flex-shrink: 0;
+    cursor: pointer;
+  }
+  details {
+    flex: 1;
+    min-width: 0;
+  }
+  summary {
+    padding: 4px 0;
+    min-height: 26px;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.35;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+  }
+}
+
+.report-sec-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 5px;
+  flex-shrink: 0;
+}
+
+.report-sec-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  background: var(--hw-row-active);
+  color: var(--hw-ink-2);
+  border: 1px solid var(--hw-stroke);
+  white-space: nowrap;
+
+  &.is-pid {
+    background: #e0f2fe;
+    color: #0369a1;
+    border-color: #bae6fd;
+  }
+  &.is-orient {
+    background: var(--hw-selected);
+    color: var(--hw-accent);
+    border-color: var(--hw-accent);
+  }
+  &.is-count {
+    background: var(--hw-surface-2);
+    color: var(--hw-ink);
+  }
+  &.is-empty {
+    background: transparent;
+    color: var(--hw-ink-disabled);
+    border-style: dashed;
+    font-weight: 500;
+  }
+}
+
+.report-section {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: $spacing-03;
+  padding: $spacing-03 0 $spacing-03;
+  margin-top: 4px;
+  border-top: 1px solid var(--hw-stroke);
+
+  > label:not(.tick) {
+    align-self: stretch;
+  }
+}
+
+.report-section-appendices {
+  align-self: stretch;
+  padding: $spacing-03;
+  border-radius: var(--hw-radius);
+  border: 1px solid var(--hw-stroke);
+  background: var(--hw-surface-2);
+}
+
+.report-section-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: $spacing-03;
+  align-self: stretch;
+
+  > label {
+    flex: 1 1 110px;
+    min-width: 0;
+  }
+}
+
+.report-section-move {
+  display: inline-flex;
+  gap: $spacing-02;
+}
+
+.report-fields {
+  align-self: stretch;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: $spacing-03 $spacing-04;
+
+  .wide {
+    grid-column: 1 / -1;
+  }
+}
+
+.report-preview {
+  overflow: auto;
+  padding: 0 $spacing-06 $spacing-09;
+  background: var(--hw-shell);
+}
+
+.report-count {
+  padding: $spacing-03 0;
+  text-align: center;
+  font-size: 12px;
+  color: var(--hw-ink-2);
+}
+
+.report-sheet {
+  max-width: 900px;
+  margin: 0 auto $spacing-05;
+  background: #fff;
+  box-shadow: var(--hw-shadow-flyout);
+
+  &.is-portrait {
+    max-width: 680px;
+  }
+
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+}
+
+// The file boxes are worked through their buttons.
+.report .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+// ---- Shared ReportAppendicesManager styles (used in Report Builder & Revalidation & MOC) ----
+.appx-manager {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-03;
+  width: 100%;
+}
+
+.appx-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: $spacing-03;
+}
+
+.appx-head-copy {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-01;
+
+  h2 {
+    font-size: 14px;
+    font-weight: 600;
+  }
+  p {
+    font-size: 12px;
+    color: var(--hw-ink-2);
+  }
+}
+
+.appx-note {
+  padding: $spacing-02 $spacing-03;
+  border-radius: var(--hw-radius);
+  border: 1px solid var(--hw-stroke);
+  background: var(--hw-row-active);
+  font-size: 12px;
+  color: var(--hw-ink);
+}
+
+.appx-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $spacing-02;
+
+  .appx-manager.is-compact & .btn {
+    min-height: 26px;
+    padding: 2px 9px;
+    font-size: 12px;
+  }
+}
+
+.appx-hidden-input {
+  display: none;
+}
+
+.appx-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: $spacing-02;
+  padding: $spacing-04;
+  border: 1px dashed var(--hw-stroke-strong);
+  border-radius: var(--hw-radius-lg);
+  background: var(--hw-surface-2);
+  color: var(--hw-ink-2);
+
+  .appx-manager.is-full & {
+    align-items: center;
+    text-align: center;
+    padding: $spacing-06 $spacing-05;
+  }
+  h3 {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--hw-ink);
+    text-transform: none;
+    letter-spacing: 0;
+  }
+  p {
+    font-size: 12px;
+    max-width: 480px;
+  }
+}
+
+.appx-starters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: $spacing-01;
+
+  .btn {
+    min-height: 26px;
+    padding: 2px 8px;
+    font-size: 12px;
+    background: var(--hw-surface);
+    border: 1px solid var(--hw-stroke);
+  }
+}
+
+.appx-list {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-02;
+}
+
+.appx-card {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-02;
+  padding: $spacing-03;
+  border: 1px solid var(--hw-stroke);
+  border-radius: var(--hw-radius);
+  background: var(--hw-surface);
+
+  &.is-excluded {
+    opacity: 0.7;
+    background: var(--hw-surface-2);
+  }
+}
+
+.appx-card-top {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+
+  .appx-manager.is-full & {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+  }
+}
+
+.appx-card-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+
+  h3 {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--hw-ink);
+    text-transform: none;
+    letter-spacing: 0;
+    overflow-wrap: anywhere;
+  }
+}
+
+.appx-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.appx-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--hw-surface-2);
+  color: var(--hw-ink-2);
+  border: 1px solid var(--hw-stroke);
+  white-space: nowrap;
+
+  &.is-accent {
+    background: var(--hw-selected);
+    color: var(--hw-accent);
+    border-color: var(--hw-accent);
+  }
+}
+
+.appx-filename {
+  font-size: 11.5px;
+  color: var(--hw-ink-2);
+  overflow-wrap: anywhere;
+}
+
+.appx-desc {
+  font-size: 12px;
+  color: var(--hw-ink-2);
+  overflow-wrap: anywhere;
+}
+
+.appx-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: $spacing-02;
+  padding-top: $spacing-01;
+  border-top: 1px solid var(--hw-stroke);
+}
+
+.appx-card-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+
+  .appx-manager.is-compact & .btn {
+    min-height: 24px;
+    padding: 0 7px;
+    font-size: 11.5px;
+  }
+}
+
+.appx-include-toggle {
+  display: inline-flex;
+  flex-direction: row !important;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--hw-ink);
+  cursor: pointer;
+}
+
+.appx-table-wrap {
+  width: 100%;
+  max-height: 240px;
+  overflow: auto;
+  border: 1px solid var(--hw-stroke);
+  border-radius: var(--hw-radius);
+}
+
+.appx-table {
+  width: 100%;
+  font-size: 12px;
+  text-align: left;
+
+  th,
+  td {
+    padding: $spacing-01 $spacing-02;
+    border-bottom: 1px solid var(--hw-stroke);
+    vertical-align: top;
+  }
+  th {
+    background: var(--hw-surface-2);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--hw-ink-2);
+    white-space: nowrap;
+  }
+  tbody tr:last-child td {
+    border-bottom: 0;
+  }
+}
+
+.appx-pre {
+  margin: 0;
+  padding: $spacing-03;
+  border-radius: var(--hw-radius);
+  border: 1px solid var(--hw-stroke);
+  background: var(--hw-surface-2);
+  font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.appx-dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-03;
+}
+
+.appx-dialog-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: $spacing-03;
+}
+
+.appx-field {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-01;
+
+  label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--hw-ink-2);
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+  }
+  input,
+  select,
+  textarea {
+    width: 100%;
+    font-size: 13px;
+  }
+  textarea {
+    resize: vertical;
+    min-height: 72px;
+  }
+}

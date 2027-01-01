@@ -1,6 +1,6 @@
-import type { Action } from '../api';
-import { governanceOf, type ParkingCategory } from '../governance';
-import type { Entries } from '../model';
+import type { Action } from '../study/api';
+import { governanceOf, type ParkingCategory } from '../study/governance';
+import type { Entries } from '../study/model';
 import {
   ATTENDEE_DISCIPLINES,
   formatLocalDate,
@@ -13,7 +13,7 @@ import {
   type ParkingLotCategory,
   type SessionAttendee,
   type WorkshopSession,
-} from '../session-log';
+} from '../study/session-log';
 
 const DEFAULT_GOV_CHECKLIST_IDS = new Set(['human-factors', 'facility-siting', 'previous-incidents']);
 
@@ -204,7 +204,7 @@ export async function buildLegacyGovernanceMigration(entries: Entries): Promise<
   }
 
   if (hasLegacyChecklists) {
-    const cl = await import('../checklists');
+    const cl = await import('../checklists/checklists');
     if (!entries.has('setup:checklists')) {
       const migrated = cl.migrateFromGovernance(gov.checklists);
       if (migrated.checklists.length) {
@@ -240,3 +240,5 @@ export async function buildLegacyGovernanceMigration(entries: Entries): Promise<
 
   return actions;
 }
+
+export const baseFileName = (path: string) => path.split(/[\\/]/).pop() ?? path;

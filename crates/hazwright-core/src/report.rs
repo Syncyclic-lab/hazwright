@@ -1,6 +1,6 @@
 //! How one study's PDF report is laid out: the paper, the sections, the words that
 //! go around the worksheets, a logo and a letterhead. The screen draws the report
-//! from these choices (`ui/src/report-content.ts`); this file only stores them and
+//! from these choices (`ui/src/reports/report-content.ts`); this file only stores them and
 //! keeps them sensible.
 //!
 //! They are kept in three kinds of setup record:

@@ -25,9 +25,9 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             target/
-          key: cargo-win-stress-${{ hashFiles('Cargo.lock', 'crates/**/Cargo.toml', 'src-tauri/Cargo.toml') }}
+          key: win-stress-v2-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml', 'src-tauri/Cargo.toml') }}
           restore-keys: |
-            cargo-win-stress-
+            win-stress-v2-
       - run: cargo test --release -p hazwright-core --test stress -- --ignored --nocapture --test-threads=1
 
   app-windows:
@@ -48,13 +48,11 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             target/
-          key: cargo-win-stress-${{ hashFiles('Cargo.lock', 'crates/**/Cargo.toml', 'src-tauri/Cargo.toml') }}
+          key: win-stress-v2-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml', 'src-tauri/Cargo.toml') }}
           restore-keys: |
-            cargo-win-stress-
+            win-stress-v2-
       - run: npm ci
-      # This test build opens a debugging port so that the checks can drive it.
-      # The program people download does not.
-      - run: npm run tauri build -- --no-bundle --config tests/windows-debug-port.json
+      - run: npm run tauri build -- --no-bundle
       # The browser driver must be the same version as the WebView2 the program uses.
       - name: Get the matching Edge driver
         shell: pwsh
@@ -65,6 +63,13 @@ jobs:
           Invoke-WebRequest "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip" -OutFile driver.zip
           Expand-Archive driver.zip driver
           "NATIVE_DRIVER=$pwd\driver\msedgedriver.exe" >> $env:GITHUB_ENV
+      # Only on this machine, and only for the tests: the program people download opens no port.
+      - name: Let the tests reach the program
+        shell: pwsh
+        run: |
+          $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item $key -Force | Out-Null
+          Set-ItemProperty $key 'hazwright.exe' '--remote-debugging-port=0'
       - run: node tests/stress-app.mjs
         env:
           SHOTS: stress-shots

@@ -1,0 +1,19 @@
+// The LOPA tab in Study setup.
+@use '../shared/spacing' as *;
+
+.lopa-setup {
+  input:not([type='checkbox']) {
+    width: 100%;
+  }
+  .card-body > label:not(.tick) {
+    display: grid;
+    gap: $spacing-02;
+    max-width: 360px;
+    margin-bottom: $spacing-03;
+  }
+  label.tick {
+    display: flex;
+    align-items: center;
+    gap: $spacing-03;
+  }
+}

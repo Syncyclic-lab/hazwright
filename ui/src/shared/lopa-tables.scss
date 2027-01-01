@@ -1,0 +1,41 @@
+// Boxes and tables, alike on the LOPA screen and on its tab in Study setup.
+@use './spacing' as *;
+
+.lopa,
+.lopa-setup {
+  h2 {
+    font-size: 16px;
+    margin: 0 0 $spacing-03;
+  }
+  section {
+    padding: $spacing-05 $page-edge;
+    border-bottom: 1px solid var(--hw-stroke);
+  }
+  // Words typed into a LOPA box look like any other box to type in.
+  .cell textarea {
+    border: 1px solid var(--hw-stroke);
+    border-bottom-color: var(--hw-stroke-strong);
+    border-radius: var(--hw-radius);
+    background: var(--hw-surface);
+    min-height: var(--hw-control-h);
+  }
+  table {
+    margin-bottom: $spacing-03;
+  }
+  // These tables sit inside a padded section, so they need no edge of their own.
+  th,
+  th:first-child {
+    position: static;
+    padding: $spacing-03;
+    font-size: 12px;
+  }
+  td,
+  td:first-child {
+    padding: $spacing-02 $spacing-03;
+    vertical-align: middle;
+  }
+  .hint {
+    margin: $spacing-02 0 $spacing-03;
+    color: var(--hw-ink-2);
+  }
+}

@@ -11,7 +11,7 @@
 //! | layer    | layer name   | not used    | `lopa.pfd`, `lopa.check.<id>`, `lopa.from`  |
 //! | modifier | what it is   | not used    | `lopa.chance`                               |
 //!
-//! The arithmetic is in `ui/src/lopa.ts`. This file only stores, and keeps the
+//! The arithmetic is in `ui/src/study/lopa.ts`. This file only stores, and keeps the
 //! team's settings (`setup:lopa`) sensible.
 
 use std::collections::{BTreeMap, HashSet};

@@ -4,67 +4,24 @@
 // Usage:
 //   xvfb-run -a -s "-screen 0 1400x900x24" node tests/audit4-app.mjs [path-to-hazwright]
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { PDFDocument, rgb } from 'pdf-lib';
-import { Builder, By, Key, until } from 'selenium-webdriver';
+import { By, Key, until } from 'selenium-webdriver';
+import { appTest, sleep, windows } from './harness.mjs';
 
-const windows = process.platform === 'win32';
-const exe = resolve(process.argv[2] ?? (windows ? 'target/release/hazwright.exe' : 'target/release/hazwright'));
-const shots = process.env.SHOTS ?? '';
-const folder = mkdtempSync(join(tmpdir(), 'hazwright-audit4-'));
-const study = join(folder, 'solo.hazw');
-execFileSync('cargo', ['run', '-q', '-p', 'hazwright-core', '--example', 'sample', '--', study]);
-
-const driverProcess = windows
-  ? spawn(process.env.NATIVE_DRIVER ?? 'msedgedriver.exe', ['--port=4444'], { stdio: 'ignore' })
-  : spawn(join(homedir(), '.cargo/bin/tauri-driver'), [], { stdio: 'ignore' });
+const app = await appTest('audit4');
+const { folder, shot, kill } = app;
+const study = app.sample('solo.hazw');
 let driver;
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const pause = (ms = 350) => driver.sleep(ms);
-const kill = () => {
-  try {
-    if (windows) execFileSync('taskkill', ['/F', '/IM', 'hazwright.exe'], { stdio: 'ignore' });
-    else execFileSync('pkill', ['-9', '-x', 'hazwright']);
-  } catch {
-    // already closed
-  }
-};
-
-const launchWindows = async (file) => {
-  spawn(exe, [file], { stdio: 'ignore' });
-  for (let waited = 0; waited < 60000; waited += 100) {
-    const pages = await fetch('http://127.0.0.1:9222/json/list')
-      .then((r) => r.json())
-      .catch(() => []);
-    if (pages.some((p) => p.type === 'page')) return;
-    await sleep(100);
-  }
-  throw new Error('Hazwright did not open its WebView2 debugging port on 127.0.0.1:9222');
-};
+const pause = (ms = 350) => app.pause(ms);
 
 const start = async (file = study) => {
-  if (windows) await launchWindows(file);
-  driver = await new Builder()
-    .usingServer('http://127.0.0.1:4444')
-    .withCapabilities(
-      windows
-        ? { browserName: 'webview2', 'ms:edgeOptions': { debuggerAddress: '127.0.0.1:9222' } }
-        : { browserName: 'wry', 'tauri:options': { application: exe, args: [file] } },
-    )
-    .build();
+  driver = await app.open(file);
   await driver.manage().window().setRect({ width: 1366, height: 768, x: 0, y: 0 }).catch(() => {});
   await driver.wait(until.elementLocated(By.css('header.bar')), 30000);
   await driver.wait(until.elementLocated(By.css('tbody.cause-group tr[data-scenario]')), 30000);
-};
-
-const shot = async (name) => {
-  if (!shots) return;
-  mkdirSync(shots, { recursive: true });
-  writeFileSync(join(shots, `${name}.png`), await driver.takeScreenshot(), 'base64');
 };
 
 const js = (fn, ...args) => driver.executeScript(fn, ...args);
@@ -87,7 +44,6 @@ const makeLandscapePdf = async (outPath) => {
 };
 
 try {
-  await sleep(1000);
   await start();
 
   // -------------------------------------------------------------------------
@@ -459,12 +415,5 @@ try {
   console.error(error);
   process.exitCode = 1;
 } finally {
-  if (driver) await driver.quit().catch(() => {});
-  kill();
-  driverProcess.kill();
-  try {
-    rmSync(folder, { recursive: true, force: true });
-  } catch {
-    // Windows may briefly keep the SQLite handle open while hazwright.exe exits.
-  }
+  await app.close();
 }
