@@ -319,8 +319,8 @@ describe('what counts as asking for a tag', () => {
   });
 
   it('does not match a number inside a longer drawing number, or the middle of a tag', () => {
-    expect(found('11-116')).toEqual([]);
-    expect(found('160')).toEqual([]);
+    expect(found('12-345')).toEqual([]);
+    expect(found('450')).toEqual([]);
     expect(found('sv')).toEqual([]);
   });
 

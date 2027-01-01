@@ -20,7 +20,7 @@ function after(text: string, key: string, downs = 0) {
 }
 
 describe('leaving a box with Tab or Enter', () => {
-  it.each(['Operator responds to high level alarm', 'relief valve', 'P&ID 11-116', 'See drawing D-11', 'Opens ps'])(
+  it.each(['Operator responds to high level alarm', 'relief valve', 'P&ID 12-345', 'See drawing D-12', 'Opens ps'])(
     'keeps “%s” as typed',
     (text) => {
       expect(after(text, 'Tab')).toBe(text);
