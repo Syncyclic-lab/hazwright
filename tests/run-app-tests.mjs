@@ -27,10 +27,11 @@ const run = (name, display) =>
     const began = Date.now();
     const node = [process.execPath, `tests/${name}.mjs`];
     // Each Linux test gets a screen of its own, so that they cannot take each other's keyboard,
-    // and a new number each time, because the last screen may still be closing.
+    // and a new number each time, because the last screen may still be closing. Without -noreset
+    // a screen restarts when its last window closes, and a program opened just then cannot start.
     const [command, ...args] = windows
       ? node
-      : ['xvfb-run', '-n', String(display), '-s', '-screen 0 1400x900x24', ...node];
+      : ['xvfb-run', '-n', String(display), '-s', '-screen 0 1400x900x24 -noreset', ...node];
     const env = { ...process.env, EXAMPLES_BUILT: '1' };
     if (env.SHOTS) env.SHOTS = join(env.SHOTS, name);
     const child = spawn(command, args, { env });
