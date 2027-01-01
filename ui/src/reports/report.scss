@@ -446,6 +446,11 @@
   background: var(--hw-surface-2);
 }
 
+.report-ticks-all {
+  display: flex;
+  gap: $spacing-03;
+}
+
 .report-section-row {
   display: flex;
   flex-wrap: wrap;

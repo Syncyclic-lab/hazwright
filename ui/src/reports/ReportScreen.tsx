@@ -18,14 +18,16 @@ import { renderReportPidImages } from './pid-render';
 import { pidStudioOf } from '../pid/pid-studio';
 import type { Answer, Ask } from './report-worker';
 import {
-  DETAIL_FIELDS, detailsOf, isRepeatableSection, nodeKey, pictureOf, reportOf,
+  DETAIL_FIELDS, detailsOf, includeEdits, isRepeatableSection, nodeKey, pictureOf, reportOf, sceTagKey,
   type Margins, type Orientation, type Paper, type ReportEdit, type ReportOption, type ReportSetup, type Section, type SectionField, type SectionKind, type Slot, type TextAlign,
 } from '../study/report';
+import { TickList } from './TickList';
 import { ReportAppendicesManager } from './ReportAppendicesManager';
 import { baselineOf } from './baseline';
 import { attachmentsOf, revalidationOf, serializeAttachmentsData, type AttachmentsData } from './revalidation';
 import { matrixOf } from '../study/risk';
 import { buildAttendanceMatrix, formatAttendanceMatrixMarkdown, formatParkingLotAppendix, sessionsOf } from '../study/session-log';
+import { TAG_CATEGORIES } from '../study/tags';
 import { buildSceRegister } from '../worksheets/tag-catalog';
 import { Button } from '../shared/ui';
 import './report.scss';
@@ -165,6 +167,9 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
   const report = reportOf(entries);
   const details = detailsOf(entries);
   const edit = (change: ReportEdit) => send({ do: 'report', edit: change });
+  /** Several edits that are undone together. */
+  const editAll = (label: string, edits: ReportEdit[]) =>
+    send(edits.length === 1 ? { do: 'report', edit: edits[0]! } : { do: 'batch', label, actions: edits.map((e) => ({ do: 'report', edit: e })) });
   const set = (option: ReportOption, value: string) => edit({ change: 'set', option, value });
   const build = useBuilder();
 
@@ -621,6 +626,7 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
                         isOpen={isOpen}
                         onToggleOpen={(open) => setOpenSectionId((prev) => (open ? section.id : prev === section.id ? null : prev))}
                         edit={edit}
+                        editAll={editAll}
                         attachments={attachments}
                         onSaveAttachments={saveAttachments}
                       />
@@ -824,6 +830,7 @@ function SectionChoices({
   isOpen,
   onToggleOpen,
   edit,
+  editAll,
   attachments,
   onSaveAttachments,
 }: {
@@ -835,6 +842,7 @@ function SectionChoices({
   isOpen: boolean;
   onToggleOpen: (open: boolean) => void;
   edit: (c: ReportEdit) => void;
+  editAll: (label: string, edits: ReportEdit[]) => void;
   attachments: AttachmentsData;
   onSaveAttachments: (next: AttachmentsData) => void;
 }) {
@@ -1005,7 +1013,9 @@ function SectionChoices({
           </label>
         )}
 
-        {section.kind === 'hazop' && <Worksheet entries={entries} report={report} edit={edit} />}
+        {section.kind === 'hazop' && <Worksheet entries={entries} report={report} edit={edit} editAll={editAll} />}
+
+        {section.kind === 'sce' && isOpen && <SceTags entries={entries} editAll={editAll} />}
 
         {section.kind === 'text' && <p className="hint">A section with no words is left out of the report.</p>}
         {section.kind === 'table' && <p className="hint">Separate columns with | or Tab. The first line becomes the header row.</p>}
@@ -1019,7 +1029,26 @@ function SectionChoices({
   );
 }
 
-function Worksheet({ entries, report, edit }: { entries: Entries; report: ReportSetup; edit: (c: ReportEdit) => void }) {
+/** The tags of the SCE register, by category. The ones unticked are left out of it. */
+function SceTags({ entries, editAll }: { entries: Entries; editAll: (label: string, edits: ReportEdit[]) => void }) {
+  const details = detailsOf(entries);
+  const register = useMemo(() => buildSceRegister(entries, buildIndex(entries), undefined, true), [entries]);
+  if (!register.length) return null;
+  const tags = register.map((r) => ({ id: r.tag, label: r.tag, category: r.category, on: details[sceTagKey(r.tag)] !== 'out' })).sort((a, b) => a.label.localeCompare(b.label));
+  return (
+    <>
+      <p className="hint">Untick a tag to leave it out of the SCE register, here and under Registers.</p>
+      {TAG_CATEGORIES.map((category) => {
+        const ticks = tags.filter((t) => t.category === category);
+        return ticks.length > 0 && (
+          <TickList key={category} name={category} ticks={ticks} onSet={(ids, on) => editAll('change SCE register', includeEdits(ids.map(sceTagKey), on))} />
+        );
+      })}
+    </>
+  );
+}
+
+function Worksheet({ entries, report, edit, editAll }: { entries: Entries; report: ReportSetup; edit: (c: ReportEdit) => void; editAll: (label: string, edits: ReportEdit[]) => void }) {
   const details = detailsOf(entries);
   const tick = (label: string, checked: boolean, onChange: (on: boolean) => void, key = label) => (
     <label key={key} className="tick">
@@ -1035,12 +1064,11 @@ function Worksheet({ entries, report, edit }: { entries: Entries; report: Report
           .filter((c) => !c.hidden)
           .map((col) => tick(col.name, !report.leftOutColumns.includes(col.id), (on) => edit({ change: 'column', id: col.id, on }), col.id))}
       </fieldset>
-      <fieldset>
-        <legend>Nodes</legend>
-        {buildIndex(entries).nodes.map((node) =>
-          tick(node.text || 'Unnamed node', details[nodeKey(node.id)] !== 'out', (on) => edit({ change: 'detail', key: nodeKey(node.id), value: on ? '' : 'out' }), node.id),
-        )}
-      </fieldset>
+      <TickList
+        name="Nodes"
+        ticks={buildIndex(entries).nodes.map((node) => ({ id: node.id, label: node.text || 'Unnamed node', on: details[nodeKey(node.id)] !== 'out' }))}
+        onSet={(ids, on) => editAll('change report nodes', includeEdits(ids.map(nodeKey), on))}
+      />
       {tick('List deviations that have no causes', report.emptyDeviations, (on) => edit({ change: 'set', option: 'emptyDeviations', value: String(on) }))}
     </>
   );

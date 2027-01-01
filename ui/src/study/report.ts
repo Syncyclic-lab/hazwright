@@ -177,6 +177,12 @@ export const DETAIL_FIELDS: { key: string; label: string; long?: boolean }[] = [
 ];
 
 export const nodeKey = (node: string) => `node:${node}`;
+/** Holds 'out' when the team leaves an equipment tag out of the SCE register. */
+export const sceTagKey = (tag: string) => `sce:${tag}`;
+
+/** Puts some nodes or tags in the report, or leaves them out: the edits for one step. */
+export const includeEdits = (keys: string[], on: boolean): ReportEdit[] =>
+  keys.map((key) => ({ change: 'detail', key, value: on ? '' : 'out' }));
 
 /**
  * The words that can stand in a header, footer or section, as in `{{client}}`.
