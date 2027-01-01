@@ -30,14 +30,14 @@ const shown = (filter: string) => studyTree(index, filter).map((b) => [b.number,
 describe('the study tree', () => {
   it('lists every node in order with how far it has got', () => {
     const tree = studyTree(index, '');
-    expect(tree.map((b) => [b.node.id, b.number, b.started, b.total])).toEqual([
+    expect(tree.map((b) => [b.node.id, b.number, b.progress.done, b.progress.total])).toEqual([
       ['n1', 1, 1, 2],
       ['n2', 2, 0, 1],
     ]);
   });
 
   it('counts the whole study', () => {
-    expect(studyProgress(index)).toEqual({ started: 1, total: 3 });
+    expect(studyProgress(index)).toEqual({ done: 1, total: 3 });
   });
 
   it('keeps all of a node whose name matches', () => {
@@ -53,7 +53,7 @@ describe('the study tree', () => {
   });
 
   it('keeps the tally of a filtered node', () => {
-    expect(studyTree(index, 'no flow')[0]).toMatchObject({ started: 1, total: 2 });
+    expect(studyTree(index, 'no flow')[0]).toMatchObject({ progress: { done: 1, total: 2 } });
   });
 
   it('shows nothing when nothing matches', () => {
@@ -77,8 +77,8 @@ describe('the study tree', () => {
         entry('sBlank', 'scenario', 'cBlank', 0, ''),
       ]),
     );
-    expect(studyProgress(idx)).toEqual({ started: 1, total: 2 });
-    expect(studyTree(idx, '')[0]).toMatchObject({ started: 1, total: 2 });
+    expect(studyProgress(idx)).toEqual({ done: 1, total: 2 });
+    expect(studyTree(idx, '')[0]).toMatchObject({ progress: { done: 1, total: 2 } });
   });
 });
 

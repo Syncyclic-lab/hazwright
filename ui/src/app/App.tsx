@@ -25,7 +25,7 @@ import { applyPidEdit, pidStudioOf, sanitizePidStudioForSave, type PidEdit, type
 import type { CreatePhaFromPinRequest, CreatePhaFromPinResult } from '../pid/PidStudioScreen';
 import { defaultModulesForMode, projectOf, serializeProjectConfig, type LinkedFileKind, type ProjectConfig } from '../prep/projects';
 import { auditStudy, qualitySummaryText, type JumpTarget } from '../quality/quality';
-import { DEVIATION_STATUS_KEY, isDeviationResolved, type DeviationStatus } from '../study/deviation-status';
+import { DEVIATION_STATUS_KEY, type DeviationStatus } from '../study/deviation-status';
 import { setQualityConfigAction } from '../quality/quality-rules';
 import { addTemplate, remember, sortDropped, tally } from '../study/recent';
 import type { RegisterTab } from '../worksheets/registers';
@@ -46,6 +46,7 @@ import { computeDeleteImpact, cutCauseNote, planDuplicateCauseMerges, resolveAct
 import { withNumbers } from '../prep/standard';
 import { StatusBar } from './StatusBar';
 import { causeGroups, deviationCounts } from '../study/study-walk';
+import { measureOf, progressOf, progressSentence } from '../study/progress';
 import { StudyTree } from '../worksheets/StudyTree';
 import { buildTagCatalog } from '../worksheets/tag-catalog';
 import { type TagCatalogEntry } from '../study/tags';
@@ -1384,12 +1385,13 @@ export function App() {
   }
 
   const nodeCounts = deviations.map((d) => ({ dev: d, ...deviationCounts(index, d.id, study.entries) }));
-  const started = nodeCounts.filter((x) => x.causes > 0 || isDeviationResolved(x.dev)).length;
+  const measure = measureOf(setup);
+  const howFar = measure.by === 'hidden' ? '' : `${progressSentence(progressOf(index, deviations, measure), measure)}, `;
   const causeTotal = nodeCounts.reduce((sum, x) => sum + x.causes, 0);
   const consequenceTotal = nodeCounts.reduce((sum, x) => sum + x.consequences, 0);
   const progress =
     view === 'hazop' && node
-      ? `${node.text || 'Unnamed node'}: ${started} of ${deviations.length} deviations done, ${causeCountLabel(causeTotal, consequenceTotal)}`
+      ? `${node.text || 'Unnamed node'}: ${howFar}${causeCountLabel(causeTotal, consequenceTotal)}`
       : '';
   const met = sheets.filter((s) => s.verdict.state === 'met').length;
   const lopaTally = sheets.length ? `LOPA: ${met} of ${sheets.length} meet target` : '';
@@ -1547,6 +1549,7 @@ export function App() {
                 deviationId={deviation?.id ?? ''} onNode={goNode} onDeviation={goDeviation}
                 onAddNode={newNode} onAddDeviation={newDeviation}
                 onSetDeviationStatus={handleSetDeviationStatus}
+                onProgressRule={(rule) => send({ do: 'hazop', edit: { change: 'progress', rule } })}
                 viewAllDeviations={sheetScope === 'study'}
                 onToggleViewAllDeviations={toggleWholeStudy}
               />

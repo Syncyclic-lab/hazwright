@@ -37,7 +37,14 @@ import {
 import { drawingRegister } from '../pid/pid-drawings';
 import { pidStudioOf } from '../pid/pid-studio';
 import { matrixOf, ratingOf, ratingText, textOn, type Matrix } from '../study/risk';
-import { causeGroups, filledCauseGroups } from '../study/study-walk';
+import { measureOf, progressOf, progressSentence, type Measure } from '../study/progress';
+import { causeGroups } from '../study/study-walk';
+
+function roomProgress(index: Index, deviations: Entry[], measure: Measure): RoomData['progress'] {
+  if (measure.by === 'hidden') return null;
+  const count = progressOf(index, deviations, measure);
+  return { ...count, words: progressSentence(count, measure) };
+}
 
 /** An unrated chip is grey. */
 const NO_RANK = '#e0e0e0';
@@ -286,8 +293,7 @@ export function discussing(
     causeEntryId: picked?.cause.id ?? '',
     deviationId: deviation.id,
     causeId: current?.id ?? '',
-    deviationsDone: deviations.filter((d) => filledCauseGroups(index, d.id, entries).length > 0).length,
-    deviationCount: deviations.length,
+    progress: roomProgress(index, deviations, measureOf(setup)),
     typing: '',
     liveEdit: null,
     selectedFieldId: normalizeSelectedFieldId(fields, extra?.selectedFieldId),

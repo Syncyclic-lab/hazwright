@@ -93,7 +93,8 @@ describe('what the projector is told', () => {
     ]);
     expect(data.fields[1]).toMatchObject({ color: '#fed7aa', ink: '#000000' });
     expect(data.nodeFields).toEqual([{ name: 'P&ID', value: '400-012' }]);
-    expect([data.causeNumber, data.causeCount, data.deviationsDone, data.deviationCount]).toEqual([1, 2, 1, 2]);
+    expect([data.causeNumber, data.causeCount]).toEqual([1, 2]);
+    expect(data.progress).toEqual({ done: 1, total: 2, words: '1 of 2 deviations done' });
     expect(data.matrixContext?.pins).toHaveLength(1);
     expect(data.matrixContext?.pins[0]).toMatchObject({ stageId: 'before', sevId: 's1', likId: 'l1', label: '4D High' });
   });
@@ -126,7 +127,7 @@ describe('what the projector is told', () => {
     expect(data.causeNumber).toBe(1);
     expect(data.causeCount).toBe(3); // c1, c2, c3
     expect(data.causeId).toBe('s1b');
-    expect(data.deviationsDone).toBe(2); // d1 and d2
+    expect(data.progress?.done).toBe(2); // d1 and d2
     expect(data.fields.find((f) => f.id === 'cause')?.lines).toEqual(['Level transmitter reads low']);
     expect(data.fields.find((f) => f.id === 'consequence')).toMatchObject({
       name: 'Consequence (2 of 3)',

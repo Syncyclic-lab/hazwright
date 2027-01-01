@@ -174,6 +174,7 @@ fn guideword() -> HazopSetup {
         ]),
         parameters: words(&["Material", "Flow", "Pressure", "Temperature", "Action", "Source", "Destination", "Time"]),
         auto_lopa: Default::default(),
+        progress: Default::default(),
     }
 }
 
@@ -202,6 +203,7 @@ fn procedure() -> HazopSetup {
         guidewords: words(&["No", "More", "Less", "Part of", "As well as", "Other than", "Out of order"]),
         parameters: words(&["Step"]),
         auto_lopa: Default::default(),
+        progress: Default::default(),
     }
 }
 
@@ -293,6 +295,7 @@ fn whatif_checklist() -> HazopSetup {
             "Emergency Response",
         ]),
         auto_lopa: Default::default(),
+        progress: Default::default(),
     }
 }
 
@@ -413,6 +416,7 @@ fn dha() -> HazopSetup {
             "Area Classification",
         ]),
         auto_lopa: Default::default(),
+        progress: Default::default(),
     }
 }
 
@@ -425,6 +429,7 @@ fn blank_hazop() -> HazopSetup {
         guidewords: Vec::new(),
         parameters: Vec::new(),
         auto_lopa: Default::default(),
+        progress: Default::default(),
     }
 }
 

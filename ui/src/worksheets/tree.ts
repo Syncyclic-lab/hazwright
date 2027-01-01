@@ -1,7 +1,7 @@
 // What the study tree shows: each node with its deviations and how far it has got,
 // narrowed by what is typed in the filter box. Pure logic, so it is easy to test.
 import type { Entry, Index } from '../study/model';
-import { filledCauseGroups } from '../study/study-walk';
+import { BY_CAUSES, progressOf, type Count, type Measure } from '../study/progress';
 
 /** A number the team typed at the start of a node's name, such as "1. " or "2) ". */
 export const LEADING_NUM_RE = /^\d+[.)]\s/;
@@ -15,16 +15,15 @@ export type Branch = {
   number: number;
   /** The deviations to list: all of them, or those the filter found. */
   deviations: Entry[];
-  /** Deviations with at least one non-blank cause, out of all of the node's deviations. */
-  started: number;
-  total: number;
+  /** How far the whole node has got, whatever the filter found. */
+  progress: Count;
 };
 
 /**
  * Every typed word must appear in the node's name and the deviation's name taken
  * together. So "reactor" lists a whole node, and "reactor pressure" one line of it.
  */
-export function studyTree(index: Index, filter: string): Branch[] {
+export function studyTree(index: Index, filter: string, measure: Measure = BY_CAUSES): Branch[] {
   const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
   const matches = (name: string) => words.every((word) => name.toLowerCase().includes(word));
 
@@ -32,16 +31,10 @@ export function studyTree(index: Index, filter: string): Branch[] {
     const all = index.childrenOf(node.id);
     const deviations = all.filter((d) => matches(`${node.text} ${d.text}`));
     if (!deviations.length && !matches(node.text)) return [];
-    const started = all.filter((d) => filledCauseGroups(index, d.id).length > 0).length;
-    return [{ node, number: i + 1, deviations, started, total: all.length }];
+    return [{ node, number: i + 1, deviations, progress: progressOf(index, all, measure) }];
   });
 }
 
 /** The tally at the top of the tree, over the whole study. */
-export function studyProgress(index: Index): { started: number; total: number } {
-  const deviations = index.nodes.flatMap((node) => index.childrenOf(node.id));
-  return {
-    started: deviations.filter((d) => filledCauseGroups(index, d.id).length > 0).length,
-    total: deviations.length,
-  };
-}
+export const studyProgress = (index: Index, measure: Measure = BY_CAUSES): Count =>
+  progressOf(index, index.nodes.flatMap((node) => index.childrenOf(node.id)), measure);

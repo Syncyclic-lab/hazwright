@@ -3,12 +3,14 @@
 // keys move through it.
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { AddDeviation } from './AddDeviation';
-import type { HazopSetup } from '../study/hazop';
+import type { HazopSetup, ProgressRule } from '../study/hazop';
 import { ContextMenu, Menu, type MenuItem } from '../shared/Menu';
+import { ProgressDialog } from '../shared/ProgressSettings';
 import { causeCountLabel, type Entry, type Index } from '../study/model';
 import { deviationStatusOf, isDeviationResolved, DEVIATION_STATUS_LABELS, type DeviationStatus } from '../study/deviation-status';
+import { isComplete, measureOf, progressOf, progressSentence, progressText } from '../study/progress';
 import { deviationCounts } from '../study/study-walk';
-import { LEADING_NUM_RE, studyTree } from './tree';
+import { LEADING_NUM_RE, studyProgress, studyTree } from './tree';
 import './hazop-nav.scss';
 
 type Props = {
@@ -24,6 +26,7 @@ type Props = {
   onAddNode: (nodeType: string) => void;
   onAddDeviation: (node: string, name: string) => void;
   onSetDeviationStatus?: (deviationId: string, status: DeviationStatus) => void;
+  onProgressRule: (rule: ProgressRule) => void;
   viewAllDeviations?: boolean;
   onToggleViewAllDeviations?: () => void;
 };
@@ -31,8 +34,6 @@ type Props = {
 /** Which nodes are open, scoped per study so IDs do not leak across closed studies. */
 let openStudyKey = '';
 const stillOpen = new Set<string>();
-
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 export function StudyTree(props: Props) {
   const {
@@ -57,10 +58,11 @@ export function StudyTree(props: Props) {
   const [devContext, setDevContext] = useState<{ x: number; y: number; deviation: Entry } | null>(null);
   const list = useRef<HTMLUListElement>(null);
   const filtering = filter.trim() !== '';
-  const branches = studyTree(index, filter);
-  const isDone = (d: Entry) => deviationCounts(index, d.id).causes > 0 || isDeviationResolved(d);
-  const allDeviations = index.nodes.flatMap((n) => index.childrenOf(n.id));
-  const progress = { started: allDeviations.filter(isDone).length, total: allDeviations.length };
+  const [choosingProgress, setChoosingProgress] = useState(false);
+  const measure = measureOf(setup);
+  const branches = studyTree(index, filter, measure);
+  const progress = studyProgress(index, measure);
+  const deviationTotal = index.nodes.reduce((sum, n) => sum + index.childrenOf(n.id).length, 0);
 
   const deviationStatusItems = (d: Entry): MenuItem[] => {
     if (!onSetDeviationStatus) return [];
@@ -148,9 +150,18 @@ export function StudyTree(props: Props) {
       <div className="tree-head">
         <h2>
           Study tree
-          <span title="Deviations with at least one cause or marked resolved">
-            {progress.started} of {progress.total} done
-          </span>
+          <button
+            type="button"
+            className="tree-progress"
+            title={
+              measure.by === 'hidden'
+                ? 'Progress is hidden. Choose what to count.'
+                : `${progressSentence(progress, measure)}. Change what is counted, or hide it.`
+            }
+            onClick={() => setChoosingProgress(true)}
+          >
+            {measure.by === 'hidden' ? 'Show progress' : progressText(progress, measure)} ▾
+          </button>
         </h2>
         {onToggleViewAllDeviations && (
           <button
@@ -165,7 +176,7 @@ export function StudyTree(props: Props) {
             onClick={onToggleViewAllDeviations}
           >
             <span>{viewAllDeviations ? 'All workbook deviations' : 'View all deviations'}</span>
-            <span className="tree-count">{progress.total}</span>
+            <span className="tree-count">{deviationTotal}</span>
           </button>
         )}
         <input
@@ -181,9 +192,8 @@ export function StudyTree(props: Props) {
       </div>
       <ul className="tree-list" ref={list} onKeyDown={onListKey}>
         {branches.map((branch) => {
-          const { number, total } = branch;
+          const { number, progress: done } = branch;
           const id = branch.node.id;
-          const started = index.childrenOf(id).filter(isDone).length;
           const rawName = (branch.node.text || '(unnamed node)').trim();
           const displayName = LEADING_NUM_RE.test(rawName) ? rawName : `${number}. ${rawName}`;
           const shown = filtering || open.has(id);
@@ -202,24 +212,28 @@ export function StudyTree(props: Props) {
                   type="button"
                   className="tree-name"
                   aria-current={id === node.id || undefined}
-                  title={`${displayName} — ${started} of ${plural(total, 'deviation')} started or resolved`}
+                  title={measure.by === 'hidden' ? displayName : `${displayName} — ${progressSentence(done, measure)}`}
                   onClick={() => {
                     setNode(id, true);
                     onNode(id);
                   }}
                 >
                   <span className="tree-node-label">{displayName}</span>
-                  <span className={total > 0 && started === total ? 'tree-count done' : 'tree-count'}>
-                    {started}/{total}
-                  </span>
+                  {measure.by !== 'hidden' && (
+                    <span className={isComplete(done) ? 'tree-count done' : 'tree-count'}>
+                      {done.done}/{done.total}
+                    </span>
+                  )}
                 </button>
-                <progress value={started} max={total || 1} aria-hidden="true" />
+                {measure.by !== 'hidden' && <progress value={done.done} max={done.total || 1} aria-hidden="true" />}
               </div>
               {shown && (
                 <ul>
                   {branch.deviations.map((d) => {
                     const { causes, consequences } = deviationCounts(index, d.id);
                     const resolved = !causes && isDeviationResolved(d);
+                    // By a column, a deviation with causes is as unfinished as its rows.
+                    const answered = measure.by === 'column' && causes ? progressOf(index, [d], measure) : null;
                     const statusLabel = DEVIATION_STATUS_LABELS[deviationStatusOf(d)];
                     const items = deviationStatusItems(d);
                     return (
@@ -227,19 +241,25 @@ export function StudyTree(props: Props) {
                         <button
                           type="button"
                           className={
-                            causes
+                            causes && (!answered || isComplete(answered))
                               ? 'tree-deviation started'
                               : resolved
                                 ? 'tree-deviation resolved'
                                 : 'tree-deviation'
                           }
                           aria-current={d.id === deviationId || undefined}
-                          title={resolved ? statusLabel : causeCountLabel(causes, consequences)}
+                          title={
+                            resolved
+                              ? statusLabel
+                              : [causeCountLabel(causes, consequences), answered && progressSentence(answered, measure)].filter(Boolean).join(' — ')
+                          }
                           onClick={() => onDeviation(d.id, id)}
                           onContextMenu={(e) => onDeviationContext(e, d)}
                         >
                           <span>{d.text || '(unnamed)'}</span>
-                          <span className="tree-count">{causes || (resolved ? '✓' : '')}</span>
+                          <span className="tree-count">
+                            {answered ? `${answered.done}/${answered.total}` : causes || (resolved ? '✓' : '')}
+                          </span>
                         </button>
                         {items.length > 0 && (
                           <Menu
@@ -275,6 +295,9 @@ export function StudyTree(props: Props) {
           onAdd={(name) => props.onAddDeviation(node.id, name)}
           onClose={() => setAdding(false)}
         />
+      )}
+      {choosingProgress && (
+        <ProgressDialog setup={setup} onSave={props.onProgressRule} onClose={() => setChoosingProgress(false)} />
       )}
       {devContext && (
         <ContextMenu

@@ -404,7 +404,7 @@ function HazopRoomView({
   const words = data.fields.filter((f) => f.id !== 'cause' && f.type !== 'risk');
   const cards = words.filter((f) => BUILT_IN.includes(f.id));
   const own = words.filter((f) => !BUILT_IN.includes(f.id));
-  const percent = data.deviationCount ? Math.round((100 * data.deviationsDone) / data.deviationCount) : 0;
+  const { progress } = data;
   const liveFieldId = data.liveEdit?.fieldId ?? null;
   const activeFieldId = activeRoomFieldId(data);
   const causeLive = Boolean(cause && matchesRoomField(cause, liveFieldId));
@@ -677,11 +677,15 @@ function HazopRoomView({
               <p>{field.value || '—'}</p>
             </div>
           ))}
-          <h2>Progress in this node</h2>
-          <p>
-            {data.deviationsDone} of {data.deviationCount} deviations started ({percent}%)
-          </p>
-          <progress aria-label="Deviations started" value={data.deviationsDone} max={data.deviationCount || 1} />
+          {progress && (
+            <>
+              <h2>Progress in this node</h2>
+              <p>
+                {progress.words} ({progress.total ? Math.round((100 * progress.done) / progress.total) : 0}%)
+              </p>
+              <progress aria-label="Progress in this node" value={progress.done} max={progress.total || 1} />
+            </>
+          )}
         </aside>
       )}
     </div>

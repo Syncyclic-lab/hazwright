@@ -473,8 +473,8 @@ export type RoomData = {
   causeEntryId?: string;
   deviationId: string;
   causeId: string;
-  deviationsDone: number;
-  deviationCount: number;
+  /** How far this node has got, or null when the study hides progress. */
+  progress: { done: number; total: number; words: string } | null;
   typing: string;
   liveEdit?: RoomLiveEdit | null;
   selectedFieldId?: string | null;

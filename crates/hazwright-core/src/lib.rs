@@ -40,7 +40,7 @@ pub use governance::{
     GovernanceEdit, ParkingCategory, ParkingItem, ParkingItemPatch, ParkingStatus, Session, SessionPatch, TeamMember,
     TeamMemberPatch,
 };
-pub use hazop::{BUILTIN_COLUMNS, HazopEdit, HazopSetup, NodeType, check_setup};
+pub use hazop::{BUILTIN_COLUMNS, HazopEdit, HazopSetup, NodeType, ProgressBy, ProgressRule, check_setup};
 pub use history::{Change, Patch};
 pub use import::{Imported, LastAnswer, OldChecklist, OldQuestion};
 pub use lopa::{Library, LibraryRow, LopaEdit, LopaNames, LopaSetup, Numbers, Part, RowField};
