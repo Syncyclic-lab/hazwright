@@ -12,7 +12,9 @@ import { useSyncedText } from '../shared/useSyncedText';
 import { scientific } from '../study/lopa';
 import { methodologiesOf } from '../worksheets/methodologies';
 import { buildIndex, type Entries } from '../study/model';
-import { renderReportPidImages, type RenderedReportImage } from './pid-render';
+import { inTurn } from './in-turn';
+import { notYetSent, type ReportImages } from './pid-pages';
+import { renderReportPidImages } from './pid-render';
 import { pidStudioOf } from '../pid/pid-studio';
 import type { Answer, Ask } from './report-worker';
 import {
@@ -65,8 +67,10 @@ function useBuilder() {
   const worker = useRef<Worker>(null);
   const waiting = useRef(new Map<number, (answer: Answer) => void>());
   const next = useRef(0);
+  const sent = useRef<ReportImages>({});
 
   useEffect(() => {
+    sent.current = {};
     const started = new Worker(new URL('./report-worker.ts', import.meta.url), { type: 'module' });
     started.onmessage = ({ data }: MessageEvent<Answer>) => {
       waiting.current.get(data.id)?.(data);
@@ -77,11 +81,13 @@ function useBuilder() {
   }, []);
 
   return useMemo(
-    () => (entries: Entries, title: string, images?: Record<string, RenderedReportImage>) =>
+    () => (entries: Entries, title: string, images: ReportImages) =>
       new Promise<Made>((resolve, reject) => {
         const id = ++next.current;
         waiting.current.set(id, (a) => ('error' in a ? reject(a.error) : resolve(a)));
-        worker.current!.postMessage({ id, entries, title, today: today(), images } satisfies Ask);
+        const fresh = notYetSent(images, sent.current);
+        worker.current!.postMessage({ id, entries, title, today: today(), images: fresh, uses: Object.keys(images) } satisfies Ask);
+        sent.current = images;
       }),
     [],
   );
@@ -264,29 +270,38 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
     });
   };
 
+  // One report is built at a time. An edit stops the one under way, and the edits that
+  // wait behind it are passed over, so quick typing never piles up copies of the drawings.
+  const [takeTurn] = useState(inTurn);
+  const makePdf = (from: Entries, signal?: AbortSignal) =>
+    takeTurn(async () => {
+      signal?.throwIfAborted();
+      const images = await renderReportPidImages(from, signal);
+      signal?.throwIfAborted();
+      return build(from, title, images);
+    });
+
   useEffect(() => {
-    let stale = false;
+    const stop = new AbortController();
     setDrawing(true);
     const timer = setTimeout(() => {
-      void (async () => {
-        try {
-          const images = await renderReportPidImages(entries);
-          if (stale) return;
-          const next = await build(entries, title, images);
-          if (stale) return;
+      makePdf(entries, stop.signal).then(
+        (next) => {
+          if (stop.signal.aborted) return;
           setMade(next);
           setMadeFor(entries);
           setDrawing(false);
           setProblem('');
-        } catch (reason) {
-          if (stale) return;
+        },
+        (reason) => {
+          if (stop.signal.aborted) return;
           setDrawing(false);
           setProblem(`The report could not be built: ${reason}`);
-        }
-      })();
+        },
+      );
     }, 350);
     return () => {
-      stale = true;
+      stop.abort();
       clearTimeout(timer);
     };
   }, [entries, title, build]);
@@ -315,8 +330,7 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
       if (!drawing && made && madeFor === cur) built = made;
       else {
         setSaid('Building the PDF…');
-        const images = await renderReportPidImages(cur);
-        built = await build(cur, title, images);
+        built = await makePdf(cur);
       }
       await api.savePdf(path, built.bytes);
       setSaid(`Saved ${built.pages} ${built.pages === 1 ? 'page' : 'pages'} to ${path}.`);

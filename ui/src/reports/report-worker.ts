@@ -6,13 +6,25 @@ import regular from '@ibm/plex-sans/fonts/complete/woff/IBMPlexSans-Regular.woff
 import type { Entries } from '../study/model';
 import { makeReport, type Fonts, type ReportImage } from './report-pdf';
 
-export type Ask = { id: number; entries: Entries; title: string; today: string; images?: Record<string, ReportImage> };
+export type Ask = {
+  id: number;
+  entries: Entries;
+  title: string;
+  today: string;
+  /** Pictures that are new or changed since the last ask. The worker keeps the others. */
+  images: Record<string, ReportImage>;
+  /** Every picture this report uses. The worker lets go of the rest. */
+  uses: string[];
+};
 export type Answer = { id: number; bytes: Uint8Array; pages: number } | { id: number; error: string };
 
 const fetched = (url: string) => fetch(url).then((response) => response.arrayBuffer());
 let fonts: Promise<Fonts> | undefined;
+let held: Record<string, ReportImage> = {};
 
 self.onmessage = async ({ data }: MessageEvent<Ask>) => {
+  const all = { ...held, ...data.images };
+  const images = (held = Object.fromEntries(data.uses.flatMap((key) => (all[key] ? [[key, all[key]]] : []))));
   try {
     let loadedFonts: Fonts;
     try {
@@ -26,7 +38,7 @@ self.onmessage = async ({ data }: MessageEvent<Ask>) => {
       fonts = undefined;
       throw error;
     }
-    const made = await makeReport(data.entries, data.title, data.today, loadedFonts, data.images);
+    const made = await makeReport(data.entries, data.title, data.today, loadedFonts, images);
     const answer: Answer = { id: data.id, ...made };
     const transferable: Transferable[] =
       made.bytes.buffer instanceof ArrayBuffer &&

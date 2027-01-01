@@ -20,12 +20,13 @@ import { changesBlocks } from './report-changes';
 import { chipText, matrixOf, rankAt, ratingOf, type Level, type Matrix, type RiskLevel } from '../study/risk';
 import { buildAttendanceMatrix, PARKING_LOT_CATEGORY_LABELS, sessionsOf } from '../study/session-log';
 import { filledCauseGroups } from '../study/study-walk';
+import { pidImageKey, pidPagesOf } from './pid-pages';
 import { buildSceRegister } from '../worksheets/tag-catalog';
 import { formatIndependenceJustification } from '../study/tags';
 
 export type { Block, Cell, PageOrientation, Row, Run } from './report-blocks';
 
-export const pidImageKey = (docId: string, page: number): string => `pid:${docId}:${page}`;
+export { pidImageKey } from './pid-pages';
 
 /** One consequence of a cause, numbered: letter '' when the cause has one consequence, else a, b, … */
 export type SubRow = { scenario: Entry; letter: string; ref: string };
@@ -534,10 +535,8 @@ export function parseCustomTable(raw: string): { head?: string[]; rows: Row[]; w
 
 function pidBlocks(study: Study, section: Section, orient: PageOrientation): Block[] {
   const studio = pidStudioOf(study.entries);
-  const docs = section.pidDocId
-    ? studio.documents.filter((d) => d.id === section.pidDocId)
-    : studio.documents;
-  if (!docs.length) {
+  const pages = pidPagesOf(studio, section);
+  if (!pages.length) {
     return [
       txt(
         section.pidDocId
@@ -550,32 +549,26 @@ function pidBlocks(study: Study, section: Section, orient: PageOrientation): Blo
   const nm = nodeLabels(study);
   const out: Block[] = [];
   let firstImg = true;
-  for (const doc of docs) {
+  for (const { doc, page: p } of pages) {
     const totalPages = Math.max(1, doc.pageCount || 1);
-    const pages =
-      section.pidPage && section.pidPage > 0
-        ? [Math.min(section.pidPage, totalPages)]
-        : Array.from({ length: totalPages }, (_, i) => i + 1);
-    for (const p of pages) {
-      if (!firstImg) out.push({ type: 'page', orientation: orient });
-      firstImg = false;
-      const highlightedNodes = [
-        ...new Set(
-          studio.markups
-            .filter((m) => m.docId === doc.id && m.page === p && m.visible !== false && m.nodeId)
-            .map((m) => nm.get(m.nodeId!) ?? m.nodeId!),
-        ),
-      ];
-      const pageLabel = totalPages > 1 ? ` — Page ${p} of ${totalPages}` : '';
-      const nodeSuffix = highlightedNodes.length ? `  |  Highlighted: ${highlightedNodes.join(', ')}` : '';
-      out.push({
-        type: 'image',
-        key: pidImageKey(doc.id, p),
-        caption: `${doc.name}${pageLabel}${nodeSuffix}`,
-        docName: doc.name,
-        pageNum: p,
-      });
-    }
+    if (!firstImg) out.push({ type: 'page', orientation: orient });
+    firstImg = false;
+    const highlightedNodes = [
+      ...new Set(
+        studio.markups
+          .filter((m) => m.docId === doc.id && m.page === p && m.visible !== false && m.nodeId)
+          .map((m) => nm.get(m.nodeId!) ?? m.nodeId!),
+      ),
+    ];
+    const pageLabel = totalPages > 1 ? ` — Page ${p} of ${totalPages}` : '';
+    const nodeSuffix = highlightedNodes.length ? `  |  Highlighted: ${highlightedNodes.join(', ')}` : '';
+    out.push({
+      type: 'image',
+      key: pidImageKey(doc.id, p),
+      caption: `${doc.name}${pageLabel}${nodeSuffix}`,
+      docName: doc.name,
+      pageNum: p,
+    });
   }
   return out;
 }
