@@ -190,6 +190,8 @@ impl NativeVal {
 }
 
 struct NativeTable {
+    /// Names of the columns the template added; empty for PHA-Pro's own.
+    names: Vec<String>,
     rows: Vec<(i64, i64, HashMap<usize, NativeVal>)>,
 }
 
@@ -345,6 +347,7 @@ fn parse_native_numeric_tables(buf: &[u8]) -> Result<BTreeMap<String, NativeTabl
         let table_id = read_cstr(buf, &mut pos)?;
 
         let mut col_types: Vec<NativeColType> = Vec::new();
+        let mut names: Vec<String> = Vec::new();
         while let Some(&b0) = buf.get(pos) {
             if b0 == 0 {
                 break;
@@ -357,6 +360,7 @@ fn parse_native_numeric_tables(buf: &[u8]) -> Result<BTreeMap<String, NativeTabl
                 let ctype = builtin_native_col_type(b0)
                     .ok_or_else(|| format!("Unknown built-in column code 0x{b0:02x} in table {table_id}"))?;
                 col_types.push(ctype);
+                names.push(String::new());
             } else {
                 let (code, _) = read_uleb128(buf, &mut pos)?;
                 let ctype = if let Some(&(ct, _)) = col_defs.get(&code) {
@@ -371,6 +375,7 @@ fn parse_native_numeric_tables(buf: &[u8]) -> Result<BTreeMap<String, NativeTabl
                     ct
                 };
                 col_types.push(ctype);
+                names.push(col_defs.get(&code).map(|(_, name)| name.clone()).unwrap_or_default());
             }
         }
         if buf.get(pos) != Some(&0) {
@@ -505,13 +510,101 @@ fn parse_native_numeric_tables(buf: &[u8]) -> Result<BTreeMap<String, NativeTabl
             rows.push((row_id, parent_id, vals));
         }
 
-        tables.insert(table_id, NativeTable { rows });
+        tables.insert(table_id, NativeTable { names, rows });
     }
 
     Ok(tables)
 }
 
-fn build_native_matrix(tables: &BTreeMap<String, NativeTable>) -> Option<Matrix> {
+/// The headings of the severity table's own columns, by column name. The template lists them
+/// before the tables: `DD`, twice the column's number, `08`, sometimes a short mark, `02`, and the
+/// heading. The list starts at the one for the severity code itself.
+fn native_severity_headings(buf: &[u8]) -> HashMap<String, String> {
+    const START: &[u8] = b"\xDD\x02\x08S\x00\x02Severity\x00";
+    const LONGEST: usize = 600;
+    let mut found = HashMap::new();
+    let Some(at) = buf.windows(START.len()).position(|w| w == START) else { return found };
+    let list = &buf[at + START.len()..buf.len().min(at + START.len() + LONGEST)];
+    for i in 0..list.len().saturating_sub(4) {
+        if list[i] != 0xDD || list[i + 2] != 0x08 || !list[i + 1].is_multiple_of(2) {
+            continue;
+        }
+        if list[i + 1] == 2 {
+            break; // The next table's list.
+        }
+        let mut pos = i + 3;
+        if list[pos] != 2 && read_cstr(list, &mut pos).map_or(true, |mark| mark.chars().count() > 3) {
+            continue;
+        }
+        if list.get(pos) != Some(&2) {
+            continue;
+        }
+        pos += 1;
+        if let Ok(heading) = read_cstr(list, &mut pos)
+            && !heading.trim().is_empty()
+            && !heading.chars().any(char::is_control)
+        {
+            found.entry((list[i + 1] / 2).to_string()).or_insert_with(|| clean(&heading));
+        }
+    }
+    found
+}
+
+/// Which category each description column of the severity table is about. The file does not link
+/// the two, so they are matched by their words, surest first, and only when one category fits.
+fn native_description_categories(headings: &[String], categories: &[Named]) -> Vec<Option<usize>> {
+    let parts: Vec<(String, String)> = categories
+        .iter()
+        .map(|c| match c.name.split_once(": ") {
+            Some((code, words)) => (match_key(code), match_key(words)),
+            None => (match_key(&c.name), match_key(&c.name)),
+        })
+        .collect();
+    let starts = |long: &str, short: &str| {
+        long.strip_prefix(short).is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphanumeric()))
+    };
+    let first_word = |code: &str| -> String { code.chars().take_while(|c| c.is_alphanumeric()).collect() };
+    let mut found: Vec<Option<usize>> = vec![None; headings.len()];
+    for round in 0..3 {
+        for h in 0..headings.len() {
+            let heading = match_key(&headings[h]);
+            if found[h].is_some() || heading.is_empty() {
+                continue;
+            }
+            let fits: Vec<usize> = (0..parts.len())
+                .filter(|c| !found.contains(&Some(*c)))
+                .filter(|&c| {
+                    let (code, words) = &parts[c];
+                    match round {
+                        0 => *words == heading || *code == heading,
+                        1 => starts(words, &heading),
+                        _ => {
+                            let word = first_word(code);
+                            word.len() >= 3 && heading.starts_with(&word)
+                        }
+                    }
+                })
+                .collect();
+            if let [only] = fits[..] {
+                found[h] = Some(only);
+            }
+        }
+    }
+    found
+}
+
+/// A short name for a level out of its description: the first sentence, when it is short.
+/// The code alone would read "5 5" everywhere.
+fn native_level_name(code: &str, description: &str) -> String {
+    let first = description.split(". ").next().unwrap_or("").trim().trim_end_matches(['.', ' ', '-']);
+    if first.is_empty() || first.chars().count() > 40 { code.to_owned() } else { first.to_owned() }
+}
+
+fn build_native_matrix(
+    tables: &BTreeMap<String, NativeTable>,
+    headings: &HashMap<String, String>,
+    notes: &mut Vec<String>,
+) -> Option<Matrix> {
     let sev_rows = &tables.get("1")?.rows;
     let grid_rows = &tables.get("2")?.rows;
     let like_rows = &tables.get("4")?.rows;
@@ -538,8 +631,30 @@ fn build_native_matrix(tables: &BTreeMap<String, NativeTable>) -> Option<Matrix>
         categories.push(Named { id: format!("cat{}", i + 1), name });
     }
 
+    // What each level means, in columns the template numbered from 2.
+    let sev_names = &tables.get("1")?.names;
+    let described: Vec<(usize, String)> = (0..sev_names.len())
+        .filter(|&c| sev_names[c].parse::<u8>().is_ok())
+        .filter(|c| sev_rows.iter().any(|(_, _, v)| v.get(c).is_some_and(|v| !v.as_str().trim().is_empty())))
+        .map(|c| (c, headings.get(&sev_names[c]).cloned().unwrap_or_default()))
+        .collect();
+    let about = native_description_categories(
+        &described.iter().map(|(_, heading)| heading.clone()).collect::<Vec<_>>(),
+        &categories,
+    );
+    for ((_, heading), category) in described.iter().zip(&about) {
+        let heading = if heading.is_empty() { "without a heading" } else { heading.as_str() };
+        notes.push(match category {
+            Some(c) => format!("Severity descriptions “{heading}” are under the category “{}”.", categories[*c].name),
+            None => format!(
+                "Severity descriptions “{heading}” match no single category, so they are in each level's general \
+                 description."
+            ),
+        });
+    }
+
     // Severities: sort mildest first (ascending numeric value or code).
-    let mut sev_items: Vec<(i64, f64, String)> = sev_rows
+    let mut sev_items: Vec<(i64, f64, Level)> = sev_rows
         .iter()
         .filter_map(|(rid, _, vals)| {
             let code = clean(vals.get(&2).map(NativeVal::as_str).unwrap_or(""));
@@ -547,7 +662,22 @@ fn build_native_matrix(tables: &BTreeMap<String, NativeTable>) -> Option<Matrix>
                 return None;
             }
             let num = vals.get(&0).and_then(NativeVal::as_f64).or_else(|| code.parse().ok()).unwrap_or(0.0);
-            Some((*rid, num, code))
+            let mut level = Level { name: code.clone(), code, ..Level::default() };
+            for ((column, heading), category) in described.iter().zip(&about) {
+                let words = strip_phapro_rich_text(vals.get(column).map(NativeVal::as_str).unwrap_or(""));
+                match category {
+                    _ if words.is_empty() => {}
+                    Some(c) => {
+                        level.by_category.insert(categories[*c].id.clone(), words);
+                    }
+                    None => {
+                        let line = if heading.is_empty() { words } else { format!("{heading}: {words}") };
+                        let gap = if level.description.is_empty() { "" } else { "\n" };
+                        level.description = format!("{}{gap}{line}", level.description);
+                    }
+                }
+            }
+            Some((*rid, num, level))
         })
         .collect();
     sev_items.sort_by(|a, b| a.1.total_cmp(&b.1));
@@ -555,9 +685,9 @@ fn build_native_matrix(tables: &BTreeMap<String, NativeTable>) -> Option<Matrix>
     let severities: Vec<Level> = sev_items
         .into_iter()
         .enumerate()
-        .map(|(i, (rid, _, code))| {
+        .map(|(i, (rid, _, level))| {
             sev_idx_by_rid.insert(rid, i);
-            Level { id: format!("s{}", i + 1), name: code.clone(), code, ..Level::default() }
+            Level { id: format!("s{}", i + 1), ..level }
         })
         .collect();
 
@@ -581,7 +711,8 @@ fn build_native_matrix(tables: &BTreeMap<String, NativeTable>) -> Option<Matrix>
         .enumerate()
         .map(|(i, (rid, _, code, description))| {
             like_idx_by_rid.insert(rid, i);
-            Level { id: format!("l{}", i + 1), name: code.clone(), code, description, ..Level::default() }
+            let name = native_level_name(&code, &description);
+            Level { id: format!("l{}", i + 1), name, code, description, ..Level::default() }
         })
         .collect();
 
@@ -1015,9 +1146,9 @@ pub(crate) fn read_native_phapro(bytes: &[u8]) -> Result<Source, String> {
         );
     }
 
-    let matrix = build_native_matrix(&tables);
     let mut notes =
         vec![format!("Decoded native PHA-Pro /CONTENTS stream ({} tables, checksum verified).", tables.len())];
+    let matrix = build_native_matrix(&tables, &native_severity_headings(&body), &mut notes);
     if let Some(ref m) = matrix {
         notes.push(format!(
             "Imported {}×{} risk matrix with {} consequence categories and {} risk ranks.",

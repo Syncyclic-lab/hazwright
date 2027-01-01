@@ -1254,6 +1254,38 @@ fn a_study_rated_once_gets_one_rating_column() {
 }
 
 #[test]
+fn severity_descriptions_go_to_the_category_they_are_about() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut native = Native::new();
+    // The template's list of headings comes before the tables.
+    let at = native.body.len() - b"\x00\x00EDIT_HISTORY\x00\x00".len();
+    let list = b"\xDD\x02\x08S\x00\x02Severity\x00\x01\xDD\x04\x08S\x00\x02Safety\x00\x01\
+        \xDD\x06\x08\x02Environmental harm\x00\x01\xDD\x08\x08\x02Mystery\x00\x01\xDD\x02\x08L\x00\x02Likelihood\x00";
+    native.body.splice(at..at, list.iter().copied());
+    // Columns named 2, 3 and 4, which the template added: an even code, text, the name.
+    let columns = [&[0x03u8, 0x15, 0x15][..], b"\x04\x092\x00", b"\x06\x093\x00", b"\x08\x094\x00"].concat();
+    let level = |code, safety, business, mystery| ["", "", code, safety, business, mystery].map(Cell::Words);
+    let native = with_matrix(native).table(
+        "1",
+        &columns,
+        &[
+            (10, 1, &level("1", "First aid", "Small spill", "Small")),
+            (11, 1, &level("2", "Lost time", "Large spill", "Large")),
+        ],
+    );
+    let path = with_one_row(native).save(dir.path());
+    let created = create(&path, None, None, &dir.path().join("Words.hazw"), "Words").unwrap();
+    let setting = created.opened.records.iter().find(|r| r.id == "setup:matrix").unwrap();
+    let matrix: hazwright_core::Matrix = serde_json::from_str(&setting.detail).unwrap();
+    assert_eq!(matrix.severities[1].by_category["cat1"], "Lost time");
+    assert_eq!(matrix.severities[0].by_category["cat2"], "Small spill", "matched by the code ENV");
+    assert_eq!(matrix.severities[0].description, "Mystery: Small", "no category fits, so nothing is guessed");
+    assert_eq!(matrix.likelihoods[0].name, "Rare");
+    let notes = std::fs::read_to_string(&created.report).unwrap();
+    assert!(notes.contains("“Environmental harm” are under the category “ENV"), "{notes}");
+}
+
+#[test]
 fn native_phapro_reports_tables_left_out_and_missing_core_tables() {
     let dir = tempfile::tempdir().unwrap();
     // A sessions table, and no Safeguards (50), Recommendations (53) or Risk Ratings (52).
