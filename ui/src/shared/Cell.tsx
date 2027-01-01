@@ -2,7 +2,7 @@
 // Enter and Tab save what was typed & step on; Down first picks earlier wording or a tag;
 // Escape keeps the words and leaves the box; Ctrl+E toggles shared scope.
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { fit } from './fit';
+import { fitSoon } from './fit';
 import { useSyncedText } from './useSyncedText';
 import type { Entry } from '../study/model';
 import { suggestTags, type TagCatalogEntry } from '../study/tags';
@@ -74,7 +74,7 @@ export const Cell = memo(
     };
 
     useLayoutEffect(() => {
-      if (box.current) fit(box.current);
+      if (box.current) fitSoon(box.current);
     }, [text]);
 
     const insertTag = (tag: string) => {

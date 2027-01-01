@@ -6,6 +6,13 @@ table.sheet th {
   z-index: 2; // above the strips of the rows that scroll under it
 }
 
+// Stands in for rows that are off the screen and not drawn.
+table.sheet tbody.sheet-gap td {
+  height: auto;
+  padding: 0;
+  border: 0;
+}
+
 // Strong divider between distinct causes; light divider between sub-rows of one cause.
 table.sheet tbody.cause-group + tbody.cause-group > tr:first-child > td,
 table.sheet tbody.cause-group + tbody.add-cause-body > tr:first-child > td {

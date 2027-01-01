@@ -9,6 +9,9 @@ import type { ConsequenceCatalog } from '../sheet-model';
 
 export type Stage = Matrix['stages'][number];
 
+/** What is on the sheet: one deviation, every deviation of one node, or the whole study. */
+export type SheetScope = 'deviation' | 'node' | 'study';
+
 export type CopiedConsequence = { id: string; label: string; causeId: string };
 
 export type SelectedSheetCell = {

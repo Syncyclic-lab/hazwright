@@ -633,7 +633,7 @@ export const CauseGroupRows = memo(function CauseGroupRows(p: CauseGroupProps) {
   };
 
   return (
-    <tbody className="cause-group" data-cause={cause.id} data-deviation={deviationId} data-node={nodeId}>
+    <tbody className="cause-group" data-block={cause.id} data-cause={cause.id} data-deviation={deviationId} data-node={nodeId}>
       {rows.map((sub, k) => {
         const s = sub.scenario;
         const linked = linkedByScenario.get(s.id) ?? { safeguards: [], recommendations: [] };

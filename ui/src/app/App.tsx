@@ -41,7 +41,7 @@ import {
 import { SessionStampBar } from './SessionStampBar';
 import { Setup, TABS } from '../prep/Setup';
 import { pasteCauseNote, type CellClipboard, type CopiedCause, type ProceedingSlice } from '../worksheets/scenario-copy';
-import { Sheet, type CopiedConsequence, type Edits, type ParkCellTarget } from '../worksheets/Sheet';
+import { Sheet, type CopiedConsequence, type Edits, type ParkCellTarget, type SheetScope } from '../worksheets/Sheet';
 import { computeDeleteImpact, cutCauseNote, planDuplicateCauseMerges, resolveActiveRowTarget } from '../worksheets/sheet-model';
 import { withNumbers } from '../prep/standard';
 import { StatusBar } from './StatusBar';
@@ -131,7 +131,8 @@ export function App() {
   const [density, switchDensity] = useDensity();
   const [activeScenarioId, setActiveScenarioId] = useState<string | null>(null);
   const [selectedFieldId, setSelectedFieldId] = useState<string | null>(null);
-  const [allDeviationsView, setAllDeviationsView] = useState(false);
+  const [sheetScope, setSheetScope] = useState<SheetScope>('deviation');
+  const toggleWholeStudy = () => setSheetScope((cur) => (cur === 'study' ? 'deviation' : 'study'));
   const [copiedConsequence, setCopiedConsequence] = useState<CopiedConsequence | null>(null);
   const [copiedSlice, setCopiedSlice] = useState<ProceedingSlice | null>(null);
   const [copiedCell, setCopiedCell] = useState<CellClipboard | null>(null);
@@ -217,6 +218,8 @@ export function App() {
 
   const queue = useRef(Promise.resolve());
   const focusNext = useRef<string | null>(null);
+  const revealCell = useRef<((cell: string) => boolean) | null>(null);
+  const [, lookAgain] = useState(0);
   const selectNext = useRef(false);
   const typing = useRef<{ scenario: string | null; cell: string | null; text: string }>({ scenario: null, cell: null, text: '' });
   const stayOpen = useRef(false);
@@ -444,6 +447,9 @@ export function App() {
       }
       focusNext.current = null;
       selectNext.current = false;
+    } else if (revealCell.current?.(target)) {
+      // The row was off the screen and not drawn. It will be on the next pass.
+      lookAgain((n) => n + 1);
     }
   });
 
@@ -494,12 +500,12 @@ export function App() {
     if (!stayOpen.current) fn();
   };
 
-  const goDeviation = (id: string, inNode?: string) => {
+  const goDeviation = (id: string, inNode?: string, wholeNode = false) => {
     flush();
     setView('hazop');
     if (inNode) setNodeId(inNode);
     setDeviationId(id);
-    setAllDeviationsView(false);
+    setSheetScope((cur) => (wholeNode && cur === 'node' ? cur : 'deviation'));
     setActiveScenarioId(null);
     setSelectedFieldId(null);
     setRestored(null);
@@ -517,7 +523,7 @@ export function App() {
       });
     }
   };
-  const goNode = (id: string) => goDeviation(index.childrenOf(id)[0]?.id ?? '', id);
+  const goNode = (id: string) => goDeviation(index.childrenOf(id)[0]?.id ?? '', id, true);
   const goView = (next: View) => {
     flush();
     setRestored(null);
@@ -1181,9 +1187,14 @@ export function App() {
         { name: 'Move consequence up', keys: 'Alt+Shift+Up', run: () => onActiveScenario((id) => ({ do: 'move', id, by: -1 })) },
         { name: 'Move consequence down', keys: 'Alt+Shift+Down', run: () => onActiveScenario((id) => ({ do: 'move', id, by: 1 })) },
         {
-          name: allDeviationsView ? 'Exit view all deviations' : 'View all deviations (whole workbook)',
+          name: sheetScope === 'study' ? 'Exit view all deviations' : 'View all deviations (whole workbook)',
           keywords: 'all deviations workbook sheet nodes combine',
-          run: () => setAllDeviationsView((v) => !v),
+          run: toggleWholeStudy,
+        },
+        {
+          name: sheetScope === 'node' ? 'Exit this node only' : 'View this node only (all its deviations)',
+          keywords: 'node deviations one sheet combine',
+          run: () => setSheetScope((cur) => (cur === 'node' ? 'deviation' : 'node')),
         },
         { name: 'Merge rows with the same cause', keywords: 'dedupe duplicate combine subrows sub-rows', run: openMergeDuplicates },
         {
@@ -1235,7 +1246,7 @@ export function App() {
                 'View all deviations (whole workbook)',
                 () => {
                   goView('hazop');
-                  setAllDeviationsView(true);
+                  setSheetScope('study');
                 },
                 undefined,
                 'all deviations workbook sheet nodes combine',
@@ -1404,6 +1415,7 @@ export function App() {
     copiedSlice, onCopySlice: setCopiedSlice,
     copiedCell, onCopyCell: setCopiedCell,
     copiedCause, onCopyCause: setCopiedCause,
+    revealRef: revealCell,
     parkingLot: sessionsData.parkingLot,
     onParkCell: (target: ParkCellTarget) => { setParkCellTarget(target); setQuickParkingOpen(true); },
     onOpenParkingLot: () => setPsiDrawerOpen(true),
@@ -1532,14 +1544,13 @@ export function App() {
                 deviationId={deviation?.id ?? ''} onNode={goNode} onDeviation={goDeviation}
                 onAddNode={newNode} onAddDeviation={newDeviation}
                 onSetDeviationStatus={handleSetDeviationStatus}
-                viewAllDeviations={allDeviationsView}
-                onToggleViewAllDeviations={() => setAllDeviationsView((v) => !v)}
+                viewAllDeviations={sheetScope === 'study'}
+                onToggleViewAllDeviations={toggleWholeStudy}
               />
               {deviation ? (
                 <Sheet
                   {...sheetProps} node={node} deviation={deviation}
-                  viewAllDeviations={allDeviationsView}
-                  onToggleViewAllDeviations={() => setAllDeviationsView((v) => !v)}
+                  scope={sheetScope} onScope={setSheetScope}
                 />
               ) : (
                 <main className="welcome">

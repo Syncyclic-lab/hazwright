@@ -286,6 +286,11 @@
   padding-bottom: $spacing-13;
   // Keeps a box reached with Shift+Tab clear of the column titles.
   scroll-padding-top: $spacing-08;
+
+  // useRowWindow.ts keeps the place itself, because not every web view can.
+  &.is-windowed {
+    overflow-anchor: none;
+  }
 }
 
 .node-banner {

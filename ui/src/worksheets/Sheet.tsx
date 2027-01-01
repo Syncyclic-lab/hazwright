@@ -3,14 +3,17 @@
 // of the cause via rowSpan; Consequence, ratings, safeguards, recommendations, LOPA, and
 // right-hand columns belong to each sub-row.
 import {
+  Fragment,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ClipboardEvent as ReactClipboardEvent,
   type KeyboardEvent,
   type MouseEvent,
+  type MutableRefObject,
 } from 'react';
 import type { Action } from '../study/api';
 import { planBulkCopy, planBulkMove, planBulkReview, selectRange, toggleSelect } from './bulk';
@@ -42,7 +45,8 @@ import {
   type ProceedingSlice,
 } from './scenario-copy';
 import type { ParkingLotItem } from '../study/session-log';
-import { buildConsequenceCatalog, buildSheetRows, neighbourCause } from './sheet-model';
+import { blockOfCell } from './row-window';
+import { buildConsequenceCatalog, buildSheetRows, neighbourCause, type SheetCauseGroup } from './sheet-model';
 import type { TagCatalogEntry } from '../study/tags';
 import { withoutLeadingNumber } from './tree';
 import { Button, Dialog } from '../shared/ui';
@@ -61,13 +65,15 @@ import {
   type LiveCtx,
   type ParkCellTarget,
   type SelectedSheetCell,
+  type SheetScope,
   type Stage,
   type SubRowLinked,
 } from './sheet/types';
 import { useConsequenceDrag } from './sheet/useConsequenceDrag';
+import { useRowWindow, type Block } from './sheet/useRowWindow';
 import './hazop-rows.scss';
 
-export type { CellClipboard, CopiedCause, CopiedConsequence, Edits, ParkCellTarget, SelectedSheetCell };
+export type { CellClipboard, CopiedCause, CopiedConsequence, Edits, ParkCellTarget, SelectedSheetCell, SheetScope };
 
 type Props = {
   entries: Entries;
@@ -79,8 +85,10 @@ type Props = {
   restored: Draft | null;
   edits: Edits;
   tagCatalog?: TagCatalogEntry[];
-  viewAllDeviations?: boolean;
-  onToggleViewAllDeviations?: () => void;
+  scope?: SheetScope;
+  onScope?: (scope: SheetScope) => void;
+  /** Set to a function that draws the row of a box that is off the screen. True when it will now be there. */
+  revealRef?: MutableRefObject<((cell: string) => boolean) | null>;
   copiedConsequence?: CopiedConsequence | null;
   onCopyConsequence?: (item: CopiedConsequence | null) => void;
   copiedSlice?: ProceedingSlice | null;
@@ -97,6 +105,21 @@ type Props = {
   onOpenMergeDuplicates?: () => void;
 };
 
+type Section = {
+  node: Entry;
+  nodeIndex: number;
+  isFirstDevOfNode: boolean;
+  deviation: Entry;
+  devIndex: number;
+  groups: SheetCauseGroup[];
+};
+
+/** One piece of the sheet: a heading band, a cause with its consequences, or an "add cause" row. */
+type SheetBlock = Block & { section: Section } & (
+    | { kind: 'node-band' | 'band' | 'add' }
+    | { kind: 'cause'; group: SheetCauseGroup; causeIndex: number }
+  );
+
 export function Sheet(props: Props) {
   const { entries, index, node, deviation, setup, matrix, restored, edits } = props;
   const deviations = index.childrenOf(node.id);
@@ -104,12 +127,12 @@ export function Sheet(props: Props) {
   const devAt = deviations.findIndex((d) => d.id === deviation.id);
   const saved = (cell: string) => (restored?.cell === cell ? restored.text : undefined);
 
-  const [localViewAll, setLocalViewAll] = useState(false);
-  const viewAll = props.onToggleViewAllDeviations ? Boolean(props.viewAllDeviations) : localViewAll;
-  const toggleViewAll = () => {
-    if (props.onToggleViewAllDeviations) props.onToggleViewAllDeviations();
-    else setLocalViewAll((v) => !v);
-  };
+  const [localScope, setLocalScope] = useState<SheetScope>('deviation');
+  const scope = props.onScope ? (props.scope ?? 'deviation') : localScope;
+  const setScope = props.onScope ?? setLocalScope;
+  /** More than one deviation is on the sheet, so each has a heading band. */
+  const multi = scope !== 'deviation';
+  const toggleScope = (to: SheetScope) => setScope(scope === to ? 'deviation' : to);
 
   const [localCopiedConsequence, setLocalCopiedConsequence] = useState<CopiedConsequence | null>(null);
   const [localCopiedSlice, setLocalCopiedSlice] = useState<ProceedingSlice | null>(null);
@@ -158,6 +181,7 @@ export function Sheet(props: Props) {
   } | null>(null);
 
   const tableRef = useRef<HTMLTableElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const workbenchRef = useRef<HTMLElement | null>(null);
   const consequenceCatalog = useMemo(() => buildConsequenceCatalog(entries), [entries]);
 
@@ -175,30 +199,28 @@ export function Sheet(props: Props) {
     [index],
   );
 
-  const sections = useMemo(() => {
-    if (viewAll) {
-      return index.nodes.flatMap((n, ni) =>
-        index.childrenOf(n.id).map((d, di) => ({
-          node: n,
-          nodeIndex: ni,
-          isFirstDevOfNode: di === 0,
-          deviation: d,
-          devIndex: di,
-          groups: buildSheetRows(index, entries, ni + 1, di + 1, d.id),
-        })),
-      );
-    }
-    return [
-      {
-        node,
-        nodeIndex: nodeAt,
-        isFirstDevOfNode: false,
-        deviation,
-        devIndex: devAt,
-        groups: buildSheetRows(index, entries, nodeAt + 1, devAt + 1, deviation.id),
-      },
-    ];
-  }, [viewAll, index, node, nodeAt, deviation, devAt, entries]);
+  // Moving to another deviation must not rebuild a sheet that shows them all.
+  const onlyNode = scope === 'study' ? null : node;
+  const onlyDeviation = scope === 'deviation' ? deviation : null;
+  const sections = useMemo<Section[]>(
+    () =>
+      index.nodes.flatMap((n, ni) =>
+        onlyNode && n.id !== onlyNode.id
+          ? []
+          : index
+              .childrenOf(n.id)
+              .map((d, di) => ({ deviation: d, devIndex: di }))
+              .filter((x) => !onlyDeviation || x.deviation.id === onlyDeviation.id)
+              .map((x) => ({
+                ...x,
+                node: n,
+                nodeIndex: ni,
+                isFirstDevOfNode: x.devIndex === 0,
+                groups: buildSheetRows(index, entries, ni + 1, x.devIndex + 1, x.deviation.id),
+              })),
+      ),
+    [onlyNode, onlyDeviation, index, entries],
+  );
 
   const groupEntries = useMemo(
     () =>
@@ -500,11 +522,12 @@ export function Sheet(props: Props) {
     setAnchorRow(null);
     setPastePlan(null);
     setRightClick(null);
-    if (!viewAll) {
+    if (!multi) {
       setSelectedCell(null);
       setEditingCell(null);
     }
-  }, [deviation.id, node.id, viewAll]);
+    // Choosing a cell in another deviation keeps the ticked rows while both are on the sheet.
+  }, [multi, onlyDeviation?.id, onlyNode?.id, scope]);
 
   const anchorRef = useRef<string | null>(null);
   anchorRef.current = anchorRow;
@@ -615,6 +638,41 @@ export function Sheet(props: Props) {
   );
 
   const { dragScenarioId, dropHint, onPointerDownScenario } = useConsequenceDrag(tableRef, ctxRef);
+
+  const blocks = useMemo<SheetBlock[]>(
+    () =>
+      sections.flatMap((section): SheetBlock[] => {
+        const dev = section.deviation.id;
+        return [
+          ...(scope === 'study' && index.nodes.length > 1 && section.isFirstDevOfNode
+            ? [{ kind: 'node-band' as const, key: `node-band:${section.node.id}`, rows: 0, section }]
+            : []),
+          ...(multi ? [{ kind: 'band' as const, key: `band:${dev}`, rows: 0, section }] : []),
+          ...section.groups.map((group, causeIndex) => ({
+            kind: 'cause' as const,
+            key: group.cause.id,
+            rows: group.rows.length,
+            section,
+            group,
+            causeIndex,
+          })),
+          { kind: 'add' as const, key: `add:${dev}`, rows: 0, section },
+        ];
+      }),
+    [sections, scope, multi, index],
+  );
+  const { pieces, windowed, onFocus: onSheetFocus, reveal } = useRowWindow(scrollRef, blocks, [
+    selectedCell?.causeId ?? null,
+    dragScenarioId ? blockOfCell(dragScenarioId, entries) : null,
+  ]);
+  const { revealRef } = props;
+  useLayoutEffect(() => {
+    if (!revealRef) return;
+    revealRef.current = (cell) => reveal(blockOfCell(cell, entries));
+    return () => {
+      revealRef.current = null;
+    };
+  });
 
   const toggleRow = useCallback((id: string, shiftKey: boolean) => {
     if (shiftKey && anchorRef.current) {
@@ -908,6 +966,158 @@ export function Sheet(props: Props) {
     if (clear) clearSelection();
   };
 
+  const drawBlock = (block: SheetBlock) => {
+    const sec = block.section;
+    const secNode = sec.node;
+    const secDev = sec.deviation;
+    if (block.kind === 'node-band') {
+      return (
+        <tbody key={block.key} data-block={block.key} className="node-band" data-node-band={secNode.id}>
+          <tr>
+            <td colSpan={columns.length + 2}>
+              <div className="node-band-row">
+                <strong className="node-band-title">
+                  Node {sec.nodeIndex + 1}: {withoutLeadingNumber(secNode.text) || 'Unnamed node'}
+                </strong>
+                {secNode.detail && <span className="node-band-intent">{secNode.detail}</span>}
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      );
+    }
+    if (block.kind === 'band') {
+      const secStatus = deviationStatusOf(secDev);
+      return (
+        <tbody key={block.key} data-block={block.key} className="deviation-band" data-deviation-band={secDev.id} data-node-id={secNode.id}>
+          <tr>
+            <td colSpan={columns.length + 2}>
+              <div className="dev-band-row">
+                <strong className="dev-band-title">
+                  {sec.nodeIndex + 1}.{sec.devIndex + 1} {secDev.text || 'Unnamed deviation'}
+                </strong>
+                {scope === 'study' && index.nodes.length > 1 && (
+                  <span className="dev-band-node" title={secNode.text || undefined}>
+                    {withoutLeadingNumber(secNode.text) || `Node ${sec.nodeIndex + 1}`}
+                  </span>
+                )}
+                <span className="dev-band-meta">
+                  {secStatus
+                    ? DEVIATION_STATUS_LABELS[secStatus]
+                    : causeCountLabel(
+                        sec.groups.filter((g) => !g.isBlank).length,
+                        sec.groups.reduce((sum, g) => sum + (g.isBlank ? 0 : g.rows.length), 0),
+                      )}
+                </span>
+                {copiedCause && (
+                  <Button
+                    kind="subtle"
+                    className="dev-band-paste"
+                    onClick={() => pasteFullCause(secDev.id, null)}
+                  >
+                    Paste cause here
+                  </Button>
+                )}
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      );
+    }
+    if (block.kind === 'cause') {
+      const { group, causeIndex } = block;
+      const groupRestored =
+        restored &&
+        (restored.cell.startsWith(`${group.cause.id}:`) ||
+          group.rows.some(({ scenario: s }) => {
+            const linked = linkedByScenario.get(s.id);
+            return (
+              restored.cell.startsWith(`${s.id}:`) ||
+              restored.cell.endsWith(`:${s.id}`) ||
+              linked?.safeguards.some(({ link, item }) => restored.cell === `${link.id}:${item.id}`) ||
+              linked?.recommendations.some(({ link, item }) => restored.cell === `${link.id}:${item.id}`)
+            );
+          }))
+          ? restored
+          : null;
+      return (
+        <CauseGroupRows
+          key={group.cause.id}
+          group={group}
+          deviationId={secDev.id}
+          causeIndex={causeIndex}
+          totalCauses={sec.groups.length}
+          isSelected={selected.has(group.cause.id)}
+          selectedCellId={selectedCell?.cell ?? null}
+          editingCellId={editingCell}
+          hasCopiedConsequence={Boolean(copiedConsequence)}
+          dragScenarioId={dragScenarioId}
+          dropHint={dropHint}
+          pillsByScenario={pills}
+          linkedByScenario={linkedByScenario}
+          parkedByCell={parkedByCell}
+          restored={groupRestored}
+          columns={columns}
+          mergedColIds={mergedColIds}
+          stripColIndex={stripColIndex}
+          stageByCol={stageByCol}
+          matrix={matrix}
+          lopaTarget={lopaTarget}
+          nodeId={secNode.id}
+          tagCatalog={props.tagCatalog}
+          hasBowtie={hasBowtie}
+          liveUsage={liveUsage}
+          consequenceUsage={consequenceUsage}
+          ctxRef={ctxRef}
+          onSelectCell={selectCell}
+          onStartEdit={startEdit}
+          onExitEdit={exitEdit}
+          onNavigateGrid={navigateGrid}
+          onPointerDownScenario={onPointerDownScenario}
+          onToggleRow={toggleRow}
+          onContextMenu={openRowMenu}
+        />
+      );
+    }
+    const secAddBox = `add:cause:${secDev.id}`;
+    return (
+      <tbody key={block.key} data-block={block.key} className="add-cause-body">
+        <tr>
+          <td className="row-select" />
+          <td className="row-head">
+            <div className="row-strip">
+              <button type="button" tabIndex={-1} className="plain" onMouseDown={hold} onClick={() => addCauseIn(secDev.id)}>
+                + Add cause
+              </button>
+            </div>
+          </td>
+          {columns.map((col, i) => (
+            <td key={col.id} data-label={col.name} className={i < 2 ? 'under-strip' : undefined}>
+              {col.id === 'cause' && (
+                <Cell
+                  key={secAddBox}
+                  isAdd
+                  cell={secAddBox}
+                  label={multi ? `Add cause to ${secDev.text || 'deviation'}` : 'Add cause'}
+                  placeholder="Type a new cause"
+                  value=""
+                  restored={saved(secAddBox)}
+                  tagCatalog={props.tagCatalog}
+                  preferredNodeId={secNode.id}
+                  onCommit={(t) =>
+                    t.trim() && ctxRef.current.edits.addCause(secDev.id, null, t, (s, c) => boxAfterCause(all, s, c))
+                  }
+                  onDraft={(c, t) => ctxRef.current.edits.draft(c, t)}
+                  onFocusText={(t) => ctxRef.current.edits.typing(null, t, secAddBox)}
+                />
+              )}
+            </td>
+          ))}
+        </tr>
+      </tbody>
+    );
+  };
+
   const selectedColName = selectedCell
     ? columns.find((c) => c.id === selectedCell.columnId)?.name ?? selectedCell.columnId
     : '';
@@ -930,11 +1140,13 @@ export function Sheet(props: Props) {
         intent={headerCell(`${node.id}:detail`, 'Design intent', node.detail, (t) => ctxRef.current.edits.setText(node.id, 'detail', t))}
         fields={nodeFields.map((f) => ({ id: f.id, name: f.name, box: headerOwn(f, node, `${node.id}:col:${f.id}`) }))}
         deviation={
-          viewAll ? (
+          multi ? (
             <span className="banner-all-devs">
-              {index.nodes.length > 1
-                ? `All ${totalWorkbookDevs} deviations (${index.nodes.length} nodes)`
-                : `All ${deviations.length} deviations`}
+              {scope === 'node'
+                ? `All ${plural(deviations.length, 'deviation')} of this node`
+                : index.nodes.length > 1
+                  ? `All ${totalWorkbookDevs} deviations (${index.nodes.length} nodes)`
+                  : `All ${deviations.length} deviations`}
             </span>
           ) : (
             headerCell(`${deviation.id}:text`, 'Deviation', deviation.text, (t) => ctxRef.current.edits.setText(deviation.id, 'text', t))
@@ -942,20 +1154,30 @@ export function Sheet(props: Props) {
         }
         tally={tallyText}
         nodeMenu={<Menu label="Node" items={[...placeItems(node.id, nodeAt, index.nodes.length, 'node', edits)]} />}
-        deviationMenu={viewAll ? null : <Menu label="This deviation" items={deviationMenuItems} />}
+        deviationMenu={multi ? null : <Menu label="This deviation" items={deviationMenuItems} />}
         deviationExtra={
-          <Button
-            className="all-devs-toggle"
-            aria-pressed={viewAll}
-            title={
-              viewAll
-                ? 'Return to single deviation view'
-                : 'View all deviations across the entire workbook on one sheet'
-            }
-            onClick={toggleViewAll}
-          >
-            {viewAll ? `All deviations (${totalWorkbookDevs})` : 'View all deviations'}
-          </Button>
+          <>
+            <Button
+              className="all-devs-toggle"
+              aria-pressed={scope === 'study'}
+              title={
+                scope === 'study'
+                  ? 'Return to single deviation view'
+                  : 'View all deviations across the entire workbook on one sheet'
+              }
+              onClick={() => toggleScope('study')}
+            >
+              {scope === 'study' ? `All deviations (${totalWorkbookDevs})` : 'View all deviations'}
+            </Button>
+            <Button
+              className="all-devs-toggle node-devs-toggle"
+              aria-pressed={scope === 'node'}
+              title={scope === 'node' ? 'Return to single deviation view' : 'View every deviation of this node on one sheet'}
+              onClick={() => toggleScope('node')}
+            >
+              This node only
+            </Button>
+          </>
         }
         preview={preview}
         mustOpen={folds.includes(restored?.cell ?? '')}
@@ -1149,8 +1371,8 @@ export function Sheet(props: Props) {
           </Button>
         </div>
       )}
-      <div className="sheet-scroll" onPaste={handlePaste}>
-        <table ref={tableRef} className="sheet" style={{ minWidth: tableWidth + 28 }}>
+      <div ref={scrollRef} className={windowed ? 'sheet-scroll is-windowed' : 'sheet-scroll'} onPaste={handlePaste}>
+        <table ref={tableRef} className="sheet" onFocus={onSheetFocus} style={{ minWidth: tableWidth + 28 }}>
           <colgroup>
             <col style={{ width: 28 }} />
             <col style={{ width: HEAD_WIDTH }} />
@@ -1176,153 +1398,20 @@ export function Sheet(props: Props) {
               ))}
             </tr>
           </thead>
-          {sections.map((sec) => {
-            const secNode = sec.node;
-            const secDev = sec.deviation;
-            const secAddBox = `add:cause:${secDev.id}`;
-            const secStatus = deviationStatusOf(secDev);
-            return [
-              viewAll && index.nodes.length > 1 && sec.isFirstDevOfNode && (
-                <tbody key={`node-band:${secNode.id}`} className="node-band" data-node-band={secNode.id}>
-                  <tr>
-                    <td colSpan={columns.length + 2}>
-                      <div className="node-band-row">
-                        <strong className="node-band-title">
-                          Node {sec.nodeIndex + 1}: {withoutLeadingNumber(secNode.text) || 'Unnamed node'}
-                        </strong>
-                        {secNode.detail && <span className="node-band-intent">{secNode.detail}</span>}
-                      </div>
-                    </td>
-                  </tr>
-                </tbody>
-              ),
-              viewAll && (
-                <tbody key={`band:${secDev.id}`} className="deviation-band" data-deviation-band={secDev.id} data-node-id={secNode.id}>
-                  <tr>
-                    <td colSpan={columns.length + 2}>
-                      <div className="dev-band-row">
-                        <strong className="dev-band-title">
-                          {sec.nodeIndex + 1}.{sec.devIndex + 1} {secDev.text || 'Unnamed deviation'}
-                        </strong>
-                        {index.nodes.length > 1 && (
-                          <span className="dev-band-node" title={secNode.text || undefined}>
-                            {withoutLeadingNumber(secNode.text) || `Node ${sec.nodeIndex + 1}`}
-                          </span>
-                        )}
-                        <span className="dev-band-meta">
-                          {secStatus
-                            ? DEVIATION_STATUS_LABELS[secStatus]
-                            : causeCountLabel(
-                                sec.groups.filter((g) => !g.isBlank).length,
-                                sec.groups.reduce((sum, g) => sum + (g.isBlank ? 0 : g.rows.length), 0),
-                              )}
-                        </span>
-                        {copiedCause && (
-                          <Button
-                            kind="subtle"
-                            className="dev-band-paste"
-                            onClick={() => pasteFullCause(secDev.id, null)}
-                          >
-                            Paste cause here
-                          </Button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                </tbody>
-              ),
-              ...sec.groups.map((group, causeIndex) => {
-                const groupRestored =
-                  restored &&
-                  (restored.cell.startsWith(`${group.cause.id}:`) ||
-                    group.rows.some(({ scenario: s }) => {
-                      const linked = linkedByScenario.get(s.id);
-                      return (
-                        restored.cell.startsWith(`${s.id}:`) ||
-                        restored.cell.endsWith(`:${s.id}`) ||
-                        linked?.safeguards.some(({ link, item }) => restored.cell === `${link.id}:${item.id}`) ||
-                        linked?.recommendations.some(({ link, item }) => restored.cell === `${link.id}:${item.id}`)
-                      );
-                    }))
-                    ? restored
-                    : null;
-                return (
-                  <CauseGroupRows
-                    key={group.cause.id}
-                    group={group}
-                    deviationId={secDev.id}
-                    causeIndex={causeIndex}
-                    totalCauses={sec.groups.length}
-                    isSelected={selected.has(group.cause.id)}
-                    selectedCellId={selectedCell?.cell ?? null}
-                    editingCellId={editingCell}
-                    hasCopiedConsequence={Boolean(copiedConsequence)}
-                    dragScenarioId={dragScenarioId}
-                    dropHint={dropHint}
-                    pillsByScenario={pills}
-                    linkedByScenario={linkedByScenario}
-                    parkedByCell={parkedByCell}
-                    restored={groupRestored}
-                    columns={columns}
-                    mergedColIds={mergedColIds}
-                    stripColIndex={stripColIndex}
-                    stageByCol={stageByCol}
-                    matrix={matrix}
-                    lopaTarget={lopaTarget}
-                    nodeId={secNode.id}
-                    tagCatalog={props.tagCatalog}
-                    hasBowtie={hasBowtie}
-                    liveUsage={liveUsage}
-                    consequenceUsage={consequenceUsage}
-                    ctxRef={ctxRef}
-                    onSelectCell={selectCell}
-                    onStartEdit={startEdit}
-                    onExitEdit={exitEdit}
-                    onNavigateGrid={navigateGrid}
-                    onPointerDownScenario={onPointerDownScenario}
-                    onToggleRow={toggleRow}
-                    onContextMenu={openRowMenu}
-                  />
-                );
-              }),
-              <tbody key={`add:${secDev.id}`} className="add-cause-body">
-                <tr>
-                  <td className="row-select" />
-                  <td className="row-head">
-                    <div className="row-strip">
-                      <button type="button" tabIndex={-1} className="plain" onMouseDown={hold} onClick={() => addCauseIn(secDev.id)}>
-                        + Add cause
-                      </button>
-                    </div>
-                  </td>
-                  {columns.map((col, i) => (
-                    <td key={col.id} data-label={col.name} className={i < 2 ? 'under-strip' : undefined}>
-                      {col.id === 'cause' && (
-                        <Cell
-                          key={secAddBox}
-                          isAdd
-                          cell={secAddBox}
-                          label={viewAll ? `Add cause to ${secDev.text || 'deviation'}` : 'Add cause'}
-                          placeholder="Type a new cause"
-                          value=""
-                          restored={saved(secAddBox)}
-                          tagCatalog={props.tagCatalog}
-                          preferredNodeId={secNode.id}
-                          onCommit={(t) =>
-                            t.trim() && ctxRef.current.edits.addCause(secDev.id, null, t, (s, c) => boxAfterCause(all, s, c))
-                          }
-                          onDraft={(c, t) => ctxRef.current.edits.draft(c, t)}
-                          onFocusText={(t) => ctxRef.current.edits.typing(null, t, secAddBox)}
-                        />
-                      )}
-                    </td>
-                  ))}
+          {pieces.map((piece) => {
+            if ('at' in piece) return drawBlock(blocks[piece.at]!);
+            const gap = (
+              <tbody className="sheet-gap" aria-hidden="true">
+                <tr style={{ height: piece.gap }}>
+                  <td colSpan={columns.length + 2} />
                 </tr>
-              </tbody>,
-            ];
+              </tbody>
+            );
+            // An even number of left-out parts is stood in for by two, so that the striped rows keep their stripes.
+            return <Fragment key={`gap:${blocks[piece.after]?.key ?? 'end'}`}>{gap}{piece.skipped % 2 === 0 && <tbody />}</Fragment>;
           })}
         </table>
-        {!viewAll && realCauses === 0 && (
+        {!multi && realCauses === 0 && (
           <div className={devStatus ? 'empty-deviation-bar resolved' : 'empty-deviation-bar'} role="region" aria-label="Deviation status">
             {devStatus ? (
               <>
