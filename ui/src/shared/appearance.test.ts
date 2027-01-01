@@ -107,7 +107,7 @@ describe('appearance (Gate 5 A22)', () => {
     const html = renderToStaticMarkup(
       createElement(AppearanceTab, {
         entries: toEntries([]),
-        send: () => {},
+        send: () => {}, change: () => {},
         files: { saveMatrix: () => {}, loadMatrix: () => {} },
       }),
     );

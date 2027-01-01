@@ -3,6 +3,7 @@ import { toEntries } from '../study/model';
 import {
   computePrepReadiness,
   defaultPrepData,
+  editPrepAction,
   parsePrepData,
   PREP_ID,
   PREP_NODE_CONDITIONS_KEY,
@@ -131,5 +132,13 @@ describe('prep (Gate 5 A23)', () => {
     };
     expect(readPrepNodeValue(realNode, byName, 'drawing')).toBe('REAL-PID-01');
     expect(readPrepNodeValue(realNode, byName, 'conditions')).toBe('250 psig / 180 F');
+  });
+
+  it('keeps both of two quick changes: each is made to the latest record', () => {
+    const at = (json: string) => toEntries([{ id: PREP_ID, kind: 'setup', parent: null, item: null, position: 0, text: 'prep', detail: json, values: {} }]);
+    const tick = (id: string) => (entries: ReturnType<typeof at>) =>
+      at(editPrepAction(entries, (p) => ({ readyChecklist: p.readyChecklist.map((x) => (x.id === id ? { ...x, done: true } : x)) })).json);
+    const both = tick('rdy-nodes')(tick('rdy-scope')(at('{}')));
+    expect(prepOf(both).readyChecklist.filter((x) => x.done).map((x) => x.id)).toEqual(['rdy-scope', 'rdy-nodes']);
   });
 });

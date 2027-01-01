@@ -199,6 +199,12 @@ export const setPrepAction = (data: PrepData) => ({
   json: JSON.stringify(data),
 });
 
+/** One change to the prep record in `latest`. What the change does not name stays as it is there. */
+export function editPrepAction(latest: Entries, edit: (prep: PrepData) => Partial<PrepData>) {
+  const prep = prepOf(latest);
+  return setPrepAction({ ...prep, ...edit(prep) });
+}
+
 export const PREP_NODE_PID_KEY = 'prep.pids';
 export const PREP_NODE_CONDITIONS_KEY = 'prep.conditions';
 

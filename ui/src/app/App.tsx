@@ -310,19 +310,28 @@ export function App() {
     [applyInQueue, clearTransientNotice, draftCopy, run],
   );
 
-  const updateSection = useCallback(
-    (section: SectionName, buildJson: (curEntries: Entries) => string | null, after?: (patch: Patch) => void) => {
+  /** Builds the action when its turn comes, from the study as it is then, so two quick changes both stay. */
+  const change = useCallback(
+    (build: (curEntries: Entries) => Action | null, after?: (patch: Patch) => void) => {
       setRestored(null);
       draftCopy.cancel();
       run(async () => {
-        const curEntries = studyRef.current?.entries ?? entriesRef.current;
-        const json = buildJson(curEntries);
-        if (json === null) return;
+        const action = build(studyRef.current?.entries ?? entriesRef.current);
+        if (!action) return;
         clearTransientNotice();
-        await applyInQueue({ do: 'setSection', section, json }, after);
+        await applyInQueue(action, after);
       });
     },
     [applyInQueue, clearTransientNotice, draftCopy, run],
+  );
+
+  const updateSection = useCallback(
+    (section: SectionName, buildJson: (curEntries: Entries) => string | null, after?: (patch: Patch) => void) =>
+      change((curEntries) => {
+        const json = buildJson(curEntries);
+        return json === null ? null : { do: 'setSection', section, json };
+      }, after),
+    [change],
   );
 
   // Before the new screen is painted, so that it does not jump up as the message goes.
@@ -1510,7 +1519,7 @@ export function App() {
         ))}
       </div>
       {view === 'setup' ? (
-        <Setup first={setupTab} entries={study.entries} send={send} files={files} onOpenPidStudio={() => goView('pid')} />
+        <Setup first={setupTab} entries={study.entries} send={send} change={change} files={files} onOpenPidStudio={() => goView('pid')} />
       ) : view === 'report' ? (
         <ReportScreen entries={study.entries} title={study.title} send={send} onExportStudy={saveCopy} onOpenQuality={() => goView('quality')}
           qualityNote={audit && audit.counts.error + audit.counts.warning > 0 ? qualitySummaryText(audit.counts).replace(/^Quality:\s*/i, '') : undefined} />

@@ -9,15 +9,18 @@ import { buildIndex, DEFAULT_DEVIATIONS } from '../study/model';
 import { pidStudioOf } from '../pid/pid-studio';
 import {
   computePrepReadiness,
+  editPrepAction,
   PREP_NODE_CONDITIONS_KEY,
   PREP_NODE_PID_KEY,
   prepNodeField,
   prepOf,
   readPrepNodeValue,
-  setPrepAction,
   type PrepData,
+  type PrepPsiItem,
   type PriorItemKind,
   type PriorItemStatus,
+  type PriorPhaItem,
+  type PrepTeamMember,
   type PsiStatus,
 } from './prep';
 import {
@@ -31,7 +34,7 @@ import { SettingsExpander, SettingsGroup } from '../shared/SettingsCard';
 import type { SetupProps } from './Setup';
 import { Button } from '../shared/ui';
 
-export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
+export function PrepWorkTab({ entries, send, change, onOpenPidStudio }: SetupProps) {
   const prep = useMemo(() => prepOf(entries), [entries]);
   const index = useMemo(() => buildIndex(entries), [entries]);
   const hazop = useMemo(() => hazopOf(entries), [entries]);
@@ -62,8 +65,11 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
   // Toast note inside prep tab
   const [note, setNote] = useState('');
 
-  const savePrep = (next: PrepData) => send(setPrepAction(next));
-  const patchPrep = (part: Partial<PrepData>) => savePrep({ ...prep, ...part });
+  /** One change to the prep record as it is when the change is saved, not as it was last drawn. */
+  const patchPrep = (edit: (latest: PrepData) => Partial<PrepData>) => change((latest) => editPrepAction(latest, edit));
+  const saveText = (field: 'scope' | 'boundaries' | 'operatingModes', text: string) => patchPrep(() => ({ [field]: text }));
+  const patchPsi = (id: string, part: Partial<PrepPsiItem>) =>
+    patchPrep((p) => ({ psiChecklist: p.psiChecklist.map((x) => (x.id === id ? { ...x, ...part } : x)) }));
 
   const ensureNodeFieldId = (kind: 'drawing' | 'conditions'): string => {
     const existing = kind === 'drawing' ? drawingField : conditionsField;
@@ -198,7 +204,7 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
                 placeholder="e.g. Full HAZOP + LOPA of Unit 100 Gas Compression & Suction Drum V-101..."
                 defaultValue={prep.scope}
                 key={`scope:${prep.scope}`}
-                onBlur={(e) => e.target.value !== prep.scope && patchPrep({ scope: e.target.value })}
+                onBlur={(e) => e.target.value !== prep.scope && saveText('scope', e.target.value)}
               />
             </label>
             <label>
@@ -209,7 +215,7 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
                 placeholder="e.g. From inlet ESD valve XV-101 flange to compressor K-101 discharge check valve..."
                 defaultValue={prep.boundaries}
                 key={`bounds:${prep.boundaries}`}
-                onBlur={(e) => e.target.value !== prep.boundaries && patchPrep({ boundaries: e.target.value })}
+                onBlur={(e) => e.target.value !== prep.boundaries && saveText('boundaries', e.target.value)}
               />
             </label>
             <label className="prep-span-2">
@@ -220,7 +226,7 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
                 placeholder="Normal operation, Startup, Shutdown, Turnaround, Emergency"
                 defaultValue={prep.operatingModes}
                 key={`modes:${prep.operatingModes}`}
-                onBlur={(e) => e.target.value !== prep.operatingModes && patchPrep({ operatingModes: e.target.value })}
+                onBlur={(e) => e.target.value !== prep.operatingModes && saveText('operatingModes', e.target.value)}
               />
             </label>
           </div>
@@ -403,11 +409,7 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
                         aria-label={`PSI status for ${item.label}`}
                         value={item.status}
                         onChange={(e) =>
-                          patchPrep({
-                            psiChecklist: prep.psiChecklist.map((x) =>
-                              x.id === item.id ? { ...x, status: e.target.value as PsiStatus } : x,
-                            ),
-                          })
+                          patchPsi(item.id, { status: e.target.value as PsiStatus })
                         }
                       >
                         <option value="pending">Pending</option>
@@ -425,11 +427,7 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
                         key={`ref:${item.id}:${item.refDoc}`}
                         onBlur={(e) =>
                           e.target.value !== item.refDoc &&
-                          patchPrep({
-                            psiChecklist: prep.psiChecklist.map((x) =>
-                              x.id === item.id ? { ...x, refDoc: e.target.value } : x,
-                            ),
-                          })
+                          patchPsi(item.id, { refDoc: e.target.value })
                         }
                       />
                     </td>
@@ -442,11 +440,7 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
                         key={`own:${item.id}:${item.owner}`}
                         onBlur={(e) =>
                           e.target.value !== item.owner &&
-                          patchPrep({
-                            psiChecklist: prep.psiChecklist.map((x) =>
-                              x.id === item.id ? { ...x, owner: e.target.value } : x,
-                            ),
-                          })
+                          patchPsi(item.id, { owner: e.target.value })
                         }
                       />
                     </td>
@@ -472,12 +466,8 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
             onSubmit={(e) => {
               e.preventDefault();
               if (!psiLabel.trim()) return;
-              patchPrep({
-                psiChecklist: [
-                  ...prep.psiChecklist,
-                  { id: newId(), label: psiLabel.trim(), status: 'pending', refDoc: '', owner: '', notes: '' },
-                ],
-              });
+              const added: PrepPsiItem = { id: newId(), label: psiLabel.trim(), status: 'pending', refDoc: '', owner: '', notes: '' };
+              patchPrep((p) => ({ psiChecklist: [...p.psiChecklist, added] }));
               setPsiLabel('');
             }}
           >
@@ -506,19 +496,15 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
             onSubmit={(e) => {
               e.preventDefault();
               if (!priorSummary.trim()) return;
-              patchPrep({
-                priorItems: [
-                  ...prep.priorItems,
-                  {
-                    id: newId(),
-                    kind: priorKind,
-                    refCode: priorRef.trim(),
-                    summary: priorSummary.trim(),
-                    status: 'open',
-                    ...(priorNodeId ? { linkedNodeId: priorNodeId } : {}),
-                  },
-                ],
-              });
+              const added: PriorPhaItem = {
+                id: newId(),
+                kind: priorKind,
+                refCode: priorRef.trim(),
+                summary: priorSummary.trim(),
+                status: 'open',
+                ...(priorNodeId ? { linkedNodeId: priorNodeId } : {}),
+              };
+              patchPrep((p) => ({ priorItems: [...p.priorItems, added] }));
               setPriorRef('');
               setPriorSummary('');
             }}
@@ -568,13 +554,10 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
                   <select
                     aria-label={`Status for ${item.summary}`}
                     value={item.status}
-                    onChange={(e) =>
-                      patchPrep({
-                        priorItems: prep.priorItems.map((x) =>
-                          x.id === item.id ? { ...x, status: e.target.value as PriorItemStatus } : x,
-                        ),
-                      })
-                    }
+                    onChange={(e) => {
+                      const status = e.target.value as PriorItemStatus;
+                      patchPrep((p) => ({ priorItems: p.priorItems.map((x) => (x.id === item.id ? { ...x, status } : x)) }));
+                    }}
                   >
                     <option value="open">Open</option>
                     <option value="verify">Verify in meeting</option>
@@ -582,7 +565,7 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
                   </select>
                   <Button
                     kind="subtle"
-                    onClick={() => patchPrep({ priorItems: prep.priorItems.filter((x) => x.id !== item.id) })}
+                    onClick={() => patchPrep((p) => ({ priorItems: p.priorItems.filter((x) => x.id !== item.id) }))}
                   >
                     Remove
                   </Button>
@@ -604,19 +587,15 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
             onSubmit={(e) => {
               e.preventDefault();
               if (!memberName.trim()) return;
-              patchPrep({
-                teamRoster: [
-                  ...prep.teamRoster,
-                  {
-                    id: newId(),
-                    name: memberName.trim(),
-                    role: memberRole.trim(),
-                    discipline: memberDisc,
-                    company: memberCompany.trim(),
-                    confirmed: true,
-                  },
-                ],
-              });
+              const added: PrepTeamMember = {
+                id: newId(),
+                name: memberName.trim(),
+                role: memberRole.trim(),
+                discipline: memberDisc,
+                company: memberCompany.trim(),
+                confirmed: true,
+              };
+              patchPrep((p) => ({ teamRoster: [...p.teamRoster, added] }));
               setMemberName('');
               setMemberRole('');
               setMemberCompany('');
@@ -668,13 +647,10 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
                       type="checkbox"
                       aria-label={`Confirmed ${m.name}`}
                       checked={m.confirmed}
-                      onChange={(e) =>
-                        patchPrep({
-                          teamRoster: prep.teamRoster.map((x) =>
-                            x.id === m.id ? { ...x, confirmed: e.target.checked } : x,
-                          ),
-                        })
-                      }
+                      onChange={(e) => {
+                        const confirmed = e.target.checked;
+                        patchPrep((p) => ({ teamRoster: p.teamRoster.map((x) => (x.id === m.id ? { ...x, confirmed } : x)) }));
+                      }}
                     />
                     <strong>{m.name}</strong>
                   </label>
@@ -684,7 +660,7 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
                   </span>
                   <Button
                     kind="subtle"
-                    onClick={() => patchPrep({ teamRoster: prep.teamRoster.filter((x) => x.id !== m.id) })}
+                    onClick={() => patchPrep((p) => ({ teamRoster: p.teamRoster.filter((x) => x.id !== m.id) }))}
                   >
                     Remove
                   </Button>
@@ -710,13 +686,10 @@ export function PrepWorkTab({ entries, send, onOpenPidStudio }: SetupProps) {
                     type="checkbox"
                     aria-label={item.label}
                     checked={item.done}
-                    onChange={(e) =>
-                      patchPrep({
-                        readyChecklist: prep.readyChecklist.map((x) =>
-                          x.id === item.id ? { ...x, done: e.target.checked } : x,
-                        ),
-                      })
-                    }
+                    onChange={(e) => {
+                      const done = e.target.checked;
+                      patchPrep((p) => ({ readyChecklist: p.readyChecklist.map((x) => (x.id === item.id ? { ...x, done } : x)) }));
+                    }}
                   />
                   <span className={item.done ? 'prep-done-text' : undefined}>{item.label}</span>
                 </label>
