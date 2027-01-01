@@ -13,7 +13,7 @@ use hazwright_core::{
 use serde::{Deserialize, Serialize};
 
 use crate::Outcome;
-use crate::build::Builder;
+use crate::build::{Builder, drawing_box};
 use crate::columns::{self, Role};
 use crate::read::Table;
 use crate::report::Report;
@@ -266,6 +266,9 @@ enum Banner {
     Other,
 }
 
+/// Marks a line of drawing numbers until the study's own box for them is known.
+const DRAWINGS: &str = "node_drawings";
+
 fn banner_cell(cell: &str, next: Option<&str>) -> Option<(Banner, bool)> {
     let text = clean(cell);
     let lower = text.to_lowercase();
@@ -281,7 +284,7 @@ fn banner_cell(cell: &str, next: Option<&str>) -> Option<(Banner, bool)> {
         None => (lower.clone(), String::new()),
     };
     let field = match label.as_str() {
-        "drawings / references" | "drawing references" => Some(("node_drawings", "Drawings / References")),
+        "drawings / references" | "drawing references" => Some((DRAWINGS, "Drawings / References")),
         "design conditions/parameters" | "design conditions / parameters" => {
             Some(("node_design", "Design Conditions/Parameters"))
         }
@@ -1127,7 +1130,9 @@ impl Reader<'_> {
             }
         }
         for (id, name, words) in &context.fields {
-            self.layout.node_field(id, name);
+            let (id, name) =
+                if id == DRAWINGS { drawing_box(self.base_setup) } else { (id.to_owned(), name.to_owned()) };
+            self.layout.node_field(&id, &name);
             // The same line is printed again at the head of every page.
             let key = format!("col.{id}");
             if !self.build.get(&node).values.get(&key).is_some_and(|there| there.contains(words.as_str())) {
@@ -1708,7 +1713,7 @@ mod tests {
         assert_eq!(of(Kind::Link).len(), 3);
         assert!(of(Kind::Scenario)[0].values.contains_key("risk.after.s.env"));
         let node = of(Kind::Node)[0];
-        assert_eq!(node.values.get("col.node_drawings").map(String::as_str), Some("D-1"));
+        assert_eq!(node.values.get("col.drawing").map(String::as_str), Some("D-1"));
         assert_eq!(node.values.get("col.node_design").map(String::as_str), Some("cold"));
     }
 

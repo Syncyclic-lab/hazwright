@@ -17,7 +17,7 @@ use hazwright_core::{
 use serde_json::Value;
 
 use crate::Outcome;
-use crate::build::{Builder, ExtraColumns, imported_lopa_checks, merge_hazop_extras};
+use crate::build::{Builder, ExtraColumns, drawing_box, imported_lopa_checks, merge_hazop_extras};
 use crate::report::Report;
 use crate::tabular::distinct_names;
 
@@ -434,6 +434,8 @@ struct Converter<'a> {
     risk: Option<Risk>,
     columns: ExtraColumns,
     node_fields: ExtraColumns,
+    /// Id and name of the box for drawing numbers.
+    drawing_box: (String, String),
     lopa_columns: ExtraColumns,
     safeguards: HashMap<String, &'a Value>,
     recommendations: HashMap<String, &'a Value>,
@@ -696,7 +698,7 @@ impl<'a> Converter<'a> {
             .filter(|d| !d.is_empty())
             .collect();
         if !drawings.is_empty() {
-            let key = self.node_fields.key("node_drawings", "Drawings");
+            let key = self.node_fields.key(&self.drawing_box.0, &self.drawing_box.1);
             self.build.value(&id, &key, &drawings.join(", "));
         }
         for deviation in list(node, "Deviations") {
@@ -889,6 +891,7 @@ pub fn convert(
         risk,
         columns: ExtraColumns::default(),
         node_fields: ExtraColumns::default(),
+        drawing_box: drawing_box(base_hazop),
         lopa_columns: ExtraColumns::default(),
         safeguards: by_id(study, "Safeguards"),
         recommendations: by_id(study, "Pha_Recommendations"),

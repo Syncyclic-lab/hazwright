@@ -1286,6 +1286,29 @@ fn severity_descriptions_go_to_the_category_they_are_about() {
 }
 
 #[test]
+fn drawing_numbers_go_in_the_pid_box_the_study_has() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = with_one_row(Native::new().table(
+        "10",
+        &[WORDS],
+        &[(60, 1, &[Cell::Words("FA-300")]), (61, 1, &[Cell::Words("FA-301")])],
+    ))
+    .table("47", &[LINK], &[(810, 800, &[Cell::Row(60)]), (811, 800, &[Cell::Row(61)])])
+    .save(dir.path());
+    let standard = hazwright_core::standard_setup("equipment", "harm").unwrap();
+    for (at, setup) in [None, Some(standard.as_str())].into_iter().enumerate() {
+        let created = create(&path, None, setup, &dir.path().join(format!("Box{at}.hazw")), "Box").unwrap();
+        let records = &created.opened.records;
+        let node = records.iter().find(|r| r.kind == Kind::Node).unwrap();
+        assert_eq!(node.values["col.drawing"], "FA-300; FA-301");
+        let setting = &records.iter().find(|r| r.id == "setup:hazop").unwrap().detail;
+        let hazop: hazwright_core::HazopSetup = serde_json::from_str(setting).unwrap();
+        let boxes = hazop.node_fields.iter().filter(|f| f.name.contains("P&ID") || f.name.contains("rawing"));
+        assert_eq!(boxes.count(), 1, "one box for drawings: {:?}", hazop.node_fields);
+    }
+}
+
+#[test]
 fn recommendations_keep_the_number_they_had() {
     let dir = tempfile::tempdir().unwrap();
     let native = with_one_row(Native::new())

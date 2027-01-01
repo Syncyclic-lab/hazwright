@@ -204,6 +204,25 @@ impl ExtraColumns {
 /// The Recommendations register shows this as "Previous number".
 const PREVIOUS_NUMBER: &str = "rec.previous_number";
 
+/// Id and name of the box for a node's drawing numbers: the one the study already has, found
+/// as `prepNodeField` in `ui/src/prep/prep.ts` finds it, so a node never gets a second.
+pub(crate) fn drawing_box(base: &HazopSetup) -> (String, String) {
+    let is_drawing = |name: &str| {
+        let name = name.to_lowercase();
+        name.contains("drawing")
+            || name.contains("p&id")
+            || name.split(|c: char| !c.is_alphanumeric()).any(|word| word == "pid")
+    };
+    let fields = &base.node_fields;
+    let there = fields.iter().find(|f| f.id == "drawing").or_else(|| fields.iter().find(|f| is_drawing(&f.name)));
+    match there {
+        Some(field) => (field.id.clone(), field.name.clone()),
+        // A box and a column may not share an id.
+        None if base.columns.iter().any(|c| c.id == "drawing") => ("node_drawings".into(), "P&ID".into()),
+        None => ("drawing".into(), "P&ID".into()),
+    }
+}
+
 pub(crate) fn merge_hazop_extras(
     base: &HazopSetup,
     extra_cols: Vec<Column>,

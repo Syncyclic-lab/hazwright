@@ -17,7 +17,7 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::reader::Reader as XmlReader;
 
 use crate::Outcome;
-use crate::build::{Builder, ExtraColumns, imported_lopa_checks, merge_hazop_extras};
+use crate::build::{Builder, ExtraColumns, drawing_box, imported_lopa_checks, merge_hazop_extras};
 use crate::read::{Source, Table};
 use crate::report::Report;
 use crate::tabular::matching_level;
@@ -190,6 +190,9 @@ impl NativeVal {
         }
     }
 }
+
+/// PHA-Pro's heading for a node's drawing numbers; its XML says "Drawings".
+const DRAWINGS: &str = "Drawings / References";
 
 struct NativeTable {
     /// Names of the columns the template added; empty for PHA-Pro's own.
@@ -1072,7 +1075,7 @@ pub(crate) fn read_native_phapro(bytes: &[u8]) -> Result<Source, String> {
             if let Some(drawings) = node_drawings.get(rid)
                 && !drawings.is_empty()
             {
-                fields.push(("Drawings / References".into(), drawings.join("; ")));
+                fields.push((DRAWINGS.into(), drawings.join("; ")));
             }
             if !design.is_empty() {
                 fields.push(("Design Conditions/Parameters".into(), design));
@@ -3242,7 +3245,12 @@ pub(crate) fn convert_structured(
         let node_id = build.add(node_rec);
         for (label, value) in &node.fields {
             if !value.trim().is_empty() {
-                let key = node_fields.by_name("phapro_node", label);
+                let key = if [DRAWINGS, "Drawings"].contains(&label.as_str()) {
+                    let (id, name) = drawing_box(base_hazop);
+                    node_fields.key(&id, &name)
+                } else {
+                    node_fields.by_name("phapro_node", label)
+                };
                 build.value(&node_id, &key, value);
             }
         }
