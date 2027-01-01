@@ -145,15 +145,20 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/debs
-          key: linux-debs-v1
+          key: linux-debs-v2
       - name: Install the system packages
         run: |
-          sudo apt-get install -y --no-install-recommends ~/debs/*.deb && exit 0
-          rm -rf ~/debs && mkdir ~/debs
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends -o APT::Keep-Downloaded-Packages=true \
-            libwebkit2gtk-4.1-dev librsvg2-dev xvfb webkit2gtk-driver poppler-utils xdotool
-          cp /var/cache/apt/archives/*.deb ~/debs/
+          # Copied before they are installed, because installing clears some of them away.
+          if ! ls ~/debs/*.deb; then
+            mkdir -p ~/debs
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends --download-only \
+              libwebkit2gtk-4.1-dev librsvg2-dev xvfb webkit2gtk-driver poppler-utils xdotool
+            cp /var/cache/apt/archives/*.deb ~/debs/
+          fi
+          sudo apt-get install -y --no-install-recommends ~/debs/*.deb ||
+            { sudo apt-get update && sudo apt-get install -y --no-install-recommends \
+              libwebkit2gtk-4.1-dev librsvg2-dev xvfb webkit2gtk-driver poppler-utils xdotool; }
       - run: command -v tauri-driver || cargo install tauri-driver --locked
       - run: npm ci
       - run: cargo fmt --all -- --check
