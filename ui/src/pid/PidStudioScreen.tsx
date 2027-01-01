@@ -574,8 +574,6 @@ export function PidStudioScreen({
         </div>
       </div>
 
-      {errMsg && <div className="message error" role="alert"><p>{errMsg}</p><Button kind="subtle" onClick={() => setErrMsg('')}>✕</Button></div>}
-
       <div className="pid-body">
         <aside className={`pid-drawer${drawerOpen ? '' : ' is-collapsed'}`} aria-label="P&ID navigation">
           {!drawerOpen ? <Button kind="subtle" aria-label="Expand P&ID drawer" onClick={() => setDrawerOpen(true)}>»</Button> : (
@@ -642,6 +640,7 @@ export function PidStudioScreen({
 
         <div ref={wsRef} className="pid-workspace">
           <div className="pid-canvas-pane" style={{ flex: layout === 'split' ? `0 0 ${(splitRatio * 100).toFixed(2)}%` : '1 1 auto' }}>
+            {errMsg && <div className="message error pid-message" role="alert"><p>{errMsg}</p><Button kind="subtle" aria-label="Close message" onClick={() => setErrMsg('')}>✕</Button></div>}
             {!activeDoc ? (
               <div className="pid-empty-wrap"><div className="pid-empty-state"><h3>P&amp;ID PDF Studio</h3><p>Upload P&amp;ID PDFs to highlight PHA nodes, draw flow arrows and clouds, bookmark off-page tie-ins, and drop Causes or Consequences directly onto the drawing.</p><Button kind="primary" onClick={() => void pickPdfs('add')}>+ Upload P&amp;ID PDF</Button></div></div>
             ) : (

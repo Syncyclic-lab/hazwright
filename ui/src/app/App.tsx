@@ -1485,25 +1485,28 @@ export function App() {
         onOpenWrapUp={() => setWrapUpOpen(true)}
         onOpenPsiDrawer={() => setPsiDrawerOpen((o) => !o)}
       />
-      {damagedErrorBanner ?? (error && <Message kind="error" text={error} onClose={clearError} />)}
-      {note && (
-        noteUndo && study.undo ? (
-          <div className="message info" role="status">
-            <p>{note}</p>
-            <Button kind="primary" onClick={() => { setNote(''); setNoteUndo(false); history('undo'); }}>Undo</Button>
-            <Button kind="subtle" aria-label="Close message" onClick={() => { setNote(''); setNoteUndo(false); }}>✕</Button>
+      {/* Over the drawing, not above it: a message that comes or goes must not move the page being marked up. */}
+      <div className={view === 'pid' ? 'messages is-over' : 'messages'}>
+        {damagedErrorBanner ?? (error && <Message kind="error" text={error} onClose={clearError} />)}
+        {note && (
+          noteUndo && study.undo ? (
+            <div className="message info" role="status">
+              <p>{note}</p>
+              <Button kind="primary" onClick={() => { setNote(''); setNoteUndo(false); history('undo'); }}>Undo</Button>
+              <Button kind="subtle" aria-label="Close message" onClick={() => { setNote(''); setNoteUndo(false); }}>✕</Button>
+            </div>
+          ) : (
+            <Message kind="info" text={note} onClose={() => { setNote(''); setNoteUndo(false); }} />
+          )
+        )}
+        {unsaved.map((entry, i) => (
+          <div className="unsaved" role="alert" key={i}>
+            <p><strong>Not saved:</strong> “{entry.words}”<small>{entry.reason}</small></p>
+            <Button kind="primary" onClick={() => send(entry.action)}>Try again</Button>
+            <Button kind="subtle" onClick={() => setUnsaved((list) => list.filter((u) => u !== entry))}>Discard</Button>
           </div>
-        ) : (
-          <Message kind="info" text={note} onClose={() => { setNote(''); setNoteUndo(false); }} />
-        )
-      )}
-      {unsaved.map((entry, i) => (
-        <div className="unsaved" role="alert" key={i}>
-          <p><strong>Not saved:</strong> “{entry.words}”<small>{entry.reason}</small></p>
-          <Button kind="primary" onClick={() => send(entry.action)}>Try again</Button>
-          <Button kind="subtle" onClick={() => setUnsaved((list) => list.filter((u) => u !== entry))}>Discard</Button>
-        </div>
-      ))}
+        ))}
+      </div>
       {view === 'setup' ? (
         <Setup first={setupTab} entries={study.entries} send={send} files={files} onOpenPidStudio={() => goView('pid')} />
       ) : view === 'report' ? (

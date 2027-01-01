@@ -444,6 +444,28 @@ table {
 }
 
 /* Words that could not be saved stay here until they are. */
+.messages {
+  display: contents;
+
+  // Laid over the page, clear of the toolbar above and the selection bar below.
+  &.is-over {
+    position: fixed;
+    bottom: 96px;
+    left: 50%;
+    z-index: 35;
+    display: flex;
+    flex-direction: column;
+    width: min(640px, calc(100vw - 32px));
+    transform: translateX(-50%);
+    pointer-events: none;
+
+    > * {
+      pointer-events: auto;
+      box-shadow: var(--hw-shadow-flyout);
+    }
+  }
+}
+
 .unsaved {
   display: flex;
   align-items: center;
