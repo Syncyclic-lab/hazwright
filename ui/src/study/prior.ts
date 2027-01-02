@@ -68,7 +68,7 @@ export function parsePriorItems(raw: unknown): PriorPhaItem[] {
     .filter((x) => x.summary.length > 0);
 }
 
-function rawOf(entries: Entries, id: string): Raw {
+export function rawOf(entries: Entries, id: string): Raw {
   try {
     const v: unknown = JSON.parse(entries.get(id)?.detail ?? '{}');
     return isRaw(v) ? v : {};

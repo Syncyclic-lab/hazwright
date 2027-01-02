@@ -21,12 +21,11 @@ type Props = {
   /** The projector is holding one picture, whatever the scribe does. */
   frozen: boolean;
   onFreeze: () => void;
-  /** True while a workshop session is actively running (so SessionStampBar is visible). */
   sessionActive?: boolean;
-  sessionCount?: number;
   parkingCount?: number;
   psiCount?: number;
   onStartSession?: () => void;
+  onEndSession?: () => void;
   onOpenWrapUp?: () => void;
   onOpenPsi?: () => void;
 };
@@ -68,10 +67,10 @@ export function StatusBar({
   frozen,
   onFreeze,
   sessionActive,
-  sessionCount = 0,
   parkingCount = 0,
   psiCount = 0,
   onStartSession,
+  onEndSession,
   onOpenWrapUp,
   onOpenPsi,
 }: Props) {
@@ -106,26 +105,27 @@ export function StatusBar({
           {quality.label}
         </button>
       )}
-      {!sessionActive && onStartSession && (
+      {/* These three stay here, in this order, whether or not a session is running. */}
+      {onStartSession && (
         <button
           type="button"
           className="session-start-btn"
-          title="Start a workshop session to stamp attendance on reviewed nodes"
-          onClick={onStartSession}
+          title={sessionActive ? 'End the workshop session that is running' : 'Record who is present for each node the team reviews'}
+          onClick={sessionActive ? onEndSession : onStartSession}
         >
-          Start Session{sessionCount > 0 ? ` (${sessionCount})` : ''}
+          {sessionActive ? 'End session' : 'Start session'}
         </button>
       )}
-      {!sessionActive && onOpenWrapUp && (
+      {onOpenWrapUp && (
         <button
           type="button"
-          title="Generate daily workshop summary brief for plant management"
+          title="Today's sessions, findings and open items on one page"
           onClick={onOpenWrapUp}
         >
           Daily summary
         </button>
       )}
-      {!sessionActive && onOpenPsi && (
+      {onOpenPsi && (
         <button
           type="button"
           className={psiCount > 0 ? 'has-psi' : undefined}

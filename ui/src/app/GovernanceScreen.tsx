@@ -221,7 +221,7 @@ function OverviewTab({ onNavigate }: Ctx) {
         </div>
         <div className="gov-coverage-item">
           <strong>Sessions &amp; Attendance</strong>
-          <span>Track PHA team roster, session dates, node coverage, and daily wrap-up logs from the session bar.</span>
+          <span>Track PHA team roster, session dates, node coverage, and the daily summary from the status bar.</span>
           {onNavigate && <Button kind="secondary" onClick={() => onNavigate('sessions')}>Open Sessions →</Button>}
         </div>
       </div>

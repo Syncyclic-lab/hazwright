@@ -5,14 +5,13 @@ import type { ChecklistQuestion } from '../checklists/checklists';
 import { governanceOf } from '../study/governance';
 import type { Draft, Entries, Index } from '../study/model';
 import {
-  applyProjectEdit,
-  projectOf,
-  serializeProjectConfig,
+  editProjectAction,
   type LinkedFileKind,
   type ModuleKey,
   type ProjectConfig,
 } from '../prep/projects';
 import type { StudyRecord } from '../study/model';
+import { projectFactsOf, scopeOf, setScopeAction } from '../study/study-details';
 
 export type SectionName = Extract<Action, { do: 'setSection' }>['section'];
 
@@ -172,7 +171,7 @@ export const LazyProjectsScreen = lazy(async () => {
       index: Index;
       baseCounts: Partial<Record<ModuleKey, number>>;
       currentStudyPath: string;
-      onUpdate: (build: (cur: Entries) => string) => void;
+      onChange: (build: (cur: Entries) => Action) => void;
       onOpenModule: (mod: ModuleKey) => void;
       onOpenStudy: (path: string) => void;
       onCreateStudy: () => void;
@@ -188,14 +187,17 @@ export const LazyProjectsScreen = lazy(async () => {
           methodologies: meth.methodologiesOf(p.entries).assessments.length,
         };
       }, [p.entries, p.baseCounts]);
+      const config = useMemo(() => p.config && { ...p.config, ...projectFactsOf(p.entries) }, [p.config, p.entries]);
       return (
         <ProjectsScreen
-          config={p.config}
+          config={config}
+          scope={scopeOf(p.entries)}
+          onEditScope={(scope) => p.onChange((cur) => setScopeAction(cur, scope))}
           entries={p.entries}
           index={p.index}
           moduleCounts={moduleCounts}
           currentStudyPath={p.currentStudyPath}
-          onEditProject={(e) => p.onUpdate((cur) => serializeProjectConfig(applyProjectEdit(projectOf(cur), e)))}
+          onEditProject={(e) => p.onChange((cur) => editProjectAction(cur, e))}
           onOpenModule={p.onOpenModule}
           onOpenStudy={p.onOpenStudy}
           onCreateStudy={p.onCreateStudy}

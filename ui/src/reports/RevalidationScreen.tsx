@@ -6,6 +6,7 @@ import { consequenceLabel, isWorthListing, nodeCauseParts, reviewCounts, type Re
 import { addMoc, attachmentsOf, formatRevalidationChangeLog, mergeImportedMocs, parseMocList, removeMoc, revalidationOf, saveChangeLog, serializeRevalidationData, updateMoc, updateRevalidationMeta, type AttachmentsData, type RevalidationData, type RevalidationMetadata } from './revalidation';
 import { type StudyRecord } from '../study/model';
 import { MOC_STATUS_OPTIONS, PRIOR_KIND_NAMES, editPriorAction, mocsOf, newMocItem, priorItemsOf, saveMocsAction, statusChoices, type MocItem } from '../study/prior';
+import { revalidationFacilitator, setRevalidationFacilitatorAction, takeSharedOnRevalidation } from '../study/study-details';
 import { BufferedInput } from '../shared/BufferedInput';
 import { ReportAppendicesManager } from './ReportAppendicesManager';
 import { Button, Dialog, Message } from '../shared/ui';
@@ -66,10 +67,10 @@ function parseBaselineJson(raw: string, filename: string): LoadedStudy {
 }
 
 const Field = ({ id, label, children }: { id?: string; label: string; children: ReactNode }) => <div className="rev-field"><label htmlFor={id}>{label}</label>{children}</div>;
-const InputField = ({ id, label, value, onChange, type, placeholder, autofocus, buffered, rk }: { id: string; label: string; value: string; onChange: (v: string) => void; type?: string; placeholder?: string; autofocus?: boolean; buffered?: boolean; rk?: string }) => (
+const InputField = ({ id, label, value, onChange, type, placeholder, autofocus, buffered, whole, rk }: { id: string; label: string; value: string; onChange: (v: string) => void; type?: string; placeholder?: string; autofocus?: boolean; buffered?: boolean; /** Saved on leaving the box only, never half typed. */ whole?: boolean; rk?: string }) => (
   <Field id={id} label={label}>
     {buffered
-      ? <BufferedInput id={id} data-autofocus={autofocus || undefined} type={type} resetKey={rk} value={value} placeholder={placeholder} onCommit={onChange} />
+      ? <BufferedInput id={id} data-autofocus={autofocus || undefined} type={type} resetKey={rk} debounceMs={whole ? 0 : undefined} value={value} placeholder={placeholder} onCommit={onChange} />
       : <input id={id} data-autofocus={autofocus || undefined} type={type} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />}
   </Field>
 );
@@ -116,11 +117,12 @@ export function RevalidationScreen({
 
   const diff = changesSince(entries);
   const last = base && baselineTitle(entries, base);
+  const lead = revalidationFacilitator(entries);
   const log = useMemo(() => diff ? formatRevalidationChangeLog(diff, {
     studyTitle, baselineLabel: last?.label, baselineDate: last?.date,
     revalidationDate: rev.meta.revalidationDate, nextDueDate: rev.meta.nextDueDate,
-    facilitator: rev.meta.facilitator, regulatoryBasis: rev.meta.regulatoryBasis, mocs: allMocs,
-  }) : null, [diff, studyTitle, rev.meta, allMocs, last?.label, last?.date]);
+    facilitator: lead.value, regulatoryBasis: rev.meta.regulatoryBasis, mocs: allMocs,
+  }) : null, [diff, studyTitle, rev.meta, lead.value, allMocs, last?.label, last?.date]);
   const incCount = useMemo(() => att.attachments.filter((a) => a.includeInReport).length, [att.attachments]);
 
   /** Every MOC edit: made to the one list as it is when the edit is saved. */
@@ -168,6 +170,7 @@ export function RevalidationScreen({
   const totalVis = vis.nodes.length + vis.causes.length + vis.sgs.length + vis.risks.length + vis.recs.length;
 
   const handleMetaChange = (key: keyof RevalidationMetadata, value: string) => {
+    if (key === 'facilitator') return onChange((latest) => setRevalidationFacilitatorAction(latest, value));
     if (key === 'revalidationDate') {
       const suggested = addFiveYears(value);
       const prevSuggested = addFiveYears(rev.meta.revalidationDate);
@@ -221,9 +224,10 @@ export function RevalidationScreen({
               {!encrypted && <p className="rev-delta-context">This study has no password, so the last study’s text kept inside it is not protected either.</p>}
               <div className="rev-meta-grid">
                 {META_FIELDS.map(([id, lbl, key, type, ph]) => (
-                  <InputField key={id} id={id} label={lbl} type={type === 'date' ? 'date' : undefined} buffered={type !== 'date'} rk="rev-meta" value={rev.meta[key]} placeholder={ph} onChange={(v) => handleMetaChange(key, v)} />
+                  <InputField key={id} id={id} label={lbl} type={type === 'date' ? 'date' : undefined} buffered={type !== 'date'} whole={key === 'facilitator'} rk="rev-meta" value={key === 'facilitator' ? lead.value : rev.meta[key]} placeholder={ph} onChange={(v) => handleMetaChange(key, v)} />
                 ))}
               </div>
+              {lead.shared !== undefined && <Button kind="subtle" onClick={() => onChange((latest) => takeSharedOnRevalidation(latest))}>Use “{lead.shared}” from Prep as facilitator</Button>}
             </Panel>
 
             {!diff ? (

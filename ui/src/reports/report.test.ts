@@ -108,6 +108,17 @@ describe('what goes into the report', () => {
     expect(texts(blocksOf(study({}, {}, 1, true), 'Study', 'today'))).not.toContain('Drum V-101');
   });
 
+  test('the cover and the sign-off table use the study details and the one team list', () => {
+    const entries = study({ sections: [section('cover'), section('signoff')] });
+    const put = (id: string, value: unknown) => entries.set(id, entry('setup', { id, detail: JSON.stringify(value) }));
+    put('setup:project', { client: 'Example Energy', facility: 'Unit 4' });
+    put('setup:prep', { teamRoster: [{ name: 'Ann Lee', discipline: 'Facilitator' }, { name: 'Bo Ray', role: 'Operator', discipline: 'Operations' }] });
+    const made = blocksOf(entries, 'Study', 'today'), cover = texts(made.filter((b) => b.type === 'cover')), signoff = texts(made.filter((b) => b.type === 'table'));
+    expect(cover).toContain('["Client","Example Energy"],["Facility","Unit 4"]');
+    expect(cover).toContain('["Facilitator","Ann Lee"],["Team","Bo Ray, Operator"]');
+    expect(signoff).toMatch(/Ann Lee.*Facilitator.*Bo Ray, Operator/);
+  });
+
   test('the registers list each safeguard once, with every cause that uses it', () => {
     const made = texts(blocksOf(study({ sections: [section('safeguards')] }, {}, 3), 'Study', 'today'));
     expect(made).toContain('1.1.1, 1.1.2, 1.1.3');

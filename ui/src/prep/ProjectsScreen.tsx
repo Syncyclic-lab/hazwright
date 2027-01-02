@@ -11,6 +11,8 @@ export type ProjectsScreenProps = {
   config: P.ProjectConfig | null; entries?: Entries; index?: Index;
   moduleCounts?: Partial<Record<P.ModuleKey, number>>; currentStudyPath?: string | null;
   onEditProject?: (edit: P.ProjectEdit, nextConfig: P.ProjectConfig) => void;
+  /** What the open study covers, which Prep shows too. */
+  scope?: string; onEditScope?: (scope: string) => void;
   onOpenModule?: (module: P.ModuleKey) => void; onOpenStudy?: (path: string) => void;
   onCreateStudy?: (project: P.ProjectSummary) => void;
   onPickLinkedFile?: (kind: P.LinkedFileKind) => Promise<{ name: string; path: string } | null>;
@@ -19,7 +21,7 @@ export type ProjectsScreenProps = {
 
 const META = [
   ['proj-name', 'Project Name', 'projectName', 'e.g. Ethylene Cracker PHA'],
-  ['proj-code', 'Project Code / MOC #', 'projectCode', 'e.g. MOC-2026-042'],
+  ['proj-code', 'Project Number / MOC #', 'projectCode', 'e.g. MOC-2026-042'],
   ['proj-client', 'Client / Owner', 'client', 'e.g. Gulf Coast Refining'],
   ['proj-site', 'Site / Location', 'site', 'e.g. Baytown, TX'],
   ['proj-facility', 'Facility / Unit', 'facility', 'e.g. Unit 400 Reactor Train'],
@@ -130,7 +132,7 @@ export function ProjectsScreen(p: ProjectsScreenProps) {
         {creating && (
           <div className="new-project-bar">
             <PF id="new-project-name" l="Project Name" v={nm} ph="e.g. Unit 400 Revamp PHA" af enter={createProject} set={setNm} />
-            <PF id="new-project-code" l="Project Code" v={code} ph="e.g. PRJ-2026-400" set={setCode} />
+            <PF id="new-project-code" l="Project Number" v={code} ph="e.g. PRJ-2026-400" set={setCode} />
             <PF id="new-project-mode" l="Default Study Mode" v={mode} opts={P.STUDY_MODES} set={(v) => setMode(v as P.StudyMode)} />
             <div className="new-project-actions"><Button kind="primary" disabled={!nm.trim()} onClick={createProject}>Create Project</Button></div>
           </div>
@@ -171,10 +173,11 @@ export function ProjectsScreen(p: ProjectsScreenProps) {
           <div className="study-mode-pills" role="radiogroup" aria-label="Study mode presets">{P.STUDY_MODES.map((m) => <button key={m.id} type="button" role="radio" aria-checked={cfg.studyMode === m.id} className={`study-mode-pill${cfg.studyMode === m.id ? ' active' : ''}`} onClick={() => commit({ change: 'studyMode', mode: m.id, resetModules: true })}><span className="mode-title">{m.label}</span><span className="mode-desc">{m.description}</span></button>)}</div>
           <div className="module-toggles-grid" aria-label="Individual module toggles">{P.MODULE_CATALOG.map((m) => <label key={m.key} className={`module-toggle-chip${cfg.enabledModules[m.key] ? ' enabled' : ''}`}><input type="checkbox" checked={cfg.enabledModules[m.key]} onChange={(e) => commit({ change: 'toggleModule', module: m.key, enabled: e.target.checked })} /><span>{m.label}</span></label>)}</div>
         </Section>
-        <Section t="Project Metadata" sub="Kept in this study and in the project list.">
+        <Section t="Project Metadata" sub="Kept in this study and in the project list. The report's cover uses the same client, site, facility and number.">
           <div className="project-meta-grid">
             {META.map(([id, lbl, k, ph]) => <PF key={id} id={id} l={lbl} v={cfg[k]} ph={ph} buffered rk={selId || 'live'} set={(v) => commit({ change: 'metadata', [k]: v })} />)}
-            <PF id="proj-notes" l="Scope & Notes" v={cfg.notes} area ph="Boundaries, standards, key assumptions..." buffered rk={selId || 'live'} set={(notes) => commit({ change: 'metadata', notes })} />
+            {live && p.onEditScope && <PF id="proj-scope" l="Study scope" v={p.scope ?? ''} area ph="What the study covers, as in Prep" buffered rk={selId || 'live'} set={p.onEditScope} />}
+            <PF id="proj-notes" l="Notes" v={cfg.notes} area ph="Boundaries, standards, key assumptions..." buffered rk={selId || 'live'} set={(notes) => commit({ change: 'metadata', notes })} />
           </div>
         </Section>
         {sel && (

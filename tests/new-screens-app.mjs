@@ -94,10 +94,10 @@ try {
   const initialNodes = await nodeCount();
   assert.ok(initialNodes >= 1, 'sample study has at least one node');
 
-  // Start a workshop session in SessionStampBar
+  // Start a workshop session from the status bar
   await (await findCss('.session-start-btn')).click();
   await findCss('.session-popover');
-  await clickXpath('//div[contains(@class, "session-popover")]//button[contains(normalize-space(), "Start & Stamp Nodes")]');
+  await clickXpath('//div[contains(@class, "session-popover")]//button[normalize-space()="Start session"]');
   await findCss('.session-pill.active');
   await pause(350);
 
@@ -113,11 +113,11 @@ try {
   assert.doesNotMatch(barText, /\bcompliant\b/i, 'L1: session stamp bar must not claim OSHA "Compliant"');
 
   // L1: Verify Daily summary dialog does NOT label nodes "Compliant"
-  await clickXpath('//div[contains(@class, "session-stamp-bar")]//button[contains(normalize-space(), "Daily summary")]');
+  await clickXpath('//footer[contains(@class, "statusbar")]//button[normalize-space()="Daily summary"]');
   await findCss('dialog.daily-wrapup-dialog');
   const wrapUpText = await driver.executeScript(() => document.querySelector('dialog.daily-wrapup-dialog')?.innerText ?? '');
   assert.doesNotMatch(wrapUpText, /\bcompliant\b/i, 'L1: daily summary must not claim OSHA "Compliant"');
-  await (await findCss('button[aria-label="Close Daily Wrap-Up"]')).click();
+  await (await findCss('button[aria-label="Close daily summary"]')).click();
   await pause(250);
 
   // B4: Add a new node during active session, then press Ctrl+Z ONCE

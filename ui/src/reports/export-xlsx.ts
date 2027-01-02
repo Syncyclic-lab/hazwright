@@ -71,7 +71,7 @@ function buildSummarySheet(name: string, study: Study, styles: Styles): XlsxShee
   merges.push(`A${summaryRowNum}:${cellRef(lastCol, summaryRowNum)}`);
   rows.push([]);
 
-  const details = ([['Client', words.client], ['Site or unit', words.site], ['Project number', words.project], ['Revision', words.revision], ['Date', words.date], ['Facilitator', words.facilitator], ['Scribe', words.scribe], ['Team', words.team], ['Exported by', 'Hazwright']] as [string, string | undefined][]).filter((d): d is [string, string] => Boolean(d[1]));
+  const details = ([['Client', words.client], ['Site or unit', words.site], ['Facility', words.facility], ['Project number', words.project], ['Revision', words.revision], ['Date', words.date], ['Facilitator', words.facilitator], ['Scribe', words.scribe], ['Team', words.team], ['Exported by', 'Hazwright']] as [string, string | undefined][]).filter((d): d is [string, string] => Boolean(d[1]));
   if (details.length) rows.push(headRow(['Study details', 'Value']), ...details.map(([k, v]) => [xc(k, S.label), xc(v, S.text)]), []);
 
   const counts: [string, number][] = [['Nodes', nodes.length], ['Deviations', devs], ['Causes', causeCount], ['Consequences', scenarios.length], ['Safeguards', sg], ['Recommendations', rec], ['LOPA sheets', sheets.length]];

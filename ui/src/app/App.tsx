@@ -40,9 +40,10 @@ import { matrixOf } from '../study/risk';
 import { lopaPills } from '../worksheets/row';
 import { latestEvery, replaces, typedText } from './saving';
 import {
-  addParkingLotItem, endActiveSession, getActiveSession, promoteParkingLotItem, serializeSessionLog, sessionsOf,
+  addParkingLotItem, endActiveSession, getActiveSession, promoteParkingLotItem, serializeSessionLog, sessionsOf, setSessionsAction,
   type ParkingLotItem, type SessionLogData,
 } from '../study/session-log';
+import { addToTeamAction } from '../study/study-details';
 import { SessionStampBar } from './SessionStampBar';
 import { PrepScreen } from '../prep/PrepScreen';
 import { Setup, TABS } from '../prep/Setup';
@@ -1149,6 +1150,12 @@ export function App() {
     goView(next);
   };
   const startSession = () => setSessionStartReq((n) => n + 1);
+  const endSession = () => {
+    if (!activeSession) return;
+    flush();
+    change((latest) => setSessionsAction(endActiveSession(sessionsOf(latest))));
+    setNote(`Ended session: ${activeSession.label}`);
+  };
 
   /** Takes the safeguard or recommendation the cursor is in off its row. */
   const deleteItemAtCursor = () => {
@@ -1242,7 +1249,7 @@ export function App() {
         command('undo', () => history('undo'), view),
         command('redo', () => history('redo'), view),
         activeSession
-          ? command('endSession', () => { flush(); handleSessionsChange(endActiveSession(sessionsData)); setNote(`Ended session: ${activeSession.label}`); }, view)
+          ? command('endSession', endSession, view)
           : command('startSession', openPanel(startSession), view),
         command('parkingLot', openPanel(() => setQuickParkingOpen(true)), view),
         command('parkingDrawer', openPanel(() => setPsiDrawerOpen((o) => !o)), view),
@@ -1456,8 +1463,8 @@ export function App() {
         activeNodeId={node?.id ?? null}
         startRequest={sessionStartReq}
         onChange={handleSessionsChange}
-        onOpenWrapUp={() => setWrapUpOpen(true)}
-        onOpenPsiDrawer={() => setPsiDrawerOpen((o) => !o)}
+        onAddToTeam={(who) => change((latest) => addToTeamAction(latest, who))}
+        onOpenPrep={() => goView('prep')}
       />
       {/* Over the drawing, not above it: a message that comes or goes must not move the page being marked up. */}
       <div className={view === 'pid' ? 'messages is-over' : 'messages'}>
@@ -1477,7 +1484,7 @@ export function App() {
       ) : view === 'prep' ? (
         <PrepScreen entries={study.entries} send={send} change={change} onOpenPidStudio={() => goView('pid')} />
       ) : view === 'report' ? (
-        <ReportScreen entries={study.entries} title={study.title} send={send} onExportStudy={saveCopy} onOpenQuality={() => goView('quality')}
+        <ReportScreen entries={study.entries} title={study.title} send={send} change={change} onExportStudy={saveCopy} onOpenQuality={() => goView('quality')}
           qualityNote={audit && audit.counts.error + audit.counts.warning > 0 ? qualitySummaryText(audit.counts).replace(/^Quality:\s*/i, '') : undefined} />
       ) : view === 'lopa' ? (
         <Lopa
@@ -1538,7 +1545,7 @@ export function App() {
             <LazyProjectsScreen
               config={projectConfig} entries={study.entries} index={index}
               baseCounts={{ hazop: index.nodes.length, lopa: sheets.length, pid: pidData.documents.length, quality: audit ? audit.counts.error + audit.counts.warning : 0 }}
-              currentStudyPath={study.path} onUpdate={(build) => updateSection('project', build)}
+              currentStudyPath={study.path} onChange={change}
               onOpenModule={(mod) => {
                 const place = BAR_PLACES.find((p) => p.module === mod);
                 if (place) goPlace(place);
@@ -1739,10 +1746,10 @@ export function App() {
         progress={progress} lopa={lopaTally} quality={qualityBadge} density={density} onDensity={switchDensity}
         roomOpen={roomOpen} frozen={roomFrozen} onFreeze={() => room.toggleFreeze()}
         sessionActive={Boolean(activeSession)}
-        sessionCount={sessionsData.sessions.length}
         parkingCount={parkingCount}
         psiCount={psiCount}
         onStartSession={startSession}
+        onEndSession={endSession}
         onOpenWrapUp={() => setWrapUpOpen(true)}
         onOpenPsi={() => setPsiDrawerOpen((o) => !o)}
       />

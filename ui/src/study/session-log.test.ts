@@ -17,7 +17,6 @@ import {
   inferDiscipline,
   parseSessionLog,
   removeAttendeeFromSession,
-  seedAttendeesFromStudy,
   serializeSessionLog,
   sessionsOf,
   setActiveSession,
@@ -285,32 +284,10 @@ describe('session lifecycle & attendee management', () => {
     expect(suggestSessionLabel(s1.sessions, nextDay)).toBe('Day 2 Morning');
   });
 
-  it('auto-seeds attendees from setup:report-details and setup:study with discipline inference', () => {
-    const entries = buildSampleEntries();
-    entries.set(
-      'setup:study',
-      makeEntry({
-        id: 'setup:study',
-        kind: 'setup',
-        detail: JSON.stringify({
-          team: [{ name: 'Aisha Patel', role: 'PSM Safety Lead', discipline: 'EHS/Safety', qualifications: 'CSP' }],
-        }),
-      }),
-    );
-
-    const seeded = seedAttendeesFromStudy(entries);
-    const byName = new Map(seeded.map((a) => [a.name, a]));
-
-    expect(byName.get('Aisha Patel')?.discipline).toBe('EHS/Safety');
-    expect(byName.get('Elena Vance')?.discipline).toBe('Facilitator');
-    expect(byName.get('Marcus Cole')?.discipline).toBe('Scribe');
-    expect(byName.get('Priya Nair')?.discipline).toBe('Engineering');
-    expect(byName.get('Priya Nair')?.qualifications).toBe('PE, 14 yrs');
-    expect(byName.get('Carlos Mendez')?.discipline).toBe('Operations');
-    expect(byName.get('Carlos Mendez')?.company).toBe('Gulf Refining');
-    expect(byName.get('Dan Kowalski')?.discipline).toBe('Maintenance');
-    expect(byName.get('Dan Kowalski')?.qualifications).toBe('API 510');
+  it('works out a discipline from a role', () => {
     expect(inferDiscipline('Boardman / Unit Operator')).toBe('Operations');
+    expect(inferDiscipline('Shift leader')).toBe('Operations');
+    expect(inferDiscipline('HAZOP leader')).toBe('Facilitator');
   });
 });
 
@@ -506,9 +483,9 @@ describe('buildDailyWrapUp', () => {
     expect(wrapUp.attendanceWarnings[0].missing).toEqual(['Engineering']);
 
     // Formats
-    expect(wrapUp.markdown).toContain('# Daily PHA Workshop Wrap-Up — Alkylation Unit PHA Revalidation');
+    expect(wrapUp.markdown).toContain('# Daily summary: Alkylation Unit PHA Revalidation');
     expect(wrapUp.markdown).toContain('Missing Engineering representation');
-    expect(wrapUp.emailText).toContain('Subject: Daily PHA Workshop Wrap-Up — Alkylation Unit PHA Revalidation (2026-05-13)');
+    expect(wrapUp.emailText).toContain('Subject: Daily summary: Alkylation Unit PHA Revalidation (2026-05-13)');
     expect(wrapUp.emailText).toContain('R1: Verify PSV-101 sizing basis');
     expect(wrapUp.printableHtml).toContain('<!DOCTYPE html>');
     // XSS safety: raw <script> tag must be escaped

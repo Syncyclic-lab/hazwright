@@ -301,7 +301,7 @@ export function makeInteractiveHtmlReport(entries: Entries, studyTitle: string, 
 
   const changes = report.sections.find((s) => s.kind === 'changes'), changesHtml = changes?.on === false ? '' : blocksHtml(changesBlocks(study, changes?.depth ?? 'full'));
 
-  const metaFacts = ([['Client', words.client ?? ''], ['Site / Unit', words.site ?? ''], ['Project No.', words.project ?? ''], ['Revision', words.revision ?? ''], ['Date', words.date ?? today], ['Facilitator', words.facilitator ?? ''], ['Scribe', words.scribe ?? '']] as [string, string][]).filter(([, v]) => v.trim());
+  const metaFacts = ([['Client', words.client ?? ''], ['Site / Unit', words.site ?? ''], ['Facility', words.facility ?? ''], ['Project No.', words.project ?? ''], ['Revision', words.revision ?? ''], ['Date', words.date ?? today], ['Facilitator', words.facilitator ?? ''], ['Scribe', words.scribe ?? '']] as [string, string][]).filter(([, v]) => v.trim());
   const title = words.title || studyTitle || 'HAZOP / LOPA Study Report';
   const tabBtn = (id: string, lbl: string, n?: number, on = false) => `<button type="button" class="tab-btn${on ? ' is-active' : ''}" role="tab" aria-selected="${on}" data-tab="${id}">${lbl}${n !== undefined ? `<span class="tab-count">${n}</span>` : ''}</button>`;
   const sel = (id: string, aria: string, all: string, opts: [string, string][]) => `<select id="${id}" aria-label="${aria}"><option value="">${all}</option>${opts.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('')}</select>`;

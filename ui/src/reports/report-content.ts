@@ -13,6 +13,7 @@ import { asChance, causeOf, formatNumber, frequencyWords, KEY, layerInput, notCo
 import { METHOD_CODE_LABELS, cellDisplayText, computeRpn, methodologiesOf, resolveRiskStage, rpnBand, type MethodColumn, type RiskAssessment } from '../worksheets/methodologies';
 import { buildIndex, causeCountLabel, consequenceLetter, linkedItems, type Entries, type Entry, type Index, type ItemKind } from '../study/model';
 import { pidStudioOf } from '../pid/pid-studio';
+import { coverDetailsOf } from '../study/study-details';
 import { detailsOf, fill, nodeKey, reportOf, wordsFor, type ReportSetup, type Section } from '../study/report';
 import { mocsOf, PRIOR_KIND_NAMES, PRIOR_STATUS_NAMES, priorItemsOf } from '../study/prior';
 import { attachmentsOf, formatAttachmentsForReport, revalidationOf } from './revalidation';
@@ -134,14 +135,14 @@ export function read(entries: Entries, studyTitle: string, today: string): Study
   }
   for (const a of methodActionsOf(entries)) items.set(a.item.id, { ref: `R${++rec}`, item: a.item, causes: [], place: `${a.source}, ${a.groupName}`, rated: a.rated });
   const causeSide = new Set(causeSideColumns(layout(hazopOf(entries), matrix.stages)).map((c) => c.id));
-  return { entries, index, report, matrix, words: wordsFor(details, studyTitle, today), today, nodes, refs, items, sheets: summarize(entries, index), scenarios, causeCount, causeSide };
+  return { entries, index, report, matrix, words: wordsFor(coverDetailsOf(entries), studyTitle, today), today, nodes, refs, items, sheets: summarize(entries, index), scenarios, causeCount, causeSide };
 }
 
 /** "2 causes, 3 consequences" for the whole report. */
 export const studyCountLabel = (study: Pick<Study, 'causeCount' | 'scenarios'>): string => causeCountLabel(study.causeCount, study.scenarios.length);
 
 function cover({ words }: Study, section: Section): Block {
-  const facts: [string, string][] = [['Client', words.client!], ['Site or unit', words.site!], ['Project number', words.project!], ['Revision', words.revision!], ['Date', words.date!], ['Facilitator', words.facilitator!], ['Scribe', words.scribe!], ['Team', words.team!]];
+  const facts: [string, string][] = [['Client', words.client!], ['Site or unit', words.site!], ['Facility', words.facility!], ['Project number', words.project!], ['Revision', words.revision!], ['Date', words.date!], ['Facilitator', words.facilitator!], ['Scribe', words.scribe!], ['Team', words.team!]];
   return { type: 'cover', kicker: fill(section.title, words), title: words.title!, subtitle: words.subtitle!, facts: facts.filter(([, v]) => v), text: fill(section.text, words) };
 }
 
@@ -314,8 +315,11 @@ function register(study: Study, letter: 'S' | 'R'): Block[] {
 }
 
 function signoff({ words }: Study): Block[] {
-  const named = words.team!.split('\n').filter(Boolean);
-  return [tbl([0.34, 0.24, 0.28, 0.14], ['Name', 'Role', 'Signature', 'Date'], [...named, ...Array<string>(Math.max(2, 6 - named.length)).fill('')].map((n) => ({ cells: [cell(n || ' '), cell(''), cell(''), cell('')] })))];
+  const team = words.team!.split('\n').filter(Boolean);
+  const leads = (names: string, role: string) => names.split(';').map((n) => n.trim()).filter((n) => n && !team.some((line) => line.toLowerCase().includes(n.toLowerCase()))).map((n): [string, string] => [n, role]);
+  const named: [string, string][] = [...leads(words.facilitator!, 'Facilitator'), ...leads(words.scribe!, 'Scribe'), ...team.map((n): [string, string] => [n, ''])];
+  const blank = Array.from({ length: Math.max(2, 6 - named.length) }, (): [string, string] => ['', '']);
+  return [tbl([0.34, 0.24, 0.28, 0.14], ['Name', 'Role', 'Signature', 'Date'], [...named, ...blank].map(([n, role]) => ({ cells: [cell(n || ' '), cell(role), cell(''), cell('')] })))];
 }
 
 const BODY: Partial<Record<Section['kind'], (s: Study, hasBody: boolean, rawHasKind: boolean, section: Section) => Block[]>> = {
@@ -351,7 +355,7 @@ function attendanceBlocks(entries: Entries): Block[] {
     out.push(tbl([0.2, 0.2, 0.16, 0.28, 0.16], ['Node', 'Sessions Reviewed', 'Disciplines Covered', 'Qualified Attendees', 'Discipline Status'], m.rows.map((r) => ({
       cells: [
         cell(`Node ${r.nodeNumber}: ${r.nodeName}`, { bold: true }),
-        cell(r.sessions.length ? r.sessions.map((s) => `${s.label} (${s.date})`).join('; ') : 'Not stamped'),
+        cell(r.sessions.length ? r.sessions.map((s) => `${s.label} (${s.date})`).join('; ') : 'No session'),
         cell(r.disciplinesCovered.length ? r.disciplinesCovered.join(', ') : 'None'),
         cell(r.attendees.length ? r.attendees.map((a) => { const c = [a.discipline, a.qualifications].filter(Boolean).join(', '); return c ? `${a.name} (${c})` : a.name; }).join('; ') : '—'),
         r.compliant ? pill('#dcfce7', '#166534', 'Required disciplines present') : r.unreviewed ? cell('Unreviewed', { muted: true }) : pill('#fee2e2', '#991b1b', `Missing: ${r.missingRequiredDisciplines.join(', ')}`),

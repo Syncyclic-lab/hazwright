@@ -2,6 +2,8 @@ import { summarize } from '../study/lopa';
 import type { StudyMode } from '../study/study-mode';
 import type { Entries, Index } from '../study/model';
 import { fileName } from '../study/recent';
+import type { Action } from '../study/api';
+import { saveProjectAction } from '../study/study-details';
 
 export type { StudyMode };
 export const PROJECT_ID = 'setup:project';
@@ -151,6 +153,10 @@ export function applyProjectEdit(c: ProjectConfig, e: ProjectEdit): ProjectConfi
 }
 
 export const serializeProjectConfig = (c: ProjectConfig): string => JSON.stringify(normalizeProjectConfig(c));
+
+/** One edit to the project record in `latest`. The client, site and the like are then the report's too. */
+export const editProjectAction = (latest: Entries, e: ProjectEdit): Action =>
+  saveProjectAction(latest, serializeProjectConfig(applyProjectEdit(projectOf(latest), e)), e.change === 'replace' ? e.config : e);
 
 const normPath = (p: string) => (/^[a-z]:|^\\\\/i.test(p) ? p.replace(/\\/g, '/').toLowerCase() : p);
 const samePath = (a: string, b: string) => normPath(a) === normPath(b);

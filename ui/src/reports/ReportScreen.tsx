@@ -29,6 +29,7 @@ import { mocsOf, priorItemsOf } from '../study/prior';
 import { attachmentsOf, serializeAttachmentsData, type AttachmentsData } from './revalidation';
 import { matrixOf } from '../study/risk';
 import { buildAttendanceMatrix, formatAttendanceMatrixMarkdown, formatParkingLotAppendix, sessionsOf } from '../study/session-log';
+import { homeName, isStudyFact, reportFact, setReportFactAction, takeSharedOnReport, type ShownFact } from '../study/study-details';
 import { TAG_CATEGORIES } from '../study/tags';
 import { buildSceRegister } from '../worksheets/tag-catalog';
 import { Button } from '../shared/ui';
@@ -50,6 +51,8 @@ type Props = {
   entries: Entries;
   title: string;
   send: (action: Action) => void;
+  /** For a record with more than one fact in it: builds the action from the study as it is when its turn comes. */
+  change: (build: (latest: Entries) => Action) => void;
   onExportStudy: () => void;
   /** What the quality checks found, in words. Left out when they found nothing. */
   qualityNote?: string;
@@ -166,7 +169,7 @@ const JUMP_PANES: { key: JumpPane; label: string }[] = [
   { key: 'style', label: 'Template & Style' },
 ];
 
-export function ReportScreen({ entries, title, send, onExportStudy, qualityNote, onOpenQuality }: Props) {
+export function ReportScreen({ entries, title, send, change, onExportStudy, qualityNote, onOpenQuality }: Props) {
   const report = reportOf(entries);
   const details = detailsOf(entries);
   const edit = (change: ReportEdit) => send({ do: 'report', edit: change });
@@ -694,10 +697,13 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
               <div className="report-pane-head">
                 <h2>Cover of this study</h2>
               </div>
+              <p className="hint">The client, site, facility, project number and team are shared with Project and Prep. A change here is made there too.</p>
               <div className="report-fields">
                 {DETAIL_FIELDS.map(({ key, label, long }) => {
-                  const value = details[key] ?? '';
-                  const commit = (next: string) => edit({ change: 'detail', key, value: next });
+                  const fact: ShownFact = isStudyFact(key) ? reportFact(entries, key) : { value: details[key] ?? '' };
+                  const value = fact.value;
+                  const commit = (next: string) =>
+                    isStudyFact(key) ? change((latest) => setReportFactAction(latest, key, next)) : edit({ change: 'detail', key, value: next });
                   return (
                     <label key={key} className={long ? 'wide' : undefined}>
                       {label}
@@ -705,6 +711,11 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
                         <Lines label={label} value={value} onCommit={commit} />
                       ) : (
                         <Field label={label} value={value} placeholder={key === 'title' ? title : key === 'date' ? today() : ''} onCommit={commit} />
+                      )}
+                      {isStudyFact(key) && fact.shared !== undefined && (
+                        <Button kind="subtle" className="use-shared" title={fact.shared} onClick={() => send(takeSharedOnReport(key))}>
+                          Use {key === 'team' ? 'the team list' : `“${fact.shared}”`} from {homeName(key)}
+                        </Button>
                       )}
                     </label>
                   );
@@ -787,7 +798,7 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
                   </label>
                 </div>
                 <p className="hint">
-                  In a header, footer or section, {'{{title}}'}, {'{{client}}'}, {'{{site}}'}, {'{{project}}'}, {'{{revision}}'}, {'{{date}}'} and {'{{facilitator}}'} are filled in from the cover details.
+                  In a header, footer or section, {'{{title}}'}, {'{{client}}'}, {'{{site}}'}, {'{{facility}}'}, {'{{project}}'}, {'{{revision}}'}, {'{{date}}'} and {'{{facilitator}}'} are filled in from the cover details.
                 </p>
                 <p className="hint">To use this layout in another study, save the setup in Study setup, under Save or load.</p>
               </div>

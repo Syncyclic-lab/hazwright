@@ -5,7 +5,8 @@ import type { Entries, Entry } from '../study/model';
 import { isPriorClosed, parsePriorItems, PREP_ID, priorRows, type PriorPhaItem } from '../study/prior';
 import { nodesWithDrawing } from '../pid/drawing-links';
 import type { PidStudioData } from '../pid/pid-studio';
-import { addParkingLotItem, sessionsOf, setSessionsAction, type AttendeeDiscipline, type SessionLogData } from '../study/session-log';
+import { addParkingLotItem, sessionsOf, setSessionsAction, type SessionLogData } from '../study/session-log';
+import { parseMembers, teamOf, type StudyMember } from '../study/study-details';
 
 export { PREP_ID };
 export { PREP_NODE_CONDITIONS_KEY, PREP_NODE_PID_KEY, prepNodeField, readPrepNodeValue } from '../study/node-fields';
@@ -20,15 +21,6 @@ export type PrepPsiItem = {
   refDoc: string;
   owner: string;
   notes: string;
-};
-
-export type PrepTeamMember = {
-  id: string;
-  name: string;
-  role: string;
-  discipline: AttendeeDiscipline;
-  company: string;
-  confirmed: boolean;
 };
 
 export type ReadyCheckItem = {
@@ -46,7 +38,9 @@ export type PrepData = {
   psiChecklist: PrepPsiItem[];
   /** Read and change these through study/prior.ts. They are here so that saving the rest keeps them. */
   priorItems: PriorPhaItem[];
-  teamRoster: PrepTeamMember[];
+  /** Read and change these through study/study-details.ts, as with the prior items. */
+  teamRoster: StudyMember[];
+  teamTaken?: boolean;
   readyChecklist: ReadyCheckItem[];
 };
 
@@ -117,20 +111,6 @@ export function parsePrepData(raw: string | undefined): PrepData {
             }))
         : base.psiChecklist;
 
-    const teamRoster: PrepTeamMember[] = Array.isArray(p.teamRoster)
-      ? p.teamRoster
-          .filter((x): x is Record<string, unknown> => isRec(x) && typeof x.name === 'string')
-          .map((x): PrepTeamMember => ({
-            id: str(x.id) || newId(),
-            name: str(x.name).trim(),
-            role: str(x.role),
-            discipline: (str(x.discipline) as AttendeeDiscipline) || 'Engineering',
-            company: str(x.company),
-            confirmed: Boolean(x.confirmed),
-          }))
-          .filter((x) => x.name.length > 0)
-      : [];
-
     const readyChecklist: ReadyCheckItem[] =
       Array.isArray(p.readyChecklist) && p.readyChecklist.length > 0
         ? p.readyChecklist
@@ -150,7 +130,8 @@ export function parsePrepData(raw: string | undefined): PrepData {
       objectives: str(p.objectives),
       psiChecklist,
       priorItems: parsePriorItems(p.priorItems),
-      teamRoster,
+      teamRoster: parseMembers(p.teamRoster),
+      ...(p.teamTaken ? { teamTaken: true } : {}),
       readyChecklist,
     };
   } catch {
@@ -237,7 +218,8 @@ export function computePrepReadiness(
   const psiApplicable = prep.psiChecklist.filter((i) => i.status !== 'na');
   const psiReady = psiApplicable.filter((i) => i.status === 'ready').length;
   const psiGaps = psiApplicable.filter((i) => i.status === 'gap').length;
-  const teamConfirmed = prep.teamRoster.filter((m) => m.confirmed).length;
+  const team = teamOf(entries);
+  const teamConfirmed = team.filter((m) => m.confirmed).length;
   const priorOpen = priorRows(entries).filter((row) => !isPriorClosed(row)).length;
   const readyDone = prep.readyChecklist.filter((i) => i.done).length;
   const readyTotal = prep.readyChecklist.length;
@@ -252,7 +234,7 @@ export function computePrepReadiness(
     psiGaps,
     psiTotal: psiApplicable.length,
     teamConfirmed,
-    teamTotal: prep.teamRoster.length,
+    teamTotal: team.length,
     priorOpen,
     readyDone,
     readyTotal,
