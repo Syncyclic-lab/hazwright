@@ -509,6 +509,11 @@ try {
     By.xpath('//aside[contains(@class,"psi-drawer")]//article[.//h3[contains(normalize-space(),"Verify PSV-101 relief capacity")]]//button[normalize-space()="Convert to Rec"]'),
   );
   await convertBtn.click();
+  // The Promote box opens on the cause the note was parked on, with the note as the wording.
+  const promoteBtn = await driver.wait(until.elementLocated(By.xpath('//dialog[@open]//button[normalize-space()="Promote"]')), 10000);
+  const promoteText = await driver.findElement(By.css('dialog[open] .promote-dialog textarea')).getAttribute('value');
+  assert.ok(promoteText.includes('Verify PSV-101 relief capacity'), `A28b: the Promote box must show the parked wording (got "${promoteText}")`);
+  await promoteBtn.click();
   await driver.wait(
     () =>
       js(() =>

@@ -10,6 +10,7 @@ import type { Column } from '../study/columns';
 import { causeSideColumns, layout, NODE_TYPE_KEY, ownText, setupOf as hazopOf, valueKey, type HazopSetup } from '../study/hazop';
 import { buildIndex, causeCountLabel, linkedItems, toEntries, type Entries, type Entry, type Index, type StudyRecord } from '../study/model';
 import { matrixOf, ratingOf, ratingText, type Matrix } from '../study/risk';
+import { placeOf } from '../study/recommendations';
 import { locate, walkScenarios, type ScenarioSlot } from '../study/study-walk';
 import { isClosedStatus } from '../study/tracking';
 
@@ -340,6 +341,13 @@ function usesOf(side: Side): Map<string, Used> {
     u.nodes.set(node.id, node.text.trim());
     const ref = refs.get(e.parent);
     if (ref) u.refs.push(ref);
+  }
+  for (const r of side.index.items.recommendation) {
+    const { nodeId, nodeName } = placeOf(side.entries, side.index, r);
+    if (!nodeId) continue;
+    const u = out.get(r.id) ?? { nodes: new Map<string, string>(), refs: [] };
+    out.set(r.id, u);
+    u.nodes.set(nodeId, nodeName);
   }
   return out;
 }

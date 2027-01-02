@@ -10,6 +10,7 @@ import { Field } from '../shared/Field';
 import { layout, setupOf as hazopOf } from '../study/hazop';
 import { useSyncedText } from '../shared/useSyncedText';
 import { scientific } from '../study/lopa';
+import { methodActionsOf } from '../worksheets/method-actions';
 import { methodologiesOf } from '../worksheets/methodologies';
 import { buildIndex, type Entries } from '../study/model';
 import { inTurn } from './in-turn';
@@ -194,7 +195,7 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
     return {
       nodes: index.nodes.length,
       lopa,
-      recommendations: index.items.recommendation.length,
+      recommendations: index.items.recommendation.length + methodActionsOf(entries).length,
       safeguards: index.items.safeguard.length,
       sessions: sessionData.sessions.length,
       parkingLot: sessionData.parkingLot.length,
@@ -1041,7 +1042,7 @@ function SceTags({ entries, editAll }: { entries: Entries; editAll: (label: stri
   const tags = register.map((r) => ({ id: r.tag, label: r.tag, category: r.category, on: details[sceTagKey(r.tag)] !== 'out' })).sort((a, b) => a.label.localeCompare(b.label));
   return (
     <>
-      <p className="hint">Untick a tag to leave it out of the SCE register, here and under Registers.</p>
+      <p className="hint">Untick a tag to leave it out of the SCE register, here and under Recommendations.</p>
       {TAG_CATEGORIES.map((category) => {
         const ticks = tags.filter((t) => t.category === category);
         return ticks.length > 0 && (

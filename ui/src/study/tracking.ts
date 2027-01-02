@@ -5,6 +5,9 @@ export const TRACKING_KEYS: Record<TrackingField, string> = { owner: 'owner', st
 export const TRACKING_LABELS: Record<TrackingField, string> = { owner: 'Owner', status: 'Status', dueDate: 'Due Date', closureDate: 'Closure Date', closureNotes: 'Closure Notes' };
 export const TRACKING_FIELDS: TrackingField[] = ['owner', 'status', 'dueDate', 'closureDate', 'closureNotes'];
 
+/** What the Status list offers. A status typed elsewhere stays as it is. */
+export const STATUS_OPTIONS = ['Open', 'In Progress', 'Closed', 'Deferred'] as const;
+
 const FIELD_ALIASES: Record<TrackingField, string[]> = {
   owner: ['owner', 'rec.owner', 'col.owner', 'responsible', 'assignee', 'action_owner'],
   status: ['status', 'rec.status', 'col.status', 'action_status'],
@@ -25,4 +28,10 @@ export function isOpenAction(values: Record<string, string>): boolean {
 export function readTrackingField(values: Record<string, string>, field: TrackingField): string {
   for (const k of FIELD_ALIASES[field]) if (values[k] !== undefined) return values[k]!;
   return '';
+}
+
+/** The date this many days from now, as the date boxes store it. */
+export function dueInDays(days: number, from = new Date()): string {
+  const d = new Date(from.getFullYear(), from.getMonth(), from.getDate() + days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }

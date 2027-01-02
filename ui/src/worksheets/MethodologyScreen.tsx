@@ -15,16 +15,16 @@ import { BufferedInput, BufferedTextarea } from '../shared/BufferedInput';
 import { Button } from '../shared/ui';
 import './methodologies.scss';
 
-export type MethodologyScreenProps = { entries: Entries; data?: MethodologiesData; onEdit: (edit: MethodologyEdit) => void };
+export type MethodologyScreenProps = { entries: Entries; data?: MethodologiesData; initialAssessmentId?: string; initialGroupId?: string; onEdit: (edit: MethodologyEdit) => void };
 
 const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'assessment';
 const asEntry = (r: AssessmentRow): Entry => ({ id: r.id, kind: 'scenario', parent: null, item: null, position: 0, text: '', detail: '', values: r.riskValues });
 
-export function MethodologyScreen({ entries, data: dataProp, onEdit }: MethodologyScreenProps) {
+export function MethodologyScreen({ entries, data: dataProp, initialAssessmentId = '', initialGroupId = '', onEdit }: MethodologyScreenProps) {
   const data = dataProp ?? methodologiesOf(entries);
   const matrix = useMemo(() => matrixOf(entries), [entries]);
-  const [selId, setSelId] = useState('');
-  const [selGrpId, setSelGrpId] = useState('');
+  const [selId, setSelId] = useState(initialAssessmentId);
+  const [selGrpId, setSelGrpId] = useState(initialGroupId);
   const [query, setQuery] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [builder, setBuilder] = useState<'create' | 'edit' | null>(null);

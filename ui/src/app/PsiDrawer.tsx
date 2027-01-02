@@ -36,6 +36,8 @@ export function PsiDrawer({
   const [stFilter, setStFilter] = useState<'open' | 'resolved' | 'all'>('open');
   const titleRef = useRef<HTMLInputElement>(null);
 
+  /** Not when its recommendation has been deleted since. */
+  const promoted = (it: ParkingLotItem) => entries.get(it.promotedItemId ?? '')?.kind === 'recommendation';
   const { nodes, labels, devsByNode, devLabels } = useMemo(() => {
     const list: Entry[] = [];
     const dMap = new Map<string, Entry[]>();
@@ -171,7 +173,7 @@ export function PsiDrawer({
             <article key={it.id} className={`psi-item${it.resolved ? ' resolved' : ''}`} data-parking-id={it.id}>
               <div className="psi-item-top">
                 <span className={`psi-badge cat-${it.category}`}>{PARKING_LOT_CATEGORY_LABELS[it.category]}</span>
-                {it.promotedItemId && <span className="psi-promoted-badge">Converted to Rec</span>}
+                {promoted(it) && <span className="psi-promoted-badge">Converted to Rec</span>}
                 {it.owner && <span className="psi-owner">Owner: {it.owner}</span>}
                 {loc && (canJump ? (
                   <button
@@ -193,7 +195,7 @@ export function PsiDrawer({
               <h3 className="psi-item-title">{it.title}</h3>
               {it.detail && <p className="psi-item-detail">{it.detail}</p>}
               <div className="psi-item-actions">
-                {it.scenarioId && !it.promotedItemId && onConvertToRecommendation && (
+                {!promoted(it) && onConvertToRecommendation && (
                   <Button kind="primary" onClick={() => onConvertToRecommendation(it)}>Convert to Rec</Button>
                 )}
                 {isLinked && (

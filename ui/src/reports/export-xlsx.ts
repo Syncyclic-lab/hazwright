@@ -8,8 +8,9 @@ import { linkedItems, type Entries, type Entry, type ItemKind } from '../study/m
 import { buildXlsx, cellRef, computeColWidths, normHex, sanitizeSheetName, SS_NS, XML_DECL, type XlsxCell, type XlsxCellValue, type XlsxSheet } from '../study/ooxml';
 import { DIRECTION_WORDS, changesIn, lifecycleWords, rowChanges, type Changes } from './report-changes';
 import { isWorthListing, reviewCounts, type RowDelta } from './revalidation-diff';
-import { columnText, lettered, read, reportColumns, studyCountLabel } from './report-content';
-import { rankAt, ratingOf, textOn, type Matrix, type RiskLevel } from '../study/risk';
+import { columnText, lettered, placeText, worstRank, read, reportColumns, studyCountLabel } from './report-content';
+import { rankAt, ratingOf, textOn, type Matrix } from '../study/risk';
+import { isPlaceKey } from '../study/recommendations';
 import { formatIndependenceJustification, unresolvedIndependenceWarnings } from '../study/tags';
 
 export { sanitizeSheetName };
@@ -49,13 +50,6 @@ function riskCell(matrix: Matrix, scenario: Entry, stageId: string, styles: Styl
   if (!worst || !likelihood) return xc('', fb);
   if (matrix.categories.length < 2) return xc(`${worst.severity.code}${likelihood.code} ${worst.risk.name}`, styles.riskStyle(worst.risk.color));
   return xc(matrix.categories.flatMap((c) => { const s = r.severities[c.id], rk = s && rankAt(matrix, likelihood.id, s.id); return rk ? [`${c.name}: ${s.code}${likelihood.code} ${rk.name}`] : []; }).join('\n'), styles.riskStyle(worst.risk.color));
-}
-
-function worstRisk(matrix: Matrix, rankIdx: Map<string, number>, entries: Entries, scenarios: string[], stageId: string): RiskLevel | undefined {
-  if (!stageId) return undefined;
-  let best: RiskLevel | undefined, bestIdx = -1;
-  for (const id of scenarios) { const c = entries.get(id), rk = c ? ratingOf(matrix, c, stageId).worst?.risk : undefined; if (rk && (rankIdx.get(rk.id) ?? -1) > bestIdx) { bestIdx = rankIdx.get(rk.id)!; best = rk; } }
-  return best;
 }
 
 const fmtNum = (v: number | null, s: LopaSetup): XlsxCellValue => (v === null || !Number.isFinite(v) ? '' : s.numbers === 'factor' ? frequencyWords(v, 'factor') : v);
@@ -102,30 +96,31 @@ function buildSummarySheet(name: string, study: Study, styles: Styles): XlsxShee
   return { name, rows, colWidths: computeColWidths(rows, [28, 22, ...matrix.stages.slice(1).map(() => 18)], 56), merges, landscape: report.landscape, paper: report.paper, selected: true };
 }
 
-function buildActionSheet(name: string, study: Study, entries: Entries, hazop: HazopSetup, scenarioNode: Map<string, Entry>, lopaByScenario: Map<string, string[]>, rankIdx: Map<string, number>, styles: Styles): XlsxSheet {
-  const { matrix, refs, items, report } = study, nodeFields = hazop.nodeFields.filter((f) => !f.hidden);
+function buildActionSheet(name: string, study: Study, entries: Entries, hazop: HazopSetup, scenarioNode: Map<string, Entry>, lopaByScenario: Map<string, string[]>, styles: Styles): XlsxSheet {
+  const { matrix, items, report } = study, nodeFields = hazop.nodeFields.filter((f) => !f.hidden);
   const recs = [...items.values()].filter((i) => i.ref.startsWith('R')), extraSet = new Set<string>();
   let hasNotes = false;
   for (const { item } of recs) {
     if (item.detail.trim()) hasNotes = true;
-    for (const k of Object.keys(item.values)) if (!k.startsWith('risk.') && !k.startsWith('lopa.')) extraSet.add(k);
+    for (const k of Object.keys(item.values)) if (!k.startsWith('risk.') && !k.startsWith('lopa.') && !isPlaceKey(k)) extraSet.add(k);
   }
   const extraKeys = [...extraSet].sort(), colNames = new Map(hazop.columns.map((c) => [`col.${c.id}`, c.name]));
   const stHeaders = matrix.stages.length ? matrix.stages.map((s) => `Worst ${s.name}`) : ['Worst Before Risk', 'Worst After Risk'];
   const rows: XlsxCell[][] = [headRow(['Ref', 'Recommendation', 'Linked Cause Refs', 'Cause Count', 'Nodes', ...nodeFields.map((f) => f.name), ...stHeaders, 'LOPA Gap Status', ...(hasNotes ? ['Notes'] : []), ...extraKeys.map((k) => colNames.get(k) ?? (k.startsWith('col.') ? k.slice(4) : k))])];
 
-  recs.forEach(({ ref, item, causes }, idx) => {
+  recs.forEach((it, idx) => {
+    const { ref, item, causes } = it;
     const z = idx % 2 === 1, bt = z ? S.zebraText : S.text, bi = z ? S.zebraInt : S.integer;
-    const cRefs: string[] = [], lNodes: Entry[] = [], seen = new Set<string>(), lSet = new Set<string>();
+    const own = it.nodeId ? entries.get(it.nodeId) : undefined;
+    const lNodes: Entry[] = own ? [own] : [], seen = new Set<string>(), lSet = new Set<string>();
     for (const cid of causes) {
-      const r = refs.get(cid); if (r) cRefs.push(r);
       const nd = scenarioNode.get(cid); if (nd && !seen.has(nd.id)) { seen.add(nd.id); lNodes.push(nd); }
       const ln = lopaByScenario.get(cid); if (ln) for (const n of ln) lSet.add(n);
     }
-    const stCells = matrix.stages.length ? matrix.stages.map((st) => { const w = worstRisk(matrix, rankIdx, entries, causes, st.id); return w ? xc(w.name, styles.riskStyle(w.color)) : xc('', bt); }) : [xc('', bt), xc('', bt)];
+    const stCells = matrix.stages.length ? matrix.stages.map((st) => { const w = worstRank(study, it, st.id); return w ? xc(w.name, styles.riskStyle(w.color)) : xc('', bt); }) : [xc('', bt), xc('', bt)];
     const lNotes = [...lSet], ls = lNotes.some((n) => n.includes('Short by')) ? S.short : lNotes.some((n) => n.includes('Check independence')) ? S.warn : lNotes.length > 0 && lNotes.every((n) => n.includes('Meets target')) ? S.met : bt;
     rows.push([
-      xc(ref, z ? S.zebraText : S.label), xc(item.text, bt), xc(cRefs.join(', '), bt), xc(causes.length, bi),
+      xc(ref, z ? S.zebraText : S.label), xc(item.text, bt), xc(placeText(study, it), bt), xc(causes.length, bi),
       xc(lNodes.map((n) => n.text).filter(Boolean).join('; '), bt),
       ...nodeFields.map((f) => xc([...new Set(lNodes.map((n) => ownText(f, n)).filter(Boolean))].join('; '), bt)),
       ...stCells, xc(lNotes.join('\n'), ls), ...(hasNotes ? [xc(item.detail, bt)] : []),
@@ -387,10 +382,9 @@ export function makeWorkbook(entries: Entries, studyTitle: string, today: string
   }
   const lopaByScenario = new Map<string, string[]>();
   study.sheets.forEach(({ sheet, verdict }, i) => { const f = sheet.values[KEY.from] ?? ''; if (!f) return; let l = lopaByScenario.get(f); if (!l) lopaByScenario.set(f, (l = [])); l.push(`LOPA ${i + 1}: ${shortAnswer(verdict)}`); });
-  const rankIdx = new Map(study.matrix.risks.map((r, i) => [r.id, i]));
   const sheets: XlsxSheet[] = [
     buildSummarySheet(nm('Summary'), study, styles),
-    buildActionSheet(nm('Action Register'), study, entries, hazop, scenarioNode, lopaByScenario, rankIdx, styles),
+    buildActionSheet(nm('Action Register'), study, entries, hazop, scenarioNode, lopaByScenario, styles),
     buildHazopSheet(nm('HAZOP'), study, entries, hazop, styles),
     buildLopaSheet(nm('LOPA'), study, entries),
     buildSafeguardsSheet(nm('Safeguards'), study, scenarioNode),

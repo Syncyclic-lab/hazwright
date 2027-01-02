@@ -45,6 +45,8 @@ export function resolveNodeIdBeforeAction(entries: Entries, action: Action): str
       return enclosingNodeId(entries, action.into);
     case 'addItem':
       return enclosingNodeId(entries, action.scenario);
+    case 'addRecommendation':
+      return enclosingNodeId(entries, action.values?.['rec.node']);
     case 'editItem':
       return enclosingNodeId(entries, action.link);
     case 'setText':
@@ -93,6 +95,7 @@ export function undoLabelForAction(action: Action): string {
     case 'setSection': return `edit ${action.section}`;
     case 'useSetup': return 'load setup file';
     case 'addItem': return action.kind === 'safeguard' ? 'add safeguard' : 'add recommendation';
+    case 'addRecommendation': return 'add recommendation';
     case 'editItem': return action.everywhere ? 'reword everywhere' : 'reword here';
     case 'delete': return 'delete';
     case 'move': return 'move';

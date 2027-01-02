@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { api, type Action } from '../study/api';
-import { buildActionSyncBatch, diffActionTracker, exportActionTrackerXlsx, parseActionTrackerXlsx, type ActionSyncResult, type ActionTrackerRow } from './action-sync';
+import { actionCount, buildActionSyncBatch, diffActionTracker, exportActionTrackerXlsx, parseActionTrackerXlsx, type ActionSyncResult, type ActionTrackerRow } from './action-sync';
 import type { Entries } from '../study/model';
 import { Button, Dialog } from '../shared/ui';
 import './action-sync.scss';
@@ -31,7 +31,7 @@ export function ActionSyncDialog({ entries, studyTitle, onApply, onClose, onExpo
   const [sel, setSel] = useState<Set<string>>(() => new Set());
   const [drag, setDrag] = useState(false), [busy, setBusy] = useState(false);
 
-  const recCount = useMemo(() => { let n = 0; for (const e of entries.values()) if (e.kind === 'recommendation') n++; return n; }, [entries]);
+  const recCount = useMemo(() => actionCount(entries), [entries]);
   const selDiffs = useMemo(() => (res ? res.diffs.filter((d) => sel.has(d.itemId)) : []), [res, sel]);
   const allSel = Boolean(res?.diffs.length && selDiffs.length === res.diffs.length);
 

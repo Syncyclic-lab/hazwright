@@ -18,7 +18,7 @@ import { Lopa } from '../worksheets/LopaScreen';
 import { Menu } from '../shared/Menu';
 import type { StudyMode } from '../study/study-mode';
 import {
-  applyPatch, buildIndex, causeCountLabel, created, scenariosOf, toEntries,
+  applyPatch, buildIndex, causeCountLabel, created, toEntries,
   type Draft, type Entries, type Index, type Opened, type Patch,
 } from '../study/model';
 import { NewStudy, type NewStudyChoice } from '../prep/NewStudy';
@@ -48,7 +48,7 @@ import { SCOPES, Sheet, type CopiedConsequence, type Edits, type ParkCellTarget,
 import { computeDeleteImpact, cutCauseNote, planDuplicateCauseMerges, resolveActiveRowTarget, scopeShowing } from '../worksheets/sheet-model';
 import { withNumbers } from '../prep/standard';
 import { StatusBar } from './StatusBar';
-import { causeGroups, deviationCounts } from '../study/study-walk';
+import { causeGroups, deviationCounts, locate } from '../study/study-walk';
 import { measureOf, progressOf, progressSentence } from '../study/progress';
 import { StudyTree } from '../worksheets/StudyTree';
 import { buildTagCatalog } from '../worksheets/tag-catalog';
@@ -67,7 +67,10 @@ import {
 import { useFormulaTrust } from '../quality/useFormulaTrust';
 import { useRoomSync } from '../room/useRoomSync';
 import { applyAiSuggestion } from './apply-ai-suggestion';
-import { EncryptCopyDialog, PromoteDialog, UnlockDialog, type PromoteTarget, type UnlockState } from './dialogs';
+import { EncryptCopyDialog, UnlockDialog, type UnlockState } from './dialogs';
+import { PromoteDialog, type PromoteTarget } from './PromoteDialog';
+import { ON_STUDY, promoteActions, promotedNow, REC_KEY } from '../study/recommendations';
+import { trackingAction } from '../worksheets/method-actions';
 import { createPhaFromPin } from './pha-from-pin';
 import { BAR_PLACES, primaryViewForMode, TOOL_PLACES, type Place, type View } from './places';
 import { DeleteDialog } from '../worksheets/DeleteDialog';
@@ -123,6 +126,9 @@ export function App() {
   const [mergeDialog, setMergeDialog] = useState<MergeScope | null>(null);
   /** Which register to open, and a count, so that asking again goes back to it. */
   const [registers, setRegisters] = useState<{ tab: RegisterTab; asked: number }>({ tab: 'recommendations', asked: 0 });
+  const [registerFocus, setRegisterFocus] = useState<{ itemId: string; field?: 'owner' | 'dueDate' } | null>(null);
+  /** The checklist or Methods sheet a recommendation came from, to open its screen on. */
+  const [openSource, setOpenSource] = useState<JumpTarget | null>(null);
   const [sessionStartReq, setSessionStartReq] = useState(0);
   const [setupTab, setSetupTab] = useState<string>();
   const [error, setError] = useState('');
@@ -517,6 +523,8 @@ export function App() {
   const showBox = (cell: string) => setSheetScope((cur) => scopeShowing(cur, cell, entriesRef.current));
   const goView = (next: View) => {
     flush();
+    setRegisterFocus(null);
+    setOpenSource(null);
     setRestored(null);
     setView(next);
   };
@@ -551,6 +559,15 @@ export function App() {
   const handleJump = (target: JumpTarget) => {
     flush();
     setRestored(null);
+    if (target.view === 'registers') {
+      setRegisters((cur) => ({ tab: 'recommendations', asked: cur.asked + 1 }));
+      setRegisterFocus(target.itemId ? { itemId: target.itemId, field: target.field } : null);
+      return setView('registers');
+    }
+    if (target.view === 'checklists' || target.view === 'methodologies') {
+      setOpenSource(target);
+      return setView(target.view);
+    }
     if (target.view === 'lopa') {
       setView('lopa');
       if (target.sheetId) setSheetId(target.sheetId);
@@ -568,56 +585,27 @@ export function App() {
     focusNext.current = cell;
   };
 
-  const promoteTextToNode = (
-    recText: string, fallbackCause: string, label: string, targetNodeId: string | undefined, preferredDevId: string | undefined, markPromoted: (id: string) => void,
-  ) => {
-    const trimmed = recText.trim();
-    if (!trimmed) return;
-    const targetNode = index.nodes.find((n) => n.id === targetNodeId) ?? node ?? index.nodes[0];
-    if (!targetNode) return setNote(`Add a node and deviation before promoting a ${label}.`);
-    const targetDevs = index.childrenOf(targetNode.id);
-    if (!targetDevs.length) return setNote(`Node “${targetNode.text || 'Unnamed node'}” has no deviations yet.`);
-    const dev =
-      (preferredDevId ? targetDevs.find((d) => d.id === preferredDevId) : undefined) ??
-      (targetNode.id === node?.id && deviation ? deviation : undefined) ??
-      targetDevs[0]!;
-    const devScenarios = scenariosOf(index, dev.id);
-    setPromote({
-      recText: trimmed,
-      fallbackCause,
-      label,
-      nodeId: targetNode.id,
-      deviationId: dev.id,
-      causeId: devScenarios[0]?.id ?? '__new__',
-      markPromoted,
-    });
+  /** Opens the one Promote box. Something promoted before opens on the recommendation it became. */
+  const openPromote = (target: PromoteTarget) => {
+    const was = promotedNow(entriesRef.current, target.itemId);
+    setPromote(was ? { ...target, text: was.text, where: null } : target);
   };
 
   const confirmPromote = () => {
     if (!promote) return;
-    const target = promote;
+    const { text, where, itemId: before, values, mark } = promote;
     setPromote(null);
-    const curEntries = studyRef.current?.entries ?? entriesRef.current;
-    const targetNode = curEntries.get(target.nodeId);
-    const doneNote = `Promoted to recommendation on “${targetNode?.text || 'Unnamed node'}”.`;
-    if (target.causeId && target.causeId !== '__new__' && curEntries.has(target.causeId)) {
-      send({ do: 'addItem', scenario: target.causeId, kind: 'recommendation', text: target.recText }, (patch) => {
-        target.markPromoted(created(patch, 'recommendation')?.id ?? '');
-        setNote(doneNote);
-      });
-      return;
-    }
-    send(
-      {
-        do: 'addScenario',
-        deviation: target.deviationId,
-        after: null,
-        cause: target.fallbackCause,
-        items: [{ kind: 'recommendation', text: target.recText }],
+    const updated = Boolean(promotedNow(entriesRef.current, before));
+    const node = where?.nodeId ? entriesRef.current.get(where.nodeId)?.text || 'Unnamed node' : '';
+    change(
+      (cur) => {
+        const { itemId, actions } = promoteActions(cur, { text, where, itemId: before, values });
+        const marked = mark(cur, itemId, text.trim(), where);
+        return { do: 'batch', label: updated ? 'update recommendation' : 'promote to recommendation', actions: marked ? [...actions, marked] : actions };
       },
-      (patch) => {
-        target.markPromoted(created(patch, 'recommendation')?.id ?? '');
-        setNote(doneNote);
+      () => {
+        setNote(updated ? 'Recommendation updated.' : node ? `Promoted to a recommendation on “${node}”.` : 'Promoted to a study-level recommendation.');
+        setNoteUndo(true);
       },
     );
   };
@@ -1575,13 +1563,18 @@ export function App() {
           ) : view === 'checklists' ? (
             <LazyChecklistsScreen
               entries={study.entries} onUpdate={(build) => updateSection('checklists', build)}
-              onPromote={(q, targetNodeId, mark) => promoteTextToNode((q.recommendationText || q.prompt).trim(), 'Checklist follow-up', 'checklist item to a recommendation', targetNodeId || q.linkedNodeId, undefined, mark)}
-              onJumpToNode={goNode} undo={study.undo} onUndo={() => history('undo')}
+              onPromote={({ id, title }, q, mark) => openPromote({
+                about: ['Checklist question', q.prompt || '(Untitled question)'], text: q.recommendationText?.trim() ?? '', itemId: q.promotedItemId,
+                where: { ...ON_STUDY, nodeId: index.nodes.some((n) => n.id === q.linkedNodeId) ? q.linkedNodeId! : '' },
+                values: { [REC_KEY.source]: `Checklist: ${title}`, [REC_KEY.sourceId]: id },
+                mark: (cur, itemId, text, where) => ({ do: 'setSection', section: 'checklists', json: mark(cur, itemId, text, where?.nodeId) }),
+              })}
+              checklistId={openSource?.checklistId} onJumpToNode={goNode}
             />
           ) : view === 'bowtie' ? (
             <LazyBowtieScreen activeId={activeBowtieId} entries={study.entries} index={index} onSave={(json) => saveSection('bowties', json)} onExportSvg={handleExportBowtieSvg} />
           ) : view === 'methodologies' ? (
-            <LazyMethodologyScreen entries={study.entries} onUpdate={(build) => updateSection('methodologies', build)} />
+            <LazyMethodologyScreen entries={study.entries} open={openSource} onUpdate={(build) => updateSection('methodologies', build)} />
           ) : view === 'registers' ? (
             <LazyRegistersScreen
               key={`${registers.tab} ${registers.asked}`}
@@ -1592,14 +1585,16 @@ export function App() {
               studyTitle={study.title}
               onJump={handleJump}
               onEditItem={(link, text, everywhere) => send({ do: 'editItem', link, text, everywhere })}
-              onUpdateTracking={(itemId, key, value) => send({ do: 'setValues', id: itemId, values: { [key]: value } })}
+              onUpdateTracking={(itemId, key, value) => change((cur) => trackingAction(cur, itemId, { [key]: value }))}
+              onDelete={(id) => send({ do: 'delete', id }, () => { setNote('Recommendation deleted.'); setNoteUndo(true); })}
+              focusItem={registerFocus} onFocused={() => setRegisterFocus(null)}
               onSend={(action) => send(action)}
               onOpenBowtieFromScenario={handleOpenBowtieFromScenario}
             />
           ) : view === 'revalidation' ? (
             <LazyRevalidationScreen entries={study.entries} encrypted={study.encrypted} studyTitle={study.title} onSaveSection={saveSection} onSend={(action) => send(action)} onChange={change} onLoadBaseline={handleLoadBaseline} onJumpToNode={goNode} />
           ) : view === 'cmms' ? (
-            <LazyCmmsScreen entries={study.entries} studyTitle={study.title} transport={(req) => api.aiRequest(req)} onMarkSynced={(id, values) => send({ do: 'setValues', id, values })} onJump={handleJump} />
+            <LazyCmmsScreen entries={study.entries} studyTitle={study.title} transport={(req) => api.aiRequest(req)} onMarkSynced={(id, values) => change((cur) => trackingAction(cur, id, values))} onJump={handleJump} />
           ) : (
             <LazyQualityScreen
               entries={study.entries}
@@ -1691,17 +1686,16 @@ export function App() {
               setPsiDrawerOpen(false);
             }}
             onConvertToRecommendation={(item: ParkingLotItem) => {
-              if (!item.scenarioId) return;
-              const recText = item.detail.trim() ? `${item.title} — ${item.detail.trim()}` : item.title;
-              send({ do: 'addItem', scenario: item.scenarioId, kind: 'recommendation', text: recText }, (patch) => {
-                const addedRec = created(patch, 'recommendation');
-                const addedLink = created(patch, 'link');
-                const promotedId = addedRec?.id ?? addedLink?.item ?? item.id;
-                updateSection('sessions', (curEntries) =>
-                  serializeSessionLog(promoteParkingLotItem(sessionsOf(curEntries), item.id, promotedId)),
-                );
-                setNote('Converted parking lot item to a scenario recommendation.');
-                setNoteUndo(true);
+              const at = item.scenarioId ? locate(entriesRef.current, item.scenarioId) : null;
+              const nodeId = at?.node.id ?? index.nodes.find((n) => n.id === item.nodeId)?.id ?? '';
+              openPromote({
+                about: ['Parked note', item.title], text: item.detail.trim() ? `${item.title}: ${item.detail.trim()}` : item.title, itemId: item.promotedItemId,
+                where: {
+                  ...ON_STUDY, nodeId, causeId: at?.scenario.id ?? '',
+                  deviationId: at?.deviation.id ?? (index.childrenOf(nodeId).some((d) => d.id === item.deviationId) ? item.deviationId! : ''),
+                },
+                values: { [REC_KEY.source]: 'Parking lot' },
+                mark: (cur, itemId) => ({ do: 'setSection', section: 'sessions', json: serializeSessionLog(promoteParkingLotItem(sessionsOf(cur), item.id, itemId)) }),
               });
             }}
           />

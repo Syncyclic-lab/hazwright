@@ -17,6 +17,18 @@ const MAX_BATCH_ACTIONS: usize = 2000;
 /// Maximum length (in Unicode scalar values) of a batch undo label.
 const MAX_BATCH_LABEL_CHARS: usize = 80;
 
+/// On a recommendation that belongs to the study (`study`) or to a node (`node`), whether or
+/// not a cause also links to it. Without it, a recommendation goes with its last link.
+const LEVEL_KEY: &str = "rec.level";
+/// Where such a recommendation belongs: its level, and the node and deviation it is about.
+const PLACE_KEYS: [&str; 3] = [LEVEL_KEY, "rec.node", "rec.deviation"];
+
+fn forget_place(values: &mut Values) {
+    for key in PLACE_KEYS {
+        values.remove(key);
+    }
+}
+
 /// Which text column of a record to change. See the table on `Record`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -201,13 +213,25 @@ pub enum Action {
         #[serde(default)]
         values: Values,
     },
-    /// Rewords the item behind a link, in every scenario or only in this one.
+    /// Adds a recommendation that hangs on no cause: on the whole study, or on a node when
+    /// `values` name one (see `PLACE_KEYS`). One with the same wording is reused and keeps its
+    /// own status, owner and due date. `id` is used for a new one when it is well formed and free.
+    AddRecommendation {
+        text: String,
+        #[serde(default)]
+        values: Values,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+    },
+    /// Rewords the item behind a link, in every scenario or only in this one. `link` may also
+    /// be the item itself, which rewords it everywhere: one with no cause has no link.
     EditItem {
         link: String,
         text: String,
         everywhere: bool,
     },
-    /// Deletes a record and everything beneath it.
+    /// Deletes a record and everything beneath it. A recommendation can be named only when no
+    /// cause links to it.
     Delete {
         id: String,
     },
@@ -280,6 +304,7 @@ impl Action {
             Action::UseSetup { .. } => "load setup file",
             Action::AddItem { kind: Kind::Safeguard, .. } => "add safeguard",
             Action::AddItem { .. } => "add recommendation",
+            Action::AddRecommendation { .. } => "add recommendation",
             Action::EditItem { everywhere: true, .. } => "reword everywhere",
             Action::EditItem { .. } => "reword here",
             Action::Delete { .. } => "delete",
@@ -460,9 +485,13 @@ fn apply_in_step(step: &mut Step, action: Action) -> Result<()> {
             link.item = Some(item);
             insert_new(step, link, None)
         }
+        Action::AddRecommendation { text, values, id } => add_recommendation(step, &clean(&text), values, id),
         Action::EditItem { link, text, everywhere } => edit_item(step, &link, &text, everywhere),
         Action::Delete { id } => {
             let kind = step.kind_of(&id)?;
+            if kind == Kind::Recommendation && !step.has_item_links(&id)? {
+                return step.remove(&id); // on the study or a node, with no cause
+            }
             if kind == Kind::Setup || kind.is_item() {
                 return Err(Error::WrongKind); // items go when their last link goes
             }
@@ -720,11 +749,45 @@ fn renumber_existing(step: &mut Step, group: Vec<Record>) -> Result<()> {
 
 fn delete(step: &mut Step, id: &str) -> Result<()> {
     for item in step.delete_subtree(id)? {
-        if !step.has_item_links(&item)? {
-            step.remove(&item)?;
-        }
+        remove_if_unused(step, &item)?;
     }
     Ok(())
+}
+
+/// An item goes with its last link, unless it was also put on the study or on a node.
+fn remove_if_unused(step: &mut Step, item: &str) -> Result<()> {
+    if step.has_item_links(item)? {
+        return Ok(());
+    }
+    match step.get(item) {
+        Ok(record) if record.values.contains_key(LEVEL_KEY) => Ok(()),
+        Ok(_) => step.remove(item),
+        Err(Error::MissingRecord) => Ok(()), // the link led nowhere
+        Err(error) => Err(error),
+    }
+}
+
+/// Puts a recommendation on the study, or on the node named in `values`.
+fn add_recommendation(step: &mut Step, cleaned: &str, values: Values, original_id: Option<String>) -> Result<()> {
+    if cleaned.is_empty() {
+        return Ok(());
+    }
+    let (mut place, others): (Values, Values) =
+        cleaned_values(values).into_iter().partition(|(key, _)| PLACE_KEYS.contains(&key.as_str()));
+    place.entry(LEVEL_KEY.into()).or_insert_with(|| "study".into());
+    let position = step.next_position("kind", Kind::Recommendation.as_str())?;
+    let existed = find_item(step, Kind::Recommendation, cleaned)?.is_some();
+    let original_id = reusable_id(step, original_id, None)?;
+    let id = find_or_add_item(step, Kind::Recommendation, cleaned, others, original_id)?;
+    let before = step.get(&id)?;
+    let mut item = before.clone();
+    if !existed {
+        item.position = position; // after the others, which is how the register numbers it
+    }
+    if !item.values.contains_key(LEVEL_KEY) {
+        item.values.extend(place);
+    }
+    step.replace(before, item)
 }
 
 fn find_item(step: &Step, kind: Kind, cleaned: &str) -> Result<Option<String>> {
@@ -752,17 +815,26 @@ fn find_or_add_item(
         item.values.insert("status".into(), "Open".into());
     }
     item.values.extend(cleaned_values(values));
+    forget_place(&mut item.values); // a copied or pasted one belongs to its cause
     let id = item.id.clone();
     step.insert_new(item)?;
     Ok(id)
 }
 
 fn edit_item(step: &mut Step, link_id: &str, text: &str, everywhere: bool) -> Result<()> {
-    let link = expect(step, link_id, Kind::Link)?;
-    let old_id = link.item.clone().ok_or(Error::MissingRecord)?;
+    let named = step.get(link_id)?;
+    let itself = named.kind == Kind::Recommendation;
+    if !itself && named.kind != Kind::Link {
+        return Err(Error::WrongKind);
+    }
+    let everywhere = everywhere || itself;
+    let old_id = if itself { named.id.clone() } else { named.item.clone().ok_or(Error::MissingRecord)? };
     let old = step.get(&old_id)?;
     let cleaned = clean(text);
     if cleaned.is_empty() {
+        if itself {
+            return Ok(()); // it is deleted with `Delete`, never by clearing its words
+        }
         return delete(step, link_id); // clearing the text removes it from this scenario only
     }
     if cleaned == old.text {
@@ -778,12 +850,13 @@ fn edit_item(step: &mut Step, link_id: &str, text: &str, everywhere: bool) -> Re
     }
     let merging = match_id.is_some();
     // Otherwise point the link, or all links, at a different item.
-    let links = if everywhere { step.list("item", &old_id)? } else { vec![link] };
+    let links = if everywhere { step.list("item", &old_id)? } else { vec![named] };
     let new_id = match match_id {
         Some(id) => id,
         None => {
             let mut item = Record::new(old.kind, None, &cleaned);
             item.values = old.values.clone();
+            forget_place(&mut item.values); // the old one stays where it was
             let id = item.id.clone();
             step.insert_new(item)?;
             id
@@ -798,7 +871,8 @@ fn edit_item(step: &mut Step, link_id: &str, text: &str, everywhere: bool) -> Re
             step.replace(before, Record { item: Some(new_id.clone()), ..link })?;
         }
     }
-    if !step.has_item_links(&old_id)? {
+    // Reworded from one cause only, an item that is also on the study or a node stays there.
+    if !step.has_item_links(&old_id)? && (everywhere || !old.values.contains_key(LEVEL_KEY)) {
         if merging && !old.values.is_empty() {
             let before_target = step.get(&new_id)?;
             let mut target = before_target.clone();

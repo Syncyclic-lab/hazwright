@@ -40,12 +40,14 @@ export const LazyMethodologyScreen = lazy(async () => {
     import('../worksheets/methodologies'),
   ]);
   return {
-    default: ({ entries, onUpdate }: { entries: Entries; onUpdate: (build: (cur: Entries) => string) => void }) => {
+    default: ({ entries, open, onUpdate }: { entries: Entries; open?: { assessmentId?: string; groupId?: string } | null; onUpdate: (build: (cur: Entries) => string) => void }) => {
       const data = useMemo(() => methodologiesOf(entries), [entries]);
       return (
         <MethodologyScreen
           entries={entries}
           data={data}
+          initialAssessmentId={open?.assessmentId}
+          initialGroupId={open?.groupId}
           onEdit={(e) => onUpdate((cur) => JSON.stringify(applyMethodologyEdit(methodologiesOf(cur), e)))}
         />
       );
@@ -60,31 +62,29 @@ export const LazyChecklistsScreen = lazy(async () => {
       entries: Entries;
       onUpdate: (build: (cur: Entries) => string) => void;
       onJumpToNode: (id: string) => void;
-      undo: string | null;
-      onUndo: () => void;
-      onPromote: (q: ChecklistQuestion, nodeId: string | undefined, mark: (id: string) => void) => void;
+      checklistId?: string;
+      /** `mark` is the checklists with the question marked as promoted, as JSON. */
+      onPromote: (from: { id: string; title: string }, q: ChecklistQuestion, mark: (cur: Entries, itemId: string, text: string, nodeId?: string) => string) => void;
     }) => {
       const data = useMemo(() => {
         const s = cl.checklistsOf(p.entries);
         return s.checklists.length ? s : cl.migrateFromGovernance(governanceOf(p.entries).checklists);
       }, [p.entries]);
-      const edit = (e: Parameters<typeof cl.applyChecklistEdit>[1]) =>
-        p.onUpdate((cur) => {
-          const s = cl.checklistsOf(cur);
-          const base = s.checklists.length ? s : cl.migrateFromGovernance(governanceOf(cur).checklists);
-          return JSON.stringify(cl.applyChecklistEdit(base, e));
-        });
+      const edited = (cur: Entries, e: Parameters<typeof cl.applyChecklistEdit>[1]) => {
+        const s = cl.checklistsOf(cur);
+        const base = s.checklists.length ? s : cl.migrateFromGovernance(governanceOf(cur).checklists);
+        return JSON.stringify(cl.applyChecklistEdit(base, e));
+      };
       return (
         <ChecklistsScreen
           entries={p.entries}
           data={data}
-          onEdit={edit}
+          onEdit={(e) => p.onUpdate((cur) => edited(cur, e))}
           onJumpToNode={p.onJumpToNode}
-          undo={p.undo}
-          onUndo={p.onUndo}
-          onPromoteToRecommendation={(cid, q, nid) =>
-            p.onPromote(q, nid, (promotedItemId) =>
-              edit({ change: 'markPromoted', checklistId: cid, questionId: q.id, promotedItemId }),
+          initialChecklistId={p.checklistId}
+          onPromoteToRecommendation={(from, q) =>
+            p.onPromote(from, q, (cur, promotedItemId, recommendationText, linkedNodeId) =>
+              edited(cur, { change: 'markPromoted', checklistId: from.id, questionId: q.id, promotedItemId, recommendationText, ...(linkedNodeId ? { linkedNodeId } : {}) }),
             )
           }
         />
