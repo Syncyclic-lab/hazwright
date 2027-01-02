@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
 import { Recorded } from './Recorded';
 import { RoomMatrixPanel } from './RoomMatrixPanel';
 import { RoomPidPanel } from './RoomPidPanel';
+import { quietControls } from './quiet-controls';
 import { api, room } from '../study/api';
 import {
   BLANK,
@@ -52,6 +53,7 @@ export function Room() {
   const [spotlightField, setSpotlightField] = useState<string>('consequence');
   const [drawer, setDrawer] = useState(true);
   const [fullscreen, setFullscreen] = useState(false);
+  const [quiet, setQuiet] = useState(true);
 
   const frozen = screen.held !== null;
   const { data: rawData, history } = screen.held ?? screen.live;
@@ -121,6 +123,17 @@ export function Room() {
   }, []);
 
   useEffect(() => void room.frozen(frozen), [frozen]);
+
+  useEffect(() => {
+    const controls = quietControls(setQuiet);
+    window.addEventListener('pointermove', controls.moved);
+    window.addEventListener('pointerdown', controls.wake);
+    return () => {
+      controls.stop();
+      window.removeEventListener('pointermove', controls.moved);
+      window.removeEventListener('pointerdown', controls.wake);
+    };
+  }, []);
 
   // Follow the scribe's active or selected field in Spotlight mode and auto-scroll it into view (A11, A15b).
   const activeFieldId = activeRoomFieldId(data);
@@ -215,6 +228,7 @@ export function Room() {
     isSplit ? 'is-split' : '',
     isFullSide ? 'is-full-panel' : '',
     layout === 'spotlight' ? 'is-spotlight' : '',
+    quiet ? 'is-quiet' : '',
   ]
     .filter(Boolean)
     .join(' ');

@@ -12,7 +12,6 @@ import {
   type ModuleKey,
   type ProjectConfig,
 } from '../prep/projects';
-import type { StudyRecord } from '../study/model';
 
 export type SectionName = Extract<Action, { do: 'setSection' }>['section'];
 
@@ -25,6 +24,7 @@ const lazyPick = <M, K extends keyof M>(load: () => Promise<M>, key: K) =>
 
 export const LazyImport = lazyPick(() => import('../prep/ImportScreen'), 'Import');
 export const LazyPidStudioScreen = lazyPick(() => import('../pid/PidStudioScreen'), 'PidStudioScreen');
+export const LazyRevalidationScreen = lazyPick(() => import('../reports/RevalidationScreen'), 'RevalidationScreen');
 export const LazyCmmsScreen = lazyPick(() => import('../connect/CmmsScreen'), 'CmmsScreen');
 export const LazyQualityScreen = lazyPick(() => import('../quality/QualityScreen'), 'QualityScreen');
 export const LazyRegistersScreen = lazyPick(() => import('../worksheets/RegistersScreen'), 'RegistersScreen');
@@ -125,36 +125,6 @@ export const LazyBowtieScreen = lazy(async () => {
         />
       );
     },
-  };
-});
-
-export const LazyRevalidationScreen = lazy(async () => {
-  const [{ RevalidationScreen }, rev] = await Promise.all([
-    import('../reports/RevalidationScreen'),
-    import('../reports/revalidation'),
-  ]);
-  return {
-    default: (p: {
-      entries: Entries;
-      studyTitle: string;
-      encrypted: boolean;
-      onSaveSection: (s: SectionName, json: string) => void;
-      onSend: (action: Action) => void;
-      onChange: (build: (latest: Entries) => Action | null) => void;
-      onLoadBaseline: () => Promise<{ label: string; records: StudyRecord[] } | null>;
-      onJumpToNode: (id: string) => void;
-    }) => (
-      <RevalidationScreen
-        entries={p.entries}
-        studyTitle={p.studyTitle}
-        encrypted={p.encrypted}
-        onSend={p.onSend}
-        onLoadBaseline={p.onLoadBaseline}
-        onJumpToNode={p.onJumpToNode}
-        onChange={p.onChange}
-        onSaveAttachments={(n) => p.onSaveSection('attachments', rev.serializeAttachmentsData(n))}
-      />
-    ),
   };
 });
 

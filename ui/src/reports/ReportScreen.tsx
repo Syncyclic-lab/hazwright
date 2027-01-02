@@ -2,16 +2,12 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import { api, type Action } from '../study/api';
 import { appearanceOf } from '../shared/appearance';
-import { bowtiesOf } from '../worksheets/bowtie';
-import { CHECKLISTS_ID, checklistsOf } from '../checklists/checklists';
 import { DragHandle } from '../shared/DragHandle';
 import type { InteractiveHtmlExtras } from './export-html';
 import { Field } from '../shared/Field';
 import { layout, setupOf as hazopOf } from '../study/hazop';
 import { useSyncedText } from '../shared/useSyncedText';
 import { formatNumber, setupOf as lopaOf } from '../study/lopa';
-import { methodActionsOf } from '../worksheets/method-actions';
-import { methodologiesOf } from '../worksheets/methodologies';
 import { buildIndex, type Entries } from '../study/model';
 import { inTurn } from './in-turn';
 import { notYetSent, type ReportImages } from './pid-pages';
@@ -22,15 +18,17 @@ import {
   DETAIL_FIELDS, detailsOf, includeEdits, isRepeatableSection, nodeKey, pictureOf, reportOf, sceTagKey,
   type Margins, type Orientation, type Paper, type ReportEdit, type ReportOption, type ReportSetup, type Section, type SectionField, type SectionKind, type Slot, type TextAlign,
 } from '../study/report';
+import { sectionState } from './section-state';
 import { TickList } from './TickList';
 import { ReportAppendicesManager } from './ReportAppendicesManager';
 import { baselineOf } from './baseline';
-import { mocsOf, priorItemsOf } from '../study/prior';
+import { mocsOf } from '../study/prior';
 import { attachmentsOf, serializeAttachmentsData, type AttachmentsData } from './revalidation';
 import { matrixOf } from '../study/risk';
 import { buildAttendanceMatrix, formatAttendanceMatrixMarkdown, formatParkingLotAppendix, sessionsOf } from '../study/session-log';
 import { TAG_CATEGORIES } from '../study/tags';
 import { buildSceRegister } from '../worksheets/tag-catalog';
+import { Menu, type MenuItem } from '../shared/Menu';
 import { Button } from '../shared/ui';
 import './report.scss';
 
@@ -50,7 +48,8 @@ type Props = {
   entries: Entries;
   title: string;
   send: (action: Action) => void;
-  onExportStudy: () => void;
+  /** The part of the choices to open at, for a link from another screen. */
+  startAt?: JumpPane;
   /** What the quality checks found, in words. Left out when they found nothing. */
   qualityNote?: string;
   onOpenQuality?: () => void;
@@ -157,7 +156,7 @@ const MARGINS: { option: ReportOption; side: keyof Margins; label: string }[] = 
   { option: 'marginRight', side: 'right', label: 'Right' },
 ];
 
-type JumpPane = 'sections' | 'appendices' | 'cover' | 'style';
+export type JumpPane = 'sections' | 'appendices' | 'cover' | 'style';
 
 const JUMP_PANES: { key: JumpPane; label: string }[] = [
   { key: 'sections', label: 'Sections' },
@@ -166,7 +165,7 @@ const JUMP_PANES: { key: JumpPane; label: string }[] = [
   { key: 'style', label: 'Template & Style' },
 ];
 
-export function ReportScreen({ entries, title, send, onExportStudy, qualityNote, onOpenQuality }: Props) {
+export function ReportScreen({ entries, title, send, startAt, qualityNote, onOpenQuality }: Props) {
   const report = reportOf(entries);
   const details = detailsOf(entries);
   const edit = (change: ReportEdit) => send({ do: 'report', edit: change });
@@ -182,34 +181,8 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
   const saveAttachments = (next: AttachmentsData) =>
     send({ do: 'setSection', section: 'attachments', json: serializeAttachmentsData(next) });
 
-  const sectionCounts = useMemo(() => {
-    let lopa = 0;
-    for (const e of entries.values()) if (e.kind === 'lopa') lopa++;
-    const sessionData = sessionsOf(entries);
-    const sce = buildSceRegister(entries, index).length;
-    const checklists = entries.has(CHECKLISTS_ID) ? checklistsOf(entries).checklists.length : 0;
-    const bowties = bowtiesOf(entries).diagrams.length;
-    const methodologies = methodologiesOf(entries).assessments.length;
-    const pidDocs = pidStudioOf(entries).documents.length;
-    const includedAttachments = attachments.attachments.filter((a) => a.includeInReport).length;
-    return {
-      nodes: index.nodes.length,
-      lopa,
-      recommendations: index.items.recommendation.length + methodActionsOf(entries).length,
-      safeguards: index.items.safeguard.length,
-      sessions: sessionData.sessions.length,
-      parkingLot: sessionData.parkingLot.length,
-      mocs: mocsOf(entries).length,
-      priors: priorItemsOf(entries).length,
-      sce,
-      checklists,
-      bowties,
-      methodologies,
-      pidDocs,
-      includedAttachments,
-      totalAttachments: attachments.attachments.length,
-    };
-  }, [entries, index, attachments]);
+  const states = useMemo(() => new Map(report.sections.map((s) => [s.id, sectionState(s, entries, index)])), [entries, index]);
+  const includedAttachments = attachments.attachments.filter((a) => a.includeInReport).length;
 
   const latest = useRef(entries);
   latest.current = entries;
@@ -240,6 +213,10 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
     const top = Math.max(0, target.offsetTop - container.offsetTop);
     container.scrollTo({ top, behavior: 'smooth' });
   };
+
+  useEffect(() => {
+    if (startAt) jumpTo(startAt);
+  }, [startAt]);
 
   const handleChoicesScroll = () => {
     const container = choicesRef.current;
@@ -462,64 +439,23 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
     });
 
   const size = pageSizeOf(report);
-  const enabledSectionCount = report.sections.filter((s) => s.on).length;
+  const enabledSectionCount = report.sections.filter((s) => states.get(s.id)?.on).length;
   const attachmentsSection = report.sections.find((s) => s.kind === 'attachments');
 
-  const countBadgeFor = (section: Section): { label: string; empty?: boolean } | null => {
-    switch (section.kind) {
-      case 'hazop':
-        return { label: `${sectionCounts.nodes} ${sectionCounts.nodes === 1 ? 'node' : 'nodes'}`, empty: sectionCounts.nodes === 0 };
-      case 'lopa':
-        return sectionCounts.lopa > 0 ? { label: `${sectionCounts.lopa}` } : { label: 'Empty', empty: true };
-      case 'recommendations':
-        return sectionCounts.recommendations > 0 ? { label: `${sectionCounts.recommendations}` } : { label: 'Empty', empty: true };
-      case 'safeguards':
-        return sectionCounts.safeguards > 0 ? { label: `${sectionCounts.safeguards}` } : { label: 'Empty', empty: true };
-      case 'changes': {
-        const last = baselineOf(entries);
-        return last ? { label: `${last.rowCount} ${last.rowCount === 1 ? 'row' : 'rows'}` } : { label: 'Empty', empty: true };
-      }
-      case 'attendance':
-        return sectionCounts.sessions > 0 ? { label: `${sectionCounts.sessions}` } : { label: 'Empty', empty: true };
-      case 'parkinglot':
-        return sectionCounts.parkingLot > 0 ? { label: `${sectionCounts.parkingLot}` } : { label: 'Empty', empty: true };
-      case 'moc':
-        return sectionCounts.mocs > 0 ? { label: `${sectionCounts.mocs}` } : { label: 'Empty', empty: true };
-      case 'prior':
-        return sectionCounts.priors > 0 ? { label: `${sectionCounts.priors}` } : { label: 'Empty', empty: true };
-      case 'sce':
-        return sectionCounts.sce > 0 ? { label: `${sectionCounts.sce}` } : { label: 'Empty', empty: true };
-      case 'attachments':
-        return sectionCounts.includedAttachments > 0
-          ? { label: `${sectionCounts.includedAttachments} ${sectionCounts.includedAttachments === 1 ? 'file' : 'files'}` }
-          : { label: 'Empty', empty: true };
-      case 'checklists':
-        return sectionCounts.checklists > 0 ? { label: `${sectionCounts.checklists}` } : { label: 'Empty', empty: true };
-      case 'bowties':
-        return sectionCounts.bowties > 0 ? { label: `${sectionCounts.bowties}` } : { label: 'Empty', empty: true };
-      case 'methodologies':
-        return sectionCounts.methodologies > 0 ? { label: `${sectionCounts.methodologies}` } : { label: 'Empty', empty: true };
-      case 'pid':
-        return sectionCounts.pidDocs > 0
-          ? { label: `${sectionCounts.pidDocs}` }
-          : { label: 'Empty', empty: true };
-      default:
-        return null;
-    }
-  };
+  const formats: MenuItem[] = [
+    { name: 'PDF', note: 'The whole report, ready to print or send', run: exportPdf },
+    { name: 'Word (.docx)', note: 'The same report, to change the wording in Word', run: exportDocx },
+    { name: 'Excel (.xlsx)', note: 'Lists to sort and filter. Imported back, it lacks LOPA, risk colours and who does each recommendation', run: exportXlsx },
+    { name: 'Interactive web page (.html)', note: 'One file with search and filters, for any browser', run: exportHtml },
+  ];
 
   return (
     <div className="report">
       <header className="report-actions" aria-label="Report exports and status">
         <div className="report-actions-row">
           <div className="report-export-group">
-            <Button kind="primary" onClick={exportPdf}>Export PDF</Button>
-            <Button onClick={exportDocx}>Export Word (.docx)</Button>
-            <Button onClick={exportXlsx}>Export Excel (.xlsx)</Button>
-            <Button onClick={exportHtml}>Export Interactive HTML</Button>
-            <span className="report-actions-sep" aria-hidden="true" />
+            <Menu label="Export" primary items={formats} />
             <Button onClick={() => setActionSyncOpen(true)}>Sync Action Tracker (.xlsx)</Button>
-            <Button onClick={onExportStudy} title="One file holding the whole study, to open in Hazwright on any PC">Export study file</Button>
           </div>
 
           {qualityNote && (
@@ -531,7 +467,6 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
         </div>
 
         <div className="report-actions-sub">
-          <p className="hint">Excel is for sharing (re-import omits LOPA, custom ranks/colours &amp; rec owner/due/status). Use “Export study file” (.hazw) for a full backup.</p>
           <p role="status" className="report-status">{said}</p>
           {problem && <p role="alert" className="report-problem">{problem}</p>}
         </div>
@@ -545,7 +480,7 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
                 key === 'sections'
                   ? `${enabledSectionCount}/${report.sections.length}`
                   : key === 'appendices'
-                    ? String(sectionCounts.includedAttachments)
+                    ? String(includedAttachments)
                     : null;
               return (
                 <button
@@ -600,14 +535,14 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
                         : section.kind === 'pagebreak'
                           ? 'Break'
                           : '';
-                  const countInfo = countBadgeFor(section);
+                  const state = states.get(section.id)!;
                   const isOpen = openSectionId === section.id;
                   return (
                     <li
                       key={section.id}
                       data-section-id={section.id}
                       data-section-kind={section.kind}
-                      className={`${section.on ? '' : 'is-off'}${isOpen ? ' is-open' : ''}`.trim() || undefined}
+                      className={`${state.on ? '' : 'is-off'}${isOpen ? ' is-open' : ''}`.trim() || undefined}
                     >
                       <DragHandle
                         name={section.title}
@@ -619,7 +554,8 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
                         type="checkbox"
                         className="report-sec-toggle"
                         aria-label={`Include ${section.title}`}
-                        checked={section.on}
+                        checked={state.on}
+                        title={state.empty && section.on && !state.on ? 'Nothing in it yet. It ticks itself once there is.' : undefined}
                         onChange={(e) => edit({ change: 'setSection', id: section.id, field: 'on', value: String(e.target.checked) })}
                       />
                       <SectionChoices
@@ -635,13 +571,13 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
                         attachments={attachments}
                         onSaveAttachments={saveAttachments}
                       />
-                      {(kindBadge || orientBadge || countInfo) && (
+                      {(kindBadge || orientBadge || state.badge) && (
                         <span className="report-sec-badges" aria-hidden="true">
                           {kindBadge && <span className={`report-sec-badge${section.kind === 'pid' ? ' is-pid' : ''}`}>{kindBadge}</span>}
                           {orientBadge && <span className="report-sec-badge is-orient">{orientBadge}</span>}
-                          {countInfo && (
-                            <span className={`report-sec-badge${countInfo.empty ? ' is-empty' : ' is-count'}`}>
-                              {countInfo.label}
+                          {state.badge && (
+                            <span className={`report-sec-badge${state.empty ? ' is-empty' : ' is-count'}`}>
+                              {state.badge}
                             </span>
                           )}
                         </span>
@@ -661,9 +597,9 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
               <div className="report-pane-head">
                 <h2>Report Appendices</h2>
                 <span className="report-pane-meta">
-                  {sectionCounts.includedAttachments} included
-                  {sectionCounts.totalAttachments > sectionCounts.includedAttachments
-                    ? ` · ${sectionCounts.totalAttachments} total`
+                  {includedAttachments} included
+                  {attachments.attachments.length > includedAttachments
+                    ? ` · ${attachments.attachments.length} total`
                     : ''}
                 </span>
               </div>
@@ -682,7 +618,7 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
                   </Button>
                 </div>
               )}
-              <ReportAppendicesManager data={attachments} onSave={saveAttachments} variant="compact" embedded />
+              <ReportAppendicesManager data={attachments} onSave={saveAttachments} />
             </section>
 
             <section
@@ -989,7 +925,7 @@ function SectionChoices({
 
         {section.kind === 'attachments' && isOpen && (
           <div className="report-section-appendices">
-            <ReportAppendicesManager data={attachments} onSave={onSaveAttachments} variant="compact" embedded />
+            <ReportAppendicesManager data={attachments} onSave={onSaveAttachments} />
           </div>
         )}
 

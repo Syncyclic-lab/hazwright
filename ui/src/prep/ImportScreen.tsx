@@ -414,7 +414,12 @@ export function Import({ onDone, onCancel }: Props) {
                           {[row.safeguards, row.recommendations, row.other].map((list, j) => (
                             <td key={j}>
                               {list.map((words, k) => (
-                                <div key={`${k}:${words}`}>{words}</div>
+                                <div key={`${k}:${words}`}>
+                                  {words}
+                                  {list === row.recommendations && row.recommendationTracking?.[k] && (
+                                    <small>{row.recommendationTracking[k]}</small>
+                                  )}
+                                </div>
                               ))}
                             </td>
                           ))}

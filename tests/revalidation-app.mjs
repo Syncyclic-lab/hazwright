@@ -266,7 +266,8 @@ try {
 
   await click('//header//button[normalize-space()="Report"]');
   const pdf = join(folder, 'Cooler report.pdf');
-  await button('Export PDF');
+  await click('//header[@aria-label="Report exports and status"]//button[starts-with(normalize-space(), "Export")]');
+  await click('//button[@role="menuitem" and starts-with(normalize-space(), "PDF")]');
   await app.answerFileBox(pdf);
   await driver.wait(() => existsSync(pdf), 30000, 'the PDF is written');
   await pause();

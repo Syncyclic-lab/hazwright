@@ -32,6 +32,7 @@ import { isGridPasteWhileTyping, planCausePaste, type CausePastePlan } from './p
 import { DEVIATION_STATUS_KEY, DEVIATION_STATUS_LABELS, deviationStatusOf, type DeviationStatus } from '../study/deviation-status';
 import { measureOf, notDoneLabel } from '../study/progress';
 import type { Matrix } from '../study/risk';
+import { isReviewFirst } from '../study/review-column';
 import { rowsToSet, showRows, waitingRows, type Shown } from './review-rows';
 import { lopaPills } from './row';
 import {
@@ -200,9 +201,11 @@ export function Sheet(props: Props) {
   const columns = useMemo(() => all.filter((c) => !c.hidden), [all]);
   const mergedColIds = useMemo(() => new Set(columns.filter((c) => isMergedColumn(all, c.id)).map((c) => c.id)), [all, columns]);
   const stripColIndex = useMemo(() => {
-    const idx = columns.findIndex((c) => !mergedColIds.has(c.id));
+    const idx = columns.findIndex((c) => !mergedColIds.has(c.id) && !c.perRow);
     return idx >= 0 ? idx : 0;
   }, [columns, mergedColIds]);
+  // Review beside the row number stays in view when the sheet scrolls sideways.
+  const pinned = !isReviewFirst(setup, columns) ? '' : columns[0]!.perRow ? ' pins-review each-row' : ' pins-review';
 
   // Filling in one pick list, such as Review, for many rows.
   const measure = useMemo(() => measureOf(setup), [setup]);
@@ -1566,7 +1569,7 @@ export function Sheet(props: Props) {
         </div>
       )}
       <div ref={scrollRef} className={windowed ? 'sheet-scroll is-windowed' : 'sheet-scroll'} onPaste={handlePaste}>
-        <table ref={tableRef} className="sheet" onFocus={onSheetFocus} style={{ minWidth: tableWidth + 28 }}>
+        <table ref={tableRef} className={`sheet${pinned}`} onFocus={onSheetFocus} style={{ minWidth: tableWidth + 28 }}>
           <colgroup>
             <col style={{ width: 28 }} />
             <col style={{ width: HEAD_WIDTH }} />

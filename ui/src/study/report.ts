@@ -53,6 +53,8 @@ export type Section = {
   title: string;
   text: string;
   on: boolean;
+  /** True until someone ticks or unticks it: see `reports/section-state.ts`. Left out by older layouts. */
+  auto?: boolean;
   newPage: boolean;
   orientation?: Orientation;
   align?: TextAlign;

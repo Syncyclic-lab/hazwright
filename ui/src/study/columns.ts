@@ -13,6 +13,8 @@ export type Column = {
   width: Width;
   hidden: boolean;
   builtin: boolean;
+  /** Answered for each consequence wherever the column stands, even before Consequence. */
+  perRow?: boolean;
 };
 
 export const TYPE_NAMES: Record<ColumnType, string> = { text: 'Words', list: 'Pick list', risk: 'Risk rating' };

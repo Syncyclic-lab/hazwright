@@ -356,12 +356,21 @@ try {
     `A21: Parking Lot (${plIdxAfter}) must be movable above HAZOP worksheets (${hazopIdxAfter})`,
   );
 
-  // Toggle SCE section off
+  // Toggle SCE section off. With nothing in it, it starts unticked and is ticked by hand first.
   const sceCheckbox = await driver.findElement(
     By.css('.report-sections input[type="checkbox"][aria-label*="Safety-Critical Equipment"]'),
   );
   await js((el) => el.scrollIntoView({ block: 'center' }), sceCheckbox);
   await pause(200);
+  if (!(await sceCheckbox.isSelected())) {
+    assert.match(
+      await js((el) => el.closest('li').textContent, sceCheckbox),
+      /Empty/,
+      'A21: only a section with nothing in it starts unticked',
+    );
+    await sceCheckbox.click();
+    await driver.wait(() => sceCheckbox.isSelected(), 8000, 'A21: an empty section can be ticked by hand');
+  }
   await sceCheckbox.click();
   await driver.wait(
     async () => !(await driver.findElement(By.css('.report-sections input[type="checkbox"][aria-label*="Safety-Critical Equipment"]')).isSelected()),
@@ -944,6 +953,9 @@ try {
   await pause(200);
   const globalZoomText = await js(() => document.querySelector('.room-zoom-group .zoom-readout')?.textContent?.trim() ?? '');
   assert.equal(globalZoomText, '120%', `A14: Global text size must increase to 120% (got "${globalZoomText}")`);
+  // The controls inside the panels show while the mouse moves.
+  await driver.actions().move({ origin: await driver.findElement(By.css('.spotlight-stage')) }).perform();
+  await driver.wait(() => js(() => !document.querySelector('.room').classList.contains('is-quiet')), 5000);
   const sectionPlus = await driver.findElement(By.css('.spotlight-stage .section-size button[title^="Larger"]'));
   await sectionPlus.click();
   await pause(200);

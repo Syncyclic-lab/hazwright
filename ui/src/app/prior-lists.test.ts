@@ -30,7 +30,7 @@ const screens = (entries: Entries) => {
   const nothing = () => {};
   return {
     prep: renderToStaticMarkup(createElement(PrepWorkTab, { entries, send: nothing, change: nothing })),
-    register: renderToStaticMarkup(createElement(RevalidationScreen, { entries, onChange: nothing, onSaveAttachments: nothing, onSend: nothing, initialTab: 'moc' })),
+    register: renderToStaticMarkup(createElement(RevalidationScreen, { entries, onChange: nothing, onOpenAppendices: nothing, onSend: nothing, initialTab: 'moc' })),
     report: JSON.stringify(blocksOf(entries, 'Drum study', '2026-06-15')),
     webPage: makeInteractiveHtmlReport(entries, 'Drum study', '2026-06-15'),
   };
