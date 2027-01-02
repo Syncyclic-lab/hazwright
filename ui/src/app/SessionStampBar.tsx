@@ -120,8 +120,9 @@ export function SessionStampBar({ data, entries, activeNodeId, onChange, onAddTo
                 <label>Date<input type="date" value={dt} onChange={(e) => setDt(e.target.value)} /></label>
                 <label>Start time<input type="time" value={tm} onChange={(e) => setTm(e.target.value)} /></label>
               </div>
-              <fieldset className="session-who">
-                <legend>Who is here{last?.attendees.length ? ` (ticked: the people at ${last.label})` : ''}</legend>
+              <div className="session-who" role="group" aria-labelledby="session-who-head">
+                {/* Not a fieldset: WebKit counts its legend twice at first, so the box jumps 20 px after it opens. */}
+                <p id="session-who-head" className="session-who-head">Who is here{last?.attendees.length ? ` (ticked: the people at ${last.label})` : ''}</p>
                 {!team.length && noTeam}
                 {offered.map((a) => (
                   <label key={whoKey(a)} className="tick">
@@ -132,7 +133,7 @@ export function SessionStampBar({ data, entries, activeNodeId, onChange, onAddTo
                     <span>{a.name} <small>{[a.role || a.discipline, a.company].filter(Boolean).join(' · ')}</small></span>
                   </label>
                 ))}
-              </fieldset>
+              </div>
               {!active && data.sessions.length > 0 && (
                 <label>Or go on with an earlier session
                   <select value="" onChange={(e) => { onChange(setActiveSession(data, e.target.value)); setCreating(false); }}>
