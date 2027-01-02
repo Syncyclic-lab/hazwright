@@ -119,6 +119,32 @@ describe('what goes into the report', () => {
     expect(signoff).toMatch(/Ann Lee.*Facilitator.*Bo Ray, Operator/);
   });
 
+  test('the sign-off table prints the decisions, with room to sign, and says when the study changed after one', () => {
+    const entries = study({ sections: [section('signoff', { on: false, auto: true })] });
+    const put = (people: unknown) => entries.set('setup:signoff', entry('setup', { id: 'setup:signoff', detail: JSON.stringify({ people }) }));
+    put([
+      { id: 'a', name: 'Ann Lee', role: 'Facilitator', decision: 'approvedWithComments', date: '2027-01-02', comment: 'Close R1 first', approvedStudy: 'older' },
+      { id: 'b', name: 'Bo Ray', role: 'Operator', decision: 'notYet' },
+    ]);
+    const table = blocksOf(entries, 'Study', 'today').find((b) => b.type === 'table')!;
+    expect(table.head).toEqual(['Name', 'Role', 'Decision', 'Signature', 'Date']);
+    expect(table.rows.map((r) => r.cells.map((c) => c.runs.map((run) => run.text).join(' ')))).toEqual([
+      ['Ann Lee', 'Facilitator', 'Approved with comments Changed since this was approved. Close R1 first', '', '2027-01-02'],
+      ['Bo Ray', 'Operator', '', '', ''],
+    ]);
+  });
+
+  test('an empty scope section prints the scope from Prep, and words typed in it win', () => {
+    const made = (text: string) => {
+      const entries = study({ sections: [section('text', { title: 'Scope and objectives', text, auto: true })] });
+      entries.set('setup:prep', entry('setup', { id: 'setup:prep', detail: JSON.stringify({ scope: 'Unit 4 only' }) }));
+      return texts(blocksOf(entries, 'Study', 'today'));
+    };
+    expect(made('')).toContain('Unit 4 only');
+    expect(made('The amine unit')).toContain('The amine unit');
+    expect(made('The amine unit')).not.toContain('Unit 4 only');
+  });
+
   test('the registers list each safeguard once, with every cause that uses it', () => {
     const made = texts(blocksOf(study({ sections: [section('safeguards')] }, {}, 3), 'Study', 'today'));
     expect(made).toContain('1.1.1, 1.1.2, 1.1.3');

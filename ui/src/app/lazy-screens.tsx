@@ -27,7 +27,8 @@ export const LazyRevalidationScreen = lazyPick(() => import('../reports/Revalida
 export const LazyCmmsScreen = lazyPick(() => import('../connect/CmmsScreen'), 'CmmsScreen');
 export const LazyQualityScreen = lazyPick(() => import('../quality/QualityScreen'), 'QualityScreen');
 export const LazyRegistersScreen = lazyPick(() => import('../worksheets/RegistersScreen'), 'RegistersScreen');
-export const LazyQuickParkingLot = lazyPick(() => import('./GovernanceScreen'), 'QuickParkingLot');
+export const LazyQuickParkingLot = lazyPick(() => import('./QuickParkingLot'), 'QuickParkingLot');
+export const LazySignOffScreen = lazyPick(() => import('./SignOffScreen'), 'SignOffScreen');
 export const LazyAiAssistant = lazyPick(() => import('../connect/AiAssistant'), 'AiAssistant');
 export const LazyDailyWrapUp = lazyPick(() => import('./DailyWrapUp'), 'DailyWrapUp');
 export const LazyPsiDrawer = lazyPick(() => import('./PsiDrawer'), 'PsiDrawer');

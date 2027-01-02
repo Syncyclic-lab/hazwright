@@ -39,4 +39,26 @@ describe('which report sections are ticked', () => {
   it('never marks a section that is always there, such as the contents, as empty', () => {
     expect(stateOf(section('contents', { auto: true }))).toEqual({ on: true, empty: false, badge: '' });
   });
+
+  const setting = (name: string, value: unknown) => entry('setup', { id: `setup:${name}`, detail: JSON.stringify(value) });
+
+  it('counts the scope from Prep as something in an empty scope section, and in no other', () => {
+    const prep = setting('prep', { scope: 'Unit 4' });
+    const scope = (title: string, more: Partial<Section> = {}) => section('text', { title, auto: true, ...more });
+    expect(stateOf(scope('Scope and objectives'), prep)).toMatchObject({ on: true, empty: false });
+    expect(stateOf(scope('1. Scope'), prep).on).toBe(true);
+    expect(stateOf(scope('Scope and objectives')).on).toBe(false);
+    expect(stateOf(scope('Out of scope'), prep).on).toBe(false);
+    expect(stateOf(scope('Scope', { auto: false, on: false }), prep).on).toBe(false);
+  });
+
+  it('ticks the sign-off once someone has decided, unless it was unticked by hand', () => {
+    const signed = setting('signoff', { people: [{ id: 'a', name: 'Ann Lee', decision: 'approved' }] });
+    const list = setting('signoff', { people: [{ id: 'a', name: 'Ann Lee', decision: 'notYet' }] });
+    expect(stateOf(section('signoff', { on: false, auto: true }), list).on).toBe(false);
+    expect(stateOf(section('signoff', { on: false, auto: true }), signed)).toEqual({ on: true, empty: false, badge: '1 decision' });
+    expect(stateOf(section('signoff', { on: false, auto: false }), signed).on).toBe(false);
+    expect(stateOf(section('signoff', { on: false }), signed).on).toBe(false);
+    expect(stateOf(section('signoff', { auto: true }))).toEqual({ on: true, empty: false, badge: '' });
+  });
 });

@@ -5,7 +5,7 @@ import type { RegisterTab } from '../worksheets/registers';
 
 export type View =
   | 'prep' | 'projects' | 'hazop' | 'lopa' | 'pid' | 'checklists' | 'bowtie' | 'methodologies'
-  | 'registers' | 'revalidation' | 'cmms' | 'quality' | 'report' | 'setup';
+  | 'registers' | 'revalidation' | 'cmms' | 'quality' | 'signoff' | 'report' | 'setup';
 
 export type Place = {
   view: View;
@@ -33,7 +33,7 @@ export const BAR_PLACES: Place[] = [
   { view: 'quality', name: 'Quality', module: 'quality', words: 'audit completeness missing gaps issues checks review' },
   {
     view: 'report', name: 'Report',
-    words: 'print printing pdf export word excel html template logo letterhead cover sign-off signature approve appendix appendices attachments',
+    words: 'print printing pdf export word excel html template logo letterhead cover signature appendix appendices attachments',
   },
 ];
 
@@ -44,6 +44,7 @@ export const TOOL_PLACES: Place[] = [
     view: 'methodologies', name: 'Methods',
     words: 'risk assessments tra jsa what-if fmea failure mode rpn swift dust hazard analysis dha custom methodology',
   },
+  { view: 'signoff', name: 'Sign-off', words: 'approve approval approver signature decision governance' },
   { view: 'revalidation', name: 'Revalidation', words: '5-year diff compare last study baseline change log moc management of change' },
   { view: 'cmms', name: 'CMMS', words: 'sap pm maximo jira webhook work order notification action sync' },
   { view: 'projects', name: 'Project', words: 'projects hub modules study mode linked files client site facility' },

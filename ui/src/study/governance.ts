@@ -187,9 +187,3 @@ export function checklistSummary(d: GovernanceData): ChecklistSummary {
   }
   return { ...tot, percentComplete: pct(tot.answered, tot.total), byChecklist };
 }
-
-export function drawingByNode(d: GovernanceData): Map<string, Drawing[]> {
-  const m = new Map<string, Drawing[]>();
-  for (const drw of d.drawings) for (const id of new Set(drw.nodeIds)) { const xs = m.get(id); if (xs) xs.push(drw); else m.set(id, [drw]); }
-  return m;
-}

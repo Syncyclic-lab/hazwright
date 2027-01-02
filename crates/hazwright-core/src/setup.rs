@@ -31,7 +31,7 @@ use crate::study::Study;
 const BASELINE: &str = "baseline";
 
 /// V2/v2.2 study sections stored as validated JSON objects in `setup:<section>`.
-pub(crate) const V2_SECTIONS: [&str; 12] = [
+pub(crate) const V2_SECTIONS: [&str; 13] = [
     "project",
     "pid",
     "checklists",
@@ -43,6 +43,7 @@ pub(crate) const V2_SECTIONS: [&str; 12] = [
     "quality",
     "appearance",
     "prep",
+    "signoff",
     BASELINE,
 ];
 
@@ -52,6 +53,8 @@ const MAX_BASELINE_BYTES: usize = 16_000_000;
 
 const DEFAULT_PROJECT: &str = "{}";
 const DEFAULT_BASELINE: &str = "{}";
+/// No list yet: the Sign-off screen then offers the study's team.
+const DEFAULT_SIGNOFF: &str = "{}";
 const DEFAULT_PID: &str = r#"{"version":1,"documents":[],"markups":[],"bookmarks":[],"quickLinks":[],"pins":[],"defaultPinMode":"cause","layers":{"nodes":true,"flow":true,"tags":true,"notes":true}}"#;
 const DEFAULT_CHECKLISTS: &str = r#"{"checklists":[]}"#;
 const DEFAULT_BOWTIES: &str = r#"{"diagrams":[]}"#;
@@ -91,6 +94,7 @@ pub(crate) fn seed(db: &Connection) -> Result<()> {
     add_raw_if_missing(db, "quality", DEFAULT_QUALITY)?;
     add_raw_if_missing(db, "appearance", DEFAULT_APPEARANCE)?;
     add_raw_if_missing(db, "prep", DEFAULT_PREP)?;
+    add_raw_if_missing(db, "signoff", DEFAULT_SIGNOFF)?;
     add_raw_if_missing(db, BASELINE, DEFAULT_BASELINE)
 }
 

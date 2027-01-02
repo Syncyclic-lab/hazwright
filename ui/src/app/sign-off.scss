@@ -1,0 +1,60 @@
+// The Sign-off screen. Its page and table come from Prep (setup.scss).
+@use '../shared/spacing' as *;
+
+.sign-off {
+  > :not(.setup-head) {
+    max-width: 1120px;
+  }
+  .prep-table {
+    min-width: 860px;
+
+    td {
+      vertical-align: top;
+    }
+  }
+}
+.sign-off-state {
+  margin-bottom: $spacing-04;
+  padding: $spacing-03 $spacing-04;
+  border: 1px solid var(--hw-success);
+  border-radius: var(--hw-radius);
+  background: var(--hw-success-tint);
+
+  &.is-open {
+    border-color: var(--hw-warn);
+    background: var(--hw-warn-tint);
+  }
+  button {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--hw-accent);
+    font: inherit;
+    text-decoration: underline;
+    cursor: pointer;
+  }
+}
+.sign-off-decision {
+  width: 200px;
+}
+.sign-off-date {
+  width: 140px;
+}
+.sign-off-comment {
+  width: 30%;
+}
+.sign-off-changed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $spacing-02;
+  padding-top: $spacing-01;
+  font-size: 12px;
+  color: var(--hw-warn);
+}
+.sign-off-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: $spacing-03;
+  margin-bottom: $spacing-05;
+}

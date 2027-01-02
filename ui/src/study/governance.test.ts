@@ -8,7 +8,6 @@ import {
   attendanceMatrix,
   checklistSummary,
   createDefaultGovernance,
-  drawingByNode,
   governanceOf,
   newChecklist,
   newChecklistQuestion,
@@ -244,7 +243,7 @@ describe('team roster, sessions, and attendanceMatrix', () => {
   });
 });
 
-describe('drawings and drawingByNode', () => {
+describe('drawings', () => {
   it('links and unlinks drawings to nodes without duplicates', () => {
     let state = createDefaultGovernance();
     const d1 = newDrawing({ id: 'd1', number: 'PID-101', title: 'Feed Drum', revision: 'A', nodeIds: ['n1'] });
@@ -260,25 +259,12 @@ describe('drawings and drawingByNode', () => {
     expect(state.drawings[0]!.nodeIds).toEqual(['n1', 'n2']);
     expect(state.drawings[0]!.revision).toBe('C');
 
-    const byNode = drawingByNode(state);
-    expect(byNode.get('n1')?.map((d) => d.id)).toEqual(['d1']);
-    expect(byNode.get('n2')?.map((d) => d.id)).toEqual(['d1', 'd2']);
-    expect(byNode.get('n3')).toBeUndefined();
-
     // Unlink & remove
     state = applyGovernanceEdit(state, { change: 'setDrawingNode', drawingId: 'd1', nodeId: 'n2', linked: false });
-    expect(drawingByNode(state).get('n2')?.map((d) => d.id)).toEqual(['d2']);
+    expect(state.drawings.map((d) => d.nodeIds)).toEqual([['n1'], ['n2']]);
 
     state = applyGovernanceEdit(state, { change: 'removeDrawing', id: 'd2' });
-    expect(drawingByNode(state).get('n2')).toBeUndefined();
-  });
-
-  it('deduplicates repeated nodeIds already present in raw data', () => {
-    const raw: GovernanceData = {
-      ...createDefaultGovernance(),
-      drawings: [{ id: 'd1', number: 'PID-1', title: '', revision: '', date: '', nodeIds: ['n1', 'n1'] }],
-    };
-    expect(drawingByNode(raw).get('n1')).toHaveLength(1);
+    expect(state.drawings.map((d) => d.id)).toEqual(['d1']);
   });
 });
 

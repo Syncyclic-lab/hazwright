@@ -75,8 +75,8 @@ function prepareLogo(pic: Picture | undefined, relId: string): Logo | null {
 }
 
 function renderTable(block: Extract<Block, { type: 'table' }>, cw: number, accent: string): string {
-  const signoff = block.head?.length === 4 && block.head[0] === 'Name' && block.head[1] === 'Role' && block.head[2] === 'Signature' && block.head[3] === 'Date';
-  const head = signoff ? ['Name', 'Role / Discipline', 'Signature', 'Date'] : block.head;
+  const signoff = block.head?.[0] === 'Name' && block.head[1] === 'Role' && block.head.includes('Signature');
+  const head = signoff ? block.head!.map((h) => (h === 'Role' ? 'Role / Discipline' : h)) : block.head;
   const sum = block.widths.reduce((a, s) => a + Math.max(0.01, s), 0);
   const cols = block.widths.length ? block.widths.map((s) => Math.max(360, Math.round((Math.max(0.01, s) / sum) * (sum < 0.99 ? Math.round(cw * Math.max(0.25, sum)) : cw)))) : [cw];
   const total = cols.reduce((a, b) => a + b, 0), ink = textOn(`#${accent}`).slice(1);

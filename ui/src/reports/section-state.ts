@@ -5,6 +5,8 @@ import { pidStudioOf } from '../pid/pid-studio';
 import { mocsOf, priorItemsOf } from '../study/prior';
 import type { Entries, Index } from '../study/model';
 import type { ReportSetup, Section, SectionKind } from '../study/report';
+import { savedSigners } from '../study/sign-off';
+import { scopeOf } from '../study/study-details';
 import { sessionsOf } from '../study/session-log';
 import { bowtiesOf } from '../worksheets/bowtie';
 import { methodActionsOf } from '../worksheets/method-actions';
@@ -52,9 +54,20 @@ export type SectionState = { on: boolean; empty: boolean; badge: string };
 /** A layout saved before this was kept does not say. Ticking itself is then safe only where an empty section prints nothing. */
 const isAuto = (section: Section) => section.auto ?? DATA_DRIVEN_KINDS.has(section.kind);
 
+/** A text section about the scope, such as "Scope and objectives" or "1. Scope". */
+const isScope = (section: Section) => section.kind === 'text' && /^[\d.\s]*(study |project )?scope\b/i.test(section.title);
+/** The words a section prints: its own, or the scope from Prep in a scope section that has none. */
+export const sectionWords = (section: Section, entries: Entries): string =>
+  section.text.trim() || !isScope(section) ? section.text : scopeOf(entries);
+
 export function sectionState(section: Section, entries: Entries, index: Index): SectionState {
   const content = CONTENT[section.kind], n = content?.count(entries, index) ?? 0;
-  const none = content ? n === 0 : section.kind === 'text' && !section.text.trim();
+  const none = content ? n === 0 : section.kind === 'text' && !sectionWords(section, entries).trim();
+  if (section.kind === 'signoff') {
+    // It starts unticked with a blank table in it, and ticks itself once someone has decided.
+    const decided = savedSigners(entries).filter((s) => s.decision !== 'notYet').length;
+    return { on: section.on || (section.auto === true && decided > 0), empty: false, badge: decided ? plural(decided, 'decision') : '' };
+  }
   const badge = none ? 'Empty' : (content?.say(n) ?? '');
   // Words typed into a section are something to print, even with no data under them.
   return { on: section.on && !(none && !section.text.trim() && isAuto(section)), empty: none, badge };
@@ -63,5 +76,5 @@ export function sectionState(section: Section, entries: Entries, index: Index): 
 /** The layout with each section ticked as it stands now. What is printed goes by this. */
 export const settledReport = (report: ReportSetup, entries: Entries, index: Index): ReportSetup => ({
   ...report,
-  sections: report.sections.map((s) => (s.on ? { ...s, on: sectionState(s, entries, index).on } : s)),
+  sections: report.sections.map((s) => (s.on || s.kind === 'signoff' ? { ...s, on: sectionState(s, entries, index).on } : s)),
 });

@@ -215,7 +215,30 @@ try {
   await midWordInsertAndVerify('#rev-baseline-label', 'Revalidation baseline label');
   await shot('b1-revalidation');
 
-  console.log('New screens & release-audit E2E test passed (B1, B4, B5, L1).');
+  // 3f. Sign-off screen (via Tools menu): an approval is dated, and says so when the study changes after it
+  const openSignOff = async () => {
+    await clickXpath('//header//button[starts-with(normalize-space(), "Tools")]');
+    await clickXpath('//button[@role="menuitem"][normalize-space()="Sign-off"]');
+    await findCss('.sign-off h1');
+  };
+  await openSignOff();
+  await clickXpath('//main//button[normalize-space()="Add person"]');
+  await driver.wait(() => driver.executeScript(() => Boolean(document.activeElement?.closest('[data-signer]'))), 10000);
+  await type('Morgan Reed', Key.ENTER);
+  await clickXpath('//select[@aria-label="Decision for Morgan Reed"]/option[normalize-space()="Approved"]');
+  await driver.wait(
+    () => driver.executeScript(() => /^\d{4}-\d\d-\d\d$/.test(document.querySelector('[aria-label="Date for Morgan Reed"]')?.value ?? '')),
+    10000,
+  );
+  assert.equal((await driver.findElements(By.css('.sign-off-changed'))).length, 0, 'Sign-off: a fresh approval is not marked as changed');
+  await openViaCommands('Go to Prep', 'textarea[aria-label="Study scope and objectives"]');
+  await (await findCss('textarea[aria-label="Study scope and objectives"]')).sendKeys('Boiler house only', Key.TAB);
+  await pause();
+  await openSignOff();
+  assert.match(await (await findCss('.sign-off-changed')).getText(), /Changed since this was approved/);
+  await shot('sign-off');
+
+  console.log('New screens & release-audit E2E test passed (B1, B4, B5, L1, sign-off).');
 } catch (error) {
   await shot('failed').catch(() => {});
   const text = await driver?.executeScript(() => document.body.innerText).catch(() => '');

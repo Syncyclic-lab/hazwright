@@ -23,9 +23,10 @@ import { chipText, matrixOf, rankAt, ratingOf, type Level, type Matrix, type Ris
 import { buildAttendanceMatrix, PARKING_LOT_CATEGORY_LABELS, sessionsOf } from '../study/session-log';
 import { filledCauseGroups } from '../study/study-walk';
 import { pidImageKey, pidPagesOf } from './pid-pages';
-import { DATA_DRIVEN_KINDS, settledReport } from './section-state';
+import { DATA_DRIVEN_KINDS, sectionWords, settledReport } from './section-state';
 import { buildSceRegister } from '../worksheets/tag-catalog';
 import { methodActionsOf } from '../worksheets/method-actions';
+import { CHANGED_SINCE, changedSince, decisionLabel, savedSigners } from '../study/sign-off';
 import { placedRecommendations, placeOf, REC_KEY } from '../study/recommendations';
 import { formatIndependenceJustification } from '../study/tags';
 
@@ -315,7 +316,16 @@ function register(study: Study, letter: 'S' | 'R'): Block[] {
   )];
 }
 
-function signoff({ words }: Study): Block[] {
+function signoff({ words, entries }: Study): Block[] {
+  const signers = savedSigners(entries);
+  if (signers.length) {
+    return [tbl([0.2, 0.18, 0.28, 0.22, 0.12], ['Name', 'Role', 'Decision', 'Signature', 'Date'], signers.map((s) => {
+      const decision: Run[] = s.decision === 'notYet' ? [] : [{ text: decisionLabel(s.decision), bold: true }];
+      if (changedSince(entries, s)) decision.push({ text: `${CHANGED_SINCE}.` });
+      if (s.comment.trim()) decision.push({ text: s.comment.trim() });
+      return { minLines: 3, cells: [cell(s.name || ' '), cell(s.role), { runs: decision }, cell(''), cell(s.date)] };
+    }))];
+  }
   const team = words.team!.split('\n').filter(Boolean);
   const leads = (names: string, role: string) => names.split(';').map((n) => n.trim()).filter((n) => n && !team.some((line) => line.toLowerCase().includes(n.toLowerCase()))).map((n): [string, string] => [n, role]);
   const named: [string, string][] = [...leads(words.facilitator!, 'Facilitator'), ...leads(words.scribe!, 'Scribe'), ...team.map((n): [string, string] => [n, ''])];
@@ -676,7 +686,7 @@ export function blocksOf(entries: Entries, studyTitle: string, today: string): B
       blocks.push(...pidBlocks(study, s, orient));
       continue;
     }
-    const text = fill(s.text, study.words);
+    const text = fill(sectionWords(s, entries), study.words);
     if (s.kind === 'text' && !text) continue;
     const body = BODY[s.kind]?.(study, hasBody, rawKinds.has(s.kind), s) ?? [];
     if (DATA_DRIVEN_KINDS.has(s.kind) && !body.length && !text) continue;

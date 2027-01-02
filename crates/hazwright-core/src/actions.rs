@@ -298,6 +298,7 @@ impl Action {
                 "quality" => "edit quality checks",
                 "appearance" => "edit worksheet appearance",
                 "prep" => "edit pre-PHA prep work",
+                "signoff" => "edit sign-off",
                 "baseline" => "change last study",
                 _ => "edit section",
             },

@@ -64,7 +64,7 @@ import {
   LazyAiAssistant, LazyBowtieScreen, LazyChecklistsScreen, LazyCmmsScreen,
   LazyDailyWrapUp, LazyFindReplace, LazyImport, LazyMethodologyScreen, LazyNewBowtieDialog, LazyPidStudioScreen,
   LazyProjectsScreen, LazyPsiDrawer, LazyQualityScreen, LazyQuickParkingLot, LazyRegistersScreen,
-  LazyRevalidationScreen, type SectionName,
+  LazyRevalidationScreen, LazySignOffScreen, type SectionName,
 } from './lazy-screens';
 import {
   baseFileName, buildLegacyGovernanceMigration, mapGovParkingCategory, withSessionStamp,
@@ -1580,7 +1580,7 @@ export function App() {
               onOpenModule={(mod) => {
                 const place = BAR_PLACES.find((p) => p.module === mod);
                 if (place) goPlace(place);
-                else goView(mod === 'bowties' ? 'bowtie' : mod === 'governance' ? 'pid' : mod);
+                else goView(mod === 'bowties' ? 'bowtie' : mod === 'governance' ? 'signoff' : mod);
               }}
               onOpenStudy={openFile} onCreateStudy={newStudy} onPickLinkedFile={handlePickLinkedFile}
             />
@@ -1651,6 +1651,13 @@ export function App() {
             />
           ) : view === 'revalidation' ? (
             <LazyRevalidationScreen entries={study.entries} encrypted={study.encrypted} studyTitle={study.title} onOpenAppendices={() => { goView('report'); setReportAt('appendices'); }} onSend={(action) => send(action)} onChange={change} onLoadBaseline={handleLoadBaseline} onJumpToNode={goNode} />
+          ) : view === 'signoff' ? (
+            <LazySignOffScreen
+              entries={study.entries} index={index} hasHazop={modules.hazop}
+              qualityCount={audit ? audit.counts.error + audit.counts.warning : null}
+              onChange={(build, said) => change(build, said ? () => { setNote(said); setNoteUndo(true); } : undefined)}
+              onOpen={(place) => (place === 'registers' ? goPlace(BAR_PLACES.find((p) => p.view === place)!) : goView(place))}
+            />
           ) : view === 'cmms' ? (
             <LazyCmmsScreen entries={study.entries} studyTitle={study.title} transport={(req) => api.aiRequest(req)} onMarkSynced={(id, values) => change((cur) => trackingAction(cur, id, values))} onJump={handleJump} />
           ) : (

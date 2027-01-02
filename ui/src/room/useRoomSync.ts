@@ -19,6 +19,7 @@ const VIEW_LABELS: Record<string, string> = {
   revalidation: 'Revalidation',
   cmms: 'CMMS',
   quality: 'Quality',
+  signoff: 'Sign-off',
   report: 'Report',
   setup: 'Study setup',
 };
