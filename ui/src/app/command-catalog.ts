@@ -63,7 +63,7 @@ export function command(id: CommandId, run: () => void, view: View): Command {
 
 /** On the HAZOP sheet only, where there is a cursor to say which one. */
 export const DELETE_ITEM: Omit<Command, 'run'> = {
-  group: 'Edit', name: 'Delete this safeguard or recommendation', keywords: 'remove action from this row',
+  group: 'Edit', name: 'Remove this safeguard or recommendation', keys: 'Delete', keywords: 'delete action from this row',
 };
 
 export const PLACES: Place[] = [...BAR_PLACES, ...TOOL_PLACES];

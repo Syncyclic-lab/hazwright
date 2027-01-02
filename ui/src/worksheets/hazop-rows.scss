@@ -1,6 +1,6 @@
 // The worksheet's rows: merged cause cells (rowSpan) with strong dividers between
-// causes, light dividers between consequence sub-rows, per-sub-row LOPA pill and
-// quick action bar, cause-level action bar, and shared-wording scope picker.
+// causes, light dividers between consequence sub-rows, the LOPA, Bowtie and ⋯ buttons at the
+// foot of each consequence, and the shared-wording scope picker. Nothing here is wider than its column.
 
 table.sheet th {
   z-index: 2; // above the strips of the rows that scroll under it
@@ -29,21 +29,24 @@ table.sheet td.row-head {
   text-align: center;
   vertical-align: top;
 
-  > .row-no,
-  > .menu {
+  > .row-no {
     display: block;
     width: fit-content;
     margin: 0 auto 2px;
-  }
-  > .row-no {
     font-variant-numeric: tabular-nums;
     font-size: 12px;
     color: var(--hw-ink-2);
   }
-  .menu > button {
-    min-width: 32px;
-    font-weight: 700;
-  }
+}
+
+// The ⋯ of a cause and of a consequence.
+.row-more {
+  min-width: 28px;
+  min-height: 24px;
+  padding: 0 4px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--hw-accent);
 }
 
 table.sheet td.cause-cell {
@@ -55,35 +58,7 @@ table.sheet td.cause-side-cell {
 }
 
 .cause-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 4px;
-  margin-top: 4px;
-
-  button {
-    min-height: 22px;
-    padding: 0 5px;
-    font-size: 12px;
-    color: var(--hw-accent);
-  }
-  button.danger {
-    color: var(--hw-danger);
-  }
-  button:disabled {
-    color: var(--hw-ink-disabled);
-  }
-}
-
-.cause-bar-extra {
-  display: none;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px;
-}
-
-table.sheet tbody.cause-group:is(:hover, :focus-within) .cause-bar-extra {
-  display: flex;
+  padding: 4px;
 }
 
 .consequence-wrap {
@@ -99,6 +74,10 @@ table.sheet tbody.cause-group:is(:hover, :focus-within) .cause-bar-extra {
   > .cell textarea {
     padding-left: 2px;
     padding-right: 4px;
+  }
+  // An empty consequence has no handle, so its letter or words need their own gap.
+  > :first-child:not(.consequence-drag) {
+    margin-left: 6px;
   }
 }
 
@@ -125,7 +104,7 @@ table.sheet tbody.cause-group:is(:hover, :focus-within) .cause-bar-extra {
 
 table.sheet td.has-parked {
   position: relative;
-  padding-top: 22px;
+  padding-top: 28px;
 }
 
 .cell-park-badge {
@@ -133,15 +112,15 @@ table.sheet td.has-parked {
   top: 2px;
   right: 2px;
   z-index: 1;
-  min-height: 18px;
-  padding: 0 5px;
+  min-height: 24px;
+  padding: 0 7px;
   border: 1px solid var(--hw-accent);
   border-radius: 999px;
   background: var(--hw-selected);
   color: var(--hw-accent);
   font-size: 10px;
   font-weight: 700;
-  line-height: 16px;
+  line-height: 22px;
   cursor: pointer;
 
   &:hover {
@@ -230,21 +209,6 @@ table.sheet td.td-selected .item > .cell.is-cell-selected:not(.is-cell-editing) 
     color: var(--hw-ink);
     padding-right: 4px;
   }
-  .cell-action-group {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-  }
-  .cell-action-sep {
-    width: 1px;
-    height: 16px;
-    margin: 0 2px;
-    background: var(--hw-stroke-strong);
-    opacity: 0.6;
-  }
-  .cell-action-secondary {
-    color: var(--hw-ink-2);
-  }
   .cell-action-clip {
     color: var(--hw-accent);
     font-weight: 500;
@@ -280,7 +244,7 @@ table.sheet :is(.node-band-row, .dev-band-row) {
 }
 
 table.sheet .band-select {
-  min-height: 22px;
+  min-height: 24px;
   padding: 0 8px;
   font-size: 11.5px;
   color: var(--hw-accent);
@@ -345,7 +309,7 @@ table.sheet tbody.deviation-band td {
   }
   .dev-band-paste {
     margin-left: auto;
-    min-height: 22px;
+    min-height: 24px;
     padding: 0 8px;
     font-size: 11.5px;
     color: var(--hw-accent);
@@ -404,56 +368,104 @@ table.sheet tbody.deviation-band.is-empty td {
   color: var(--hw-accent);
 }
 
-// A strip along the foot of each sub-row, wider than its cell. The sub-strip cell
-// and its right neighbour leave room for it.
-table.sheet td.sub-strip-cell {
-  position: relative;
-}
-
+// At the foot of each sub-row. It wraps inside its column.
 .row-strip {
-  position: absolute;
-  z-index: 1;
-  left: 4px;
-  bottom: 3px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
-  white-space: nowrap;
-  text-align: left;
+  padding: 4px;
 
   button {
-    min-height: 22px;
-    padding: 0 4px;
+    max-width: 100%;
+    min-height: 24px;
+    padding: 0 5px;
     font-size: 11.5px;
+    white-space: normal;
   }
   .row-bowtie {
-    min-width: 20px;
-    padding: 0 3px;
-    font-size: 12.5px;
-    line-height: 1;
     color: var(--hw-accent);
   }
+  .row-more {
+    font-size: 13px;
+  }
 }
-table.sheet td.under-strip {
-  padding-bottom: 30px;
-}
-.row-bar {
-  display: none;
-  gap: 2px;
 
-  button {
-    color: var(--hw-accent);
+// Takes one safeguard or recommendation off the row. It lies over the end of the first line, and
+// is out of the way while the words are being typed.
+.item {
+  position: relative;
+}
+.item-remove {
+  position: absolute;
+  z-index: 1;
+  top: 2px;
+  right: 2px;
+  width: 24px;
+  min-height: 24px;
+  padding: 0;
+  font-size: 15px;
+  line-height: 1;
+  color: var(--hw-danger);
+  background: var(--hw-surface);
+  opacity: 0;
+
+  .item:is(:hover, :focus-within) > & {
+    opacity: 1;
   }
-  button.danger {
-    color: var(--hw-danger);
-  }
-  button:disabled {
-    color: var(--hw-ink-disabled);
+  .item:has(.is-cell-editing) > & {
+    display: none;
   }
 }
-// Shown on the sub-row being worked on, and on the one under the pointer.
-table.sheet tr[data-scenario]:is(:hover, :focus-within) .row-bar {
+
+// Owner, due date and status under a recommendation.
+.rec-track {
+  display: block;
+  width: 100%;
+  min-height: 24px;
+  margin-bottom: 2px;
+  padding: 0 8px;
+  border-color: transparent;
+  background: transparent;
+  font-size: 11.5px;
+  line-height: 1.3;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--hw-ink-2);
+
+  &:hover {
+    color: var(--hw-accent);
+    text-decoration: underline;
+  }
+}
+.rec-track-edit {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 4px;
+  padding: 4px;
+  border: 1px solid var(--hw-accent);
+  border-radius: var(--hw-radius);
+  background: var(--hw-surface);
+
+  input,
+  select,
+  .reg-due {
+    flex: 1 1 110px;
+    width: 100%;
+    min-width: 0;
+    min-height: 24px;
+    font-size: 12px;
+  }
+  .reg-due input {
+    flex: none;
+  }
+  small {
+    flex: 1 0 100%;
+    color: var(--hw-ink-2);
+  }
 }
 
 // Words, and a tint that agrees with them, so colour is never the only sign.
@@ -508,7 +520,7 @@ table.sheet tr[data-scenario]:is(:hover, :focus-within) .row-bar {
   white-space: nowrap;
 
   button {
-    min-height: 22px;
+    min-height: 24px;
     padding: 0 8px;
     border-color: transparent;
     font-size: 12px;
@@ -539,10 +551,12 @@ table.sheet td:last-child .scope {
 }
 .menu.context {
   position: fixed;
-  z-index: 8;
+  z-index: 36; // above the floating note, which would hide the last items
 
   ul {
     position: static;
+    max-height: calc(100vh - 8px);
+    overflow-y: auto;
   }
 }
 

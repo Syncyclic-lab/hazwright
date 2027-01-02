@@ -9,10 +9,11 @@ export type { Command };
 
 const KEY_HELP = [
   ['Enter', 'Save and move on'],
-  ['Ctrl+Enter', 'New cause'],
+  ['Delete', 'Clear the cell'],
+  ['Ctrl+Enter', 'Add cause below'],
   ['Down, then Enter', 'Reuse wording'],
   ['Ctrl+Z, Ctrl+Y', 'Undo, redo'],
-  ['Ctrl+D', 'Copy cause'],
+  ['Ctrl+D', 'Duplicate cause'],
   ['Ctrl+E', 'Shared words: all rows or one'],
   ['Ctrl+F, Ctrl+H', 'Find, replace'],
   ['Ctrl+Shift+N', 'Quick parking lot'],

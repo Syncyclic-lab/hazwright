@@ -23,6 +23,8 @@ export type WorksheetAppearance = {
   accentColor: string;
   badgeStyle: BadgeStyle;
   gridLines: GridLineStyle;
+  /** Leaves out the owner and due date under each recommendation. Kept when a preset is chosen. */
+  hideRecTracking?: boolean;
 };
 
 export const FONT_STACKS: Record<SheetFontId, { label: string; stack: string }> = {
@@ -175,6 +177,7 @@ export function parseAppearance(raw: string | undefined): WorksheetAppearance {
       accentColor: hex(p.accentColor, DEFAULT_APPEARANCE.accentColor),
       badgeStyle,
       gridLines,
+      ...(p.hideRecTracking === true ? { hideRecTracking: true } : {}),
     };
   } catch {
     return DEFAULT_APPEARANCE;

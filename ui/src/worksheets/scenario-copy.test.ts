@@ -13,6 +13,7 @@ import {
   cellCopyText,
   columnIdFromCell,
   pasteCauseNote,
+  planClear,
   proceedingCopyText,
 } from './scenario-copy';
 
@@ -577,5 +578,45 @@ describe('full-cause copy/cut/paste across deviations & nodes', () => {
     expect(pasteCauseNote({ ...paste, causeId: 'c1' }, 'new')).toBe('Pasted cause into deviation.');
     expect(pasteCauseNote(paste, 'new')).toBe('Pasted cause into deviation.');
     expect(pasteCauseNote(paste, undefined)).toBe('Pasted cause into deviation.');
+  });
+});
+
+describe('planClear: Delete on a selected cell', () => {
+  const entries = toEntries([
+    entry('cause', 'c1', { text: 'Pump trips' }),
+    entry('scenario', 's1', { parent: 'c1', detail: 'Loss of flow', values: { 'risk.before.l': 'l3', 'risk.before.s.people': 's4', 'col.status': 'open' } }),
+    entry('safeguard', 'sg1', { text: 'FAL-101 alarm' }),
+    entry('safeguard', 'sg2', { text: 'Spare pump' }),
+    entry('link', 'k1', { parent: 's1', item: 'sg1' }),
+    entry('link', 'k2', { parent: 's1', item: 'sg2', position: 1 }),
+  ]);
+  const plan = (cell: string, columnId: string, oneLevel = false) =>
+    planClear(entries, buildIndex(entries), columns, matrix, { cell, columnId, causeId: 'c1', scenarioId: 's1' }, oneLevel);
+
+  test('empties words, a rating and a pick list', () => {
+    expect(plan('s1:detail', 'consequence')).toMatchObject({
+      note: 'Cleared Consequence.', actions: [{ do: 'setText', id: 's1', field: 'detail', value: '' }],
+    });
+    expect(plan('s1:risk:before', 'risk:before')?.actions).toEqual([
+      { do: 'setValues', id: 's1', values: { 'risk.before.l': '', 'risk.before.s.people': '' } },
+    ]);
+    expect(plan('s1:col:status', 'status')?.actions).toEqual([{ do: 'setValues', id: 's1', values: { 'col.status': '' } }]);
+  });
+
+  test('takes one box of a rating when the cursor is in it', () => {
+    expect(plan('s1:risk:before:l', 'risk:before', true)?.actions).toEqual([{ do: 'setValues', id: 's1', values: { 'risk.before.l': '' } }]);
+    expect(plan('s1:risk:before', 'risk:before', true)?.actions).toEqual([{ do: 'setValues', id: 's1', values: { 'risk.before.s.people': '' } }]);
+    expect(plan('s1:risk:after:l', 'risk:after', true)).toBeNull();
+  });
+
+  test('takes one safeguard off the row, and never the rest from the empty box below them', () => {
+    expect(plan('k1:sg1', 'safeguards')).toEqual({
+      label: 'remove safeguard', note: 'Removed the safeguard from this row.', removes: 'safeguard', actions: [{ do: 'delete', id: 'k1' }],
+    });
+    expect(plan('add:safeguard:s1', 'safeguards')).toBeNull();
+  });
+
+  test('does nothing on an empty cell', () => {
+    expect(plan('s1:col:notes', 'notes')).toBeNull();
   });
 });
