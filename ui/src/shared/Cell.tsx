@@ -26,6 +26,10 @@ type Props = {
   preferredNodeId?: string;
   shared?: { count: number; causes: () => string[] };
   managedSelection?: boolean;
+  /** For a list with one thing on each line: Shift+Enter starts a line, and lines are kept. */
+  keepLines?: boolean;
+  /** Escape puts the old words back instead of keeping what was typed. */
+  escapeCancels?: boolean;
   selected?: boolean;
   editing?: boolean;
   onSelectCell?: () => void;
@@ -37,9 +41,18 @@ type Props = {
   onFocusText: (text: string) => void;
 };
 
-export function step(from: HTMLElement, by: number) {
+/** Moves the cursor to the next or previous box. False when there is none. */
+export function step(from: HTMLElement, by: number): boolean {
   const cells = [...document.querySelectorAll<HTMLElement>('[data-cell]')];
-  cells[cells.indexOf(from) + by]?.focus();
+  const next = cells[cells.indexOf(from) + by];
+  next?.focus();
+  return Boolean(next);
+}
+
+/** Stray spaces out. With `keepLines`, each line stays a line. */
+export function tidyText(typed: string, keepLines = false): string {
+  const tidy = (text: string) => text.trim().replace(/\s+/g, ' ');
+  return keepLines ? typed.split('\n').map(tidy).join('\n').trim() : tidy(typed);
 }
 
 export const Cell = memo(
@@ -109,10 +122,11 @@ export const Cell = memo(
     };
 
     const commit = (typed: string) => {
-      const chosen = typed.trim().replace(/\s+/g, ' ');
+      const chosen = tidyText(typed, props.keepLines);
       setChoice(-1);
       setTagChoice(-1);
-      if (chosen === props.value) {
+      // Words nobody touched are left exactly as they are stored.
+      if (chosen === props.value || typed === props.value) {
         if (text !== props.value) setText(props.value);
         return;
       }
@@ -177,6 +191,19 @@ export const Cell = memo(
       }
     };
 
+    /** Out of the words and onto the cell. What was typed is already saved, or put back. */
+    const leave = (el: HTMLTextAreaElement) => {
+      skipBlur.current = true;
+      setChoice(-1);
+      setTagChoice(-1);
+      setTagDismissed(true);
+      setEverywhere(false);
+      props.onSelectCell?.();
+      props.onExitEdit?.();
+      if (wrap.current) wrap.current.focus();
+      else el.blur();
+    };
+
     const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
       if (e.nativeEvent.isComposing) return;
       if (props.shared && e.ctrlKey && e.key.toLowerCase() === 'e') {
@@ -201,7 +228,7 @@ export const Cell = memo(
         const picked = choice >= 0 ? list[choice]?.text : undefined;
         commit(picked ?? text);
         skipBlur.current = true;
-        step(e.currentTarget, e.shiftKey ? -1 : 1);
+        if (!step(e.currentTarget, e.shiftKey ? -1 : 1) && props.managedSelection) leave(e.currentTarget);
       } else if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey) {
         e.preventDefault();
         const tag = tagToInsert(e.key, false, tagList, tagChoice);
@@ -214,7 +241,10 @@ export const Cell = memo(
             commit(picked);
             skipBlur.current = true;
           }
-          step(e.currentTarget, 1);
+          if (!step(e.currentTarget, 1) && props.managedSelection) {
+            if (picked === undefined) commit(text);
+            leave(e.currentTarget);
+          }
         }
       } else if (e.key === 'Escape') {
         e.preventDefault();
@@ -236,17 +266,10 @@ export const Cell = memo(
           return;
         }
         // A02: Escape exits text editing while maintaining all typed text and highlighting the cell.
-        commit(text);
-        skipBlur.current = true;
-        setChoice(-1);
-        setTagChoice(-1);
-        setTagDismissed(true);
-        setEverywhere(false);
+        if (props.escapeCancels) setText(props.value);
+        else commit(text);
         props.onDraft(props.cell, null);
-        props.onSelectCell?.();
-        props.onExitEdit?.();
-        if (wrap.current) wrap.current.focus();
-        else e.currentTarget.blur();
+        leave(e.currentTarget);
       }
     };
 

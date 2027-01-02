@@ -177,12 +177,12 @@ try {
   await openViaCommands('Go to Methods', '.meth-screen');
   await clickXpath('//button[contains(@class, "meth-starter-card") and .//*[contains(normalize-space(), "What-If")]]');
   await findCss('input.meth-group-name');
-  if ((await driver.findElements(By.css('textarea.meth-cell-text'))).length === 0) {
+  if ((await driver.findElements(By.css('.meth-cell textarea'))).length === 0) {
     await clickXpath('//div[contains(@class, "meth-group-actions")]//button[starts-with(normalize-space(), "+ Add")]');
   }
-  await findCss('textarea.meth-cell-text');
+  await findCss('.meth-cell textarea');
   await rapidTypeAndVerify(
-    'textarea.meth-cell-text',
+    '.meth-cell textarea',
     'What if the cooling water pump stops during the reaction',
     'What-If question cell',
   );

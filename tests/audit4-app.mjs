@@ -231,7 +231,7 @@ try {
   await clickBtn('Recommendations');
   await pause(300);
   const sceTab = await driver.wait(
-    until.elementLocated(By.xpath('//button[contains(., "Safety-Critical Equipment")]')),
+    until.elementLocated(By.xpath('//button[contains(., "Safety critical equipment")]')),
     15000,
   );
   await sceTab.click();

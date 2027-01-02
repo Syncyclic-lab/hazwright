@@ -6,6 +6,8 @@ import { APPEARANCE_ID, appearanceOf, applyAppearanceToDocument } from '../share
 import { autoLopaValues, evaluateAutoLopa, scenariosWithChangedValues } from '../worksheets/auto-lopa';
 import type { AiSuggestion, AiTaskId } from '../connect/ai';
 import type { BowtieDiagram } from '../worksheets/bowtie';
+import type { BowtieFrom } from '../worksheets/bowtie-row';
+import { METHODOLOGIES_ID } from '../worksheets/methodologies';
 import { Commands, type Command } from './Commands';
 import { command, DELETE_ITEM, PLACES, placeCommand, setupCommand } from './command-catalog';
 import { FloatingNote } from './FloatingNote';
@@ -19,7 +21,7 @@ import { Menu } from '../shared/Menu';
 import type { StudyMode } from '../study/study-mode';
 import {
   applyPatch, buildIndex, causeCountLabel, created, toEntries,
-  type Draft, type Entries, type Index, type Opened, type Patch,
+  type Draft, type Entries, type Opened, type Patch,
 } from '../study/model';
 import { NewStudy, type NewStudyChoice } from '../prep/NewStudy';
 import type { CausePastePlan } from '../worksheets/paste';
@@ -59,7 +61,7 @@ import { WritingContext } from '../shared/writing';
 import { Welcome } from './Welcome';
 import {
   LazyAiAssistant, LazyBowtieScreen, LazyChecklistsScreen, LazyCmmsScreen,
-  LazyDailyWrapUp, LazyFindReplace, LazyImport, LazyMethodologyScreen, LazyPidStudioScreen,
+  LazyDailyWrapUp, LazyFindReplace, LazyImport, LazyMethodologyScreen, LazyNewBowtieDialog, LazyPidStudioScreen,
   LazyProjectsScreen, LazyPsiDrawer, LazyQualityScreen, LazyQuickParkingLot, LazyRegistersScreen,
   LazyRevalidationScreen, type SectionName,
 } from './lazy-screens';
@@ -114,6 +116,8 @@ export function App() {
   const [wrapUpOpen, setWrapUpOpen] = useState(false);
   const [psiDrawerOpen, setPsiDrawerOpen] = useState(false);
   const [activeBowtieId, setActiveBowtieId] = useState('');
+  const [bowtieFrom, setBowtieFrom] = useState<BowtieFrom | null>(null);
+  const beforeBowtie = useRef<HTMLElement | null>(null);
   const [aiOpen, setAiOpen] = useState(false);
   const [aiEverOpened, setAiEverOpened] = useState(false);
   const [pidPdfBytes, setPidPdfBytes] = useState<Map<string, Uint8Array>>(() => new Map());
@@ -347,6 +351,7 @@ export function App() {
     setWrapUpOpen(false);
     setPsiDrawerOpen(false);
     setActiveBowtieId('');
+    setBowtieFrom(null);
     setAiOpen(false);
     setAiEverOpened(false);
     setPidPdfBytes(new Map());
@@ -389,17 +394,18 @@ export function App() {
       setTagCatalog(EMPTY_TAGS);
       setIdleAudit(null);
       setStudy(nextStudy);
+      const inMethods = where?.id === METHODOLOGIES_ID;
       setNodeId(where?.parent ?? '');
-      setDeviationId(where?.id ?? '');
+      setDeviationId(inMethods ? '' : where?.id ?? '');
       setRestored(where ? draft : null);
-      setView(where?.kind === 'lopa' ? 'lopa' : where ? 'hazop' : primaryViewForMode(projectOf(map).studyMode));
+      setView(inMethods ? 'methodologies' : where?.kind === 'lopa' ? 'lopa' : where ? 'hazop' : primaryViewForMode(projectOf(map).studyMode));
       setSheetId(where?.kind === 'lopa' ? where.id : '');
       resetTransient();
       setOpenNotice(opened.notice ?? '');
       setRecovered(where && draft?.text ? `Recovered what you were typing: “${draft.text}”. Press Enter to keep it.` : '');
       const firstDev = idx.nodes[0] ? idx.childrenOf(idx.nodes[0].id)[0] : undefined;
       const firstDevHasCauses = firstDev ? causeGroups(idx, firstDev.id).length > 0 : false;
-      focusNext.current = where && draft ? draft.cell : firstDev && !firstDevHasCauses ? `add:cause:${firstDev.id}` : null;
+      focusNext.current = inMethods ? null : where && draft ? draft.cell : firstDev && !firstDevHasCauses ? `add:cause:${firstDev.id}` : null;
       selectNext.current = false;
 
       if (map.has('setup:governance')) {
@@ -896,29 +902,36 @@ export function App() {
   };
 
   const openLinkedBowtie = useCallback(
-    (match: (d: BowtieDiagram) => boolean, build: (bt: typeof import('../worksheets/bowtie'), curEntries: Entries, curIndex: Index) => BowtieDiagram | null) => {
+    (match: (d: BowtieDiagram) => boolean, from: BowtieFrom) => {
+      beforeBowtie.current = document.activeElement as HTMLElement | null;
       flush();
       setRestored(null);
       run(async () => {
-        const bt = await import('../worksheets/bowtie'), curEntries = studyRef.current?.entries ?? entriesRef.current, curBowties = bt.bowtiesOf(curEntries);
-        const existing = curBowties.diagrams.find(match);
-        if (existing) { setActiveBowtieId(existing.id); return setView('bowtie'); }
-        const diagram = build(bt, curEntries, buildIndex(curEntries));
-        if (!diagram) return;
-        await apply({ do: 'setSection', section: 'bowties', json: JSON.stringify({ diagrams: [diagram, ...curBowties.diagrams] }) });
-        setActiveBowtieId(diagram.id);
+        const bt = await import('../worksheets/bowtie');
+        const existing = bt.bowtiesOf(studyRef.current?.entries ?? entriesRef.current).diagrams.find(match);
+        if (!existing) return setBowtieFrom(from);
+        setActiveBowtieId(existing.id);
         setView('bowtie');
       });
     },
-    [apply, run],
+    [run],
   );
+  const createLinkedBowtie = (diagram: BowtieDiagram) => {
+    setBowtieFrom(null);
+    run(async () => {
+      const bt = await import('../worksheets/bowtie'), { diagrams } = bt.bowtiesOf(studyRef.current?.entries ?? entriesRef.current);
+      await apply({ do: 'setSection', section: 'bowties', json: JSON.stringify({ diagrams: [diagram, ...diagrams] }) });
+      setActiveBowtieId(diagram.id);
+      setView('bowtie');
+    });
+  };
 
   const handleOpenBowtieFromScenario = useCallback(
-    (causeId: string) => openLinkedBowtie((d) => d.linkedScenarioId === causeId, (bt, e, idx) => bt.bowtieFromScenario(e, idx, causeId)),
+    (causeId: string) => openLinkedBowtie((d) => d.linkedScenarioId === causeId, { kind: 'scenario', id: causeId }),
     [openLinkedBowtie],
   );
   const handleOpenBowtieFromLopa = useCallback(
-    (lopaSheetId: string) => openLinkedBowtie((d) => d.linkedLopaId === lopaSheetId, (bt, e, idx) => bt.bowtieFromLopa(e, idx, lopaSheetId)),
+    (lopaSheetId: string) => openLinkedBowtie((d) => d.linkedLopaId === lopaSheetId, { kind: 'lopa', id: lopaSheetId }),
     [openLinkedBowtie],
   );
   const handleSessionsChange = useCallback((next: SessionLogData) => saveSection('sessions', serializeSessionLog(next)), [saveSection]);
@@ -1575,7 +1588,13 @@ export function App() {
           ) : view === 'bowtie' ? (
             <LazyBowtieScreen activeId={activeBowtieId} entries={study.entries} index={index} onSave={(json) => saveSection('bowties', json)} onExportSvg={handleExportBowtieSvg} />
           ) : view === 'methodologies' ? (
-            <LazyMethodologyScreen entries={study.entries} open={openSource} onUpdate={(build) => updateSection('methodologies', build)} />
+            <LazyMethodologyScreen
+              entries={study.entries} open={openSource} onUpdate={(build) => updateSection('methodologies', build)} restored={restored}
+              onDraft={(cell, text) => {
+                if (text === null) { draftCopy.cancel(); return run(() => api.saveDraft(null)); }
+                draftCopy.push({ deviation: METHODOLOGIES_ID, cell, text });
+              }}
+            />
           ) : view === 'registers' ? (
             <LazyRegistersScreen
               key={`${registers.tab} ${registers.asked}`}
@@ -1631,6 +1650,12 @@ export function App() {
       )}
       {commandsOpen && <Commands commands={commands} onClose={() => setCommandsOpen(false)} />}
       <Suspense fallback={null}>
+        {bowtieFrom && (
+          <LazyNewBowtieDialog
+            entries={study.entries} from={bowtieFrom} onCreate={createLinkedBowtie}
+            onClose={() => { setBowtieFrom(null); requestAnimationFrame(() => beforeBowtie.current?.focus()); }}
+          />
+        )}
         {findOpen && (
           <LazyFindReplace
             entries={study.entries} initialMode={findOpen}

@@ -3,7 +3,7 @@ import type { Action } from '../study/api';
 import type { BowtieDiagram } from '../worksheets/bowtie';
 import type { ChecklistQuestion } from '../checklists/checklists';
 import { governanceOf } from '../study/governance';
-import type { Entries, Index } from '../study/model';
+import type { Draft, Entries, Index } from '../study/model';
 import {
   applyProjectEdit,
   projectOf,
@@ -32,6 +32,7 @@ export const LazyQuickParkingLot = lazyPick(() => import('./GovernanceScreen'), 
 export const LazyAiAssistant = lazyPick(() => import('../connect/AiAssistant'), 'AiAssistant');
 export const LazyDailyWrapUp = lazyPick(() => import('./DailyWrapUp'), 'DailyWrapUp');
 export const LazyPsiDrawer = lazyPick(() => import('./PsiDrawer'), 'PsiDrawer');
+export const LazyNewBowtieDialog = lazyPick(() => import('../worksheets/NewBowtieDialog'), 'NewBowtieDialog');
 export const LazyFindReplace = lazyPick(() => import('../worksheets/FindReplace'), 'FindReplace');
 
 export const LazyMethodologyScreen = lazy(async () => {
@@ -40,7 +41,10 @@ export const LazyMethodologyScreen = lazy(async () => {
     import('../worksheets/methodologies'),
   ]);
   return {
-    default: ({ entries, open, onUpdate }: { entries: Entries; open?: { assessmentId?: string; groupId?: string } | null; onUpdate: (build: (cur: Entries) => string) => void }) => {
+    default: ({ entries, open, restored, onDraft, onUpdate }: {
+      entries: Entries; open?: { assessmentId?: string; groupId?: string } | null; restored: Draft | null; onDraft: (cell: string, text: string | null) => void;
+      onUpdate: (build: (cur: Entries) => string) => void;
+    }) => {
       const data = useMemo(() => methodologiesOf(entries), [entries]);
       return (
         <MethodologyScreen
@@ -48,6 +52,8 @@ export const LazyMethodologyScreen = lazy(async () => {
           data={data}
           initialAssessmentId={open?.assessmentId}
           initialGroupId={open?.groupId}
+          restored={restored}
+          onDraft={onDraft}
           onEdit={(e) => onUpdate((cur) => JSON.stringify(applyMethodologyEdit(methodologiesOf(cur), e)))}
         />
       );

@@ -1,30 +1,91 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { api } from '../study/api';
 import {
-  METHOD_CODE_LABELS, STANDARD_METHODOLOGIES, assessmentStats, assessmentToCsv, computeRpn,
-  filterAssessmentGroups, methodologiesOf, newAssessmentFromSchema, newAssessmentFromStandard,
-  newGroup, newRow, resolveRiskStage, rpnBand, type AssessmentGroup, type AssessmentRow,
+  INDEX_WIDTH, METHOD_CODE_LABELS, ROW_BUTTONS_WIDTH, STANDARD_METHODOLOGIES, assessmentStats, assessmentToCsv, computeRpn,
+  filterAssessmentGroups, methodologiesOf, minWidthOf, newAssessmentFromSchema, newAssessmentFromStandard,
+  newGroup, newRow, resolveRiskStage, rpnBand, sheetMinWidth, type AssessmentGroup, type AssessmentRow,
   type MethodCode, type MethodColumn, type MethodologiesData, type MethodologyEdit,
   type MethodologySchema, type RiskAssessment,
 } from './methodologies';
 import { MethodologyBuilder } from './MethodologyBuilder';
-import type { Entries, Entry } from '../study/model';
+import type { Draft, Entries, Entry } from '../study/model';
 import { matrixOf, type Matrix } from '../study/risk';
 import { RiskCell } from '../shared/RiskCell';
-import { BufferedInput, BufferedTextarea } from '../shared/BufferedInput';
+import { BufferedInput } from '../shared/BufferedInput';
+import { Cell, step } from '../shared/Cell';
 import { Button } from '../shared/ui';
+import { useSyncedText } from '../shared/useSyncedText';
 import './methodologies.scss';
 
-export type MethodologyScreenProps = { entries: Entries; data?: MethodologiesData; initialAssessmentId?: string; initialGroupId?: string; onEdit: (edit: MethodologyEdit) => void };
+export type MethodologyScreenProps = {
+  entries: Entries; data?: MethodologiesData; initialAssessmentId?: string; initialGroupId?: string; onEdit: (edit: MethodologyEdit) => void;
+  /** Words that were being typed when the program stopped, and where a copy of them goes meanwhile. */
+  restored?: Draft | null; onDraft?: (cell: string, text: string | null) => void;
+};
+
+type Dir = 'up' | 'down' | 'left' | 'right';
+/** Which cell is selected, and which one is being typed in, as on the HAZOP sheet. */
+type Grid = {
+  selected: string; editing: string; restored?: Draft | null;
+  select: (cell: string) => void; edit: (cell: string) => void; exit: () => void;
+  move: (from: string, dir: Dir) => void; draft: (cell: string, text: string | null) => void;
+};
+const cellKey = (rowId: string, columnId: string) => `${rowId}:${columnId}`;
+const BOXES = '[data-cell-box], select[data-cell], input[data-cell], button[data-cell]';
+const ARROWS: Record<string, Dir> = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
+
+/** The cell one step away: along the row and on to the next one, or up and down the column. */
+function neighbour(from: string, dir: Dir): HTMLElement | undefined {
+  const at = document.querySelector<HTMLElement>(`.meth-table [data-cell-box="${CSS.escape(from)}"], .meth-table [data-cell="${CSS.escape(from)}"]`);
+  const box = at?.closest<HTMLElement>('[data-cell-box]') ?? at;
+  const table = box?.closest('table'), td = box?.closest('td'), tr = td?.closest('tr');
+  if (!box || !table || !td || !tr) return undefined;
+  if (dir === 'left' || dir === 'right') {
+    const all = [...table.querySelectorAll<HTMLElement>(BOXES)];
+    return all[all.indexOf(box) + (dir === 'right' ? 1 : -1)];
+  }
+  const rowTo = dir === 'down' ? tr.nextElementSibling : tr.previousElementSibling;
+  const boxes = [...((rowTo as HTMLTableRowElement | null)?.cells[td.cellIndex]?.querySelectorAll<HTMLElement>(BOXES) ?? [])];
+  return boxes[Math.min([...td.querySelectorAll(BOXES)].indexOf(box), boxes.length - 1)];
+}
+
+function useGrid(restored: Draft | null | undefined, onDraft: MethodologyScreenProps['onDraft']): Grid {
+  const [selected, setSelected] = useState('');
+  const [editing, setEditing] = useState('');
+  const draftRef = useRef(onDraft);
+  draftRef.current = onDraft;
+  const select = useCallback((cell: string) => { setSelected(cell); setEditing((cur) => (cur === cell ? cur : '')); }, []);
+  const edit = useCallback((cell: string) => setEditing(cell), []);
+  const exit = useCallback(() => setEditing(''), []);
+  const move = useCallback((from: string, dir: Dir) => {
+    const to = neighbour(from, dir);
+    if (!to) return;
+    select(to.dataset.cellBox ?? to.dataset.cell ?? '');
+    to.focus();
+  }, [select]);
+  const draft = useCallback((cell: string, text: string | null) => draftRef.current?.(cell, text), []);
+  return { selected, editing, restored, select, edit, exit, move, draft };
+}
 
 const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'assessment';
 const asEntry = (r: AssessmentRow): Entry => ({ id: r.id, kind: 'scenario', parent: null, item: null, position: 0, text: '', detail: '', values: r.riskValues });
 
-export function MethodologyScreen({ entries, data: dataProp, initialAssessmentId = '', initialGroupId = '', onEdit }: MethodologyScreenProps) {
+export function MethodologyScreen({ entries, data: dataProp, initialAssessmentId = '', initialGroupId = '', onEdit, restored, onDraft }: MethodologyScreenProps) {
   const data = dataProp ?? methodologiesOf(entries);
   const matrix = useMemo(() => matrixOf(entries), [entries]);
-  const [selId, setSelId] = useState(initialAssessmentId);
-  const [selGrpId, setSelGrpId] = useState(initialGroupId);
+  const grid = useGrid(restored, onDraft);
+  // After a crash, open the sheet where the recovered words belong.
+  const [found] = useState(() => {
+    const has = (g: AssessmentGroup) => g.rows.some((r) => restored?.cell.startsWith(`${r.id}:`));
+    const at = restored ? data.assessments.find((x) => x.groups.some(has)) : undefined;
+    return { a: at?.id ?? '', g: at?.groups.find(has)?.id ?? '' };
+  });
+  useEffect(() => {
+    if (found.a && restored) document.querySelector<HTMLElement>(`[data-cell="${CSS.escape(restored.cell)}"]`)?.focus();
+    // Once, when the screen opens.
+  }, []);
+  const [selId, setSelId] = useState(found.a || initialAssessmentId);
+  const [selGrpId, setSelGrpId] = useState(found.g || initialGroupId);
   const [query, setQuery] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [builder, setBuilder] = useState<'create' | 'edit' | null>(null);
@@ -142,7 +203,7 @@ export function MethodologyScreen({ entries, data: dataProp, initialAssessmentId
             <div className="meth-sheet-wrap">
               {!visible.length ? (
                 <div className="meth-no-matches"><p>{query.trim() ? `No rows match "${query}".` : `Add a ${a.schema.groupLabel} to begin.`}</p></div>
-              ) : visible.map((g) => <GroupTable key={g.id} a={a} g={g} matrix={matrix} canRemove={a.groups.length > 1} onEdit={onEdit} />)}
+              ) : visible.map((g) => <GroupTable key={g.id} a={a} g={g} matrix={matrix} canRemove={a.groups.length > 1} onEdit={onEdit} grid={grid} />)}
             </div>
           </>
         )}
@@ -164,7 +225,7 @@ export function MethodologyScreen({ entries, data: dataProp, initialAssessmentId
   );
 }
 
-function GroupTable({ a, g, matrix, canRemove, onEdit }: { a: RiskAssessment; g: AssessmentGroup; matrix: Matrix; canRemove: boolean; onEdit: (e: MethodologyEdit) => void }) {
+function GroupTable({ a, g, matrix, canRemove, onEdit, grid }: { grid: Grid; a: RiskAssessment; g: AssessmentGroup; matrix: Matrix; canRemove: boolean; onEdit: (e: MethodologyEdit) => void }) {
   const { schema } = a;
   const hasM = matrix.severities.length > 0 && matrix.likelihoods.length > 0 && matrix.categories.length > 0;
   const ctx = { assessmentId: a.id, groupId: g.id };
@@ -183,11 +244,16 @@ function GroupTable({ a, g, matrix, canRemove, onEdit }: { a: RiskAssessment; g:
       </div>
 
       <div className="meth-table-scroll">
-        <table className="meth-table">
+        <table className="meth-table" style={{ minWidth: sheetMinWidth(schema) }}>
+          <colgroup>
+            <col style={{ width: INDEX_WIDTH }} />
+            {schema.columns.map((col) => <col key={col.id} style={{ width: minWidthOf(col) }} />)}
+            <col style={{ width: ROW_BUTTONS_WIDTH }} />
+          </colgroup>
           <thead>
             <tr>
               <th className="meth-col-index">#</th>
-              {schema.columns.map((col) => <th key={col.id} className={`meth-col-w-${col.width} meth-col-t-${col.type}`}>{col.name}{col.required && <span className="meth-req" title="Required">*</span>}</th>)}
+              {schema.columns.map((col) => <th key={col.id} className={`meth-col-t-${col.type}`}>{col.name}{col.required && <span className="meth-req" title="Required">*</span>}</th>)}
               <th className="meth-col-row-actions" aria-label="Row actions" />
             </tr>
           </thead>
@@ -196,8 +262,8 @@ function GroupTable({ a, g, matrix, canRemove, onEdit }: { a: RiskAssessment; g:
               <tr key={row.id}>
                 <td className="meth-col-index">{idx + 1}</td>
                 {schema.columns.map((col) => (
-                  <td key={col.id} className={`meth-cell meth-col-w-${col.width} meth-col-t-${col.type}`}>
-                    <MethodCell schema={schema} col={col} row={row} matrix={matrix} hasM={hasM} onCell={(value) => onEdit({ change: 'setCell', ...ctx, rowId: row.id, columnId: col.id, value })} onRisk={(values) => onEdit({ change: 'setRiskValues', ...ctx, rowId: row.id, values })} />
+                  <td key={col.id} className={`meth-cell meth-col-t-${col.type}`} onMouseDown={(e) => selectFromEdge(e, grid)}>
+                    <MethodCell schema={schema} col={col} row={row} matrix={matrix} hasM={hasM} grid={grid} onCell={(value) => onEdit({ change: 'setCell', ...ctx, rowId: row.id, columnId: col.id, value })} onRisk={(values) => onEdit({ change: 'setRiskValues', ...ctx, rowId: row.id, values })} />
                   </td>
                 ))}
                 <td className="meth-col-row-actions">
@@ -217,25 +283,71 @@ function GroupTable({ a, g, matrix, canRemove, onEdit }: { a: RiskAssessment; g:
   );
 }
 
-function MethodCell({ schema, col, row, matrix, hasM, onCell, onRisk }: {
-  schema: MethodologySchema; col: MethodColumn; row: AssessmentRow; matrix: Matrix; hasM: boolean;
+function MethodCell({ schema, col, row, matrix, hasM, grid, onCell, onRisk }: {
+  schema: MethodologySchema; col: MethodColumn; row: AssessmentRow; matrix: Matrix; hasM: boolean; grid: Grid;
   onCell: (v: string) => void; onRisk: (v: Record<string, string>) => void;
 }) {
-  const val = row.cells[col.id] ?? '';
+  const val = row.cells[col.id] ?? '', cell = cellKey(row.id, col.id), selected = grid.selected === cell;
+  const restored = grid.restored?.cell === cell ? grid.restored.text : undefined;
   if (col.type === 'rpn') {
     const rpn = computeRpn(schema, row), band = rpnBand(rpn);
     return <div className={`meth-rpn-badge is-${band}`} title={rpn !== null ? `RPN = ${rpn} (${band})` : 'Enter S, O, and D'}>{rpn ?? '—'}</div>;
   }
-  if (col.type === 'risk') return hasM ? <RiskCell matrix={matrix} entry={asEntry(row)} stage={resolveRiskStage(matrix, col)} onRate={onRisk} /> : <span className="meth-no-matrix">No matrix</span>;
-  if (col.type === 'list') return <select className="meth-cell-select" aria-label={col.name} value={val} onChange={(e) => onCell(e.target.value)}><option value="">—</option>{(col.choices ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>;
-  if (col.type === 'number') return <BufferedInput type="number" className="meth-cell-number" aria-label={col.name} min={col.min} max={col.max} resetKey={`${row.id}-${col.id}`} value={val} onCommit={onCell} />;
+  if (col.type === 'risk') return hasM ? <RiskCell matrix={matrix} entry={asEntry(row)} stage={resolveRiskStage(matrix, col)} cell={cell} selected={selected} onSelectCell={grid.select} onNavigate={grid.move} onRate={onRisk} /> : <span className="meth-no-matrix">No matrix</span>;
+  if (col.type === 'list') return (
+    <select
+      className={selected ? 'choice-box meth-cell-select is-cell-selected' : 'choice-box meth-cell-select'} data-cell={cell} aria-label={col.name} title={col.choices?.find((c) => c.id === val)?.name} value={val}
+      onFocus={() => grid.select(cell)} onChange={(e) => onCell(e.target.value)} onKeyDown={(e) => cellKeys(e, cell, grid, true)}
+    >
+      <option value="">—</option>{(col.choices ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+    </select>
+  );
+  if (col.type === 'number') return <NumberCell col={col} cell={cell} value={val} restored={restored} grid={grid} onCell={onCell} />;
   const multi = col.type === 'controls' || col.type === 'actions';
   return (
-    <BufferedTextarea
-      className={multi ? `meth-cell-multi meth-cell-${col.type}` : 'meth-cell-text'}
-      aria-label={col.name} rows={Math.max(multi ? 2 : 1, val.split('\n').length)}
-      placeholder={multi ? (col.type === 'controls' ? 'One control per line…' : 'One action per line…') : undefined}
-      resetKey={`${row.id}-${col.id}`} value={val} onCommit={onCell}
+    <Cell
+      cell={cell} label={col.name} value={val} restored={restored} keepLines escapeCancels
+      placeholder={multi ? `One ${col.type === 'controls' ? 'control' : 'action'} per line. Shift+Enter starts a line.` : undefined}
+      managedSelection selected={selected} editing={grid.editing === cell}
+      onSelectCell={() => grid.select(cell)} onStartEdit={() => grid.edit(cell)} onExitEdit={grid.exit} onNavigateGrid={(dir) => grid.move(cell, dir)}
+      onCommit={onCell} onDraft={grid.draft} onFocusText={() => {}}
+    />
+  );
+}
+
+/** A click beside the words of a tall row still chooses its cell. */
+function selectFromEdge(e: MouseEvent<HTMLTableCellElement>, grid: Grid) {
+  if (e.target !== e.currentTarget || e.button !== 0) return;
+  const box = e.currentTarget.querySelector<HTMLElement>('[data-cell-box]');
+  if (!box) return;
+  e.preventDefault();
+  if (e.detail >= 2) return box.querySelector('textarea')?.focus();
+  grid.select(box.dataset.cellBox ?? '');
+  box.focus();
+}
+
+/** Enter and Tab go on, arrows go to the cell beside. Left and right stay in a box with words in it. */
+function cellKeys(e: KeyboardEvent<HTMLInputElement | HTMLSelectElement>, cell: string, grid: Grid, sideways: boolean) {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.nativeEvent.isComposing) return;
+  const dir = ARROWS[e.key];
+  if (dir && (sideways || dir === 'up' || dir === 'down')) { e.preventDefault(); grid.move(cell, dir); }
+  else if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); if (!step(e.currentTarget, e.key === 'Tab' && e.shiftKey ? -1 : 1)) e.currentTarget.blur(); }
+}
+
+/** A number is always ready to type over, like a rating: it is saved on leaving, and Escape puts the old one back. */
+function NumberCell({ col, cell, value, restored, grid, onCell }: { col: MethodColumn; cell: string; value: string; restored?: string; grid: Grid; onCell: (v: string) => void }) {
+  const [text, setText] = useSyncedText(value, restored);
+  return (
+    <input
+      type="number" className={grid.selected === cell ? 'meth-cell-number is-cell-selected' : 'meth-cell-number'} data-cell={cell} data-dirty={text !== value || undefined}
+      aria-label={col.name} min={col.min} max={col.max} value={text}
+      onChange={(e) => { setText(e.target.value); grid.draft(cell, e.target.value); }}
+      onFocus={(e) => { grid.select(cell); e.currentTarget.select(); }}
+      onBlur={() => { if (text !== value) onCell(text); }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') { e.preventDefault(); setText(value); grid.draft(cell, null); }
+        else cellKeys(e, cell, grid, text === value);
+      }}
     />
   );
 }

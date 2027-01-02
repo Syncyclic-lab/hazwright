@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode, type WheelEvent } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode, type WheelEvent } from 'react';
 import {
-  applyBowtieEdit, BARRIER_TYPE_LABELS, BARRIER_TYPE_SHORT, BARRIER_TYPES, bowtieFromLopa, bowtieFromScenario,
-  bowtiesOf, createBlankDiagram, EFFECTIVENESS_COLORS, EFFECTIVENESS_LABELS, EFFECTIVENESS_VALUES,
-  layoutBowtie, renderBowtieSvg, wrapText, type BarrierEffectiveness, type BarrierType, type BowtieBarrier,
+  applyBowtieEdit, BARRIER_TYPE_LABELS, BARRIER_TYPE_SHORT, BARRIER_TYPES, bowtiesOf, createBlankDiagram, EFFECTIVENESS_COLORS, EFFECTIVENESS_LABELS, EFFECTIVENESS_VALUES,
+  fitView, layoutBowtie, renderBowtieSvg, wrapText, type BarrierEffectiveness, type BarrierType, type BowtieBarrier,
   type BowtieData, type BowtieDiagram, type BowtieEdit, type BowtieSide, type LayoutBarrier,
 } from './bowtie';
+import { keepAsDrawn, rowOf, rowState, updateFromRow, type BowtieFrom } from './bowtie-row';
+import { NewBowtieDialog } from './NewBowtieDialog';
 import { sheetsOf } from '../study/lopa';
 import type { Entries, Index } from '../study/model';
 import { walkScenarios } from '../study/study-walk';
@@ -15,7 +16,8 @@ import './bowtie.scss';
 export type BowtieScreenProps = { entries: Entries; index: Index; data?: BowtieData; onSave: (next: BowtieData) => void; onExportSvg?: (diagram: BowtieDiagram, svg: string) => void };
 type Sel = { kind: 'hazard' | 'topEvent' } | { kind: 'threat' | 'consequence'; id: string } | { kind: 'barrier'; side: BowtieSide; branchId: string; id: string } | null;
 
-const clamp = (s: number) => Math.max(0.25, Math.min(2.5, s));
+/** A large diagram may be fitted smaller than 25%, and zooming goes on from there. */
+const clamp = (to: number, from: number) => Math.max(Math.min(0.25, from), Math.min(2.5, to));
 const F = ({ id, l, children }: { id?: string; l: string; children: ReactNode }) => <div className="bowtie-field"><label htmlFor={id}>{l}</label>{children}</div>;
 const Inp = ({ id, l, v, ph, rk, fn }: { id: string; l: string; v: string; ph?: string; rk?: string; fn: (v: string) => void }) => <F id={id} l={l}><BufferedInput id={id} type="text" placeholder={ph} value={v} resetKey={rk} onCommit={fn} /></F>;
 const Ta = ({ id, l, v, rk, fn }: { id: string; l: string; v: string; rk?: string; fn: (v: string) => void }) => <F id={id} l={l}><BufferedTextarea id={id} value={v} resetKey={rk} onCommit={fn} /></F>;
@@ -26,6 +28,9 @@ export function BowtieScreen({ entries, index, data: dataProp, onSave, onExportS
   const [sel, setSel] = useState<Sel>(null);
   const [view, setView] = useState({ x: 24, y: 24, scale: 0.9 });
   const [pan, setPan] = useState(false);
+  const [asking, setAsking] = useState<BowtieFrom | null>(null);
+  /** Once the user zooms or moves the view it is theirs, until they press Fit or open another diagram. */
+  const ownView = useRef('');
   const vpRef = useRef<HTMLDivElement>(null);
   const panRef = useRef<{ px: number; py: number; vx: number; vy: number; moved: boolean } | null>(null);
 
@@ -41,16 +46,27 @@ export function BowtieScreen({ entries, index, data: dataProp, onSave, onExportS
   const lopas = useMemo(() => sheetsOf(entries).map((s, i) => ({ id: s.id, label: `LOPA-${String(i + 1).padStart(2, '0')}: ${s.text || '(untitled)'}` })), [entries]);
   const send = useCallback((e: BowtieEdit) => onSave(applyBowtieEdit(data, e)), [data, onSave]);
 
-  const fit = useCallback(() => {
-    if (!lo || !vpRef.current) return;
-    const r = vpRef.current.getBoundingClientRect();
-    if (r.width <= 0 || r.height <= 0) return;
-    const s = clamp(Math.min((r.width - 56) / lo.width, (r.height - 56) / lo.height, 1.15));
-    setView({ x: (r.width - lo.width * s) / 2, y: (r.height - lo.height * s) / 2, scale: s });
-  }, [lo]);
-  useEffect(() => { fit(); }, [d?.id, fit]);
+  const row = useMemo(() => (d ? rowOf(entries, index, d) : null), [entries, index, d]);
+  const changed = d ? rowState(d, row) : 'same';
+  const rowName = d?.linkedLopaId ? 'LOPA sheet' : 'HAZOP row';
 
-  const addDiag = (c: BowtieDiagram | null, s: Sel = null) => { if (!c) return; onSave(applyBowtieEdit(data, { change: 'createDiagram', diagram: c })); setSelId(c.id); setSel(s); };
+  const fit = useCallback(() => {
+    const r = vpRef.current?.getBoundingClientRect();
+    if (lo && r && r.width > 0 && r.height > 0) setView(fitView(lo, r.width, r.height));
+  }, [lo]);
+  const diagramId = d?.id ?? '';
+  useLayoutEffect(() => {
+    const box = vpRef.current;
+    if (!box) return;
+    const refit = () => { if (ownView.current !== diagramId) fit(); };
+    if (ownView.current && ownView.current !== diagramId) ownView.current = '';
+    refit();
+    const watch = new ResizeObserver(refit);
+    watch.observe(box);
+    return () => watch.disconnect();
+  }, [diagramId, fit]);
+
+  const addDiag = (c: BowtieDiagram, s: Sel = null) => { onSave(applyBowtieEdit(data, { change: 'createDiagram', diagram: c })); setSelId(c.id); setSel(s); };
   const newBlank = () => addDiag(createBlankDiagram(`Bowtie ${data.diagrams.length + 1}`), { kind: 'hazard' });
   const exportSvg = () => {
     if (!d) return;
@@ -62,7 +78,8 @@ export function BowtieScreen({ entries, index, data: dataProp, onSave, onExportS
   };
   const zoom = (f: number, ox?: number, oy?: number) => {
     const r = vpRef.current?.getBoundingClientRect(), cx = ox ?? (r ? r.width / 2 : 0), cy = oy ?? (r ? r.height / 2 : 0);
-    setView((v) => { const scale = clamp(v.scale * f), k = scale / v.scale; return r ? { scale, x: cx - (cx - v.x) * k, y: cy - (cy - v.y) * k } : { ...v, scale }; });
+    ownView.current = diagramId;
+    setView((v) => { const scale = clamp(v.scale * f, v.scale), k = scale / v.scale; return r ? { scale, x: cx - (cx - v.x) * k, y: cy - (cy - v.y) * k } : { ...v, scale }; });
   };
   const addThreat = () => { if (!d) return; const id = crypto.randomUUID(); send({ change: 'addThreat', diagramId: d.id, threat: { id, title: 'New threat' } }); setSel({ kind: 'threat', id }); };
   const addConseq = () => { if (!d) return; const id = crypto.randomUUID(); send({ change: 'addConsequence', diagramId: d.id, consequence: { id, title: 'New consequence' } }); setSel({ kind: 'consequence', id }); };
@@ -74,8 +91,8 @@ export function BowtieScreen({ entries, index, data: dataProp, onSave, onExportS
   };
 
   const topLines = lo ? wrapText(lo.topEvent.title || 'Top Event', 14, 3) : [];
-  const gen = (l: string, empty: string, items: { id: string; label: string }[], fn: (id: string) => BowtieDiagram | null) => (
-    <label className="bowtie-gen-field">{l}<select aria-label={l} value="" disabled={!items.length} onChange={(e) => e.target.value && addDiag(fn(e.target.value))}><option value="">{items.length ? `${l}…` : empty}</option>{items.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}</select></label>
+  const gen = (l: string, empty: string, items: { id: string; label: string }[], kind: BowtieFrom['kind']) => (
+    <label className="bowtie-gen-field">{l}<select aria-label={l} value="" disabled={!items.length} onChange={(e) => e.target.value && setAsking({ kind, id: e.target.value })}><option value="">{items.length ? `${l}…` : empty}</option>{items.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}</select></label>
   );
 
   return (
@@ -83,8 +100,8 @@ export function BowtieScreen({ entries, index, data: dataProp, onSave, onExportS
       <aside className="bowtie-sidebar" aria-label="Bowtie diagrams">
         <div className="bowtie-sidebar-actions">
           <Button kind="primary" onClick={newBlank}>+ New blank Bowtie</Button>
-          {gen('Generate from HAZOP cause', 'No HAZOP causes yet', causes, (id) => bowtieFromScenario(entries, index, id))}
-          {gen('Generate from LOPA sheet', 'No LOPA sheets yet', lopas, (id) => bowtieFromLopa(entries, index, id))}
+          {gen('Generate from HAZOP cause', 'No HAZOP causes yet', causes, 'scenario')}
+          {gen('Generate from LOPA sheet', 'No LOPA sheets yet', lopas, 'lopa')}
         </div>
         <div className="bowtie-sidebar-heading"><span>Diagrams</span><span>{data.diagrams.length}</span></div>
         <div className="bowtie-list">
@@ -110,14 +127,23 @@ export function BowtieScreen({ entries, index, data: dataProp, onSave, onExportS
                 <Button aria-label="Zoom out" onClick={() => zoom(1 / 1.15)}>−</Button>
                 <span className="bowtie-zoom-readout">{Math.round(view.scale * 100)}%</span>
                 <Button aria-label="Zoom in" onClick={() => zoom(1.15)}>+</Button>
-                <Button onClick={fit}>Fit</Button>
+                <Button onClick={() => { ownView.current = ''; fit(); }}>Fit</Button>
               </div>
             </div>
+            {row && changed !== 'same' && (
+              <div className="bowtie-row-changed" role="status">
+                <p>{changed === 'changed'
+                  ? `The ${rowName} has changed. Updating keeps what you added or reworded.`
+                  : `The ${rowName} has changed, or this diagram was reworded. Updating uses the words of the ${rowName} and keeps what you added.`}</p>
+                <Button kind="primary" onClick={() => send({ change: 'replaceDiagram', diagram: updateFromRow(d, row) })}>Update diagram</Button>
+                <Button onClick={() => send({ change: 'replaceDiagram', diagram: keepAsDrawn(d, row) })}>Keep as it is</Button>
+              </div>
+            )}
             <div
               ref={vpRef} className={`bowtie-viewport${pan ? ' is-panning' : ''}`}
               onWheel={(e: WheelEvent<HTMLDivElement>) => { e.preventDefault(); const r = vpRef.current?.getBoundingClientRect(); if (r) zoom(e.deltaY < 0 ? 1.12 : 1 / 1.12, e.clientX - r.left, e.clientY - r.top); }}
               onPointerDown={(e: PointerEvent<HTMLDivElement>) => { if (e.button !== 0 || (e.target as Element).closest('.bw-node-interactive, .bw-inline-add, .bw-inline-add-barrier')) return; e.currentTarget.setPointerCapture(e.pointerId); panRef.current = { px: e.clientX, py: e.clientY, vx: view.x, vy: view.y, moved: false }; setPan(true); }}
-              onPointerMove={(e: PointerEvent<HTMLDivElement>) => { const p = panRef.current; if (!p) return; const dx = e.clientX - p.px, dy = e.clientY - p.py; if (Math.abs(dx) > 3 || Math.abs(dy) > 3) p.moved = true; setView((v) => ({ ...v, x: p.vx + dx, y: p.vy + dy })); }}
+              onPointerMove={(e: PointerEvent<HTMLDivElement>) => { const p = panRef.current; if (!p) return; const dx = e.clientX - p.px, dy = e.clientY - p.py; if (Math.abs(dx) > 3 || Math.abs(dy) > 3) { p.moved = true; ownView.current = diagramId; } setView((v) => ({ ...v, x: p.vx + dx, y: p.vy + dy })); }}
               onPointerUp={() => { if (panRef.current && !panRef.current.moved) setSel(null); panRef.current = null; setPan(false); }}
               onPointerCancel={() => { panRef.current = null; setPan(false); }}
             >
@@ -163,6 +189,7 @@ export function BowtieScreen({ entries, index, data: dataProp, onSave, onExportS
       <aside className="bowtie-inspector" aria-label="Bowtie inspector">
         {d ? <Inspector d={d} sel={sel} send={send} onSel={setSel} onDel={() => { const rem = data.diagrams.filter((x) => x.id !== d.id); send({ change: 'deleteDiagram', diagramId: d.id }); setSelId(rem[0]?.id ?? ''); setSel(null); }} onAddThreat={addThreat} onAddConseq={addConseq} onAddBar={addBar} /> : <div className="bowtie-inspector-header"><h3>Inspector</h3><span className="bowtie-badge">No diagram</span></div>}
       </aside>
+      {asking && <NewBowtieDialog entries={entries} from={asking} onClose={() => setAsking(null)} onCreate={(made) => { setAsking(null); addDiag(made); }} />}
     </div>
   );
 }
