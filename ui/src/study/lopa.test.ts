@@ -2,21 +2,27 @@ import { describe, expect, it } from 'vitest';
 import {
   assess,
   causeOf,
+  checkAnswer,
   EMPTY_SETUP,
   formatNumber,
   frequencyWords,
   kept,
+  layerInput,
   needsFor,
+  notCounted,
   parseNumber,
-  scientific,
+  sheetLabel,
   shown,
   silFor,
   sumOf,
   summarize,
   targetFor,
   unlisted,
+  usualLayerAction,
+  written,
   type LayerInput,
   type LopaSetup,
+  type Looks,
 } from './lopa';
 import { buildIndex, toEntries, type Entry } from './model';
 
@@ -88,8 +94,35 @@ it('reads numbers the way engineers write them, and nothing else', () => {
   expect(['', 'often', '-1', '1/0', '1/2/3', '0x10', 'Infinity'].map(parseNumber)).toEqual(Array(7).fill(null));
 });
 
-it('writes small numbers in powers of ten', () => {
-  expect([0.1, 1e-4, 2.5e-6, 50].map(formatNumber)).toEqual(['0.1', '1 × 10⁻⁴', '2.5 × 10⁻⁶', '50']);
+describe('the look of a number', () => {
+  const all = [1, 0.1, 0.01, 0.0001, 0.000123456, 50, 9999, 123456, 0];
+  const as = (looks: Looks) => all.map((value) => formatNumber(value, looks));
+
+  it('writes ordinary numbers out, and small or large ones the way the team chose', () => {
+    expect(as('power')).toEqual(['1', '0.1', '0.01', '1 × 10⁻⁴', '1.23 × 10⁻⁴', '50', '1 × 10⁴', '1.23 × 10⁵', '0']);
+    expect(as('exponent')).toEqual(['1', '0.1', '0.01', '1E-4', '1.23E-4', '50', '1E4', '1.23E5', '0']);
+    expect(as('plain')).toEqual(['1', '0.1', '0.01', '0.0001', '0.000123', '50', '10000', '123000', '0']);
+  });
+
+  it('shows what was typed in the same look, and leaves the words of a mistake alone', () => {
+    const { numbers, looks } = EMPTY_SETUP;
+    const typed = ['1/100', '1e-2', '0.01', '1e-5', '0.012345', '', 'often'];
+    expect(typed.map((text) => written(text, { numbers, looks }))).toEqual([
+      '0.01',
+      '0.01',
+      '0.01',
+      '1 × 10⁻⁵',
+      '0.012345',
+      '',
+      'often',
+    ]);
+    expect(['0.01', '1e-5', '0.03', ''].map((text) => written(text, { numbers: 'factor', looks }))).toEqual([
+      '100',
+      '100,000',
+      '33.33',
+      '',
+    ]);
+  });
 });
 
 it('sets targets by severity until the team chooses its own', () => {
@@ -155,16 +188,6 @@ describe('the equation strip', () => {
     expect(sumOf(input, { ...SETUP, showModifiers: false }).mitigated).toBe(1e-4);
   });
 
-  it('writes numbers in scientific notation, all the same width', () => {
-    expect([0.1, 1, 1e-5, 0.000123456, 25].map(scientific)).toEqual([
-      '1.00E-01',
-      '1.00E+00',
-      '1.00E-05',
-      '1.23E-04',
-      '2.50E+01',
-    ]);
-  });
-
   it('names the band a single safety function would need', () => {
     expect([10, 11, 100, 1000, 10000, 10001].map(silFor)).toEqual([
       'below SIL 1',
@@ -217,8 +240,8 @@ describe('writing by reduction factor', () => {
   it('takes no credit for a factor below one, and says so in factor words', () => {
     const verdict = assess({ ...base, layers: [layer('A', kept('0.5', 'factor'))] }, { ...SETUP, numbers: 'factor' });
     expect(verdict).toMatchObject({ mitigated: 0.1, needs: expect.stringContaining('SIL') });
-    expect(frequencyWords(1e-5, 'factor')).toBe('1 in 100,000 years');
-    expect(frequencyWords(1, 'factor')).toBe('1 in 1 year');
+    expect(frequencyWords(1e-5, { numbers: 'factor', looks: 'power' })).toBe('1 in 100,000 years');
+    expect(frequencyWords(1, { numbers: 'factor', looks: 'power' })).toBe('1 in 1 year');
   });
 });
 
@@ -307,7 +330,7 @@ describe('usualEventValues', () => {
 });
 
 describe('independence warnings blocking Target met without altering LOPA math', () => {
-  it('blocks Meets target while a double-counted tag warning is open, keeps math untouched, and resolves on uncredit or justification', async () => {
+  it('blocks Target met while a double-counted tag warning is open, keeps math untouched, and resolves on uncredit or justification', async () => {
     const { KEY, shortAnswer } = await import('./lopa');
     const matrix = { severities: [{ id: 's1' }] };
     const setup: LopaSetup = {
@@ -353,11 +376,11 @@ describe('independence warnings blocking Target met without altering LOPA math',
     };
 
     // 1. Open double-counted tag warning: math is 0.1 * 0.01 * 0.01 = 1e-5 (<= 1e-4), NOT changed,
-    //    but verdict must NOT be 'met' / 'Meets target'.
+    //    but verdict must NOT be 'met' / 'Target met'.
     const open = build();
     expect(open.verdict.state).toBe('check');
     expect(shortAnswer(open.verdict)).toBe('Check independence');
-    expect(shortAnswer(open.verdict)).not.toMatch(/meets target|target met/i);
+    expect(shortAnswer(open.verdict)).not.toMatch(/target met/i);
     if (open.verdict.state !== 'incomplete') {
       expect(open.verdict.mitigated).toBe(1e-5);
     }
@@ -370,10 +393,10 @@ describe('independence warnings blocking Target met without altering LOPA math',
       expect(uncredited.verdict.factor).toBe(10);
     }
 
-    // 3. Recording an independence justification keeps both layers counted (mitigated = 1e-5) and restores 'met' / 'Meets target'.
+    // 3. Recording an independence justification keeps both layers counted (mitigated = 1e-5) and restores 'met' / 'Target met'.
     const justified = build({ note: 'Separate physical PSV-101B body on dedicated nozzle' });
     expect(justified.verdict.state).toBe('met');
-    expect(shortAnswer(justified.verdict)).toBe('Meets target');
+    expect(shortAnswer(justified.verdict)).toBe('Target met');
     if (justified.verdict.state === 'met') {
       expect(justified.verdict.mitigated).toBe(1e-5);
     }
@@ -384,3 +407,50 @@ describe('independence warnings blocking Target met without altering LOPA math',
   });
 });
 
+describe('a check on a layer', () => {
+  const trip = (values: Record<string, string>) =>
+    entry('trip', 'layer', { values: { 'lopa.pfd': '0.01', ...values } });
+
+  it('tells No from a check nobody has answered', () => {
+    const layer = trip({ 'lopa.check.independent': 'no' });
+    expect(checkAnswer(layer, 'independent')).toBe('no');
+    expect(checkAnswer(layer, 'specific')).toBeNull();
+    expect(notCounted(layerInput(layer, SETUP), SETUP)).toBe('Answered No: Independent. Not answered: Specific');
+  });
+
+  it('earns credit for Yes alone, however an older study wrote it', () => {
+    const counted = (answer: string) =>
+      notCounted(layerInput(trip({ 'lopa.check.independent': answer, 'lopa.check.specific': 'yes' }), SETUP), SETUP) === null;
+    expect(['yes', 'true', '1', 'no', 'false', ''].map(counted)).toEqual([true, true, true, false, false, false]);
+  });
+});
+
+it('tells two sheets on one deviation apart by their consequence', () => {
+  const sheet = (id: string, text: string, detail: string, event = '') =>
+    entry(id, 'lopa', { text, detail, values: { 'lopa.from': 'c', 'lopa.event': event } });
+  const entries = toEntries([
+    entry('n', 'node', { text: 'Feed drum' }),
+    entry('d', 'deviation', { parent: 'n', text: 'High level' }),
+    entry('c', 'scenario', { parent: 'd', text: '' }),
+  ]);
+  expect(sheetLabel(entries, sheet('a', 'Feed drum: High level', 'Drum overfills'))).toEqual({
+    name: 'Drum overfills',
+    about: 'High level (Feed drum)',
+  });
+  expect(sheetLabel(entries, sheet('b', 'Overfill, night shift', '', 'Valve sticks'))).toEqual({
+    name: 'Valve sticks',
+    about: 'Overfill, night shift · High level (Feed drum)',
+  });
+  expect(sheetLabel(entries, entry('e', 'lopa', { text: 'New LOPA' }))).toEqual({ name: 'New LOPA', about: '' });
+  expect(sheetLabel(entries, entry('f', 'lopa', { text: '' })).name).toBe('(untitled)');
+});
+
+it('puts a usual value on a layer and keeps the words it came with', () => {
+  const row = { name: 'Dike or bund', value: '0.01' };
+  const pfd = { do: 'setValues', id: 'x', values: { 'lopa.pfd': '0.01' } };
+  expect(usualLayerAction(entry('x', 'layer', { text: 'Relief valve PSV-101' }), row)).toEqual(pfd);
+  expect(usualLayerAction(entry('x', 'layer', { text: '' }), row)).toMatchObject({
+    do: 'batch',
+    actions: [{ do: 'setText', value: 'Dike or bund' }, pfd],
+  });
+});

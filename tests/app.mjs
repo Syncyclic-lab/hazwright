@@ -495,7 +495,7 @@ try {
   assert.equal(await sheets(), 1);
   await click('//header//button[normalize-space()="HAZOP"]');
   await pause();
-  assert.match(await pill(), /^LOPA: (Met|Gap|Not finished)/);
+  assert.match(await pill(), /^LOPA: (Target met|Gap|Not finished)/);
   await shot('lopa-pill');
   await driver.findElement(By.css('.lopa-pill')).click();
   await pause();

@@ -14,8 +14,8 @@ import {
   notCounted,
   setupOf as lopaSetupOf,
   shortAnswer,
-  shown,
   summarize,
+  written,
 } from '../study/lopa';
 import {
   consequenceLetter,
@@ -171,22 +171,22 @@ function buildLopaScreen(entries: Entries, index: Index, sheetId?: string): Room
     id: picked.sheet.id,
     title: picked.sheet.text || 'Untitled LOPA sheet',
     initiatingEvent: picked.sheet.values[LOPA_KEY.event] ?? '',
-    initiatingFrequency: freq === null ? 'Not set' : frequencyWords(freq, setup.numbers),
-    targetFrequency: picked.input.target === null ? 'Not set' : frequencyWords(picked.input.target, setup.numbers),
+    initiatingFrequency: freq === null ? 'Not set' : frequencyWords(freq, setup),
+    targetFrequency: picked.input.target === null ? 'Not set' : frequencyWords(picked.input.target, setup),
     mitigatedFrequency:
-      picked.verdict.state === 'incomplete' ? 'Incomplete' : frequencyWords(picked.verdict.mitigated, setup.numbers),
+      picked.verdict.state === 'incomplete' ? 'Incomplete' : frequencyWords(picked.verdict.mitigated, setup),
     verdictState: picked.verdict.state,
     verdictText: shortAnswer(picked.verdict),
     ...(picked.verdict.state === 'check' ? { verdictNote: picked.verdict.reason } : {}),
     ...(openWarnings.length ? { independenceWarnings: openWarnings } : {}),
     layers: picked.input.layers.map((l) => ({
       name: l.name || 'Unnamed layer',
-      pfd: `${setup.numbers === 'factor' ? 'RRF' : 'PFD'} ${shown(l.pfd, setup.numbers)}`,
+      pfd: `${setup.numbers === 'factor' ? 'RRF' : 'PFD'} ${written(l.pfd, setup)}`,
       counted: !notCounted(l, setup),
     })),
     modifiers: picked.input.modifiers.map((m) => ({
       name: m.name || 'Modifier',
-      pfd: shown(m.chance, setup.numbers),
+      pfd: written(m.chance, setup),
     })),
   };
 }

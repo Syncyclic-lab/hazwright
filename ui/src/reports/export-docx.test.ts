@@ -238,7 +238,7 @@ describe('makeDocx (.docx)', () => {
     expect(docXml).toContain('Reactor Safety Review &lt;A&amp;B&gt;');
     expect(docXml).toContain('TSHH-101 trip &amp; quench 🔥');
     expect(docXml).toContain('1.1.1');
-    expect(docXml).toContain('1.00E-02');
+    expect(docXml).toContain('<w:t>0.01</w:t>');
     expect(docXml).toContain('10× more risk reduction needed');
 
     // Round-trip through Hazwright's own Word template importer.

@@ -9,7 +9,7 @@ import type { InteractiveHtmlExtras } from './export-html';
 import { Field } from '../shared/Field';
 import { layout, setupOf as hazopOf } from '../study/hazop';
 import { useSyncedText } from '../shared/useSyncedText';
-import { scientific } from '../study/lopa';
+import { formatNumber, setupOf as lopaOf } from '../study/lopa';
 import { methodologiesOf } from '../worksheets/methodologies';
 import { buildIndex, type Entries } from '../study/model';
 import { inTurn } from './in-turn';
@@ -385,7 +385,7 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
         Nodes: row.nodes.map((n) => `Node ${n.nodeNumber}: ${n.nodeName}`).join(', '),
         Safeguards: String(row.safeguardCount),
         'LOPA IPLs': String(row.lopaIplCount),
-        'Lowest PFD': row.lowestPfd !== null ? scientific(row.lowestPfd) : '—',
+        'Lowest PFD': row.lowestPfd !== null ? formatNumber(row.lowestPfd, lopaOf(cur).looks) : '—',
         'Max RRF': row.maxRrf !== null ? `${row.maxRrf}×` : '—',
         Warnings: row.warningCount > 0 ? `${row.warningCount}` : 'OK',
         'Performance Standard': row.performanceStandard,

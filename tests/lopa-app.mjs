@@ -49,16 +49,16 @@ const pinned = () =>
     const top = document.querySelector('.answer .verdict').getBoundingClientRect().top;
     return top >= 0 && top < window.innerHeight / 3;
   });
-/** Ticks every check on the last layer in the list. */
+/** Answers Yes to every check on the last layer in the list. */
 const tickLast = async () => {
   const count = await driver.executeScript(
-    () => [...document.querySelectorAll('.lopa tbody tr')].at(-1).querySelectorAll('input[type=checkbox]').length,
+    () => [...document.querySelectorAll('.lopa tbody tr')].at(-1).querySelectorAll('.layer-check').length,
   );
   assert.equal(count, 4);
   for (let i = 0; i < count; i++) {
     await driver.executeScript(
       (n) =>
-        [...document.querySelectorAll('.lopa tbody tr')].at(-1).querySelectorAll('input[type=checkbox]')[n].click(),
+        [...document.querySelectorAll('.lopa tbody tr')].at(-1).querySelectorAll('.layer-check button:first-of-type')[n].click(),
       i,
     );
     await pause();
@@ -81,22 +81,38 @@ try {
   assert.equal(await (await box('What starts it')).getAttribute('value'), hazopCause, 'picking a usual value must keep the HAZOP cause wording');
   assert.equal(await (await box('How often, per year')).getAttribute('value'), '0.1', 'picking a usual value sets frequency to 0.1');
   assert.match(await answer(), /Gap: .* RRF needed/);
-  assert.match(await driver.findElement(By.css('.equation')).getText(), /1\.00E-01 \/yr[\s\S]*1\.00E-05 \/yr/);
+  assert.match(await driver.findElement(By.css('.equation')).getText(), /0\.1 \/yr[\s\S]*1 × 10⁻⁵ \/yr/);
   const layers = await driver.findElements(By.css('[aria-label="Layer"]'));
   assert.ok(layers.length >= 1, 'the safeguards are listed');
   await shot('lopa-short');
 
-  // A layer earns no credit until it has a PFD and every check is ticked.
+  // A layer earns no credit until it has a PFD and every check is answered Yes.
   const before = await answer();
   await fill((await driver.findElements(By.css('main [aria-label="PFD"]')))[0], '0.01');
   assert.equal(await answer(), before);
-  const ticks = () => driver.findElements(By.css('tbody tr:first-child td.check input'));
+  const ticks = () => driver.findElements(By.css('tbody tr:first-child td.check .layer-check button:first-of-type'));
   assert.equal((await ticks()).length, 4);
   for (let i = 0; i < 4; i++) {
     await (await ticks())[i].click();
     await pause();
   }
   assert.notEqual(await answer(), before);
+  // No takes the credit away again, and reads differently from a check nobody has answered.
+  const status = () => driver.executeScript(() => document.querySelector('.layers tbody tr .why')?.textContent ?? '');
+  await driver.findElement(By.css('.layers tbody tr:first-child .layer-check button:last-of-type')).click();
+  await pause();
+  assert.equal(await answer(), before);
+  assert.match(await status(), /^Answered No: Independent$/);
+  await driver.findElement(By.css('.layers tbody tr:first-child .layer-check button:last-of-type')).click();
+  await pause();
+  assert.match(await status(), /^Not answered: Independent$/);
+  await (await ticks())[0].click();
+  await pause();
+  assert.notEqual(await answer(), before);
+
+  // A layer carried over from HAZOP has the usual values beside its PFD too.
+  await pick('select[aria-label="Use a usual value for layer 1"]', 'Dike or bund');
+  assert.equal(await (await driver.findElements(By.css('main [aria-label="PFD"]')))[0].getAttribute('value'), '0.01');
 
   // Add usual layers until the target is met.
   for (const name of ['Relief valve', 'Dike or bund']) {
@@ -167,7 +183,11 @@ try {
   await pick('select[aria-label="How numbers are written"]', 'Probabilities');
   await click('LOPA');
   assert.equal(await (await box('How often, per year')).getAttribute('value'), '0.1');
-  assert.equal(await (await driver.findElements(By.css('main [aria-label="PFD"]')))[0].getAttribute('value'), '1/100');
+  assert.equal(await (await driver.findElements(By.css('main [aria-label="PFD"]')))[0].getAttribute('value'), '0.01');
+  // What was typed is kept as it was typed, and shows again in the box being typed in.
+  const typedPfd = (await driver.findElements(By.css('main [aria-label="PFD"]')))[0];
+  await driver.executeScript((e) => e.focus(), typedPfd);
+  assert.equal(await typedPfd.getAttribute('value'), '1/100');
 
   // Everything is still there after closing the program.
   await driver.quit();
@@ -214,9 +234,9 @@ try {
   };
   await addTaggedLayer('Relief valve', 'Primary relief PSV-101');
   await addTaggedLayer('Dike or bund', 'Backup relief PSV-101');
-  // 0.01 * 0.01 * 0.01 = 1.00E-06 /yr <= 1.00E-05 /yr, but PSV-101 is double-counted:
+  // 0.01 * 0.01 * 0.01 = 1 × 10⁻⁶ /yr <= 1 × 10⁻⁵ /yr, but PSV-101 is double-counted:
   assert.equal(await answer(), 'Check independence');
-  assert.match(await driver.executeScript(() => document.querySelector('.equation').textContent), /1\.00E-06 \/yr/);
+  assert.match(await driver.executeScript(() => document.querySelector('.equation').textContent), /1 × 10⁻⁶ \/yr/);
   const banner = await driver.findElement(By.css('.tag-independence-banner')).getText();
   assert.match(banner, /PSV-101/);
   assert.match(banner, /double-counted/i);

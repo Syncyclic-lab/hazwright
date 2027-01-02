@@ -78,7 +78,7 @@ const SAMPLE_LOPA_SETUP: LopaSetup = {
   checks: [{ id: 'ind', name: 'Independent' }],
   requireChecks: true,
   showModifiers: true,
-  numbers: 'probability',
+  numbers: 'probability', looks: 'power',
   names: { modifiers: 'Conditional modifiers', layers: 'Protection layers' },
   targets: { s4: 1e-5 },
   columns: [],

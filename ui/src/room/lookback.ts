@@ -6,10 +6,10 @@ import {
   asFrequency,
   frequencyWords,
   notCounted,
-  shown,
   setupOf as lopaSetupOf,
   shortAnswer,
   summarize,
+  written,
 } from '../study/lopa';
 import type { Column } from '../study/columns';
 import { causeOf, causeText, consequenceLetter, linkedItems, type Entries, type Entry, type Index, type ItemKind } from '../study/model';
@@ -106,14 +106,14 @@ export function recorded(entries: Entries, index: Index): History {
     return {
       id: sheet.id,
       title: sheet.text,
-      event: [sheet.values[KEY.event], frequency === null ? '' : frequencyWords(frequency, setup.numbers)]
+      event: [sheet.values[KEY.event], frequency === null ? '' : frequencyWords(frequency, setup)]
         .filter(Boolean)
         .join(', '),
       layers: input.layers
         .filter((l) => !notCounted(l, setup))
-        .map((l) => `${l.name} (${setup.numbers === 'factor' ? 'RRF' : 'PFD'} ${shown(l.pfd, setup.numbers)})`),
-      result: verdict.state === 'incomplete' ? '' : frequencyWords(verdict.mitigated, setup.numbers),
-      target: input.target === null ? '' : frequencyWords(input.target, setup.numbers),
+        .map((l) => `${l.name} (${setup.numbers === 'factor' ? 'RRF' : 'PFD'} ${written(l.pfd, setup)})`),
+      result: verdict.state === 'incomplete' ? '' : frequencyWords(verdict.mitigated, setup),
+      target: input.target === null ? '' : frequencyWords(input.target, setup),
       answer: shortAnswer(verdict),
     };
   });

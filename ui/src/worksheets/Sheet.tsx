@@ -514,7 +514,7 @@ export function Sheet(props: Props) {
     const map = new Map<string, string | null>();
     for (const id of sevIds) {
       const t = targetFor(lopaSetup, sevIds, id);
-      map.set(id, t === null ? null : frequencyWords(t, lopaSetup.numbers));
+      map.set(id, t === null ? null : frequencyWords(t, lopaSetup));
     }
     return map;
   }, [lopaSetup, matrix.severities]);

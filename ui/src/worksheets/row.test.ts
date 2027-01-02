@@ -17,7 +17,7 @@ describe('the LOPA pill on a cause', () => {
   });
   it('says the answer in a few words and knows which sheet to open', () => {
     const pills = lopaPills([sheet('a', 'c1', met), sheet('b', 'c2', short(10)), sheet('d', 'c3', unfinished)]);
-    expect(pills.get('c1')).toEqual({ text: 'LOPA: Met', state: 'met', sheet: 'a' });
+    expect(pills.get('c1')).toEqual({ text: 'LOPA: Target met', state: 'met', sheet: 'a' });
     expect(pills.get('c2')).toEqual({ text: 'LOPA: Gap 10×', state: 'short', sheet: 'b' });
     expect(pills.get('c3')?.text).toBe('LOPA: Not finished');
   });

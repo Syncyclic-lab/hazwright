@@ -50,12 +50,12 @@ try {
   // Card 7a & Card 8 (2/5, 3/5): Study setup ranks clipping, Add category focus, tab scroll reset
   // -------------------------------------------------------------------------
   await clickBtn('Study setup');
-  await driver.wait(until.elementLocated(By.css('.matrix table.list')), 15000);
+  await driver.wait(until.elementLocated(By.css('.matrix table.ranks')), 15000);
   await pause(300);
 
   // Card 7a: Rank names ("Low", "Medium", "High", "Extreme") fit inside their inputs at 1366px.
   const rankCheck = await js(() => {
-    const table = document.querySelector('.matrix table.list');
+    const table = document.querySelector('.matrix table.ranks');
     const card = table.closest('.card');
     const cardRect = card.getBoundingClientRect();
     const inputs = [...table.querySelectorAll('input[aria-label="Rank name"]')];
@@ -77,7 +77,7 @@ try {
     );
     assert.ok(r.insideCard, `Card 7a: Rank "${r.value}" extends outside card`);
   }
-  await js(() => document.querySelector('.matrix table.list')?.scrollIntoView({ block: 'center' }));
+  await js(() => document.querySelector('.matrix table.ranks')?.scrollIntoView({ block: 'center' }));
   await pause(200);
   await shot('card7a-ranks');
 

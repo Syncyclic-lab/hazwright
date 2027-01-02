@@ -7,6 +7,7 @@ import {
   clearValues,
   codesStartingWith,
   flushCode,
+  frequencyMeaning,
   FRESH_CODES,
   matchLevel,
   NO_SUCH_LEVEL,
@@ -17,6 +18,7 @@ import {
   ratingsAt,
   ratingText,
   readEntry,
+  severityMeaning,
   shortNames,
   textOn,
   typeCode,
@@ -407,5 +409,23 @@ describe('ratingsAt', () => {
     ]);
     expect(ratingsAt(entries, 'after')).toBe(2);
     expect(ratingsAt(entries, 'unused')).toBe(0);
+  });
+});
+
+describe('what a level means', () => {
+  const often = (perYear: number) => `${perYear} per year`;
+
+  it('reads the category first, and says nothing when nobody has written it', () => {
+    const major = { ...level('s4', '4', 'Major'), byCategory: { people: 'One fatality' } };
+    expect(severityMeaning(major, 'people')).toBe('One fatality.');
+    expect(severityMeaning(major, 'environment')).toBe('');
+    expect(severityMeaning({ ...major, description: 'Severe harm.' }, 'environment')).toBe('Severe harm.');
+  });
+
+  it('puts the words of a frequency beside how often it is', () => {
+    const likely = { ...level('l4', 'D', 'Likely'), description: 'A few times in the life of the plant', perYear: 0.1 };
+    expect(frequencyMeaning(likely, often)).toBe('A few times in the life of the plant. About 0.1 per year.');
+    expect(frequencyMeaning({ ...likely, description: '' }, often)).toBe('About 0.1 per year.');
+    expect(frequencyMeaning(level('l1', 'A', 'Rare'), often)).toBe('');
   });
 });

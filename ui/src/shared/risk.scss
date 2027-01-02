@@ -159,6 +159,17 @@
     cursor: pointer;
   }
 }
+// Room for two lines, so that the boxes below stay put while the words change.
+.risk-categories-popover > .means {
+  min-height: 2.7em;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.35;
+
+  small {
+    color: var(--hw-ink-2, #525252);
+  }
+}
 .risk-cat-boxes.rating-set {
   --caption: 132px;
   gap: 6px;
@@ -394,6 +405,15 @@ table.sheet {
     .result {
       font-size: 15px;
       font-weight: 600;
+    }
+    // Most meanings take two or three lines. Keeping the room stops the window jumping under the mouse.
+    .means {
+      min-height: 4em;
+      line-height: 1.33;
+    }
+    .example {
+      font-size: 11px;
+      color: var(--hw-ink-2, #525252);
     }
     .lopa-link {
       margin-bottom: 8px;

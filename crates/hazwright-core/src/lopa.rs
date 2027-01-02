@@ -11,6 +11,9 @@
 //! | layer    | layer name   | not used    | `lopa.pfd`, `lopa.check.<id>`, `lopa.from`  |
 //! | modifier | what it is   | not used    | `lopa.chance`                               |
 //!
+//! A check holds `yes` or `no`. One with nothing stored has not been answered: a study from
+//! before `no` was kept may mean either, and neither gives the layer credit.
+//!
 //! The arithmetic is in `ui/src/study/lopa.ts`. This file only stores, and keeps the
 //! team's settings (`setup:lopa`) sensible.
 
@@ -64,6 +67,19 @@ pub enum Numbers {
     Factor,
 }
 
+/// What small numbers look like on screen and in reports. What was typed is kept as typed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Looks {
+    /// 0.0001
+    Plain,
+    /// 1 × 10⁻⁴
+    #[default]
+    Power,
+    /// 1E-4
+    Exponent,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct LopaSetup {
@@ -75,6 +91,7 @@ pub struct LopaSetup {
     pub require_checks: bool,
     pub show_modifiers: bool,
     pub numbers: Numbers,
+    pub looks: Looks,
     pub names: LopaNames,
     /// The highest acceptable events per year, by severity id. A severity with
     /// nothing here gets a default from its place on the scale.
@@ -134,6 +151,7 @@ impl Default for LopaSetup {
             require_checks: true,
             show_modifiers: true,
             numbers: Numbers::default(),
+            looks: Looks::default(),
             names: LopaNames::default(),
             targets: BTreeMap::new(),
             columns: Vec::new(),
@@ -197,6 +215,9 @@ pub enum LopaEdit {
     },
     SetNumbers {
         numbers: Numbers,
+    },
+    SetLooks {
+        looks: Looks,
     },
     SetName {
         part: Part,
@@ -350,6 +371,7 @@ impl LopaSetup {
             LopaEdit::SetRequireChecks { on } => self.require_checks = on,
             LopaEdit::SetShowModifiers { on } => self.show_modifiers = on,
             LopaEdit::SetNumbers { numbers } => self.numbers = numbers,
+            LopaEdit::SetLooks { looks } => self.looks = looks,
             LopaEdit::SetName { part, name } => {
                 let name = named(&name)?;
                 match part {

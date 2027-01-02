@@ -11,7 +11,7 @@ import { useDensity } from '../shared/density';
 import { DropHint, useFileDrop } from '../shared/drop';
 import { fit } from '../shared/fit';
 import { setupOf } from '../study/hazop';
-import { formatNumber, KEY as LOPA_KEY, summarize } from '../study/lopa';
+import { asFrequency, frequencyWords, KEY as LOPA_KEY, setupOf as lopaSetupOf, summarize, times } from '../study/lopa';
 import { Lopa } from '../worksheets/LopaScreen';
 import { Menu } from '../shared/Menu';
 import type { StudyMode } from '../study/study-mode';
@@ -51,6 +51,7 @@ import { StudyTree } from '../worksheets/StudyTree';
 import { buildTagCatalog } from '../worksheets/tag-catalog';
 import { type TagCatalogEntry } from '../study/tags';
 import { Button, Message } from '../shared/ui';
+import { WritingContext } from '../shared/writing';
 import { Welcome } from './Welcome';
 import {
   KeysPopover, LazyAiAssistant, LazyBowtieScreen, LazyChecklistsScreen, LazyCmmsScreen,
@@ -1036,8 +1037,9 @@ export function App() {
           if (!added) return;
           const values = autoLopaValues(added.values[LOPA_KEY.event] ?? '', match);
           if (Object.keys(values).length) send({ do: 'setValues', id: added.id, values });
+          const often = asFrequency(match.frequency);
           setNote(
-            `Auto-brought to LOPA: ${match.eventName}${match.frequency ? ` (${match.frequency}/yr)` : ''}`,
+            `Auto-brought to LOPA: ${match.eventName}${often === null ? '' : ` (${frequencyWords(often, lopaSetupOf(curEntries))})`}`,
           );
           setNoteUndo(false);
         });
@@ -1242,7 +1244,7 @@ export function App() {
           undefined,
           verdict.state === 'met' ? { text: 'Target met', tone: 'good' }
             : verdict.state === 'check' ? { text: 'Check independence', tone: 'bad' }
-              : verdict.state === 'short' ? { text: `Gap ${formatNumber(verdict.factor)}×`, tone: 'bad' }
+              : verdict.state === 'short' ? { text: `Gap ${times(verdict.factor)}`, tone: 'bad' }
                 : { text: 'Not finished', tone: 'plain' },
         )),
         ...index.nodes.flatMap((n) => index.childrenOf(n.id).map((d): Command => ({
@@ -1403,7 +1405,7 @@ export function App() {
       ? `${node.text || 'Unnamed node'}: ${howFar}${causeCountLabel(causeTotal, consequenceTotal)}`
       : '';
   const met = sheets.filter((s) => s.verdict.state === 'met').length;
-  const lopaTally = sheets.length ? `LOPA: ${met} of ${sheets.length} meet target` : '';
+  const lopaTally = sheets.length ? `LOPA: target met on ${met} of ${sheets.length}` : '';
   const qualityBadge = audit
     ? {
         label: qualitySummaryText(audit.counts),
@@ -1436,6 +1438,7 @@ export function App() {
   };
 
   return (
+    <WritingContext value={lopaSetupOf(study.entries)}>
     <div className="app">
       <header className="bar">
         <strong>Hazwright</strong>
@@ -1794,5 +1797,6 @@ export function App() {
       )}
       {dragging && <DropHint />}
     </div>
+    </WritingContext>
   );
 }

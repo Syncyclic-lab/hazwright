@@ -27,7 +27,7 @@ function buildSampleStudy() {
     checks: [{ id: 'indep', name: 'Independent' }],
     requireChecks: true,
     showModifiers: true,
-    numbers: 'probability',
+    numbers: 'probability', looks: 'power',
     names: { modifiers: 'Conditional modifiers', layers: 'Protection layers' },
     targets: { s4: 1e-4 },
     columns: [],
@@ -420,7 +420,7 @@ describe('buildSceRegister, exportSceCsv & exportSceXlsx', () => {
   it('exports valid CSV with all expected headers and rows', () => {
     const { entries, index } = buildSampleStudy();
     const register = buildSceRegister(entries, index);
-    const csv = exportSceCsv(register);
+    const csv = exportSceCsv(register, 'power');
 
     const lines = csv.trim().split('\r\n');
     expect(lines[0]).toContain('Tag,Category,ISA Loop Family,In P&ID');
@@ -436,7 +436,7 @@ describe('buildSceRegister, exportSceCsv & exportSceXlsx', () => {
       { ...base, tag: '@SUM(A1:A2)', category: 'Other' as const, loopFamily: '  =HYPERLINK("http://evil")', performanceStandard: '\t=1+1' },
       { ...base, tag: '\r=2+2', category: 'Other' as const, loopFamily: 'L-101', performanceStandard: 'Safe text' },
     ];
-    const csv = exportSceCsv(crafted);
+    const csv = exportSceCsv(crafted, 'power');
     const lines = csv.trim().split('\r\n');
     expect(lines[1]).toContain(`"'=CMD(""calc"")",Other,'+1+1`);
     expect(lines[1]).toContain(`'-2+3`);
@@ -451,7 +451,7 @@ describe('buildSceRegister, exportSceCsv & exportSceXlsx', () => {
   it('exports a valid OOXML XLSX workbook via fflate zipSync', () => {
     const { entries, index } = buildSampleStudy();
     const register = buildSceRegister(entries, index);
-    const bytes = exportSceXlsx(register, 'Unit 100 Reactor Study');
+    const bytes = exportSceXlsx(register, 'Unit 100 Reactor Study', 'power');
 
     expect(bytes).toBeInstanceOf(Uint8Array);
     // ZIP magic header "PK\x03\x04"
@@ -483,7 +483,7 @@ describe('buildSceRegister, exportSceCsv & exportSceXlsx', () => {
     const lopaSetup: LopaSetup = {
       events: [], layers: [], modifiers: [],
       checks: [{ id: 'indep', name: 'Independent' }],
-      requireChecks: true, showModifiers: false, numbers: 'probability',
+      requireChecks: true, showModifiers: false, numbers: 'probability', looks: 'power',
       names: { modifiers: 'Modifiers', layers: 'Protection layers' }, targets: {}, columns: [],
     };
     const entries = toEntries([
@@ -521,7 +521,7 @@ describe('Card 3: independence check precision and EFV valve classification', ()
     const lopaSetup: LopaSetup = {
       events: [], layers: [], modifiers: [],
       checks: [{ id: 'indep', name: 'Independent' }],
-      requireChecks: true, showModifiers: false, numbers: 'probability',
+      requireChecks: true, showModifiers: false, numbers: 'probability', looks: 'power',
       names: { modifiers: 'Modifiers', layers: 'Protection layers' }, targets: {}, columns: [],
     };
     const entries = toEntries([
@@ -548,7 +548,7 @@ describe('Card 3: independence check precision and EFV valve classification', ()
     const lopaSetup: LopaSetup = {
       events: [], layers: [], modifiers: [],
       checks: [{ id: 'indep', name: 'Independent' }],
-      requireChecks: true, showModifiers: false, numbers: 'probability',
+      requireChecks: true, showModifiers: false, numbers: 'probability', looks: 'power',
       names: { modifiers: 'Modifiers', layers: 'Protection layers' }, targets: {}, columns: [],
     };
     const entries = toEntries([

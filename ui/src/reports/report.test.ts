@@ -138,7 +138,9 @@ describe('what goes into the report', () => {
     const made = texts(blocksOf(entries, 'Study', 'today'));
     expect(made).toContain('LOPA 1: Overfill');
     expect(made).toContain('High level trip');
-    expect(made).toContain('1.00E-02');
+    expect(made).toMatch(/\b0\.01\b/);
+    expect(made).toContain('1 × 10⁻⁴ /yr');
+    expect(made).not.toMatch(/\d\.\d\dE[-+]\d\d/);
     expect(made).toContain('10× more risk reduction needed');
 
     // A team that works in risk reduction factors reads 100 and "1 in 1,000 years".
@@ -553,7 +555,7 @@ describe('the PDF', () => {
     const openReport = texts(blocksOf(entries, 'Study', 'today'));
     expect(openReport).not.toContain('Target met.');
     expect(openReport).toContain('Check independence');
-    expect(openReport).toContain('1.00E-05 /yr');
+    expect(openReport).toContain('1 × 10⁻⁵ /yr');
     expect(openReport).toContain('0 of 1');
     expect(openReport).toContain('double-counted');
     expect(openReport).toContain('PSV-101');
@@ -565,7 +567,7 @@ describe('the PDF', () => {
     });
     const justifiedReport = texts(blocksOf(entries, 'Study', 'today'));
     expect(justifiedReport).toContain('Target met.');
-    expect(justifiedReport).toContain('1.00E-05 /yr');
+    expect(justifiedReport).toContain('1 × 10⁻⁵ /yr');
     expect(justifiedReport).toContain('1 of 1');
     expect(justifiedReport).toContain('Separate relief valve PSV-101B on independent nozzle');
   });

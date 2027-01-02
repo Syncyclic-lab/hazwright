@@ -195,7 +195,7 @@ describe('room display preferences (A14, A15b)', () => {
 });
 
 describe('Room View LOPA independence verdict', () => {
-  it('shows Check independence instead of Meets target while a double-counted tag warning is open and restores Meets target once justified', () => {
+  it('shows Check independence instead of Target met while a double-counted tag warning is open and restores Target met once justified', () => {
     const matrix = {
       severities: [{ id: 's1', code: '4', name: 'Major', description: '', byCategory: {}, perYear: null }],
       likelihoods: [{ id: 'l1', code: 'C', name: 'Possible', description: '', byCategory: {}, perYear: 0.01 }],
@@ -257,7 +257,7 @@ describe('Room View LOPA independence verdict', () => {
     entries.set('l2', { ...lay2, values: { ...lay2.values, 'lopa.independentNote': 'Separate relief valve body' } });
     const resolvedRoom = discussing(entries, buildIndex(entries), 'Study', node, dev, 'c1', { activeView: 'lopa', activeSheetId: 'sh1' });
     expect(resolvedRoom.lopaScreen?.verdictState).toBe('met');
-    expect(resolvedRoom.lopaScreen?.verdictText).toBe('Meets target');
+    expect(resolvedRoom.lopaScreen?.verdictText).toBe('Target met');
   });
 });
 
@@ -335,7 +335,7 @@ describe('Room View layout transitions and stuck Risk Matrix prevention', () => 
       targetFrequency: '1e-4 /yr',
       mitigatedFrequency: '1e-5 /yr',
       verdictState: 'met' as const,
-      verdictText: 'Meets target',
+      verdictText: 'Target met',
       layers: [],
       modifiers: [],
     },

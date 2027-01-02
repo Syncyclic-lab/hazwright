@@ -78,7 +78,7 @@ const LOPA: LopaSetup = {
   checks: [{ id: 'indep', name: 'Independent' }],
   requireChecks: true,
   showModifiers: true,
-  numbers: 'probability',
+  numbers: 'probability', looks: 'power',
   names: { modifiers: 'Conditional modifiers', layers: 'Protection layers' },
   targets: { s1: 1e-2, s2: 1e-3, s3: 1e-4 },
   columns: [],
@@ -799,7 +799,7 @@ describe('HAZOP-LOPA consistency and CCPS/IEC 61511 rules', () => {
     expect(checkFail).toMatchObject({
       target: { view: 'lopa', sheetId: 'lopa1', cell: `lay-unchecked:${LOPA_KEY.pfd}` },
     });
-    expect(checkFail?.detail).toContain('Not ticked: Auditable, Dependable');
+    expect(checkFail?.detail).toContain('Not answered: Auditable, Dependable');
 
     const noPfd = unchecked.find((f) => f.id.includes('lay-no-pfd'));
     expect(noPfd?.detail).toContain('No PFD yet');

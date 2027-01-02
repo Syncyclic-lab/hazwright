@@ -10,7 +10,9 @@ import {
   sheetsOf,
   shown,
   targetFor,
+  written,
   type Library,
+  type Looks,
   type LopaEdit,
   type Numbers,
 } from '../study/lopa';
@@ -28,16 +30,30 @@ const LIBRARIES: { list: Library; title: string; value: string; factor: string }
   { list: 'modifiers', title: 'Usual conditional modifiers', value: 'Chance', factor: 'Reduction factor' },
 ];
 
-/** A box that is saved on Enter or on leaving it. */
-function Box({ label, value, hint, save }: { label: string; value: string; hint?: string; save: (v: string) => void }) {
+const LOOKS: { looks: Looks; example: string }[] = [
+  { looks: 'plain', example: '0.0001' },
+  { looks: 'power', example: '1 × 10⁻⁴' },
+  { looks: 'exponent', example: '1E-4' },
+];
+
+type BoxProps = { label: string; value: string; display?: string; hint?: string; save: (v: string) => void };
+
+/** A box that is saved on Enter or on leaving it. `display` is how it reads while nobody is typing in it. */
+function Box({ label, value, display = value, hint, save }: BoxProps) {
   return (
     <input
       // A new key after each save, so the box always shows what was stored.
-      key={value}
+      key={`${value} ${display}`}
       aria-label={label}
-      defaultValue={value}
+      defaultValue={display}
       placeholder={hint}
-      onBlur={(e) => e.target.value !== value && save(e.target.value)}
+      onFocus={(e) => {
+        if (e.target.value === display) e.target.value = value;
+      }}
+      onBlur={(e) => {
+        if (e.target.value !== value) save(e.target.value);
+        else e.target.value = display;
+      }}
       onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
     />
   );
@@ -50,7 +66,7 @@ export function LopaSetup({ entries, send }: { entries: Entries; send: (action: 
   const defaultTarget = (severity: string) => {
     const ids = severities.map((s) => s.id);
     const perYear = targetFor({ ...setup, targets: {} }, ids, severity)!;
-    return setup.numbers === 'factor' ? frequencyWords(perYear, 'factor') : formatNumber(perYear);
+    return setup.numbers === 'factor' ? frequencyWords(perYear, setup) : formatNumber(perYear, setup.looks);
   };
   const sheets = sheetsOf(entries);
 
@@ -59,6 +75,8 @@ export function LopaSetup({ entries, send }: { entries: Entries; send: (action: 
   /** A stored number as this team types it, and back. */
   const show = (value: number | null | undefined) =>
     value === null || value === undefined ? '' : shown(String(value), setup.numbers);
+  const read = (value: number | null | undefined) =>
+    value === null || value === undefined ? '' : written(String(value), setup);
   const keep = (typed: string) => kept(typed, setup.numbers);
 
   return (
@@ -75,6 +93,22 @@ export function LopaSetup({ entries, send }: { entries: Entries; send: (action: 
           >
             <option value="probability">Probabilities (PFD): lower is better</option>
             <option value="factor">Reduction factors (RRF): higher is better</option>
+          </select>
+        </SettingsCard>
+        <SettingsCard
+          title="Numbers look like"
+          about="For small numbers on LOPA sheets, in the Room view and in reports. 0.01, 0.1 and 1 are always written out. You can type them any way you like."
+        >
+          <select
+            aria-label="Numbers look like"
+            value={setup.looks}
+            onChange={(e) => change({ change: 'setLooks', looks: e.target.value as Looks })}
+          >
+            {LOOKS.map(({ looks, example }) => (
+              <option key={looks} value={looks}>
+                {example}
+              </option>
+            ))}
           </select>
         </SettingsCard>
       </SettingsGroup>
@@ -107,6 +141,7 @@ export function LopaSetup({ entries, send }: { entries: Entries; send: (action: 
                     <Box
                       label={`Target for ${severity.name}`}
                       value={show(setup.targets[severity.id])}
+                      display={read(setup.targets[severity.id])}
                       hint={`Default ${defaultTarget(severity.id)}`}
                       save={(value) => change({ change: 'setTarget', severity: severity.id, value: keep(value) })}
                     />
@@ -150,6 +185,7 @@ export function LopaSetup({ entries, send }: { entries: Entries; send: (action: 
                         <Box
                           label={`${value} of ${row.name}`}
                           value={show(row.value)}
+                          display={read(row.value)}
                           save={(v) => change({ change: 'setRow', list, id: row.id, field: 'value', value: keep(v) })}
                         />
                       </td>
@@ -180,7 +216,7 @@ export function LopaSetup({ entries, send }: { entries: Entries; send: (action: 
               checked={setup.requireChecks}
               onChange={(e) => change({ change: 'setRequireChecks', on: e.target.checked })}
             />
-            A layer counts only when every check is ticked
+            A layer counts only when every check is answered Yes
           </label>
           <table>
             <tbody>

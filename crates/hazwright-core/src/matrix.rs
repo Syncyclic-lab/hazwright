@@ -98,6 +98,10 @@ pub struct Matrix {
     pub severity_on_rows: bool,
     /// Stops changes by accident, for example during a session.
     pub locked: bool,
+    /// What the levels mean is still our example wording, not the company's own criteria.
+    /// A matrix from before this was kept says nothing, which means no.
+    #[serde(default)]
+    pub examples: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -197,6 +201,10 @@ pub enum MatrixEdit {
     },
     SetLocked {
         locked: bool,
+    },
+    /// Turned off when the team has made the example definitions its own.
+    SetExamples {
+        on: bool,
     },
     UseTemplate {
         template: Template,
@@ -412,10 +420,12 @@ impl Matrix {
             }
             MatrixEdit::SetSeverityOnRows { on_rows } => self.severity_on_rows = on_rows,
             MatrixEdit::SetLocked { locked } => self.locked = locked,
+            MatrixEdit::SetExamples { on } => self.examples = on,
             MatrixEdit::UseTemplate { template } => {
                 // A template changes the scales and colours. The team's own categories,
                 // ratings and way of drawing the grid stay.
-                let new = Matrix::template(template);
+                let new = Matrix::template_for(template, &self.categories);
+                self.examples = new.examples;
                 self.severities = new.severities;
                 self.likelihoods = new.likelihoods;
                 self.risks = new.risks;
@@ -465,25 +475,139 @@ impl Matrix {
     }
 
     pub fn template(template: Template) -> Matrix {
-        // Codes, names, events per year.
-        let severities: &[(&str, &str)] = match template {
-            Template::Three => &[("1", "Minor"), ("2", "Serious"), ("3", "Catastrophic")],
-            Template::Four => &[("1", "Minor"), ("2", "Serious"), ("3", "Major"), ("4", "Catastrophic")],
-            Template::Five => {
-                &[("1", "Minor"), ("2", "Moderate"), ("3", "Serious"), ("4", "Major"), ("5", "Catastrophic")]
-            }
-        };
-        let likelihoods: &[(&str, &str, f64)] = match template {
-            Template::Three => &[("A", "Unlikely", 0.001), ("B", "Possible", 0.05), ("C", "Likely", 1.0)],
-            Template::Four => {
-                &[("A", "Remote", 0.0001), ("B", "Unlikely", 0.001), ("C", "Possible", 0.05), ("D", "Likely", 1.0)]
-            }
+        // One severity per cause to begin with. A team adds Environment or Assets in setup.
+        Matrix::template_for(template, &[Named { id: "people".into(), name: "People".into() }])
+    }
+
+    /// A template for a team that already has its own consequence categories. A category we
+    /// have an example for, such as Environment, gets one. Any other starts without words.
+    fn template_for(template: Template, categories: &[Named]) -> Matrix {
+        // Codes, names, and an example of each level for people, the environment and assets.
+        let severities: &[(&str, &str, [&str; 3])] = match template {
+            Template::Three => &[
+                (
+                    "1",
+                    "Minor",
+                    [
+                        "First aid or medical treatment",
+                        "Small spill, cleaned up on site",
+                        "Small repair, little lost production",
+                    ],
+                ),
+                (
+                    "2",
+                    "Serious",
+                    [
+                        "Lost-time injury or permanent disability",
+                        "Release that must be reported, or a short effect off site",
+                        "Major repair, production lost for weeks",
+                    ],
+                ),
+                (
+                    "3",
+                    "Catastrophic",
+                    [
+                        "One or more fatalities",
+                        "Lasting damage off site",
+                        "Loss of the unit, production lost for months",
+                    ],
+                ),
+            ],
+            Template::Four => &[
+                (
+                    "1",
+                    "Minor",
+                    [
+                        "First aid or medical treatment",
+                        "Small spill, cleaned up on site",
+                        "Small repair, little lost production",
+                    ],
+                ),
+                (
+                    "2",
+                    "Serious",
+                    [
+                        "Lost-time injury, full recovery",
+                        "Release that must be reported, or a short effect off site",
+                        "Major repair, production lost for weeks",
+                    ],
+                ),
+                (
+                    "3",
+                    "Major",
+                    [
+                        "One fatality or permanent disability",
+                        "Damage off site that takes months to recover",
+                        "Large equipment loss, production lost for months",
+                    ],
+                ),
+                (
+                    "4",
+                    "Catastrophic",
+                    ["More than one fatality", "Widespread or lasting damage off site", "Loss of the unit or the site"],
+                ),
+            ],
             Template::Five => &[
-                ("A", "Remote", 0.0001),
-                ("B", "Unlikely", 0.001),
-                ("C", "Possible", 0.01),
-                ("D", "Likely", 0.1),
-                ("E", "Frequent", 1.0),
+                (
+                    "1",
+                    "Minor",
+                    ["First aid", "Small spill, cleaned up the same day", "Small repair, no lost production"],
+                ),
+                (
+                    "2",
+                    "Moderate",
+                    [
+                        "Medical treatment or restricted work",
+                        "Spill kept on site that needs a planned clean-up",
+                        "Repair within days, little lost production",
+                    ],
+                ),
+                (
+                    "3",
+                    "Serious",
+                    [
+                        "Lost-time injury, full recovery",
+                        "Release that must be reported, or a short effect off site",
+                        "Major repair, production lost for weeks",
+                    ],
+                ),
+                (
+                    "4",
+                    "Major",
+                    [
+                        "One fatality or permanent disability",
+                        "Damage off site that takes months to recover",
+                        "Large equipment loss, production lost for months",
+                    ],
+                ),
+                (
+                    "5",
+                    "Catastrophic",
+                    ["More than one fatality", "Widespread or lasting damage off site", "Loss of the unit or the site"],
+                ),
+            ],
+        };
+        // Codes, names, an example in words, and events per year.
+        const REMOTE: &str = "Not expected, even across many plants like this one";
+        const UNLIKELY: &str = "Has happened in the industry, not expected at this plant";
+        let likelihoods: &[(&str, &str, &str, f64)] = match template {
+            Template::Three => &[
+                ("A", "Unlikely", UNLIKELY, 0.001),
+                ("B", "Possible", "Could happen once or twice in the life of the plant", 0.05),
+                ("C", "Likely", "Expected about every year", 1.0),
+            ],
+            Template::Four => &[
+                ("A", "Remote", REMOTE, 0.0001),
+                ("B", "Unlikely", UNLIKELY, 0.001),
+                ("C", "Possible", "Could happen once or twice in the life of the plant", 0.05),
+                ("D", "Likely", "Expected about every year", 1.0),
+            ],
+            Template::Five => &[
+                ("A", "Remote", REMOTE, 0.0001),
+                ("B", "Unlikely", UNLIKELY, 0.001),
+                ("C", "Possible", "Could happen once in the life of a few plants like this one", 0.01),
+                ("D", "Likely", "Expected a few times in the life of the plant", 0.1),
+                ("E", "Frequent", "Expected about every year", 1.0),
             ],
         };
         let risk =
@@ -529,31 +653,36 @@ impl Matrix {
             severities: severities
                 .iter()
                 .enumerate()
-                .map(|(i, (code, name))| Level {
+                .map(|(i, (code, name, examples))| Level {
                     id: format!("s{}", i + 1),
                     code: (*code).into(),
                     name: (*name).into(),
+                    by_category: categories
+                        .iter()
+                        .filter_map(|c| Some((c.id.clone(), examples[example_for(&c.name)?].to_owned())))
+                        .collect(),
                     ..Level::default()
                 })
                 .collect(),
             likelihoods: likelihoods
                 .iter()
                 .enumerate()
-                .map(|(i, (code, name, per_year))| Level {
+                .map(|(i, (code, name, example, per_year))| Level {
                     id: format!("l{}", i + 1),
                     code: (*code).into(),
                     name: (*name).into(),
+                    description: (*example).into(),
                     per_year: Some(*per_year),
                     ..Level::default()
                 })
                 .collect(),
             risks,
-            // One severity per cause to begin with. A team adds Environment or Assets in setup.
-            categories: vec![named("people", "People")],
+            categories: categories.to_vec(),
             stages: vec![named("before", "Before safeguards"), named("after", "After safeguards")],
             cells,
             severity_on_rows: false,
             locked: false,
+            examples: true,
         }
     }
 }
@@ -563,6 +692,17 @@ impl Default for Matrix {
     fn default() -> Matrix {
         Matrix::template(Template::Five)
     }
+}
+
+/// Which example a category gets: 0 for people, 1 for the environment, 2 for assets.
+fn example_for(category: &str) -> Option<usize> {
+    const WORDS: [(usize, &[&str]); 3] = [
+        (1, &["environment"]),
+        (2, &["asset", "equipment", "property", "production", "financ", "economic"]),
+        (0, &["people", "person", "safety", "health", "employee", "public", "worker"]),
+    ];
+    let name = category.to_lowercase();
+    WORDS.iter().find(|(_, words)| words.iter().any(|word| name.contains(word))).map(|(at, _)| *at)
 }
 
 /// The first code not already taken: 1, 2, 3... for severity and A, B, C... for likelihood.

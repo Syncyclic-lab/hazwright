@@ -36,6 +36,8 @@ export type Matrix = {
   cells: string[][]; // cells[likelihood][severity] is a risk id
   severityOnRows: boolean;
   locked: boolean;
+  /** What the levels mean is still our example wording. Missing in a matrix from before this was kept. */
+  examples?: boolean;
 };
 
 export type Axis = 'severity' | 'likelihood';
@@ -69,6 +71,7 @@ export type MatrixEdit =
   | { change: 'removeName'; list: NameList; id: string }
   | { change: 'setSeverityOnRows'; on_rows: boolean }
   | { change: 'setLocked'; locked: boolean }
+  | { change: 'setExamples'; on: boolean }
   | { change: 'useTemplate'; template: '3x3' | '4x4' | '5x5' };
 
 const LEGACY_HIGH_RISK_RE = /\b(high|critical|extreme|intolerable|unacceptable|catastrophic)\b/i;
@@ -213,6 +216,22 @@ export function rankSource(matrix: Matrix, rating: Rating): string {
 
 /** A level as the lists show it, such as `4 Major`. */
 export const levelLabel = (level: Level) => `${level.code} ${level.name}`;
+
+/** Several short texts as sentences, with a full stop where one is missing. */
+const sentences = (parts: string[]) =>
+  parts
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => (/[.!?]$/.test(part) ? part : `${part}.`))
+    .join(' ');
+
+/** What a severity means for one category. Empty when nobody has written it. */
+export const severityMeaning = (level: Level, category: string): string =>
+  sentences([level.byCategory[category] || level.description]);
+
+/** What a frequency means, with how often that is. `often` writes the number the team's way. */
+export const frequencyMeaning = (level: Level, often: (perYear: number) => string): string =>
+  sentences([level.description, level.perYear === null ? '' : `About ${often(level.perYear)}`]);
 
 /** What the rank button says: the rank, or what is still missing. */
 export function chipText(rating: Rating): string {
