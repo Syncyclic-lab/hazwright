@@ -6,8 +6,8 @@ $surf: var(--hw-surface);
 $ink2: var(--hw-ink-2);
 
 .pid {
-  &-studio, &-drawer, &-drawer-content, &-drawer-item, &-inline-form, &-canvas-pane, &-worksheet-pane, &-empty-state, &-popover { display: flex; flex-direction: column; }
-  &-toolbar, &-drawer-tabs, &-drawer-item-row, &-missing-banner, &-empty-wrap, &-selection-bar, &-popover header, &-return-banner { display: flex; align-items: center; }
+  &-studio, &-drawer, &-drawer-content, &-drawer-item, &-inline-form, &-canvas-pane, &-worksheet-pane, &-empty-state, &-form { display: flex; flex-direction: column; }
+  &-toolbar, &-drawer-tabs, &-drawer-item-row, &-missing-banner, &-empty-wrap, &-selection-bar, &-return-banner { display: flex; align-items: center; }
   &-toolbar-group, &-layer-chip, &-toolbar-label, &-palette, &-badge { display: inline-flex; align-items: center; }
   &-segmented, &-layer-chip, &-palette, &-drawer-item, &-inline-form { border: $st; border-radius: $rad; background: $surf; }
   &-body, &-workspace { display: flex; flex: 1 1 auto; min-height: 0; }
@@ -16,18 +16,17 @@ $ink2: var(--hw-ink-2);
   &-studio { height: 100%; min-height: 0; background: var(--hw-shell); color: var(--hw-ink); }
 
   &-toolbar {
-    flex-wrap: wrap; gap: 8px; padding: 6px 10px; border-bottom: $st; background: var(--hw-shell); flex-shrink: 0;
-    &-group { gap: 4px; padding-right: 8px; border-right: $st; &:last-child { border-right: 0; padding-right: 0; } }
-    &-spacer { flex: 1 1 auto; }
+    flex-direction: column; align-items: stretch; gap: 6px; padding: 6px 10px; border-bottom: $st; background: var(--hw-shell); flex-shrink: 0;
+    &-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+    &-group { gap: 4px; padding-right: 8px; border-right: $st; &.is-last { margin-left: auto; border-right: 0; padding-right: 0; } }
     &-label { gap: 5px; color: $ink2; white-space: nowrap; }
   }
 
-  &-toolbar-label, &-page-select, &-zoom-readout, &-node-select, &-tool-btn, &-layer-chip, &-segmented button, &-drawer-tabs button, &-selection-bar, &-popover label, &-return-meta { font-size: 12px; }
+  &-toolbar-label, &-page-select, &-zoom-readout, &-node-select, &-layer-chip, &-segmented button, &-drawer-tabs button, &-selection-bar, &-form label, &-return-meta { font-size: 12px; }
   &-page-select { min-width: 78px; }
   &-drawing-no { width: 130px; }
   &-zoom-readout { min-width: 48px; padding: 0 6px; text-align: center; }
   &-node-select { max-width: 190px; }
-  &-tool-btn { padding: 0 8px; white-space: nowrap; }
 
   &-segmented {
     display: inline-flex; overflow: hidden;
@@ -39,11 +38,15 @@ $ink2: var(--hw-ink-2);
     }
   }
 
-  &-tool-btn, &-layer-chip, &-page-pills button {
-    &.is-active, &.is-focused { border-color: $acc; background: var(--hw-selected); color: $acc; font-weight: 600; }
+  &-page-pills button {
+    &.is-active { border-color: $acc; background: var(--hw-selected); color: $acc; font-weight: 600; }
   }
 
-  &-layer-chip { gap: 4px; min-height: var(--hw-control-h); padding: 0 8px; cursor: pointer; &.is-off { opacity: 0.5; text-decoration: line-through; } }
+  &-layer-chip {
+    gap: 4px; min-height: var(--hw-control-h); padding: 0 8px; cursor: pointer; color: $ink2;
+    &::before { content: '✓'; visibility: hidden; }
+    &[aria-pressed='true'] { border-color: $acc; background: var(--hw-selected); color: $acc; font-weight: 600; &::before { visibility: visible; } }
+  }
   &-node-dot, &-color-swatch { display: inline-block; border-radius: 50%; border: 1px solid rgb(0 0 0 / 25%); }
   &-node-dot { width: 10px; height: 10px; flex-shrink: 0; }
   &-color-swatch { width: 14px; height: 14px; cursor: pointer; padding: 0; min-height: 0; &.is-active { outline: 2px solid var(--hw-focus); outline-offset: 1px; } }
@@ -86,13 +89,16 @@ $ink2: var(--hw-ink-2);
   &-message { position: absolute; top: 4px; left: 4px; right: 4px; z-index: 25; }
   &-empty-wrap { flex: 1 1 auto; justify-content: center; padding: 24px; }
   &-empty-state { margin: auto; max-width: 420px; padding: 28px; border: 1px dashed var(--hw-stroke-strong); border-radius: $rad-lg; background: $surf; text-align: center; align-items: center; gap: 10px; h3 { font-size: 16px; } p { font-size: 13px; color: $ink2; } }
-  &-selection-bar { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 20; gap: 8px; padding: 6px 10px; border-radius: $rad-lg; background: var(--hw-flyout); box-shadow: var(--hw-shadow-flyout); backdrop-filter: blur(8px); }
-  &-popover {
-    position: absolute; z-index: 30; width: 300px; padding: 12px; border-radius: $rad-lg; background: $surf; box-shadow: var(--hw-shadow-flyout); gap: 8px;
-    header { justify-content: space-between; font-size: 13px; font-weight: 600; }
+  &-selection-bar { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 20; gap: 8px; padding: 6px 10px; border-radius: $rad-lg; background: var(--hw-flyout); box-shadow: var(--hw-shadow-flyout); backdrop-filter: blur(8px); strong { white-space: nowrap; } }
+  // In the place of the drawer. Only the fields scroll, so that Place is always in sight.
+  &-form {
+    flex: 1 1 auto; min-height: 0; padding: 10px; gap: 8px;
+    h3 { margin: 0; font-size: 14px; }
     label { display: flex; flex-direction: column; gap: 3px; color: $ink2; }
-    textarea { min-height: 58px; resize: vertical; }
+    input, select, textarea { width: 100%; }
+    textarea { min-height: 74px; resize: vertical; }
   }
+  &-form-fields { flex: 0 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 2px; }
   &-badge { padding: 1px 6px; border-radius: 999px; font-size: 11px; font-weight: 600; &.is-cause { background: var(--hw-warn-tint); color: var(--hw-warn); } &.is-consequence { background: var(--hw-danger-tint); color: var(--hw-danger); } }
   &-sel-desc { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: $ink2; }
   &-return-banner { gap: 10px; padding: 6px 12px; border-bottom: $st; background: var(--hw-row-active); font-size: 13px; }

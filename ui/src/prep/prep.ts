@@ -1,12 +1,14 @@
 // Pre-PHA Preparation workspace data model, OSHA 1910.119 PSI checklist, and readiness summary (Gate 5 A23).
-import { newId, type Column } from '../study/columns';
+import { newId } from '../study/columns';
 import type { HazopSetup } from '../study/hazop';
 import type { Entries, Entry } from '../study/model';
 import { isPriorClosed, parsePriorItems, PREP_ID, priorRows, type PriorPhaItem } from '../study/prior';
+import { nodesWithDrawing } from '../pid/drawing-links';
 import type { PidStudioData } from '../pid/pid-studio';
 import { addParkingLotItem, sessionsOf, setSessionsAction, type AttendeeDiscipline, type SessionLogData } from '../study/session-log';
 
 export { PREP_ID };
+export { PREP_NODE_CONDITIONS_KEY, PREP_NODE_PID_KEY, prepNodeField, readPrepNodeValue } from '../study/node-fields';
 export const PREP_SECTION = 'prep' as const;
 
 export type PsiStatus = 'pending' | 'ready' | 'gap' | 'na';
@@ -202,35 +204,6 @@ export function logPsiGapAction(latest: Entries, id: string) {
   );
 }
 
-export const PREP_NODE_PID_KEY = 'prep.pids';
-export const PREP_NODE_CONDITIONS_KEY = 'prep.conditions';
-
-/**
- * Finds the study's real node field corresponding to Prep Work's P&ID Drawings or Design Conditions column (H5).
- * Matches id `drawing` or a name containing "drawing" / "P&ID" for drawings, and a name containing "condition" for conditions.
- */
-export function prepNodeField(setup: HazopSetup, kind: 'drawing' | 'conditions'): Column | undefined {
-  const fields = setup.nodeFields ?? [];
-  if (kind === 'drawing') {
-    return (
-      fields.find((f) => f.id === 'drawing') ??
-      fields.find((f) => /drawing|p&id|\bpid\b/i.test(f.name))
-    );
-  }
-  return (
-    fields.find((f) => f.id === 'conditions') ??
-    fields.find((f) => /condition/i.test(f.name))
-  );
-}
-
-/** Reads a node's drawing or conditions value from the real `col.<id>` field, falling back to legacy `prep.*` when empty. */
-export function readPrepNodeValue(node: Entry, setup: HazopSetup, kind: 'drawing' | 'conditions'): string {
-  const field = prepNodeField(setup, kind);
-  const realVal = field ? (node.values[`col.${field.id}`] ?? '') : '';
-  if (realVal.trim().length > 0) return realVal;
-  return node.values[kind === 'drawing' ? PREP_NODE_PID_KEY : PREP_NODE_CONDITIONS_KEY] ?? '';
-}
-
 export type PrepReadiness = {
   nodeCount: number;
   nodesWithIntent: number;
@@ -257,23 +230,9 @@ export function computePrepReadiness(
   for (const e of entries.values()) {
     if (e.kind === 'node') nodes.push(e);
   }
-  const markedNodeIds = new Set<string>();
-  if (pidData) {
-    for (const m of pidData.markups) if (m.nodeId) markedNodeIds.add(m.nodeId);
-    for (const p of pidData.pins) if (p.nodeId) markedNodeIds.add(p.nodeId);
-  }
-
-  const drawingField = hazop ? prepNodeField(hazop, 'drawing') : undefined;
   let nodesWithIntent = 0;
-  let nodesWithPidRef = 0;
-  for (const n of nodes) {
-    if (n.detail.trim().length > 0) nodesWithIntent++;
-    const hasPidVal =
-      Boolean(drawingField && n.values[`col.${drawingField.id}`]?.trim()) ||
-      Boolean(n.values[PREP_NODE_PID_KEY]?.trim()) ||
-      Object.entries(n.values).some(([k, v]) => /pid|drawing|dwg/i.test(k) && v.trim().length > 0);
-    if (hasPidVal || markedNodeIds.has(n.id)) nodesWithPidRef++;
-  }
+  for (const n of nodes) if (n.detail.trim().length > 0) nodesWithIntent++;
+  const nodesWithPidRef = nodesWithDrawing(entries, nodes, pidData, hazop).size;
 
   const psiApplicable = prep.psiChecklist.filter((i) => i.status !== 'na');
   const psiReady = psiApplicable.filter((i) => i.status === 'ready').length;

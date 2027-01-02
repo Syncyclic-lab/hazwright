@@ -7,7 +7,6 @@ import {
   drawingCoverage,
   drawingFromForm,
   drawingLabel,
-  drawingRegister,
   drawingsByNode,
   drawingsOfNode,
   legacyDrawings,
@@ -15,8 +14,10 @@ import {
   nodesOfDrawing,
   normalizeDrawings,
   type Drawing,
+  type DrawingEdit,
 } from './pid-drawings';
-import { applyPidEdit, emptyPidStudio, parsePidStudioJson, PID_ID, pidStudioOf } from './pid-studio';
+import { drawingRegister, pidEditAction } from './drawing-links';
+import { emptyPidStudio, parsePidStudioJson, PID_ID, pidStudioOf } from './pid-studio';
 
 const mkNode = (id: string, text: string, position: number): Entry => ({
   id,
@@ -67,7 +68,7 @@ describe('pid-drawings register logic', () => {
     expect(drawingsByNode(list).get('n1')?.map((d) => d.number)).toEqual(['PID-101']);
     expect(drawingsByNode(list).get('n3')).toBeUndefined();
 
-    const cov = drawingCoverage(idx, list);
+    const cov = drawingCoverage(idx, list, new Set(drawingsByNode(list).keys()));
     expect(cov.drawings).toBe(2);
     expect(cov.nodes).toBe(3);
     expect(cov.covered).toBe(2);
@@ -102,7 +103,7 @@ describe('pid-drawings register logic', () => {
     expect(deletedNodeIds(idxAfterDelete, d2)).toEqual(['n2-deleted']);
 
     // Coverage counts only live nodes
-    const cov = drawingCoverage(idxAfterDelete, list);
+    const cov = drawingCoverage(idxAfterDelete, list, new Set(drawingsByNode(list).keys()));
     expect(cov.nodes).toBe(1);
     expect(cov.covered).toBe(1);
     expect(cov.missing).toEqual([]);
@@ -133,21 +134,21 @@ describe('pid-drawings register logic', () => {
 
     // First edit seeds from legacy into setup:pid and adds the new drawing
     const added = newDrawing({ id: 'pid-d2', number: 'PID-002', title: 'New Column', revision: 'Rev A', nodeIds: ['n1'] });
-    const nextPid = applyPidEdit(pid, {
-      change: 'drawing',
-      edit: { change: 'addDrawing', drawing: added },
-      legacy: legacyDrawings(entries),
-    });
+    const edited = (on: typeof entries, edit: DrawingEdit) => {
+      const action = pidEditAction(on, { change: 'drawing', edit });
+      if (action.do !== 'setSection') throw new Error(`unexpected ${action.do}`);
+      return new Map(on).set(PID_ID, mkSetup(PID_ID, action.json));
+    };
+    const next = edited(entries, { change: 'addDrawing', drawing: added });
 
     // Round-trip through JSON
-    const parsed = parsePidStudioJson(JSON.stringify(nextPid));
+    const parsed = parsePidStudioJson(next.get(PID_ID)!.detail);
     expect(parsed.drawings?.map((d) => d.id)).toEqual(['gov-d1', 'pid-d2']);
     expect(drawingRegister(entries, parsed).map((d) => d.number)).toEqual(['PID-001', 'PID-002']);
 
     // Removing all drawings keeps an explicit empty array in setup:pid so legacy records don't resurrect
-    let cleared = applyPidEdit(parsed, { change: 'drawing', edit: { change: 'removeDrawing', id: 'gov-d1' } });
-    cleared = applyPidEdit(cleared, { change: 'drawing', edit: { change: 'removeDrawing', id: 'pid-d2' } });
-    const parsedCleared = parsePidStudioJson(JSON.stringify(cleared));
+    const cleared = edited(edited(next, { change: 'removeDrawing', id: 'gov-d1' }), { change: 'removeDrawing', id: 'pid-d2' });
+    const parsedCleared = pidStudioOf(cleared);
     expect(parsedCleared.drawings).toEqual([]);
     expect(drawingRegister(entries, parsedCleared)).toEqual([]);
   });

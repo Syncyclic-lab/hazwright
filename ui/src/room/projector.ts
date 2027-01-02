@@ -34,7 +34,7 @@ import {
   type RoomSiblingConsequence,
   type RoomViewMode,
 } from '../study/model';
-import { drawingRegister } from '../pid/pid-drawings';
+import { drawingRegister } from '../pid/drawing-links';
 import { pidStudioOf } from '../pid/pid-studio';
 import { matrixOf, ratingOf, ratingText, textOn, type Matrix } from '../study/risk';
 import { measureOf, progressOf, progressSentence, type Measure } from '../study/progress';

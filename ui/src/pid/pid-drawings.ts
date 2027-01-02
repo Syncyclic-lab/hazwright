@@ -7,10 +7,12 @@
 // the legacy migration keeps. P&ID Studio saves through the `pid` section, so the first edit
 // copies that register into `setup:pid` (`drawings`) and edits it there; from then on the
 // `pid` copy is the register. Nothing else reads or writes `setup:governance` drawings.
-import { governanceOf, newDrawing, type Drawing } from '../study/governance';
+// `drawing-links.ts` ties the register to the uploaded PDFs and to the nodes' P&ID boxes.
+import { governanceOf, newDrawing, type Drawing as GovernanceDrawing } from '../study/governance';
 import type { Entries, Entry, Index } from '../study/model';
 
-export type { Drawing } from '../study/governance';
+/** `filled`: the nodes whose P&ID box Hazwright, not the user, wrote this number in. */
+export type Drawing = GovernanceDrawing & { filled?: string[] };
 export { newDrawing } from '../study/governance';
 
 /** One change to the register (same names as the Governance edits they replace). */
@@ -31,6 +33,7 @@ export function normalizeDrawing(raw: Partial<Drawing> | null | undefined): Draw
   return {
     id: str(raw.id), number: str(raw.number), title: str(raw.title), revision: str(raw.revision), date: str(raw.date),
     nodeIds: Array.isArray(raw.nodeIds) ? uniq(raw.nodeIds) : [],
+    ...(Array.isArray(raw.filled) && raw.filled.length ? { filled: uniq(raw.filled) } : {}),
   };
 }
 
@@ -47,11 +50,6 @@ export function normalizeDrawings(raw: unknown): Drawing[] | undefined {
 
 /** Drawings stored before the register moved into P&ID Studio (`setup:governance`). */
 export const legacyDrawings = (entries: Entries): Drawing[] => governanceOf(entries).drawings;
-
-/** The register as P&ID Studio shows it: the `pid` copy once there is one, else the legacy Governance list. */
-export function drawingRegister(entries: Entries, pid: { drawings?: Drawing[] }): Drawing[] {
-  return pid.drawings ?? legacyDrawings(entries);
-}
 
 const toggle = (xs: string[], id: string, on: boolean) => {
   const rest = xs.filter((x) => x !== id);
@@ -119,9 +117,8 @@ export const drawingLabel = (d: Pick<Drawing, 'number' | 'revision'>): string =>
 
 export type DrawingCoverage = { drawings: number; nodes: number; covered: number; missing: Entry[] };
 
-/** How many study nodes have at least one drawing; deleted node ids never count. */
-export function drawingCoverage(index: Pick<Index, 'nodes'>, list: readonly Drawing[]): DrawingCoverage {
-  const by = drawingsByNode(list);
-  const missing = index.nodes.filter((n) => !by.get(n.id)?.length);
+/** How many study nodes are among the `covered` ones; deleted node ids never count. */
+export function drawingCoverage(index: Pick<Index, 'nodes'>, list: readonly Drawing[], covered: ReadonlySet<string>): DrawingCoverage {
+  const missing = index.nodes.filter((n) => !covered.has(n.id));
   return { drawings: list.length, nodes: index.nodes.length, covered: index.nodes.length - missing.length, missing };
 }

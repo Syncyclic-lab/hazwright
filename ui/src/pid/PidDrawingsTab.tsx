@@ -16,6 +16,9 @@ export type PidDrawingsTabProps = {
   id?: string;
   labelledBy?: string;
   drawings: Drawing[];
+  /** Nodes with a drawing by any way of saying so, and the words in their P&ID boxes. */
+  covered: ReadonlySet<string>;
+  boxText: (node: Entry) => string;
   index: Pick<Index, 'nodes'>;
   onEdit: (edit: DrawingEdit) => void;
   onSelectNode?: (nodeId: string) => void;
@@ -33,11 +36,11 @@ const COLS: readonly (readonly [keyof FormState, string, string, string, string,
 
 const nodeName = (n: Entry, fallback = '(unnamed node)') => n.text.trim() || fallback;
 
-export function PidDrawingsTab({ id, labelledBy, drawings, index, onEdit, onSelectNode }: PidDrawingsTabProps) {
+export function PidDrawingsTab({ id, labelledBy, drawings, covered, boxText, index, onEdit, onSelectNode }: PidDrawingsTabProps) {
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const nodes = index.nodes;
   const byNode = useMemo(() => drawingsByNode(drawings), [drawings]);
-  const coverage = useMemo(() => drawingCoverage(index, drawings), [index, drawings]);
+  const coverage = useMemo(() => drawingCoverage(index, drawings, covered), [index, drawings, covered]);
   const missingCount = coverage.missing.length;
 
   const submit = (e: React.FormEvent) => {
@@ -75,7 +78,7 @@ export function PidDrawingsTab({ id, labelledBy, drawings, index, onEdit, onSele
         <section className="pid-drawings-card" aria-label="Add drawing">
           <div className="pid-drawings-card-head">
             <h3>Add drawing or document</h3>
-            <small>Link P&amp;IDs or reference drawings to study nodes.</small>
+            <small>Uploaded PDFs are listed by themselves. Add others here.</small>
           </div>
           <form className="pid-drawings-form" onSubmit={submit}>
             {COLS.map(([key, , size, placeholder, label, type = 'text']) => (
@@ -126,6 +129,8 @@ export function PidDrawingsTab({ id, labelledBy, drawings, index, onEdit, onSele
                               aria-label={`${label} ${d.number}`}
                               resetKey={`${d.id}-${key}`}
                               value={d[key]}
+                              // The number goes to the pages and the nodes' boxes, so it waits until it is whole.
+                              debounceMs={key === 'number' ? 0 : undefined}
                               onCommit={(val) => onEdit({ change: 'updateDrawing', id: d.id, patch: { [key]: val } })}
                             />
                           </td>
@@ -186,14 +191,15 @@ export function PidDrawingsTab({ id, labelledBy, drawings, index, onEdit, onSele
           <section className="pid-drawings-card" aria-label="Coverage by node">
             <div className="pid-drawings-card-head">
               <h3>Coverage by node</h3>
-              <small>Amber nodes have no assigned drawings.</small>
+              <small>Amber nodes have no P&amp;ID yet.</small>
             </div>
             <div className="pid-drawings-coverage-grid">
               {nodes.map((n) => {
                 const assigned = byNode.get(n.id) ?? [];
                 const name = nodeName(n);
+                const words = assigned.length ? assigned.map(drawingLabel).join(', ') : boxText(n).trim();
                 return (
-                  <div key={n.id} className={`pid-drawings-coverage-item${!assigned.length ? ' is-missing' : ''}`}>
+                  <div key={n.id} className={`pid-drawings-coverage-item${!covered.has(n.id) ? ' is-missing' : ''}`}>
                     {onSelectNode ? (
                       <button type="button" className="pid-drawings-node-link" onClick={() => onSelectNode(n.id)}>
                         {name}
@@ -201,7 +207,7 @@ export function PidDrawingsTab({ id, labelledBy, drawings, index, onEdit, onSele
                     ) : (
                       <strong>{name}</strong>
                     )}
-                    <span>{!assigned.length ? 'No drawings assigned' : assigned.map(drawingLabel).join(', ')}</span>
+                    <span>{words || (covered.has(n.id) ? 'Marked on a drawing' : 'No drawings assigned')}</span>
                   </div>
                 );
               })}

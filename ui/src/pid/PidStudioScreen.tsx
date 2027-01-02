@@ -1,10 +1,13 @@
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { api } from '../study/api';
 import { newId } from '../study/columns';
+import { setupOf } from '../study/hazop';
 import { DEFAULT_DEVIATIONS, type Entries, type Entry, type Index } from '../study/model';
-import { drawingRegister, legacyDrawings, type DrawingEdit } from './pid-drawings';
+import { readPrepNodeValue } from '../study/node-fields';
+import { drawingRegister, nodesWithDrawing, removalQuestion } from './drawing-links';
+import type { DrawingEdit } from './pid-drawings';
 import { readDrawingNumbers } from './drawing-number';
 import { PidDrawingsTab } from './PidDrawingsTab';
 import * as PS from './pid-studio';
@@ -12,7 +15,7 @@ import type { MarkupKind, MarkupTool, NodeLinetype, NormalizedPoint, PidEdit, Pi
 import { boundsOfNodeMarkups, markupsForNode, pagesWithNode, type PageSize } from './pid-tiled';
 import { PidTiledCanvas, type PidCanvasSelection, type PidDraftStroke } from './pid-tiled-canvas';
 import { Field } from '../shared/Field';
-import { Button } from '../shared/ui';
+import { Button, Dialog } from '../shared/ui';
 import './pid-studio.scss';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
@@ -35,7 +38,8 @@ export type PidStudioScreenProps = {
 
 type StudioView = 'viewer' | 'drawings';
 type DrawerTab = 'drawings' | 'bookmarks' | 'pins';
-type PendingPopover = { kind: 'pin' | 'quick-link' | 'tag'; point: NormalizedPoint } | { kind: 'callout'; points: NormalizedPoint[] } | null;
+/** What is about to go on a page, while its form is open. The last point is where its words go. */
+type Placing = { kind: 'pin' | 'quick-link' | 'tag' | 'callout'; docId: string; page: number; points: NormalizedPoint[] };
 
 const TOOLS: readonly [MarkupTool, string, string][] = [
   ['select', 'Select', 'Select markups, quick links, or PHA pins'],
@@ -46,10 +50,17 @@ const TOOLS: readonly [MarkupTool, string, string][] = [
   ['callout', 'Callout', 'Add leader line + callout note'],
   ['tag', 'Tag', 'Place equipment/instrument tag badge'],
   ['quick-link', 'Quick Link', 'Place off-page connector jump badge'],
-  ['pin-pha', 'Pin PHA', 'Drop a PHA Cause or Consequence pin'],
+  ['pin-pha', 'Pin', 'Pin a cause or a consequence to the drawing'],
 ];
+/** Tools whose marks belong to a node. The form of a pin asks for its node itself. */
+const NODE_TOOLS: readonly MarkupTool[] = ['node-highlight', 'flow-arrow', 'cloud', 'callout', 'tag'];
+const VIEWS = [['full-pid', 'Drawing'], ['split', 'Side by side'], ['full-worksheet', 'Worksheet']] as const;
+const PIN_WORDS = {
+  cause: { title: 'Pin a cause', text: 'Cause description', ph: 'e.g. FV-101 fails closed on instrument air loss', link: 'Link to an existing cause', none: 'No, add a new cause' },
+  consequence: { title: 'Pin a consequence', text: 'Consequence description', ph: 'e.g. Pump deadheads, seal failure and flammable release', link: 'Link to an existing consequence', none: 'No, add a new consequence' },
+} as const;
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6];
-const POP_TITLES = { pin: 'Add PHA Pin', 'quick-link': 'Add Off-Page Quick Link', tag: 'Add Equipment / Instrument Tag', callout: 'Add Callout Note' } as const;
+const FORM_TITLES = { 'quick-link': 'Add a quick link', tag: 'Add a tag', callout: 'Add a callout' } as const;
 
 function Seg<T extends string>(p: { label: string; value: T; opts: readonly (readonly [T, string, string?])[]; onSelect: (id: T) => void }) {
   return (
@@ -73,11 +84,15 @@ function Card(p: { active?: boolean; badge?: ReactNode; title: string; onOpen: (
   );
 }
 
-const TxtField = (p: { label: string; v: string; set: (v: string) => void; ph?: string; auto?: boolean; list?: string; onEnter?: () => void }) => (
+const TxtField = (p: { label: string; v: string; set: (v: string) => void; ph?: string; first?: boolean; list?: string }) => (
   <label>
     {p.label}
-    <input type="text" autoFocus={p.auto} list={p.list} value={p.v} onChange={(e) => p.set(e.target.value)} placeholder={p.ph} onKeyDown={p.onEnter ? (e) => { if (e.key === 'Enter') p.onEnter!(); } : undefined} />
+    <input type="text" data-first={p.first || undefined} list={p.list} value={p.v} onChange={(e) => p.set(e.target.value)} placeholder={p.ph} />
   </label>
+);
+
+const ShowToggle = (p: { on: boolean; label: string; title?: string; onClick: () => void }) => (
+  <button type="button" className="pid-layer-chip" aria-pressed={p.on} title={p.title} onClick={p.onClick}>{p.label}</button>
 );
 
 export function ReturnToPidBanner({ viewport, docName, onReturn, onDismiss }: { viewport: PidViewport; docName?: string; onReturn: (viewport: PidViewport) => void; onDismiss?: () => void }) {
@@ -122,7 +137,8 @@ export function PidStudioScreen({
   const [linetype, setLinetype] = useState<NodeLinetype>('CONTINUOUS');
 
   const [sel, setSel] = useState<PidCanvasSelection>(null);
-  const [popover, setPopover] = useState<PendingPopover>(null);
+  const [placing, setPlacing] = useState<Placing | null>(null);
+  const [removing, setRemoving] = useState<{ edit: PidEdit; title: string; goes: string; stays: string } | null>(null);
   const [errMsg, setErrMsg] = useState('');
   const [missingDocs, setMissingDocs] = useState<Record<string, string>>({});
   const [loadingDocId, setLoadingDocId] = useState<string | null>(null);
@@ -130,15 +146,15 @@ export function PidStudioScreen({
   const [pageSize, setPageSize] = useState<PageSize>({ width: 1100, height: 850 });
 
   const [bmForm, setBmForm] = useState({ open: false, label: '', notes: '' });
-  const [pop, setPop] = useState({ text: '', pinMode: data.defaultPinMode as PinMode, scenarioId: '', nodeId: '', newNode: '', deviationId: '', newDeviation: '', targetBookmarkId: '', busy: false });
+  const [pop, setPop] = useState({ text: '', scenarioId: '', nodeId: '', newNode: '', deviationId: '', newDeviation: '', targetBookmarkId: '', busy: false });
   const patchPop = (p: Partial<typeof pop>) => setPop((s) => ({ ...s, ...p }));
   const drawings = useMemo(() => drawingRegister(entries, data), [entries, data]);
-  const onDrawingEdit = useCallback(
-    (edit: DrawingEdit) => onEdit({ change: 'drawing', edit, ...(data.drawings ? {} : { legacy: legacyDrawings(entries) }) }),
-    [onEdit, data.drawings, entries],
-  );
+  const onDrawingEdit = useCallback((edit: DrawingEdit) => onEdit({ change: 'drawing', edit }), [onEdit]);
+  const hazop = setupOf(entries);
+  const covered = useMemo(() => nodesWithDrawing(entries, index.nodes, data, hazop), [entries, index, data, hazop]);
 
   const fileRef = useRef<HTMLInputElement>(null), relinkRef = useRef<HTMLInputElement>(null), wsRef = useRef<HTMLDivElement>(null);
+  const paneRef = useRef<HTMLDivElement>(null), paneLeft = useRef<number | null>(null), formRef = useRef<HTMLFormElement>(null), refitRef = useRef(false);
   const b64Cache = useRef(new Map<string, { b64: string; bytes: Uint8Array }>());
   const autoEmbeddedRef = useRef(new Set<string>());
   const onEditRef = useRef(onEdit);
@@ -305,6 +321,31 @@ export function PidStudioScreen({
     fitPage(pageSize, vpSize);
     if (pageReady || !activeBytes) setNeedsFit(false);
   }, [needsFit, vpReady, pageReady, activeDoc, activeBytes, pageSize, vpSize, fitPage]);
+
+  // The side panel takes its width from the drawing's left. The drawing stays where it is on the
+  // screen, unless that would put the place just clicked behind the panel.
+  const panelOpen = drawerOpen || Boolean(placing);
+  useLayoutEffect(() => {
+    const left = paneRef.current?.getBoundingClientRect().left ?? null, moved = left === null || paneLeft.current === null ? 0 : left - paneLeft.current;
+    paneLeft.current = left;
+    if (!moved) return;
+    const spot = placing?.points.at(-1);
+    if (moved > 0 && spot && pan.x + spot.x * sw - moved < 24) return;
+    setPan((p) => ({ ...p, x: p.x - moved }));
+  }, [panelOpen, studioView, Boolean(activeDoc)]);
+
+  // A click on the drawing takes the cursor away again when it ends, so this waits for that.
+  useEffect(() => {
+    if (!placing) return;
+    const timer = setTimeout(() => formRef.current?.querySelector<HTMLElement>('[data-first]')?.focus());
+    return () => clearTimeout(timer);
+  }, [placing]);
+
+  const showLayout = (next: PidLayoutMode) => {
+    if (next === layout) return;
+    refitRef.current = true;
+    setLayout(next);
+  };
   const stepZoom = (dir: -1 | 1) => zoomCenter(dir > 0 ? ZOOMS.find((z) => z > zoom + 0.01) ?? 6 : [...ZOOMS].reverse().find((z) => z < zoom - 0.01) ?? 0.5);
 
   const nMarkups = useMemo(() => (nodeId ? markupsForNode(data.markups, nodeId).length : 0), [data.markups, nodeId]);
@@ -392,21 +433,22 @@ export function PidStudioScreen({
     void runLoad(mode, files.map((f) => ({ name: f.name, fp: (f as File & { path?: string }).path, f, load: async () => new Uint8Array(await f.arrayBuffer()) })));
   };
 
+  const startPlacing = (kind: Placing['kind'], points: NormalizedPoint[]) => {
+    // Another click while the form is open only moves the place. The words typed so far stay.
+    if (placing?.kind !== kind) {
+      const nid = nodeId || index.nodes[0]?.id || '__new__';
+      patchPop({ text: '', scenarioId: '', nodeId: nid, newNode: '', deviationId: firstDevId(nid), newDeviation: '', targetBookmarkId: data.bookmarks[0]?.id ?? '' });
+    }
+    setPlacing({ kind, docId, page, points });
+  };
   const onPointTool = (t: 'tag' | 'quick-link' | 'pin-pha', point: NormalizedPoint) => {
-    if (!docId) return;
-    const nid = nodeId || index.nodes[0]?.id || '';
-    if (t === 'pin-pha') { patchPop({ pinMode: data.defaultPinMode, text: '', scenarioId: '', nodeId: nid, newNode: '', deviationId: firstDevId(nid), newDeviation: '' }); setPopover({ kind: 'pin', point }); }
-    else if (t === 'quick-link') { patchPop({ text: '', targetBookmarkId: data.bookmarks[0]?.id ?? '' }); setPopover({ kind: 'quick-link', point }); }
-    else { patchPop({ text: '' }); setPopover({ kind: 'tag', point }); }
+    if (docId) startPlacing(t === 'pin-pha' ? 'pin' : t, [point]);
   };
 
   const onCompleteDraft = (d: PidDraftStroke) => {
     if (!docId) return;
     const pts = d.points, dist = Math.hypot(pts[pts.length - 1].x - pts[0].x, pts[pts.length - 1].y - pts[0].y);
-    if (d.kind === 'callout') {
-      patchPop({ text: '' });
-      return void setPopover({ kind: 'callout', points: dist < 0.01 ? [pts[0], { x: Math.min(0.95, pts[0].x + 0.08), y: Math.max(0.05, pts[0].y - 0.06) }] : [pts[0], pts[pts.length - 1]] });
-    }
+    if (d.kind === 'callout') return startPlacing('callout', dist < 0.01 ? [pts[0], { x: Math.min(0.95, pts[0].x + 0.08), y: Math.max(0.05, pts[0].y - 0.06) }] : [pts[0], pts[pts.length - 1]]);
     if (PS.isStrayStroke(pts)) return;
     const kind: MarkupKind = d.kind;
     const markup: PidMarkup = {
@@ -428,44 +470,43 @@ export function PidStudioScreen({
   const allPinTargets = useMemo(() => PS.pinTargets(entries, index), [entries, index]);
   const pinTargetById = useMemo(() => new Map(allPinTargets.map((t) => [t.scenarioId, t])), [allPinTargets]);
 
-  const submitPopover = async () => {
-    const text = pop.text.trim();
-    if (!popover || !docId) return;
-    if (popover.kind === 'tag' || popover.kind === 'callout') {
-      if (!text) return;
-      const pts = popover.kind === 'callout' ? popover.points : [popover.point], isTag = popover.kind === 'tag';
-      const markup: PidMarkup = { id: newId(), docId, page, kind: popover.kind, nodeId: nodeId || undefined, color: isTag ? PS.DEFAULT_TAG_COLOR : PS.DEFAULT_NOTE_COLOR, points: pts, text, layer: isTag ? 'tags' : 'notes', visible: true };
+  const canPlace = placing?.kind === 'pin' ? Boolean(pop.scenarioId || pop.text.trim()) : Boolean(pop.text.trim()) && (placing?.kind !== 'quick-link' || Boolean(pop.targetBookmarkId));
+  const place = async () => {
+    const text = pop.text.trim(), pinMode = data.defaultPinMode;
+    if (!placing || !canPlace) return;
+    const { docId, page, points } = placing, point = points[0]!;
+    if (placing.kind === 'tag' || placing.kind === 'callout') {
+      const isTag = placing.kind === 'tag';
+      const markup: PidMarkup = { id: newId(), docId, page, kind: placing.kind, nodeId: nodeId || undefined, color: isTag ? PS.DEFAULT_TAG_COLOR : PS.DEFAULT_NOTE_COLOR, points, text, layer: isTag ? 'tags' : 'notes', visible: true };
       onEdit({ change: 'addMarkup', markup }); setSel({ kind: 'markup', id: markup.id });
-      return void setPopover(null);
+      return void setPlacing(null);
     }
-    if (popover.kind === 'quick-link') {
-      if (!text || !pop.targetBookmarkId) return;
-      const quickLink: PidQuickLink = { id: newId(), docId, page, x: popover.point.x, y: popover.point.y, label: text, targetBookmarkId: pop.targetBookmarkId };
+    if (placing.kind === 'quick-link') {
+      const quickLink: PidQuickLink = { id: newId(), docId, page, x: point.x, y: point.y, label: text, targetBookmarkId: pop.targetBookmarkId };
       onEdit({ change: 'addQuickLink', quickLink }); setSel({ kind: 'quicklink', id: quickLink.id });
-      return void setPopover(null);
+      return void setPlacing(null);
     }
     if (pop.scenarioId) {
       const target = pinTargetById.get(pop.scenarioId);
       if (!target) return;
       const pin: PidPhaPin = {
-        id: newId(), docId, page, x: popover.point.x, y: popover.point.y, pinMode: pop.pinMode,
+        id: newId(), docId, page, x: point.x, y: point.y, pinMode,
         nodeId: target.nodeId, deviationId: target.deviationId,
-        scenarioId: target.scenarioId, label: PS.nextPinLabel(data.pins, pop.pinMode),
+        scenarioId: target.scenarioId, label: PS.nextPinLabel(data.pins, pinMode),
       };
-      onEdit({ change: 'addPin', pin }); setSel({ kind: 'pin', id: pin.id }); onSelectPin?.(pin); setPopover(null);
+      onEdit({ change: 'addPin', pin }); setSel({ kind: 'pin', id: pin.id }); onSelectPin?.(pin); setPlacing(null);
       return;
     }
-    if (!text) return;
     patchPop({ busy: true });
     setErrMsg('');
     try {
       const req: CreatePhaFromPinRequest = {
-        pinMode: pop.pinMode, text,
+        pinMode, text,
         nodeId: pop.nodeId && pop.nodeId !== '__new__' ? pop.nodeId : undefined,
-        newNodeName: pop.nodeId === '__new__' ? pop.newNode.trim() || 'New Node' : undefined,
+        newNodeName: pop.nodeId === '__new__' ? pop.newNode.trim() || `Node ${index.nodes.length + 1}` : undefined,
         deviationId: pop.deviationId && pop.deviationId !== '__new__' ? pop.deviationId : undefined,
         newDeviationName: pop.deviationId === '__new__' ? pop.newDeviation.trim() || 'More flow' : undefined,
-        docId, page, x: popover.point.x, y: popover.point.y,
+        docId, page, x: point.x, y: point.y,
       };
       // C6: Never save a pin with synthetic IDs if creating the PHA scenario fails or returns null.
       if (!onCreatePhaFromPin) {
@@ -478,11 +519,11 @@ export function PidStudioScreen({
         return;
       }
       const pin: PidPhaPin = {
-        id: newId(), docId, page, x: popover.point.x, y: popover.point.y, pinMode: pop.pinMode,
+        id: newId(), docId, page, x: point.x, y: point.y, pinMode,
         nodeId: c.nodeId, deviationId: c.deviationId,
-        scenarioId: c.scenarioId, label: c.label || PS.nextPinLabel(data.pins, pop.pinMode),
+        scenarioId: c.scenarioId, label: c.label || PS.nextPinLabel(data.pins, pinMode),
       };
-      onEdit({ change: 'addPin', pin }); setSel({ kind: 'pin', id: pin.id }); onSelectPin?.(pin); setPopover(null);
+      onEdit({ change: 'addPin', pin }); setSel({ kind: 'pin', id: pin.id }); onSelectPin?.(pin); setPlacing(null);
     } catch (e) {
       setErrMsg(`Could not create PHA scenario from pin: ${e instanceof Error ? e.message : String(e)}`);
     } finally { patchPop({ busy: false }); }
@@ -497,26 +538,31 @@ export function PidStudioScreen({
   const selMarkup = sel?.kind === 'markup' ? data.markups.find((m) => m.id === sel.id) ?? null : null;
   const selLink = sel?.kind === 'quicklink' ? data.quickLinks.find((q) => q.id === sel.id) ?? null : null;
   const popDevs: Entry[] = useMemo(() => (!pop.nodeId || pop.nodeId === '__new__' ? [] : index.childrenOf(pop.nodeId).filter((e) => e.kind === 'deviation')), [pop.nodeId, index]);
-  const popTargets = useMemo(
-    () => (pop.nodeId && pop.nodeId !== '__new__' ? allPinTargets.filter((t) => t.nodeId === pop.nodeId) : allPinTargets),
-    [allPinTargets, pop.nodeId],
-  );
+  const choices = useMemo(() => PS.pinChoices(allPinTargets.filter((t) => t.nodeId === pop.nodeId), data.defaultPinMode), [allPinTargets, pop.nodeId, data.defaultPinMode]);
+  /** The pin being placed shows on the drawing, so that the place is clear while its form is filled in. */
+  const shownPins = useMemo(() => {
+    if (placing?.kind !== 'pin' || placing.docId !== docId || placing.page !== page) return pagePins;
+    return [...pagePins, { id: '', docId, page, ...placing.points[0]!, pinMode: data.defaultPinMode, nodeId: '', deviationId: '', scenarioId: '', label: PS.nextPinLabel(data.pins, data.defaultPinMode) }];
+  }, [placing, pagePins, docId, page, data]);
+  const remove = (edit: PidEdit) => {
+    const ask = removalQuestion(entries, data, edit);
+    if (ask) setRemoving({ edit, ...ask });
+    else { onEdit(edit); setSel(null); }
+  };
   const openFull = (pin: PidPhaPin | null) => { setLayout('full-worksheet'); onOpenFullWorksheet?.(pin ? PS.livePin(entries, pin) : null, curVp()); };
-
-  const popCoords = useMemo(() => {
-    if (!popover) return null;
-    const px = PS.denormalizePoint(popover.kind === 'callout' ? popover.points[popover.points.length - 1] : popover.point, sw, sh);
-    return { left: Math.max(12, Math.min(Math.max(12, vpSize.width - 316), pan.x + px.x + 12)), top: Math.max(12, Math.min(Math.max(12, vpSize.height - 260), pan.y + px.y + 12)) };
-  }, [popover, sw, sh, pan, vpSize]);
 
   const pageCount = pdfProxy?.numPages ?? activeDoc?.pageCount ?? 1, canZoomNode = Boolean(nodeId && (nMarkups > 0 || nPins > 0));
   const selBar = selMarkup
-    ? { info: <span>Selected: <strong>{selMarkup.kind}</strong>{selMarkup.text ? ` “${selMarkup.text}”` : ''}{selMarkup.nodeId && entries.get(selMarkup.nodeId)?.text ? ` · ${entries.get(selMarkup.nodeId)?.text}` : ''}</span>, act: selMarkup.nodeId ? <Button onClick={() => pickNode(selMarkup.nodeId!)}>Go to Node →</Button> : null, del: { change: 'removeMarkup', id: selMarkup.id } as PidEdit }
+    ? { info: <span>Selected: <strong>{selMarkup.kind}</strong>{selMarkup.text ? ` “${selMarkup.text}”` : ''}{selMarkup.nodeId && entries.get(selMarkup.nodeId)?.text ? ` · ${entries.get(selMarkup.nodeId)?.text}` : ''}</span>, act: selMarkup.nodeId ? <Button onClick={() => pickNode(selMarkup.nodeId!)}>Go to node</Button> : null, del: { change: 'removeMarkup', id: selMarkup.id } as PidEdit }
     : selLink
       ? { info: <span>Quick Link: <strong>{selLink.label}</strong> → {PS.findBookmark(data, selLink.targetBookmarkId)?.label ?? 'Missing target'}</span>, act: <Button kind="primary" onClick={() => { const t = PS.resolveQuickLink(data, selLink.id); if (t) jumpTo(t); }}>Jump ↗</Button>, del: { change: 'removeQuickLink', id: selLink.id } as PidEdit }
       : selPin
-        ? { info: <><span className={`pid-badge is-${selPin.pinMode}`}>{selPin.pinMode === 'cause' ? 'Cause' : 'Consequence'}</span><strong>{selPin.label}</strong>{selPinDesc && <span className="pid-sel-desc"> · {selPinDesc}</span>}</>, act: <Button kind="primary" onClick={() => openFull(selLivePin)}>Open in Full Worksheet →</Button>, del: { change: 'removePin', id: selPin.id } as PidEdit }
+        ? { info: <><span className={`pid-badge is-${selPin.pinMode}`}>{selPin.pinMode === 'cause' ? 'Cause' : 'Consequence'}</span><strong>{selPin.label}</strong>{selPinDesc && <span className="pid-sel-desc"> · {selPinDesc}</span>}</>, act: <Button kind="primary" onClick={() => openFull(selLivePin)}>Open in worksheet</Button>, del: { change: 'removePin', id: selPin.id } as PidEdit }
         : null;
+
+  const nodeNumber = index.nodes.findIndex((n) => n.id === nodeId) + 1;
+  const view = activeDoc ? layout : 'full-pid';
+  const words = PIN_WORDS[data.defaultPinMode];
 
   return (
     <section className="pid-studio" aria-label="P&ID Studio">
@@ -533,6 +579,8 @@ export function PidStudioScreen({
           id={`${viewId}-panel-drawings`}
           labelledBy={`${viewId}-tab-drawings`}
           drawings={drawings}
+          covered={covered}
+          boxText={(n) => readPrepNodeValue(n, hazop, 'drawing')}
           index={index}
           onEdit={onDrawingEdit}
           onSelectNode={onSelectNode ? (nid) => { pickNode(nid); setStudioView('viewer'); } : undefined}
@@ -540,62 +588,99 @@ export function PidStudioScreen({
       ) : (
       <div id={`${viewId}-panel-viewer`} role="tabpanel" aria-labelledby={`${viewId}-tab-viewer`} className="pid-viewer-panel">
 
+      {activeDoc && (
       <div className="pid-toolbar" role="toolbar" aria-label="P&ID Studio controls">
-        <div className="pid-toolbar-group">
-          <Button kind="primary" onClick={() => void pickPdfs('add')}>+ Upload PDF</Button>
-          <Button aria-label="Back in P&ID navigation history" disabled={!PS.canGoBack(history)} onClick={() => stepHist(PS.goBack)} title="Jump Back">←</Button>
-          <Button aria-label="Forward in P&ID navigation history" disabled={!PS.canGoForward(history)} onClick={() => stepHist(PS.goForward)} title="Jump Forward">→</Button>
-        </div>
-        <div className="pid-toolbar-group">
-          <Button disabled={!activeDoc || page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>◀</Button>
-          <select className="pid-page-select" aria-label="Page number" disabled={!activeDoc} value={page} onChange={(e) => setPage(Number(e.target.value))}>
-            {Array.from({ length: pageCount }, (_, i) => <option key={i + 1} value={i + 1}>Page {i + 1} / {pageCount}{activeDoc?.drawingNumbers?.[i + 1] ? ` · ${activeDoc.drawingNumbers[i + 1]}` : ''}</option>)}
-          </select>
-          <Button disabled={!activeDoc || page >= pageCount} onClick={() => setPage((p) => Math.min(pageCount, p + 1))}>▶</Button>
-          {activeDoc && (
+        <div className="pid-toolbar-row">
+          <div className="pid-toolbar-group">
+            <Button kind="primary" onClick={() => void pickPdfs('add')}>+ Upload PDF</Button>
+            <Button aria-label="Back in P&ID navigation history" disabled={!PS.canGoBack(history)} onClick={() => stepHist(PS.goBack)} title="Jump Back">←</Button>
+            <Button aria-label="Forward in P&ID navigation history" disabled={!PS.canGoForward(history)} onClick={() => stepHist(PS.goForward)} title="Jump Forward">→</Button>
+          </div>
+          <div className="pid-toolbar-group">
+            <Button aria-label="Previous page" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>◀</Button>
+            <select className="pid-page-select" aria-label="Page number" value={page} onChange={(e) => setPage(Number(e.target.value))}>
+              {Array.from({ length: pageCount }, (_, i) => <option key={i + 1} value={i + 1}>Page {i + 1} / {pageCount}{activeDoc.drawingNumbers?.[i + 1] ? ` · ${activeDoc.drawingNumbers[i + 1]}` : ''}</option>)}
+            </select>
+            <Button aria-label="Next page" disabled={page >= pageCount} onClick={() => setPage((p) => Math.min(pageCount, p + 1))}>▶</Button>
             <label className="pid-toolbar-label">
               Drawing no.
               <Field key={`${docId}:${page}`} className="pid-drawing-no" label="Drawing no." placeholder={`p.${page}`} value={activeDoc.drawingNumbers?.[page] ?? ''} onCommit={(number) => onEdit({ change: 'setDrawingNumber', id: docId, page, number })} />
             </label>
+          </div>
+          <div className="pid-toolbar-group">
+            <Button onClick={() => stepZoom(-1)} aria-label="Zoom out">−</Button>
+            <Button className="pid-zoom-readout" onClick={() => zoomCenter(1)} title="Reset zoom to 100%">{Math.round(zoom * 100)}%</Button>
+            <Button onClick={() => stepZoom(1)} aria-label="Zoom in">+</Button>
+            <Button onClick={() => fitPage()}>Fit</Button>
+            {nodeNumber > 0 && <Button disabled={!canZoomNode} onClick={zoomToNode} title={canZoomNode ? `Show where ${entries.get(nodeId)?.text || 'this node'} is marked (${nMarkups} marks, ${nPins} pins)` : 'Highlight or pin this node on a drawing first'}>Zoom to N-{nodeNumber}</Button>}
+          </div>
+          <div className="pid-toolbar-group is-last"><Seg label="View" value={layout} opts={VIEWS} onSelect={(m) => (m === 'full-worksheet' ? openFull(selPin) : showLayout(m))} /></div>
+        </div>
+        <div className="pid-toolbar-row">
+          <div className="pid-toolbar-group"><Seg label="Markup tools" value={tool} opts={TOOLS} onSelect={(id) => { setTool(id); setPlacing(null); }} /></div>
+          {tool === 'pin-pha' && (
+            <div className="pid-toolbar-group">
+              <span className="pid-toolbar-label">Pin marks a:</span>
+              <Seg label="Pin marks a" value={data.defaultPinMode} opts={[['cause', 'Cause'], ['consequence', 'Consequence']]} onSelect={(mode) => { patchPop({ scenarioId: '' }); onEdit({ change: 'setDefaultPinMode', mode }); }} />
+            </div>
           )}
-        </div>
-        <div className="pid-toolbar-group">
-          <Button disabled={!activeDoc} onClick={() => stepZoom(-1)} aria-label="Zoom out">−</Button>
-          <Button disabled={!activeDoc} className="pid-zoom-readout" onClick={() => zoomCenter(1)} title="Reset zoom to 100%">{Math.round(zoom * 100)}%</Button>
-          <Button disabled={!activeDoc} onClick={() => stepZoom(1)} aria-label="Zoom in">+</Button>
-          <Button disabled={!activeDoc} onClick={() => fitPage()}>Fit</Button>
-        </div>
-        <div className="pid-toolbar-group"><Seg label="Markup tools" value={tool} opts={TOOLS} onSelect={(id) => { setTool(id); setPopover(null); }} /></div>
-        {index.nodes.length > 0 && (
-          <div className="pid-toolbar-group pid-node-linkage">
-            <label className="pid-toolbar-label">
-              <span>Node markup:</span><span className="pid-node-dot" style={{ background: color }} aria-hidden="true" />
-              <select className="pid-node-select" aria-label="Node markup" value={nodeId} onChange={(e) => pickNode(e.target.value)}>
+          {NODE_TOOLS.includes(tool) && index.nodes.length > 0 && (
+            <label className="pid-toolbar-group pid-toolbar-label">
+              <span>Node:</span><span className="pid-node-dot" style={{ background: color }} aria-hidden="true" />
+              <select className="pid-node-select" aria-label="Node to mark" value={nodeId} onChange={(e) => pickNode(e.target.value)}>
                 {index.nodes.map((n, i) => <option key={n.id} value={n.id}>N-{i + 1}: {n.text || 'Untitled node'}</option>)}
               </select>
             </label>
-            <Button disabled={!canZoomNode} onClick={zoomToNode} title={canZoomNode ? `Pan & zoom to this HAZOP node (${nMarkups} markups, ${nPins} pins)` : 'Draw a markup or drop a pin for this HAZOP node first'}>Zoom to node</Button>
-            <button type="button" className={`pid-layer-chip${dimOthers ? ' is-focused' : ''}`} aria-pressed={dimOthers} title="Dim markups from other HAZOP nodes" onClick={() => setDimOthers((v) => !v)}>Focus node</button>
+          )}
+          <div className="pid-toolbar-group is-last" role="group" aria-label="Show on the drawing">
+            <span className="pid-toolbar-label">Show:</span>
+            {PS.MARKUP_LAYERS.map((layer) => <ShowToggle key={layer} on={data.layers[layer] !== false} label={PS.LAYER_LABELS[layer]} onClick={() => onEdit({ change: 'toggleLayer', layer })} />)}
+            <ShowToggle on={!dimOthers} label="Other nodes" title="Turn off to fade the marks of every node but the chosen one" onClick={() => setDimOthers((v) => !v)} />
           </div>
-        )}
-        <div className="pid-toolbar-group">
-          <Seg label="Default PHA pin mode" value={data.defaultPinMode} opts={[['cause', 'Add Cause', 'Clicking in Pin PHA mode adds a Cause by default'], ['consequence', 'Add Consequence', 'Clicking in Pin PHA mode adds a Consequence by default']]} onSelect={(mode) => onEdit({ change: 'setDefaultPinMode', mode })} />
-        </div>
-        <div className="pid-toolbar-group" role="group" aria-label="Markup layers">
-          {PS.MARKUP_LAYERS.map((layer) => {
-            const on = data.layers[layer] !== false;
-            return <button key={layer} type="button" className={`pid-layer-chip${on ? '' : ' is-off'}`} aria-pressed={on} onClick={() => onEdit({ change: 'toggleLayer', layer })}>{PS.LAYER_LABELS[layer]}</button>;
-          })}
-        </div>
-        <span className="pid-toolbar-spacer" />
-        <div className="pid-toolbar-group">
-          <Seg label="Layout mode" value={layout} opts={[['full-pid', 'Full P&ID'], ['split', 'Split Screen'], ['full-worksheet', 'Full Worksheet']]} onSelect={(m) => (m === 'full-worksheet' ? openFull(selPin) : setLayout(m))} />
         </div>
       </div>
+      )}
 
       <div className="pid-body">
-        <aside className={`pid-drawer${drawerOpen ? '' : ' is-collapsed'}`} aria-label="P&ID navigation">
-          {!drawerOpen ? <Button kind="subtle" aria-label="Expand P&ID drawer" onClick={() => setDrawerOpen(true)}>»</Button> : (
+        {activeDoc && (
+        <aside className={`pid-drawer${panelOpen ? '' : ' is-collapsed'}`} aria-label="P&ID navigation">
+          {placing ? (
+            <form ref={formRef} className="pid-form" aria-label={placing.kind === 'pin' ? words.title : FORM_TITLES[placing.kind]} onSubmit={(e) => { e.preventDefault(); void place(); }}>
+              <h3>{placing.kind === 'pin' ? words.title : FORM_TITLES[placing.kind]}</h3>
+              <div className="pid-form-fields">
+                {placing.kind === 'pin' && (
+                  <>
+                    <label>{words.text}<textarea data-first disabled={Boolean(pop.scenarioId)} value={pop.scenarioId ? '' : pop.text} onChange={(e) => patchPop({ text: e.target.value })} placeholder={pop.scenarioId ? 'Uses the words on the worksheet' : words.ph} /></label>
+                    <label>Node<select value={pop.nodeId} onChange={(e) => { const nid = e.target.value; patchPop({ nodeId: nid, deviationId: firstDevId(nid), scenarioId: '' }); }}>{index.nodes.map((n, i) => <option key={n.id} value={n.id}>N-{i + 1}: {n.text || 'Untitled'}</option>)}<option value="__new__">+ New Node…</option></select></label>
+                    {pop.nodeId === '__new__' && <TxtField label="New Node Name" v={pop.newNode} set={(newNode) => patchPop({ newNode })} ph="e.g. Feed Pump P-101 to Reactor" />}
+                    <label>Deviation<select disabled={Boolean(pop.scenarioId)} value={pop.deviationId} onChange={(e) => patchPop({ deviationId: e.target.value })}>{popDevs.map((d) => <option key={d.id} value={d.id}>{d.text}</option>)}<option value="__new__">+ New Deviation…</option></select></label>
+                    {!pop.scenarioId && (pop.deviationId === '__new__' || !popDevs.length) && (
+                      <>
+                        <TxtField label="Deviation Name" list="pid-default-deviations" v={pop.newDeviation} set={(newDeviation) => patchPop({ newDeviation })} ph="e.g. High pressure" />
+                        <datalist id="pid-default-deviations">{DEFAULT_DEVIATIONS.map((d) => <option key={d} value={d} />)}</datalist>
+                      </>
+                    )}
+                    {choices.length > 0 && (
+                      <label>{words.link}<select value={pop.scenarioId} onChange={(e) => patchPop({ scenarioId: e.target.value })}><option value="">{words.none}</option>{choices.map((c) => <option key={c.scenarioId} value={c.scenarioId}>{c.label}</option>)}</select></label>
+                    )}
+                  </>
+                )}
+                {placing.kind === 'quick-link' && (
+                  <>
+                    <TxtField label="Badge Label" first v={pop.text} set={(text) => patchPop({ text })} ph="e.g. To P&ID-102 (Feed)" />
+                    <label>Target Bookmark<select value={pop.targetBookmarkId} onChange={(e) => patchPop({ targetBookmarkId: e.target.value })}>{!data.bookmarks.length && <option value="">(Create a bookmark first)</option>}{data.bookmarks.map((b) => <option key={b.id} value={b.id}>{b.label} (p.{b.page})</option>)}</select></label>
+                  </>
+                )}
+                {(placing.kind === 'tag' || placing.kind === 'callout') && (
+                  <TxtField label={placing.kind === 'tag' ? 'Equipment / Instrument Tag' : 'Callout Text'} first v={pop.text} set={(text) => patchPop({ text })} ph={placing.kind === 'tag' ? 'e.g. PSV-101' : 'e.g. Verify check valve'} />
+                )}
+              </div>
+              <div className="pid-form-actions">
+                <Button kind="subtle" onClick={() => setPlacing(null)}>Cancel</Button>
+                <Button type="submit" kind="primary" disabled={pop.busy || !canPlace}>{pop.busy ? 'Saving…' : 'Place'}</Button>
+              </div>
+            </form>
+          ) : !drawerOpen ? <Button kind="subtle" aria-label="Expand P&ID drawer" onClick={() => setDrawerOpen(true)}>»</Button> : (
             <>
               <div className="pid-drawer-tabs" role="tablist">
                 {([['drawings', `PDFs (${data.documents.length})`], ['bookmarks', `Bookmarks (${data.bookmarks.length})`], ['pins', `Pins (${data.pins.length})`]] as const).map(([id, lbl]) => (
@@ -607,9 +692,8 @@ export function PidStudioScreen({
                 {tab === 'drawings' && (
                   <>
                     <Button onClick={() => void pickPdfs('add')}>+ Upload PDF(s)</Button>
-                    {!data.documents.length && <p className="pid-drawer-meta">No P&amp;ID PDFs loaded yet. Upload one or more PDF drawings.</p>}
                     {data.documents.map((doc) => (
-                      <Card key={doc.id} active={doc.id === docId} title={doc.name} onOpen={() => jumpTo({ docId: doc.id, page: 1, x: 0.5, y: 0.5, zoom })} del={`Remove ${doc.name}`} onDel={() => onEdit({ change: 'removeDocument', id: doc.id })} meta={`${doc.pageCount} ${doc.pageCount === 1 ? 'page' : 'pages'}${doc.assetId ? ' · Embedded in study' : doc.filePath ? ' · Linked file' : ''}`}>
+                      <Card key={doc.id} active={doc.id === docId} title={doc.name} onOpen={() => jumpTo({ docId: doc.id, page: 1, x: 0.5, y: 0.5, zoom })} del={`Remove ${doc.name}`} onDel={() => remove({ change: 'removeDocument', id: doc.id })} meta={`${doc.pageCount} ${doc.pageCount === 1 ? 'page' : 'pages'}${doc.assetId ? ' · Embedded in study' : doc.filePath ? ' · Linked file' : ''}`}>
                         {doc.id === docId && Array.from({ length: doc.pageCount }, (_, i) => i + 1).some((p) => !doc.drawingNumbers?.[p]) && (
                           <Button disabled={!pdfProxy || reading} title="Reads the number in each title block. What you typed is kept." onClick={() => void readNumbers()}>{reading ? 'Reading…' : 'Read drawing numbers'}</Button>
                         )}
@@ -645,12 +729,12 @@ export function PidStudioScreen({
                 )}
                 {tab === 'pins' && (
                   <>
-                    {!data.pins.length && <p className="pid-drawer-meta">Switch to <strong>Pin PHA</strong> tool and click anywhere on a P&amp;ID to drop a Cause or Consequence pin.</p>}
+                    {!data.pins.length && <p className="pid-drawer-meta">Choose the <strong>Pin</strong> tool and click the drawing to pin a cause or a consequence.</p>}
                     {data.pins.map((pin) => {
                       const live = PS.livePin(entries, pin);
                       const ne = entries.get(live.nodeId);
                       return (
-                        <Card key={pin.id} active={sel?.kind === 'pin' && sel.id === pin.id} badge={<span className={`pid-badge is-${pin.pinMode}`}>{pin.pinMode === 'cause' ? 'Cause' : 'Conseq.'}</span>} title={pin.label} onOpen={() => { setSel({ kind: 'pin', id: pin.id }); onSelectPin?.(live); jumpTo(PS.pinToViewport(pin, Math.max(zoom, 1.25))); }} action={<Button kind="subtle" title="Open in Full Worksheet" onClick={() => openFull(live)}>↗</Button>} del={`Remove pin ${pin.label}`} onDel={() => onEdit({ change: 'removePin', id: pin.id })} meta={`${ne?.text ? `${ne.text} · ` : ''}${PS.pageLabel(data.documents.find((d) => d.id === pin.docId), pin.page)}`} extra={PS.pinDescription(entries, pin, pinTargetById)} />
+                        <Card key={pin.id} active={sel?.kind === 'pin' && sel.id === pin.id} badge={<span className={`pid-badge is-${pin.pinMode}`}>{pin.pinMode === 'cause' ? 'Cause' : 'Conseq.'}</span>} title={pin.label} onOpen={() => { setSel({ kind: 'pin', id: pin.id }); onSelectPin?.(live); jumpTo(PS.pinToViewport(pin, Math.max(zoom, 1.25))); }} action={<Button kind="subtle" title="Open in worksheet" onClick={() => openFull(live)}>↗</Button>} del={`Remove pin ${pin.label}`} onDel={() => remove({ change: 'removePin', id: pin.id })} meta={`${ne?.text ? `${ne.text} · ` : ''}${PS.pageLabel(data.documents.find((d) => d.id === pin.docId), pin.page)}`} extra={PS.pinDescription(entries, pin, pinTargetById)} />
                       );
                     })}
                   </>
@@ -659,12 +743,13 @@ export function PidStudioScreen({
             </>
           )}
         </aside>
+        )}
 
         <div ref={wsRef} className="pid-workspace">
-          <div className="pid-canvas-pane" style={{ flex: layout === 'split' ? `0 0 ${(splitRatio * 100).toFixed(2)}%` : '1 1 auto' }}>
+          <div ref={paneRef} className="pid-canvas-pane" style={{ flex: view === 'split' ? `0 0 ${(splitRatio * 100).toFixed(2)}%` : '1 1 auto' }}>
             {errMsg && <div className="message error pid-message" role="alert"><p>{errMsg}</p><Button kind="subtle" aria-label="Close message" onClick={() => setErrMsg('')}>✕</Button></div>}
             {!activeDoc ? (
-              <div className="pid-empty-wrap"><div className="pid-empty-state"><h3>P&amp;ID PDF Studio</h3><p>Upload P&amp;ID PDFs to highlight PHA nodes, draw flow arrows and clouds, bookmark off-page tie-ins, and drop Causes or Consequences directly onto the drawing.</p><Button kind="primary" onClick={() => void pickPdfs('add')}>+ Upload P&amp;ID PDF</Button></div></div>
+              <div className="pid-empty-wrap"><div className="pid-empty-state"><h3>P&amp;ID PDF Studio</h3><p>Upload P&amp;ID PDFs to highlight PHA nodes, draw flow arrows and clouds, bookmark off-page tie-ins, and pin causes or consequences directly onto the drawing. Each drawing goes into the register in the Drawings tab.</p><Button kind="primary" onClick={() => void pickPdfs('add')}>+ Upload P&amp;ID PDF</Button></div></div>
             ) : (
               <>
                 {!activeBytes && loadingDocId !== activeDoc.id && (
@@ -677,12 +762,12 @@ export function PidStudioScreen({
                   pdfProxy={pdfProxy} docId={docId} page={page} pageSize={pageSize}
                   onPageSizeChange={(s) => { setPageSize(s); setPageReady(true); }}
                   zoom={zoom} pan={pan} onPanChange={setPan} onZoomAndPanChange={(z, p) => { setZoom(z); setPan(p); }}
-                  onViewportSizeChange={(s) => { setVpSize(s); setVpReady(true); }} tool={tool} activeNodeId={nodeId || undefined}
+                  onViewportSizeChange={(s) => { setVpSize(s); setVpReady(true); if (refitRef.current) { refitRef.current = false; setNeedsFit(true); } }} tool={tool} activeNodeId={nodeId || undefined}
                   activeColor={color} activeLinetype={linetype} dimOtherNodes={dimOthers}
-                  markups={pageMarkups} quickLinks={pageLinks} pins={pagePins} selection={sel}
+                  markups={pageMarkups} quickLinks={pageLinks} pins={shownPins} selection={sel}
                   onSelectItem={setSel} onSelectNode={pickNode}
                   onClickQuickLink={(ql) => { setSel({ kind: 'quicklink', id: ql.id }); const t = PS.resolveQuickLink(data, ql.id); if (t) jumpTo(t); }}
-                  onClickPin={(p) => { const live = PS.livePin(entries, p); setSel({ kind: 'pin', id: p.id }); if (live.nodeId) pickNode(live.nodeId); onSelectPin?.(live); }}
+                  onClickPin={(p) => { if (!p.id) return; const live = PS.livePin(entries, p); setSel({ kind: 'pin', id: p.id }); if (live.nodeId) pickNode(live.nodeId); onSelectPin?.(live); }}
                   onPointToolClick={onPointTool} onCompleteDraft={onCompleteDraft}
                 />
                 {tool === 'node-highlight' && index.nodes.length > 0 && (
@@ -702,63 +787,16 @@ export function PidStudioScreen({
               </>
             )}
 
-            {activeDoc && popover && popCoords && (
-              <div className="pid-popover" style={{ left: popCoords.left, top: popCoords.top }} onPointerDown={(e) => e.stopPropagation()}>
-                <header><span>{POP_TITLES[popover.kind]}</span><Button kind="subtle" aria-label="Close popover" onClick={() => setPopover(null)}>✕</Button></header>
-                {popover.kind === 'pin' && (
-                  <>
-                    <Seg label="Pin entry type" value={pop.pinMode} opts={[['cause', 'Cause'], ['consequence', 'Consequence']]} onSelect={(pinMode) => patchPop({ pinMode })} />
-                    <label>Node<select value={pop.nodeId} onChange={(e) => { const nid = e.target.value; patchPop({ nodeId: nid, deviationId: firstDevId(nid), scenarioId: '' }); }}>{index.nodes.map((n, i) => <option key={n.id} value={n.id}>N-{i + 1}: {n.text || 'Untitled'}</option>)}<option value="__new__">+ New Node…</option></select></label>
-                    {pop.nodeId === '__new__' && <TxtField label="New Node Name" v={pop.newNode} set={(newNode) => patchPop({ newNode })} ph="e.g. Feed Pump P-101 to Reactor" />}
-                    {popTargets.length > 0 && pop.nodeId !== '__new__' && (
-                      <label>
-                        Link existing consequence
-                        <select aria-label="Link existing consequence" value={pop.scenarioId} onChange={(e) => patchPop({ scenarioId: e.target.value })}>
-                          <option value="">+ Create new {pop.pinMode === 'cause' ? 'cause' : 'consequence'}…</option>
-                          {popTargets.map((t) => <option key={t.scenarioId} value={t.scenarioId}>{t.label}</option>)}
-                        </select>
-                      </label>
-                    )}
-                    {!pop.scenarioId && (
-                      <>
-                        <label>Deviation<select value={pop.deviationId} onChange={(e) => patchPop({ deviationId: e.target.value })}>{popDevs.map((d) => <option key={d.id} value={d.id}>{d.text}</option>)}<option value="__new__">+ New Deviation…</option></select></label>
-                        {(pop.deviationId === '__new__' || !popDevs.length) && (
-                          <>
-                            <TxtField label="Deviation Name" list="pid-default-deviations" v={pop.newDeviation} set={(newDeviation) => patchPop({ newDeviation })} ph="e.g. High pressure" />
-                            <datalist id="pid-default-deviations">{DEFAULT_DEVIATIONS.map((d) => <option key={d} value={d} />)}</datalist>
-                          </>
-                        )}
-                        <label>{pop.pinMode === 'cause' ? 'Cause description' : 'Consequence description'}<textarea autoFocus value={pop.text} onChange={(e) => patchPop({ text: e.target.value })} placeholder={pop.pinMode === 'cause' ? 'e.g. FV-101 fails closed on instrument air loss' : 'e.g. Pump deadheads, seal failure and flammable release'} /></label>
-                      </>
-                    )}
-                  </>
-                )}
-                {popover.kind === 'quick-link' && (
-                  <>
-                    <TxtField label="Badge Label" auto v={pop.text} set={(text) => patchPop({ text })} ph="e.g. To P&ID-102 (Feed)" />
-                    <label>Target Bookmark<select value={pop.targetBookmarkId} onChange={(e) => patchPop({ targetBookmarkId: e.target.value })}>{!data.bookmarks.length && <option value="">(Create a bookmark first)</option>}{data.bookmarks.map((b) => <option key={b.id} value={b.id}>{b.label} (p.{b.page})</option>)}</select></label>
-                  </>
-                )}
-                {(popover.kind === 'tag' || popover.kind === 'callout') && (
-                  <TxtField label={popover.kind === 'tag' ? 'Equipment / Instrument Tag' : 'Callout Text'} auto v={pop.text} set={(text) => patchPop({ text })} ph={popover.kind === 'tag' ? 'e.g. PSV-101' : 'e.g. Verify check valve'} onEnter={() => void submitPopover()} />
-                )}
-                <div className="pid-form-actions">
-                  <Button kind="subtle" onClick={() => setPopover(null)}>Cancel</Button>
-                  <Button kind="primary" disabled={pop.busy || (popover.kind === 'pin' ? !pop.scenarioId && !pop.text.trim() : !pop.text.trim()) || (popover.kind === 'quick-link' && !pop.targetBookmarkId)} onClick={() => void submitPopover()}>{pop.busy ? 'Saving…' : 'Place'}</Button>
-                </div>
-              </div>
-            )}
-
             {selBar && (
               <div className="pid-selection-bar" role="region" aria-label="Selected item actions">
                 {selBar.info}{selBar.act}
-                <Button kind="danger" onClick={() => { onEdit(selBar.del); setSel(null); }}>Delete</Button>
+                <Button kind="danger" onClick={() => remove(selBar.del)}>Delete</Button>
                 <Button kind="subtle" aria-label="Clear selection" onClick={() => setSel(null)}>✕</Button>
               </div>
             )}
           </div>
 
-          {layout === 'split' && (
+          {view === 'split' && (
             <>
               <div className={`pid-splitter${draggingSplit ? ' is-dragging' : ''}`} role="separator" aria-orientation="vertical" aria-label="Resize P&ID and HAZOP worksheet split" onPointerDown={onSplitDown} />
               <div className="pid-worksheet-pane">
@@ -771,6 +809,12 @@ export function PidStudioScreen({
         </div>
       </div>
       </div>
+      )}
+      {removing && (
+        <Dialog title={removing.title} primaryText={removing.edit.change === 'removeDocument' ? 'Remove' : 'Delete'} secondaryText="Cancel" onClose={() => setRemoving(null)} onSecondary={() => setRemoving(null)} onPrimary={() => { onEdit(removing.edit); setSel(null); setRemoving(null); }}>
+          <p>{removing.goes}</p>
+          <p><strong>What stays:</strong> {removing.stays}</p>
+        </Dialog>
       )}
     </section>
   );

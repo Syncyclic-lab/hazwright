@@ -205,7 +205,7 @@ impl ExtraColumns {
 const PREVIOUS_NUMBER: &str = "rec.previous_number";
 
 /// Id and name of the box for a node's drawing numbers: the one the study already has, found
-/// as `prepNodeField` in `ui/src/prep/prep.ts` finds it, so a node never gets a second.
+/// as `prepNodeField` in `ui/src/study/node-fields.ts` finds it, so a node never gets a second.
 pub(crate) fn drawing_box(base: &HazopSetup) -> (String, String) {
     let is_drawing = |name: &str| {
         let name = name.to_lowercase();

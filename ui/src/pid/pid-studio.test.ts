@@ -35,6 +35,7 @@ import {
   pinsForNode,
   pinsForScenario,
   pinsOnPage,
+  pinChoices,
   pinTargetLabel,
   pinTargetMap,
   pinTargets,
@@ -453,6 +454,13 @@ describe('sub-row pin targets and labels', () => {
     // Node filter narrows targets cleanly
     expect(pinTargets(entries, index, 'n1')).toHaveLength(5);
     expect(pinTargets(entries, index, 'missing-node')).toEqual([]);
+    // A cause pin offers each cause once; a consequence pin offers the consequences.
+    expect(pinChoices(targets, 'cause')).toEqual([
+      { scenarioId: 's1a', label: '1.1.1 Level transmitter reads low' },
+      { scenarioId: 's2', label: '1.1.2 Outlet valve fails closed' },
+      { scenarioId: 'l1', label: '1.2.1 Legacy cause wording' },
+    ]);
+    expect(pinChoices(targets, 'consequence')[1]).toEqual({ scenarioId: 's1b', label: '1.1.1b Relief valve lifts to flare' });
   });
 
   it('describes pins from parent cause wording (never blank scenario.text) and handles deleted/unnumbered scenarios', () => {
