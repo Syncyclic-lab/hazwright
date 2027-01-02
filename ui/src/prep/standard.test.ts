@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { HAZOP_METHODS, LOPA_METHODS, numbersIn, startFrom, withNumbers } from './standard';
+import { HAZOP_METHODS, LOPA_METHODS, numbersIn, startFrom, studyFileName, withNumbers } from './standard';
 
 test('a study cannot start until every choice is made', () => {
   expect(startFrom('', '', '', 'probability')).toBeNull();
@@ -52,3 +52,10 @@ test('includes What-If / Checklist and DHA (NFPA 652/660) templates', () => {
   });
 });
 
+
+test('a study name becomes a file name that Windows takes', () => {
+  expect(studyFileName('Unit 400 HAZOP')).toBe('Unit 400 HAZOP.hazw');
+  expect(studyFileName(' Tank 1/2: "feed"? ')).toBe('Tank 1 2 feed.hazw');
+  expect(studyFileName('Rev. ')).toBe('Rev.hazw');
+  expect(studyFileName('')).toBe('New study.hazw');
+});

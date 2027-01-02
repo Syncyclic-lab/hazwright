@@ -3,7 +3,9 @@ import { isOpenAction, readTrackingField } from '../study/tracking';
 import {cellName,layout,ownText,setupOf as hazopOf} from '../study/hazop';
 import {asChance,causeOf,count,formatNumber,KEY,notCounted,rowsOf,setupOf as lopaOf,shortAnswer,summarize,unlisted} from '../study/lopa';
 import {consequenceLetter,sameWording,type Entries,type Entry,type Index} from '../study/model';
-import {evaluateSimpleRule,parseAndEvalFormula,qualityConfigOf,statesNoCause,type ScenarioRuleContext} from './quality-rules';
+import {evaluateSimpleRule,parseAndEvalFormula,qualityConfigOf,type ScenarioRuleContext} from './quality-rules';
+import {statesNoCause} from '../study/no-cause';
+import {deviationState,type DeviationState} from '../study/progress';
 import {matrixOf,rankRequiresLopa,rankRequiresOwnerDueDate,rankRequiresRecommendation,ratingOf,type Level,type Rating} from '../study/risk';
 import {filledCauseGroups,isBlankCauseGroup,locate,type CauseGroup} from '../study/study-walk';
 import {isPlaced,placeOf} from '../study/recommendations';
@@ -24,13 +26,13 @@ export type QualityCounts={total:number;error:number;warning:number;info:number;
  * counts its sub-rows (scenarios). A cause has a consequence when every sub-row has
  * wording, and is fully rated when every sub-row is.
  */
-export type HealthBreakdown={nodes:number;deviations:number;deviationsWithCauses:number;deviationsResolved:number;deviationsEmpty:number;causes:number;causesWithConsequence:number;causesFullyRated:number;consequences:number;consequencesWithText:number;consequencesFullyRated:number;lopaSheets:number;lopaMet:number;lopaCheck:number;lopaShort:number;lopaIncomplete:number;score:number;
+export type HealthBreakdown={nodes:number;deviations:number;deviationsWithCauses:number;deviationsResolved:number;/** These three add up to `deviations`, and are counted as progress counts them. */deviationsDone:number;deviationsStarted:number;deviationsEmpty:number;causes:number;causesWithConsequence:number;causesFullyRated:number;consequences:number;consequencesWithText:number;consequencesFullyRated:number;/** Something is rated, but a severity, a frequency or a whole stage is missing. */consequencesPartlyRated:number;lopaSheets:number;lopaMet:number;lopaCheck:number;lopaShort:number;lopaIncomplete:number;score:number;
 /** Rows that say no cause was found. They are not causes, so nothing above counts them. */
 statedNoCause:number};
 export type QualityAudit={findings:Finding[];counts:QualityCounts;health:HealthBreakdown};
 export type QualityFilter={severity?:FindingSeverity|'all';category?:FindingCategory|'all';rule?:FindingRule|'all';query?:string;hideBulkNoise?:boolean};
 export type RuleCount={rule:FindingRule;severity:FindingSeverity;count:number;label:string};
-export type DeviationOverview={nodeId:string;nodeName:string;deviationId:string;deviationName:string;causeCount:number;consequenceCount:number;status:DeviationStatus};
+export type DeviationOverview={nodeId:string;nodeName:string;deviationId:string;deviationName:string;causeCount:number;consequenceCount:number;status:DeviationStatus;state:DeviationState};
 const RANK:Record<FindingSeverity,number>={error:0,warning:1,info:2};
 const BPCS_RE=/\b(bpcs|basic process control|control (?:loop|system|valve)|dcs|pid|auto(?:matic)? control|fic|lic|pic|tic|fcv|lcv|pcv|tcv)\b/i;
 const PLC_RE=/\bplc\b/i,SIS_RE=/\b(sis|sif|safety instrumented|safety plc)\b/i;
@@ -48,7 +50,24 @@ return isBlankCauseGroup(index,sc,entries);
 const lbl=(e:Entry|undefined,fb:string)=>e?.text.trim()||fb;
 const hz=(nodeId?:string,deviationId?:string,scenarioId?:string,cell?:string,sheetId?:string):JumpTarget=>({view:'hazop',...(nodeId&&{nodeId}),...(deviationId&&{deviationId}),...(scenarioId&&{scenarioId}),...(sheetId&&{sheetId}),...(cell&&{cell})});
 export const healthLabel=(s:number,c:QualityCounts):string=>(c.error>0?'Action required':c.warning>0||s<95?'Needs attention':'Healthy');
-export function qualitySummaryText(c:QualityCounts):string{
+/** Nobody has written anything the checks look at. Untouched deviations are then no news. */
+export const nothingToCheck=({health:h,counts:c}:Pick<QualityAudit,'health'|'counts'>):boolean=>!(h.causes||h.statedNoCause||h.deviationsResolved||h.lopaSheets||c.error||c.warning);
+/** Green only when there was something to check and nothing was found. */
+export const qualityTone=(a:Pick<QualityAudit,'health'|'counts'>):'error'|'warn'|'ok'|'none'=>a.counts.error?'error':a.counts.warning?'warn':a.counts.info||nothingToCheck(a)?'none':'ok';
+/** A count with what it is made of: "18 deviations: 2 done, 16 not started". The parts always add up. */
+export type QualitySentence={total:string;parts:string;complete:boolean};
+const sentence=(n:number,one:string,many:string,parts:[number,string][]):QualitySentence=>{
+const some=parts.filter(([k])=>k>0);
+return {total:`${n} ${n===1?one:many}`,parts:some.map(([k,w])=>`${k} ${w}`).join(', ')||'none yet',complete:n>0&&parts[0]![0]===n};
+};
+export const qualitySentences=(h:HealthBreakdown):QualitySentence[]=>[
+sentence(h.deviations,'deviation','deviations',[[h.deviationsDone,'done'],[h.deviationsStarted,'started'],[h.deviationsEmpty,'not started']]),
+sentence(h.consequences,'consequence','consequences',[[h.consequencesFullyRated,'rated'],[h.consequencesPartlyRated,'partly rated'],[h.consequences-h.consequencesFullyRated-h.consequencesPartlyRated,'not rated']]),
+sentence(h.lopaSheets,'LOPA sheet','LOPA sheets',[[h.lopaMet,'met'],[h.lopaShort,'short'],[h.lopaCheck,'to check'],[h.lopaIncomplete,'incomplete']]),
+];
+export function qualitySummaryText(a:Pick<QualityAudit,'health'|'counts'>):string{
+const c=a.counts;
+if(nothingToCheck(a))return 'Nothing to check yet';
 if(!c.total)return 'Quality: clean';
 const p:string[]=[];
 if(c.error)p.push(`${c.error} ${c.error===1?'error':'errors'}`);
@@ -144,7 +163,7 @@ if(d.kind!=='deviation')continue;
 const groups=filledCauseGroups(index,d.id,entries);
 let consequenceCount=0;
 for(const g of groups)consequenceCount+=g.scenarios.length;
-out.push({nodeId:n.id,nodeName,deviationId:d.id,deviationName:lbl(d,UN_D),causeCount:groups.length,consequenceCount,status:deviationStatusOf(d)});
+out.push({nodeId:n.id,nodeName,deviationId:d.id,deviationName:lbl(d,UN_D),causeCount:groups.length,consequenceCount,status:deviationStatusOf(d),state:deviationState(index,d)});
 }
 }
 return out;
@@ -192,12 +211,14 @@ if(rIds)for(const e of entries.values())if(e.kind==='link'&&e.item&&rIds.has(e.i
 const hasRecOn=(id:string)=>index.childrenOf(id).some((lk)=>Boolean(lk.item&&(rIds?rIds.has(lk.item):entries.get(lk.item)?.kind==='recommendation')));
 const rankNeedsOwner=new Map<string,string>();
 let noCause=0;
-let devs=0,devsC=0,devsR=0,devsE=0,causes=0,cCons=0,cRated=0,cons=0,consText=0,consRated=0;
+let devs=0,devsC=0,devsR=0,devsDone=0,devsStarted=0,devsE=0,causes=0,cCons=0,cRated=0,cons=0,consText=0,consRated=0,consPartly=0;
 for(const n of index.nodes){
 const nName=lbl(n,UN_N);
 for(const d of index.childrenOf(n.id)){
 if(d.kind!=='deviation')continue;
 devs++;
+const state=deviationState(index,d);
+if(state==='done')devsDone++;else if(state==='started')devsStarted++;
 const dName=lbl(d,UN_D),loc=`${nName} · ${dName}`,groups=filledCauseGroups(index,d.id,entries);
 if(!groups.length){
 if(isDeviationResolved(d))devsR++;
@@ -244,7 +265,7 @@ wn('risk','missing-risk',`${sc.id}:${st.id}`,`Incomplete ${st.name} risk rating`
 }
 // The owner's default: a row is checked once it carries a risk rating. Until then it raises nothing, whatever its consequence says.
 if(hasAny&&!consequenceSaysEnough(cq))wn('hazop','missing-consequence',sc.id,hasCons?'Rated consequence is incomplete':nSub>1?'Rated consequence row is empty':'Rated cause missing consequence',hasCons?`${qCt} has a risk rating, but its consequence is only a placeholder.`:`${qCt} has a risk rating but no consequence recorded.`,loc,hz(n.id,d.id,sc.id,`${sc.id}:detail`));
-if(allR)consRated++;else gRated=false;
+if(allR)consRated++;else{gRated=false;if(hasAny)consPartly++;}
 if(hasAny&&!hasSg)wn('hazop','missing-safeguard',sc.id,nSub>1?'Consequence has no safeguards':'Cause has no safeguards',`${qCt} has no safeguards recorded.`,loc,hz(n.id,d.id,sc.id,`add:safeguard:${sc.id}`));
 if(bSt&&aSt&&bR?.worst&&aR?.worst&&(rRank.get(aR.worst.risk.id)??-1)>(rRank.get(bR.worst.risk.id)??-1)){
 er('risk','risk-increased',sc.id,'Risk increased after safeguards',`${qCt} moves from ${bR.worst.severity.code}${bR.likelihood?.code??''} ${bR.worst.risk.name} (${bSt.name}) to ${aR.worst.severity.code}${aR.likelihood?.code??''} ${aR.worst.risk.name} (${aSt.name}).`,loc,hz(n.id,d.id,sc.id,`${sc.id}:col:risk:${aSt.id}`));
@@ -374,7 +395,7 @@ if(pfd!==null&&pfd<0.1-1e-12)wn('lopa','lopa-aggressive-alarm-pfd',`${sheet.id}:
 fs.sort((a,b)=>RANK[a.severity]-RANK[b.severity]);
 const cs:QualityCounts={total:fs.length,error:0,warning:0,info:0,byCategory:{hazop:0,risk:0,lopa:0,revalidation:0}};
 for(const f of fs){cs[f.severity]++;cs.byCategory[f.category]++;}
-const res:QualityAudit={findings:fs,counts:cs,health:{nodes:index.nodes.length,deviations:devs,deviationsWithCauses:devsC,deviationsResolved:devsR,deviationsEmpty:devsE,causes,causesWithConsequence:cCons,causesFullyRated:cRated,consequences:cons,consequencesWithText:consText,consequencesFullyRated:consRated,lopaSheets:ls.length,lopaMet:lMet,lopaCheck:lCheck,lopaShort:lShort,lopaIncomplete:lInc,statedNoCause:noCause,score:Math.max(0,Math.min(100,100-(cs.error*12+cs.warning*5+cs.info)))}};
+const res:QualityAudit={findings:fs,counts:cs,health:{nodes:index.nodes.length,deviations:devs,deviationsWithCauses:devsC,deviationsResolved:devsR,deviationsDone:devsDone,deviationsStarted:devsStarted,deviationsEmpty:devsE,causes,causesWithConsequence:cCons,causesFullyRated:cRated,consequences:cons,consequencesWithText:consText,consequencesFullyRated:consRated,consequencesPartlyRated:consPartly,lopaSheets:ls.length,lopaMet:lMet,lopaCheck:lCheck,lopaShort:lShort,lopaIncomplete:lInc,statedNoCause:noCause,score:Math.max(0,Math.min(100,100-(cs.error*12+cs.warning*5+cs.info)))}};
 if(!slot){slot={size:entries.size,byI:new WeakMap()};aCache.set(entries,slot);}
 let byAllow=slot.byI.get(index);
 if(!byAllow){byAllow=new Map();slot.byI.set(index,byAllow);}

@@ -14,7 +14,7 @@ type Props = {
   /** How many LOPA sheets meet their target, when there are sheets. */
   lopa: string;
   /** Study quality summary text and counts, when available. */
-  quality?: { label: string; tone: 'error' | 'warn' | 'ok'; onOpen: () => void };
+  quality?: { label: string; tone: 'error' | 'warn' | 'ok' | 'none'; onOpen: () => void };
   density: Density;
   onDensity: () => void;
   roomOpen: boolean;

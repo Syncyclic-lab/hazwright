@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Column } from './columns';
 import { setupOf, valueKey, type HazopSetup, type ProgressRule } from './hazop';
 import { buildIndex, toEntries, type Entry, type Kind } from './model';
-import { isComplete, measureOf, notDoneLabel, progressOf, progressSentence, progressText, ruleOf } from './progress';
+import { deviationState, isComplete, measureOf, notDoneLabel, progressOf, progressSentence, progressText, ruleOf } from './progress';
 
 const entry = (id: string, kind: Kind, parent: string | null, position: number, more: Partial<Entry> = {}): Entry => ({
   id, kind, parent, item: null, position, text: id, detail: '', values: {}, ...more,
@@ -89,10 +89,30 @@ describe('what progress counts', () => {
     expect(measureOf(setup([REVIEW], { by: 'hidden', column: '', done: [] }))).toEqual({ by: 'hidden' });
   });
 
-  it('by causes counts deviations as before, with those marked as having none', () => {
-    const count = study({ d3: { 'dev.status': 'reviewed-none' } })({ by: 'causes' });
-    expect(count).toEqual({ done: 3, total: 3 });
-    expect(progressText(count, { by: 'causes' })).toBe('3 of 3 done');
+  it('by causes counts deviations that are done, and those marked as having none', () => {
+    const marked = study({ d3: { 'dev.status': 'reviewed-none' } })({ by: 'causes' });
+    expect(marked).toEqual({ done: 1, total: 3 }); // the causes have no consequence yet
+    expect(progressText(marked, { by: 'causes' })).toBe('1 of 3 done');
+  });
+
+  it('a deviation is done when every cause has wording and a consequence', () => {
+    const state = (rows: Entry[], mark = '') => {
+      const d = entry('d', 'deviation', null, 0, { values: mark ? { 'dev.status': mark } : {} });
+      return deviationState(buildIndex(toEntries([d, ...rows])), d);
+    };
+    const cause = (id: string, text: string, ...details: string[]) => [
+      entry(id, 'cause', 'd', 0, { text }),
+      ...details.map((detail, i) => entry(`${id}${i}`, 'scenario', id, i, { text: '', detail })),
+    ];
+    expect(state([])).toBe('not-started');
+    expect(state(cause('a', '', ''))).toBe('not-started'); // a stray Ctrl+Enter
+    expect(state(cause('a', 'Valve shuts', ''))).toBe('started');
+    expect(state(cause('a', '', 'Drum overfills'))).toBe('started');
+    expect(state(cause('a', 'Valve shuts', 'Drum overfills', ''))).toBe('done');
+    expect(state([...cause('a', 'Valve shuts', 'Drum overfills'), ...cause('b', 'Pump stops', '')])).toBe('started');
+    expect(state(cause('a', 'No credible causes identified', ''))).toBe('done');
+    expect(state([], 'not-applicable')).toBe('done');
+    expect(state([entry('old', 'scenario', 'd', 0, { text: 'Valve shuts', detail: 'Drum overfills' })])).toBe('done'); // a row from an older version
   });
 
   it('uses the column’s own name', () => {

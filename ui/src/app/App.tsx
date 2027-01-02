@@ -29,7 +29,7 @@ import { pidEditAction } from '../pid/drawing-links';
 import { pidStudioOf, type PidEdit, type PidPhaPin, type PidViewport } from '../pid/pid-studio';
 import type { CreatePhaFromPinRequest, CreatePhaFromPinResult } from '../pid/PidStudioScreen';
 import { defaultModulesForMode, projectOf, serializeProjectConfig, type LinkedFileKind, type ProjectConfig } from '../prep/projects';
-import { auditStudy, qualitySummaryText, type JumpTarget } from '../quality/quality';
+import { auditStudy, nothingToCheck, qualitySummaryText, qualityTone, type JumpTarget } from '../quality/quality';
 import { DEVIATION_STATUS_KEY, type DeviationStatus } from '../study/deviation-status';
 import { setQualityConfigAction } from '../quality/quality-rules';
 import { addTemplate, remember, sortDropped, tally } from '../study/recent';
@@ -50,7 +50,7 @@ import { Setup, TABS } from '../prep/Setup';
 import { pasteCauseNote, type CellClipboard, type CopiedCause, type ProceedingSlice } from '../worksheets/scenario-copy';
 import { SCOPES, Sheet, type CopiedConsequence, type Edits, type ParkCellTarget, type SheetScope } from '../worksheets/Sheet';
 import { computeDeleteImpact, cutCauseNote, planDuplicateCauseMerges, resolveActiveRowTarget, scopeShowing } from '../worksheets/sheet-model';
-import { withNumbers } from '../prep/standard';
+import { studyFileName, withNumbers } from '../prep/standard';
 import { StatusBar } from './StatusBar';
 import { causeGroups, deviationCounts, locate } from '../study/study-walk';
 import { measureOf, progressOf, progressSentence } from '../study/progress';
@@ -832,9 +832,9 @@ export function App() {
     setChoosing(false);
     whenClean(() => run(async () => {
       const setupText = 'file' in from ? await api.readSetup(from.file) : await api.standardSetup(from.hazop, from.lopa);
-      const path = await api.pickNewFile('New study.hazw');
+      const path = await api.pickNewFile(studyFileName(from.name ?? ''));
       if (!path) return;
-      const title = baseFileName(path).replace(/\.hazw$/i, '');
+      const title = from.name || baseFileName(path).replace(/\.hazw$/i, '');
       const opened = await api.create(path, title, withNumbers(setupText, from.numbers), from.passphrase ?? null);
       show(opened);
       const mode: StudyMode = from.studyMode ?? 'hazop-lopa';
@@ -842,8 +842,11 @@ export function App() {
       const nextProject: ProjectConfig = { ...base, projectName: base.projectName || title, studyMode: mode, enabledModules: defaultModulesForMode(mode) };
       if (mode !== 'hazop-lopa') await apply({ do: 'setSection', section: 'project', json: serializeProjectConfig(nextProject) });
       if (nextProject.enabledModules.hazop) await apply(newNodeAction(setupOf(initial), 'Node 1'));
+      const first = (await import('./first-sheet')).firstSheet(mode, from.method);
+      if (first) await apply(first.action);
       const clean = await api.clearHistory();
       show(clean);
+      setOpenSource(first?.open ?? null);
       setView(primaryViewForMode(mode));
     }));
   };
@@ -1412,8 +1415,8 @@ export function App() {
   const lopaTally = sheets.length ? `LOPA: target met on ${met} of ${sheets.length}` : '';
   const qualityBadge = audit
     ? {
-        label: qualitySummaryText(audit.counts),
-        tone: (audit.counts.error > 0 ? 'error' : audit.counts.warning > 0 ? 'warn' : 'ok') as 'error' | 'warn' | 'ok',
+        label: qualitySummaryText(audit),
+        tone: qualityTone(audit),
         onOpen: () => goView('quality'),
       }
     : undefined;
@@ -1512,7 +1515,7 @@ export function App() {
         <PrepScreen entries={study.entries} send={send} change={change} onOpenPidStudio={() => goView('pid')} />
       ) : view === 'report' ? (
         <ReportScreen entries={study.entries} title={study.title} send={send} change={change} startAt={reportAt} onOpenQuality={() => goView('quality')}
-          qualityNote={audit && audit.counts.error + audit.counts.warning > 0 ? qualitySummaryText(audit.counts).replace(/^Quality:\s*/i, '') : undefined} />
+          qualityNote={audit && audit.counts.error + audit.counts.warning > 0 ? qualitySummaryText(audit).replace(/^Quality:\s*/i, '') : undefined} />
       ) : view === 'lopa' ? (
         <Lopa
           entries={study.entries} index={index} sheetId={sheetId} restored={restored} send={send}
@@ -1524,6 +1527,7 @@ export function App() {
           focus={(cell) => (focusNext.current = cell)}
           onCause={(nId, dId) => goDeviation(dId, nId)}
           onSetup={() => openSetup('lopa')}
+          hazopOn={modules.hazop}
           tagCatalog={tagCatalog}
           onOpenBowtieFromLopa={handleOpenBowtieFromLopa}
         />
@@ -1571,7 +1575,7 @@ export function App() {
           {view === 'projects' ? (
             <LazyProjectsScreen
               config={projectConfig} entries={study.entries} index={index}
-              baseCounts={{ hazop: index.nodes.length, lopa: sheets.length, pid: pidData.documents.length, quality: audit ? audit.counts.error + audit.counts.warning : 0 }}
+              baseCounts={{ hazop: index.nodes.length, lopa: sheets.length, pid: pidData.documents.length, quality: audit && !nothingToCheck(audit) ? audit.counts.total : 0 }}
               currentStudyPath={study.path} onChange={change}
               onOpenModule={(mod) => {
                 const place = BAR_PLACES.find((p) => p.module === mod);

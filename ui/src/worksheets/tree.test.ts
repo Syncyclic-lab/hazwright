@@ -1,15 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { buildIndex, toEntries, type Entry, type Kind } from '../study/model';
-import { studyProgress, studyTree, withoutLeadingNumber } from './tree';
+import { studyProgress } from '../study/progress';
+import { studyTree, withoutLeadingNumber } from './tree';
 
-const entry = (id: string, kind: Kind, parent: string | null, position: number, text = ''): Entry => ({
+const entry = (id: string, kind: Kind, parent: string | null, position: number, text = '', detail = ''): Entry => ({
   id,
   kind,
   parent,
   item: null,
   position,
   text,
-  detail: '',
+  detail,
   values: {},
 });
 
@@ -20,8 +21,8 @@ const index = buildIndex(
     entry('d1', 'deviation', 'n1', 0, 'High pressure'),
     entry('d2', 'deviation', 'n1', 1, 'No flow'),
     entry('d3', 'deviation', 'n2', 0, 'High temperature'),
-    entry('s1', 'scenario', 'd1', 0, 'Valve fails open'),
-    entry('s2', 'scenario', 'd1', 1, 'Outlet blocked'),
+    entry('s1', 'scenario', 'd1', 0, 'Valve fails open', 'Vessel overpressure'),
+    entry('s2', 'scenario', 'd1', 1, 'Outlet blocked', 'Vessel overpressure'),
   ]),
 );
 
@@ -65,14 +66,14 @@ describe('the study tree', () => {
     expect(studyTree(empty, 'flare')).toHaveLength(1);
   });
 
-  it('ignores blank causes created by Ctrl+Enter when counting started deviations', () => {
+  it('ignores blank causes created by Ctrl+Enter when counting deviations that are done', () => {
     const idx = buildIndex(
       toEntries([
         entry('n1', 'node', null, 0, 'Feed reactor'),
         entry('d1', 'deviation', 'n1', 0, 'High pressure'),
         entry('d2', 'deviation', 'n1', 1, 'No flow'),
         entry('c1', 'cause', 'd1', 0, 'Valve fails open'),
-        entry('s1', 'scenario', 'c1', 0, ''),
+        entry('s1', 'scenario', 'c1', 0, '', 'Vessel overpressure'),
         entry('cBlank', 'cause', 'd2', 0, ''),
         entry('sBlank', 'scenario', 'cBlank', 0, ''),
       ]),

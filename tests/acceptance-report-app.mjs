@@ -812,13 +812,21 @@ try {
   await psiSelects[1].findElement(By.css('option[value="gap"]')).click();
   await pause(250);
 
-  // Check off a Ready-to-Meet item and confirm KPI percentage rises above 0%
+  // Check off a Ready-to-Meet item that only people can answer, and confirm KPI percentage rises above 0%
   const firstReadyBox = await driver.findElement(By.css('.prep-ready-list input[type="checkbox"]'));
   await scrollCenter(firstReadyBox);
   await firstReadyBox.click();
   await pause(300);
   await js(() => document.querySelector('.setup-page')?.scrollTo(0, 0));
   await pause(250);
+  // What the study shows is not ticked by hand, and what it lacks can be marked anyway.
+  const readyText = () => driver.findElement(By.css('.prep-ready-list')).getText();
+  assert.match(await readyText(), /Study scope written\s+Ready/, 'A23: a written scope is ready without a tick');
+  const anyway = await driver.findElement(By.xpath('//ul[contains(@class,"prep-ready-list")]//button[normalize-space()="Mark ready anyway"]'));
+  await scrollCenter(anyway);
+  await anyway.click();
+  await driver.wait(async () => /Marked ready by hand/.test(await readyText()), 10000, 'A23: a mark made by hand says so');
+  await js(() => document.querySelector('.setup-page')?.scrollTo(0, 0));
   let kpiText = '';
   await driver
     .wait(async () => {

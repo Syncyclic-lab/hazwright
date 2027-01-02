@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { toEntries, type Entries } from '../study/model';
 import { deleteParkingLotItem, SESSIONS_ID, sessionsOf, setSessionsAction, updateParkingLotItem } from '../study/session-log';
 import { entry } from '../study/walk-fixture';
+import type { PidStudioData } from '../pid/pid-studio';
 import {
   computePrepReadiness,
   defaultPrepData,
   editPrepAction,
   logPsiGapAction,
+  markReadyAction,
   parsePrepData,
   PREP_ID,
   PREP_NODE_CONDITIONS_KEY,
@@ -144,6 +146,35 @@ describe('prep (Gate 5 A23)', () => {
       at(editPrepAction(entries, (p) => ({ readyChecklist: p.readyChecklist.map((x) => (x.id === id ? { ...x, done: true } : x)) })).json);
     const both = tick('rdy-nodes')(tick('rdy-scope')(at('{}')));
     expect(prepOf(both).readyChecklist.filter((x) => x.done).map((x) => x.id)).toEqual(['rdy-scope', 'rdy-nodes']);
+  });
+
+  it('works out the ready checks from the study, in words, and keeps ticks made by hand', () => {
+    const member = (discipline: string, confirmed = true) => ({ id: discipline, name: discipline, role: '', discipline, company: '', confirmed });
+    const study = (prep: object, nodes: Entries = new Map()) =>
+      new Map([...nodes, ...toEntries([entry(PREP_ID, 'setup', { detail: JSON.stringify(prep) })])]);
+    const pid = (count: number) => ({ documents: Array.from({ length: count }, (_, i) => ({ id: `p${i}`, name: `p${i}.pdf`, pageCount: 1 })), markups: [], pins: [] }) as unknown as PidStudioData;
+    const rows = (entries: Entries, docs = 0) => new Map(computePrepReadiness(prepOf(entries), entries, pid(docs)).ready.map((r) => [r.id, r]));
+
+    const blank = rows(study({}));
+    expect([...blank.values()].map((r) => r.ready)).toEqual([null, null, null, null, null, null]);
+    expect([...blank.values()].map((r) => r.missing)).toEqual(['No scope written yet', 'No nodes yet', 'No drawings uploaded yet', null, 'No one on the team list yet', null]);
+
+    const nodes = toEntries([
+      entry('n1', 'node', { text: 'Drum', detail: 'Hold feed', values: { [PREP_NODE_PID_KEY]: 'P-1' } }),
+      entry('n2', 'node', { text: 'Pump', position: 1 }),
+    ]);
+    const some = rows(study({ scope: 'Unit 4', teamRoster: [member('Operations'), member('Engineering', false)] }, nodes), 1);
+    expect(some.get('rdy-scope')).toMatchObject({ ready: 'study', missing: '' });
+    expect(some.get('rdy-nodes')).toMatchObject({ ready: null, missing: '1 of 2 nodes have no design intent; 1 of 2 nodes have no P&ID' });
+    expect(some.get('rdy-pids')).toMatchObject({ ready: 'study' });
+    expect(some.get('rdy-team')).toMatchObject({ ready: null, missing: 'No confirmed person from Engineering or Safety' });
+    expect(rows(study({ teamRoster: ['Operations', 'Engineering', 'EHS/Safety'].map((d) => member(d)) })).get('rdy-team')?.ready).toBe('study');
+
+    // A tick saved by an older version, and the button that makes the same one.
+    const old = study({ readyChecklist: [{ id: 'rdy-scope', label: 'Study scope, battery limits, and objectives agreed', done: true, notes: '' }] });
+    expect(rows(old).get('rdy-scope')).toMatchObject({ ready: 'hand', missing: 'No scope written yet', label: 'Study scope written' });
+    const marked = new Map(old).set(PREP_ID, entry(PREP_ID, 'setup', { detail: markReadyAction(old, 'rdy-scope', false).json }));
+    expect(rows(marked).get('rdy-scope')?.ready).toBeNull();
   });
 
   it('logs a PSI gap once, knows it after a reopen or a new title, and again once it is deleted', () => {

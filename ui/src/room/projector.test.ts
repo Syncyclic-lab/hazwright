@@ -94,7 +94,7 @@ describe('what the projector is told', () => {
     expect(data.fields[1]).toMatchObject({ color: '#fed7aa', ink: '#000000' });
     expect(data.nodeFields).toEqual([{ name: 'P&ID', value: '400-012' }]);
     expect([data.causeNumber, data.causeCount]).toEqual([1, 2]);
-    expect(data.progress).toEqual({ done: 1, total: 2, words: '1 of 2 deviations done' });
+    expect(data.progress).toEqual({ done: 0, total: 2, words: '0 of 2 deviations done' });
     expect(data.matrixContext?.pins).toHaveLength(1);
     expect(data.matrixContext?.pins[0]).toMatchObject({ stageId: 'before', sevId: 's1', likId: 'l1', label: '4D High' });
   });

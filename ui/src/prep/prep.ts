@@ -5,7 +5,7 @@ import type { Entries, Entry } from '../study/model';
 import { isPriorClosed, parsePriorItems, PREP_ID, priorRows, type PriorPhaItem } from '../study/prior';
 import { nodesWithDrawing } from '../pid/drawing-links';
 import type { PidStudioData } from '../pid/pid-studio';
-import { addParkingLotItem, sessionsOf, setSessionsAction, type SessionLogData } from '../study/session-log';
+import { addParkingLotItem, sessionsOf, setSessionsAction, type AttendeeDiscipline, type SessionLogData } from '../study/session-log';
 import { parseMembers, teamOf, type StudyMember } from '../study/study-details';
 
 export { PREP_ID };
@@ -26,6 +26,7 @@ export type PrepPsiItem = {
 export type ReadyCheckItem = {
   id: string;
   label: string;
+  /** Ticked by hand. What the study itself shows is worked out in `readyRows`. */
   done: boolean;
   notes: string;
 };
@@ -57,12 +58,12 @@ export const DEFAULT_PSI_CHECKLIST: readonly Omit<PrepPsiItem, 'status' | 'refDo
 ];
 
 export const DEFAULT_READY_CHECKLIST: readonly { id: string; label: string }[] = [
-  { id: 'rdy-scope', label: 'Study scope, battery limits, and objectives agreed' },
-  { id: 'rdy-nodes', label: 'Nodes defined with design intent, operating conditions, and P&IDs' },
-  { id: 'rdy-pids', label: 'P&IDs uploaded and marked up by node' },
-  { id: 'rdy-matrix', label: 'Risk Matrix, LOPA targets, and worksheet columns finalized' },
-  { id: 'rdy-team', label: 'Multidisciplinary PHA team confirmed (Ops, Eng, Safety, Scribe)' },
-  { id: 'rdy-prior', label: 'Prior PHA actions, incidents, and MOCs compiled for review' },
+  { id: 'rdy-scope', label: 'Study scope written' },
+  { id: 'rdy-nodes', label: 'Every node has a design intent and a P&ID' },
+  { id: 'rdy-pids', label: 'P&ID drawings uploaded' },
+  { id: 'rdy-matrix', label: 'Risk matrix, LOPA targets and worksheet columns agreed' },
+  { id: 'rdy-team', label: 'Team confirmed, with Operations, Engineering and Safety' },
+  { id: 'rdy-prior', label: 'Prior actions, incidents and MOCs collected for review' },
 ];
 
 export function defaultPrepData(): PrepData {
@@ -185,6 +186,52 @@ export function logPsiGapAction(latest: Entries, id: string) {
   );
 }
 
+/** One line of the ready checklist. Only a check the study can answer has words for what is missing. */
+export type ReadyRow = {
+  id: string;
+  label: string;
+  /** `study`: the study shows it is ready. `hand`: someone ticked it. */
+  ready: 'study' | 'hand' | null;
+  /** What the study still lacks, '' when nothing, null when the study cannot tell. */
+  missing: string | null;
+};
+
+const NEEDED: readonly [AttendeeDiscipline, string][] = [['Operations', 'Operations'], ['Engineering', 'Engineering'], ['EHS/Safety', 'Safety']];
+const listed = (words: string[]) => (words.length > 1 ? `${words.slice(0, -1).join(', ')} or ${words.at(-1)}` : words[0] ?? '');
+
+type Counted = Pick<PrepReadiness, 'nodeCount' | 'nodesWithIntent' | 'nodesWithPidRef' | 'pidDocCount'>;
+
+/** The checks that the study can answer, each with what is missing. */
+function missingIn(prep: PrepData, team: StudyMember[], n: Counted): Record<string, string> {
+  const without = (count: number, what: string) => (count ? [`${count} of ${n.nodeCount} ${n.nodeCount === 1 ? 'node has' : 'nodes have'} no ${what}`] : []);
+  const absent = NEEDED.filter(([d]) => !team.some((m) => m.confirmed && m.discipline === d)).map(([, name]) => name);
+  return {
+    'rdy-scope': prep.scope.trim() ? '' : 'No scope written yet',
+    'rdy-nodes': n.nodeCount
+      ? [...without(n.nodeCount - n.nodesWithIntent, 'design intent'), ...without(n.nodeCount - n.nodesWithPidRef, 'P&ID')].join('; ')
+      : 'No nodes yet',
+    'rdy-pids': n.pidDocCount ? '' : 'No drawings uploaded yet',
+    'rdy-team': !team.length ? 'No one on the team list yet' : absent.length ? `No confirmed person from ${listed(absent)}` : '',
+  };
+}
+
+function readyRows(prep: PrepData, missing: Record<string, string>): ReadyRow[] {
+  return prep.readyChecklist.map(({ id, label, done }) => {
+    const lacks = missing[id] ?? null;
+    return {
+      id,
+      // Studies keep the words of the day they were made. A check that is worked out says what it checks now.
+      label: lacks === null ? label : DEFAULT_READY_CHECKLIST.find((x) => x.id === id)!.label,
+      ready: lacks === '' ? 'study' : done ? 'hand' : null,
+      missing: lacks,
+    };
+  });
+}
+
+/** Ticks one line of the ready checklist by hand, or takes that tick away. */
+export const markReadyAction = (latest: Entries, id: string, done: boolean) =>
+  editPrepAction(latest, (p) => ({ readyChecklist: p.readyChecklist.map((x) => (x.id === id ? { ...x, done } : x)) }));
+
 export type PrepReadiness = {
   nodeCount: number;
   nodesWithIntent: number;
@@ -196,6 +243,7 @@ export type PrepReadiness = {
   teamConfirmed: number;
   teamTotal: number;
   priorOpen: number;
+  ready: ReadyRow[];
   readyDone: number;
   readyTotal: number;
   percent: number;
@@ -221,21 +269,24 @@ export function computePrepReadiness(
   const team = teamOf(entries);
   const teamConfirmed = team.filter((m) => m.confirmed).length;
   const priorOpen = priorRows(entries).filter((row) => !isPriorClosed(row)).length;
-  const readyDone = prep.readyChecklist.filter((i) => i.done).length;
-  const readyTotal = prep.readyChecklist.length;
+  const pidDocCount = pidData?.documents.length ?? 0;
+  const ready = readyRows(prep, missingIn(prep, team, { nodeCount: nodes.length, nodesWithIntent, nodesWithPidRef, pidDocCount }));
+  const readyDone = ready.filter((r) => r.ready).length;
+  const readyTotal = ready.length;
   const percent = readyTotal > 0 ? Math.round((readyDone / readyTotal) * 100) : 0;
 
   return {
     nodeCount: nodes.length,
     nodesWithIntent,
     nodesWithPidRef,
-    pidDocCount: pidData?.documents.length ?? 0,
+    pidDocCount,
     psiReady,
     psiGaps,
     psiTotal: psiApplicable.length,
     teamConfirmed,
     teamTotal: team.length,
     priorOpen,
+    ready,
     readyDone,
     readyTotal,
     percent,

@@ -654,6 +654,11 @@ try {
   await click2('//button[normalize-space()="New study"]');
   await driver.wait(until.elementLocated(By.css('dialog[open] .new-study')), 5000);
   assert.equal(await create().isEnabled(), true, 'defaults are preselected so Create study is enabled on open');
+  assert.equal(
+    await driver.executeScript(() => document.activeElement?.closest('label')?.querySelector('span')?.textContent),
+    'Study name',
+    'the cursor starts in the name',
+  );
   await driver.findElement(By.css('dialog[open] details.template-fold summary')).click();
   await choose('hazop', 'guideword');
   await choose('lopa', 'blank');

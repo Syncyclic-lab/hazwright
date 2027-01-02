@@ -18,7 +18,9 @@ import { useSyncedText } from '../shared/useSyncedText';
 import './methodologies.scss';
 
 export type MethodologyScreenProps = {
-  entries: Entries; data?: MethodologiesData; initialAssessmentId?: string; initialGroupId?: string; onEdit: (edit: MethodologyEdit) => void;
+  entries: Entries; data?: MethodologiesData; initialAssessmentId?: string; initialGroupId?: string;
+  /** The box the cursor goes to when the screen opens. */
+  initialCell?: string; onEdit: (edit: MethodologyEdit) => void;
   /** Words that were being typed when the program stopped, and where a copy of them goes meanwhile. */
   restored?: Draft | null; onDraft?: (cell: string, text: string | null) => void;
 };
@@ -70,7 +72,7 @@ function useGrid(restored: Draft | null | undefined, onDraft: MethodologyScreenP
 const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'assessment';
 const asEntry = (r: AssessmentRow): Entry => ({ id: r.id, kind: 'scenario', parent: null, item: null, position: 0, text: '', detail: '', values: r.riskValues });
 
-export function MethodologyScreen({ entries, data: dataProp, initialAssessmentId = '', initialGroupId = '', onEdit, restored, onDraft }: MethodologyScreenProps) {
+export function MethodologyScreen({ entries, data: dataProp, initialAssessmentId = '', initialGroupId = '', initialCell = '', onEdit, restored, onDraft }: MethodologyScreenProps) {
   const data = dataProp ?? methodologiesOf(entries);
   const matrix = useMemo(() => matrixOf(entries), [entries]);
   const grid = useGrid(restored, onDraft);
@@ -81,7 +83,8 @@ export function MethodologyScreen({ entries, data: dataProp, initialAssessmentId
     return { a: at?.id ?? '', g: at?.groups.find(has)?.id ?? '' };
   });
   useEffect(() => {
-    if (found.a && restored) document.querySelector<HTMLElement>(`[data-cell="${CSS.escape(restored.cell)}"]`)?.focus();
+    const cell = found.a && restored ? restored.cell : initialCell;
+    if (cell) document.querySelector<HTMLElement>(`[data-cell="${CSS.escape(cell)}"]`)?.focus();
     // Once, when the screen opens.
   }, []);
   const [selId, setSelId] = useState(found.a || initialAssessmentId);

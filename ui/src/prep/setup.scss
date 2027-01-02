@@ -922,6 +922,21 @@
     font-size: 13px;
     cursor: pointer;
   }
+  li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: $spacing-02 $spacing-03;
+  }
+  .prep-ready-state {
+    width: 16px;
+    color: var(--hw-ink-2);
+    text-align: center;
+  }
+  .prep-ready-missing {
+    color: var(--hw-warn);
+    font-size: 12px;
+  }
   .prep-done-text {
     color: var(--hw-success);
     font-weight: 500;

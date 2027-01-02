@@ -34,7 +34,3 @@ export function studyTree(index: Index, filter: string, measure: Measure = BY_CA
     return [{ node, number: i + 1, deviations, progress: progressOf(index, all, measure) }];
   });
 }
-
-/** The tally at the top of the tree, over the whole study. */
-export const studyProgress = (index: Index, measure: Measure = BY_CAUSES): Count =>
-  progressOf(index, index.nodes.flatMap((node) => index.childrenOf(node.id)), measure);

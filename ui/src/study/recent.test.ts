@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { fileName, folderOf, hasWords, health, parseList, size, sortDropped, withFirst, without } from './recent';
+import { fileName, folderOf, hasWords, health, howFar, parseList, sortDropped, withFirst, without, type Tally } from './recent';
 
 test('a path splits into a file name and a folder', () => {
   expect(fileName('C:\\Studies\\Unit400\\Reactor.hazw')).toBe('Reactor.hazw');
@@ -17,15 +17,34 @@ test('a study opened again moves to the top, and is listed once', () => {
   expect(withFirst([{ path: '/a.hazw' }], { path: '/A.hazw' })).toHaveLength(2);
 });
 
-test('the badge puts a gap first, and says all met only when every sheet does', () => {
-  const study = { nodes: 3, sheets: 0, met: 0, short: 0 };
-  expect(health(study).label).toBe('Draft');
-  expect(health({ ...study, sheets: 2, met: 1, short: 1 }).label).toBe('1 LOPA gap');
-  expect(health({ ...study, sheets: 4, met: 2, short: 2 }).label).toBe('2 LOPA gaps');
-  expect(health({ ...study, sheets: 2, met: 2 }).label).toBe('All met');
-  expect(health({ ...study, sheets: 2, met: 1 }).label).toBe('Draft'); // one is not finished
-  expect(size(study)).toBe('3 nodes');
-  expect(size({ ...study, nodes: 1, sheets: 4 })).toBe('1 node, 4 LOPA');
+test('the badge puts a gap first, and says all done only when everything is', () => {
+  const study = { nodes: 3, sheets: 0, met: 0, short: 0, progress: { done: 2, total: 18, unit: 'deviations done' } };
+  const all = { ...study, progress: { ...study.progress, done: 18 } };
+  const label = (tally: Tally) => health(tally)?.label;
+  expect(label(study)).toBe('In progress');
+  expect(label({ ...study, sheets: 2, met: 1, short: 1 })).toBe('1 LOPA gap');
+  expect(label({ ...study, sheets: 4, met: 2, short: 2 })).toBe('2 LOPA gaps');
+  expect(label({ ...study, sheets: 2, met: 2 })).toBe('In progress'); // the deviations are not done
+  expect(label({ ...all, sheets: 2, met: 1 })).toBe('In progress'); // one sheet is not met
+  expect(health({ ...all, sheets: 2, met: 2 })).toEqual({ label: 'All done', tone: 'success' });
+  expect(label(all)).toBe('All done');
+  expect(label({ ...study, nodes: 0, sheets: 1, met: 1, progress: { done: 0, total: 0, unit: 'deviations done' } })).toBe('All done'); // LOPA only
+  expect(health({ nodes: 0, sheets: 0, met: 0, short: 0 })).toBeNull();
+});
+
+test('a study says how far it has got, and its LOPA after that', () => {
+  const study = { nodes: 3, sheets: 1, met: 1, short: 0, progress: { done: 2, total: 18, unit: 'deviations done' } };
+  expect(howFar(study)).toBe('2 of 18 deviations done · LOPA 1 of 1 met');
+  expect(howFar({ ...study, sheets: 0, met: 0 })).toBe('2 of 18 deviations done');
+  expect(howFar({ ...study, progress: { ...study.progress, unit: '' } })).toBe('3 nodes · LOPA 1 of 1 met'); // progress is hidden
+  expect(howFar({ nodes: 0, sheets: 0, met: 0, short: 0 })).toBe('');
+});
+
+test('a study listed by an older version claims nothing about its progress', () => {
+  const old = { nodes: 1, sheets: 4, met: 4, short: 0 };
+  expect(howFar(old)).toBe('1 node · LOPA 4 of 4 met');
+  expect(health(old)).toBeNull();
+  expect(health({ ...old, met: 3, short: 1 })?.label).toBe('1 LOPA gap');
 });
 
 test('dropped files are sorted into one study and any setups', () => {

@@ -248,7 +248,7 @@ describe('projects: localStorage Projects Hub & progress rollup', () => {
     expect(projectProgressRollup({ studies: [], linkedFiles: [] })).toMatchObject({
       studyCount: 0,
       status: 'empty',
-      completionPct: 0,
+      progress: [],
     });
 
     const withGaps = projectProgressRollup({
@@ -263,6 +263,7 @@ describe('projects: localStorage Projects Hub & progress rollup', () => {
           met: 2,
           short: 1,
           openActions: 3,
+          progress: { done: 2, total: 8, unit: 'deviations done' },
         },
         {
           path: '/b.hazw',
@@ -274,20 +275,32 @@ describe('projects: localStorage Projects Hub & progress rollup', () => {
           met: 2,
           short: 0,
           openActions: 1,
+          progress: { done: 3, total: 12, unit: 'deviations done' },
+        },
+        {
+          path: '/r.hazw',
+          title: 'Revalidation',
+          studyMode: 'hazop-only',
+          updatedAt: '2026-01-03T00:00:00Z',
+          nodes: 1,
+          sheets: 0,
+          met: 0,
+          short: 0,
+          progress: { done: 4, total: 9, unit: 'rows reviewed' },
         },
       ],
       linkedFiles: [{ id: 'f1', name: 'PID', path: '/p.pdf', kind: 'pid-pdf' }],
     });
     expect(withGaps).toEqual({
-      studyCount: 2,
-      totalNodes: 6,
+      studyCount: 3,
+      totalNodes: 7,
       totalSheets: 6,
       totalMet: 4,
       totalShort: 1,
       totalIncomplete: 1,
       totalOpenActions: 4,
       linkedFileCount: 1,
-      completionPct: 67,
+      progress: [{ done: 5, total: 20, unit: 'deviations done' }, { done: 4, total: 9, unit: 'rows reviewed' }],
       status: 'gaps',
     });
 
@@ -302,12 +315,15 @@ describe('projects: localStorage Projects Hub & progress rollup', () => {
           sheets: 2,
           met: 2,
           short: 0,
+          progress: { done: 12, total: 12, unit: 'deviations done' },
         },
       ],
       linkedFiles: [],
     });
     expect(complete.status).toBe('complete');
-    expect(complete.completionPct).toBe(100);
+
+    const halfWay = { path: '/d.hazw', title: 'D', studyMode: 'hazop-lopa' as const, updatedAt: '', nodes: 1, sheets: 1, met: 1, short: 0, progress: { done: 1, total: 12, unit: 'deviations done' } };
+    expect(projectProgressRollup({ studies: [halfWay], linkedFiles: [] }).status).toBe('in-progress');
   });
 
   test('studyCountsFromEntries extracts live counts for nodes, LOPA, P&IDs, and registers', () => {

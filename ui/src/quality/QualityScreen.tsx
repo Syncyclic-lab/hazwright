@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { newId } from '../study/columns';
 import { layout, setupOf as hazopOf } from '../study/hazop';
 import { causeCountLabel, type Entries, type Index } from '../study/model';
-import { auditStudy, BULK_NOISE_RULES, BUILTIN_RULES, CATEGORY_LABELS, CATEGORY_ORDER, deviationOverviews, filterFindings, groupFindings, ruleSummaryCounts, SEVERITY_LABELS, SEVERITY_ORDER, type FindingCategory, type FindingRule, type FindingSeverity, type JumpTarget, type QualityAudit } from './quality';
+import { auditStudy, BULK_NOISE_RULES, BUILTIN_RULES, CATEGORY_LABELS, CATEGORY_ORDER, deviationOverviews, filterFindings, groupFindings, nothingToCheck, qualitySentences, qualityTone, ruleSummaryCounts, SEVERITY_LABELS, SEVERITY_ORDER, type FindingCategory, type FindingRule, type FindingSeverity, type JumpTarget, type QualityAudit } from './quality';
 import type { DeviationStatus } from '../study/deviation-status';
 import { FindingGroups, StatusSel } from './FindingGroups';
 import { NoCausePhrases } from './NoCausePhrases';
@@ -168,8 +168,9 @@ export function QualityScreen({
     setHideBulkNoise(false);
   };
   const { counts: c, health: h } = audit;
-  const tone = c.error > 0 ? 'is-error' : c.warning > 0 ? 'is-warn' : 'is-healthy';
-  const done = h.deviationsWithCauses + h.deviationsResolved;
+  const tone = { error: 'is-error', warn: 'is-warn', ok: 'is-healthy', none: '' }[qualityTone(audit)];
+  const nothing = nothingToCheck(audit);
+  const sentences = qualitySentences(h);
   const empty = devs.filter((d) => !d.causeCount);
 
   const formulaError = useMemo(() => validateFormula(fExpr), [fExpr]);
@@ -241,12 +242,6 @@ export function QualityScreen({
   const matrixLopaRanks = matrix.risks.filter((r) => rankRequiresLopa(r)).map((r) => r.name);
   const matrixOwnerRanks = matrix.risks.filter((r) => rankRequiresOwnerDueDate(matrix, r)).map((r) => r.name);
 
-  const stats: [string, string, string, boolean][] = [
-    ['Deviations', `${done}/${h.deviations}`, h.deviationsResolved > 0 ? `${h.deviationsResolved} marked` : `${h.deviationsEmpty} empty`, h.deviations > 0 && !h.deviationsEmpty],
-    ['Consequences rated', `${h.consequencesFullyRated}/${h.consequences}`, causeCountLabel(h.causes, h.consequences), h.consequences > 0 && h.consequencesFullyRated === h.consequences],
-    ['LOPA met', `${h.lopaMet}/${h.lopaSheets}`, `${h.lopaShort} short · ${h.lopaCheck} to check · ${h.lopaIncomplete} incomplete`, h.lopaSheets > 0 && h.lopaMet === h.lopaSheets],
-  ];
-
   const simpleRules = config.rules.filter((r) => r.mode === 'simple');
   const formulaRules = config.rules.filter((r) => r.mode === 'formula');
 
@@ -269,7 +264,7 @@ export function QualityScreen({
               </Button>
             )}
             <div className={`quality-health ${tone}`} role="status" aria-live="polite">
-              <span>{c.total === 0 ? 'No issues found' : `${c.total} open ${c.total === 1 ? 'check' : 'checks'}`}</span>
+              <span>{nothing ? 'Nothing to check yet' : c.total === 0 ? 'No issues found' : `${c.total} open ${c.total === 1 ? 'check' : 'checks'}`}</span>
             </div>
           </div>
         </header>
@@ -586,9 +581,10 @@ export function QualityScreen({
               {card(l, c[s], m)}
             </button>
           ))}
-          {stats.map(([l, v, m, ok]) => (
-            <div key={l} className={`quality-stat${ok ? ' is-healthy' : ''}`}>
-              {card(l, v, m)}
+          {sentences.map((s) => (
+            <div key={s.total} className={`quality-stat is-sentence${s.complete ? ' is-healthy' : ''}`}>
+              <span className="value">{s.total}:</span>
+              <span className="meta">{s.parts}</span>
             </div>
           ))}
         </section>
@@ -654,7 +650,7 @@ export function QualityScreen({
           </div>
           {!vis.length ? (
             <div className="quality-empty" role="status">
-              <h3>{!c.total ? 'No quality issues found' : 'No findings match these filters'}</h3>
+              <h3>{nothing ? 'Nothing to check yet' : !c.total ? 'No quality issues found' : 'No findings match these filters'}</h3>
               <p>
                 {!c.total
                   ? !h.deviations && !h.lopaSheets
@@ -673,7 +669,7 @@ export function QualityScreen({
             <summary>
               <strong>Deviation status</strong>
               <span>
-                {done}/{devs.length} addressed ({empty.length} empty)
+                {sentences[0]!.total}: {sentences[0]!.parts}
               </span>
             </summary>
             <div className="quality-deviations-body">
@@ -703,7 +699,7 @@ export function QualityScreen({
                       <td className="quality-dev-count">{d.causeCount > 0 ? causeCountLabel(d.causeCount, d.consequenceCount) : '0'}</td>
                       <td>
                         {d.causeCount > 0 ? (
-                          <span className="quality-badge cat">Has causes</span>
+                          <span className="quality-badge cat">{d.state === 'done' ? 'Done' : 'Started'}</span>
                         ) : (
                           <StatusSel
                             label={`Status for ${d.nodeName} · ${d.deviationName}`}

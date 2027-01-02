@@ -8,9 +8,9 @@ import { ContextMenu, Menu, type MenuItem } from '../shared/Menu';
 import { ProgressDialog } from '../shared/ProgressSettings';
 import { causeCountLabel, type Entry, type Index } from '../study/model';
 import { deviationStatusOf, isDeviationResolved, DEVIATION_STATUS_LABELS, type DeviationStatus } from '../study/deviation-status';
-import { isComplete, measureOf, progressOf, progressSentence, progressText } from '../study/progress';
+import { deviationState, isComplete, measureOf, progressOf, progressSentence, progressText, studyProgress } from '../study/progress';
 import { deviationCounts } from '../study/study-walk';
-import { LEADING_NUM_RE, studyProgress, studyTree } from './tree';
+import { LEADING_NUM_RE, studyTree } from './tree';
 import './hazop-nav.scss';
 
 type Props = {
@@ -220,7 +220,7 @@ export function StudyTree(props: Props) {
                         <button
                           type="button"
                           className={
-                            causes && (!answered || isComplete(answered))
+                            causes && (answered ? isComplete(answered) : deviationState(index, d) === 'done')
                               ? 'tree-deviation started'
                               : resolved
                                 ? 'tree-deviation resolved'

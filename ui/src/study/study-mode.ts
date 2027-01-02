@@ -1,5 +1,7 @@
 // The kinds of study, and which parts of the program each one shows.
 export type StudyMode = 'hazop-lopa' | 'hazop-only' | 'lopa-only' | 'pid-pha' | 'checklists-only' | 'bowtie-only' | 'risk-assessment' | 'whatif-checklist' | 'dha';
+/** What a risk assessment study can start with. The other kinds of study have one method of their own. */
+export type FirstMethod = 'tra' | 'what-if' | 'fmea' | 'swift' | 'custom';
 export type AppModule = 'hazop' | 'lopa' | 'pid' | 'bowtie' | 'methodologies' | 'registers' | 'quality' | 'governance' | 'report' | 'setup';
 export type StudyModeInfo = { id: StudyMode; label: string; shortLabel: string; description: string; defaultView: AppModule };
 

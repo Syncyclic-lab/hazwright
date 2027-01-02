@@ -10,9 +10,9 @@ import {
   folderOf,
   forget,
   health,
+  howFar,
   recentStudies,
   removeTemplate,
-  size,
   templates,
 } from '../study/recent';
 import { Button, Message } from '../shared/ui';
@@ -130,14 +130,14 @@ export function Welcome({ onNew, onUseTemplate, onOpen, onImport, onOpenFile, er
                     <span className="words">
                       <strong>{fileName(study.path)}</strong>
                       <small title={study.path}>
-                        {size(study)} · {folderOf(study.path)}
+                        {[howFar(study), folderOf(study.path)].filter(Boolean).join(' · ')}
                       </small>
                     </span>
                     {!isMissing && study.typing && <span className="badge info">Unfinished typing</span>}
                     {isMissing ? (
                       <span className="badge quiet">Not found</span>
                     ) : (
-                      <span className={`badge ${badge.tone}`}>{badge.label}</span>
+                      badge && <span className={`badge ${badge.tone}`}>{badge.label}</span>
                     )}
                   </button>
                   <button

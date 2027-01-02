@@ -4,7 +4,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../study/api';
 import type { Numbers } from '../study/lopa';
-import type { StudyMode } from '../study/study-mode';
+import type { FirstMethod, StudyMode } from '../study/study-mode';
 import { fileName, templates } from '../study/recent';
 import {
   HAZOP_METHODS,
@@ -18,7 +18,13 @@ import {
 import { Dialog } from '../shared/ui';
 import './new-study.scss';
 
-export type NewStudyChoice = StartFrom & { studyMode?: StudyMode; passphrase?: string };
+export type NewStudyChoice = StartFrom & {
+  studyMode?: StudyMode;
+  passphrase?: string;
+  /** Used as the title and to suggest a file name. Blank: the file's name is the title. */
+  name?: string;
+  method?: FirstMethod;
+};
 
 const MODE_OPTIONS: { id: StudyMode; name: string; about: string }[] = [
   { id: 'hazop-lopa', name: 'HAZOP + LOPA', about: 'Full PHA suite with HAZOP worksheets, LOPA, P&ID, checklists, bowties, and reports.' },
@@ -44,6 +50,14 @@ const MODE_OPTIONS: { id: StudyMode; name: string; about: string }[] = [
   },
 ];
 
+const FIRST_METHODS: { id: FirstMethod; name: string }[] = [
+  { id: 'tra', name: 'TRA / JSA' },
+  { id: 'what-if', name: 'What-If' },
+  { id: 'fmea', name: 'FMEA' },
+  { id: 'swift', name: 'SWIFT' },
+  { id: 'custom', name: 'My own columns' },
+];
+
 type Props = {
   onCreate: (from: NewStudyChoice) => void;
   onClose: () => void;
@@ -62,6 +76,8 @@ export function NewStudy({
   showModes = true,
 }: Props) {
   const [studyMode, setStudyMode] = useState<StudyMode>('hazop-lopa');
+  const [name, setName] = useState('');
+  const [method, setMethod] = useState<FirstMethod>('tra');
   const [hazop, setHazop] = useState('equipment');
   const [lopa, setLopa] = useState('harm');
   const [own, setOwn] = useState('');
@@ -108,7 +124,14 @@ export function NewStudy({
   })();
 
   const from: NewStudyChoice | null =
-    baseFrom && passphraseValid ? (encrypt ? { ...baseFrom, passphrase } : baseFrom) : null;
+    baseFrom && passphraseValid
+      ? {
+          ...baseFrom,
+          ...(encrypt ? { passphrase } : {}),
+          ...(name.trim() ? { name: name.trim() } : {}),
+          ...(studyMode === 'risk-assessment' ? { method } : {}),
+        }
+      : null;
 
   useEffect(() => {
     setSaved('');
@@ -229,17 +252,35 @@ export function NewStudy({
     >
       <div className="new-study">
         {showModes && (
+          <label className="study-name">
+            <span>Study name</span>
+            <input
+              type="text"
+              className="field"
+              data-autofocus
+              value={name}
+              placeholder="e.g. Unit 400 reactor"
+              onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter' || e.nativeEvent.isComposing || !from) return;
+                e.preventDefault();
+                onCreate(from);
+              }}
+            />
+          </label>
+        )}
+
+        {showModes && (
           <fieldset className="mode-fieldset">
             <legend>Study mode</legend>
             <div className="modes">
-              {MODE_OPTIONS.map((m, i) => (
+              {MODE_OPTIONS.map((m) => (
                 <label key={m.id} className="mode-pill">
                   <input
                     type="radio"
                     name="studyMode"
                     value={m.id}
                     checked={studyMode === m.id}
-                    data-autofocus={i === 0 ? '' : undefined}
                     onChange={() => setStudyMode(m.id)}
                   />
                   <span>
@@ -249,11 +290,25 @@ export function NewStudy({
                 </label>
               ))}
             </div>
+            <p className="note">You can switch other parts on later in Project.</p>
           </fieldset>
         )}
 
-        {needsHazop || needsLopa || setups.length > 0 ? (
-          showModes ? (
+        {studyMode === 'risk-assessment' && (
+          <label className="study-name">
+            <span>Method to start with</span>
+            <select className="field" value={method} onChange={(e) => setMethod(e.target.value as FirstMethod)}>
+              {FIRST_METHODS.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+
+        {(needsHazop || needsLopa || setups.length > 0) &&
+          (showModes ? (
             <details className="template-fold">
               <summary style={{ cursor: 'pointer', fontWeight: 600, fontSize: 13, color: 'var(--hw-accent)' }}>
                 Change starting templates
@@ -267,13 +322,7 @@ export function NewStudy({
             </details>
           ) : (
             templatePickers
-          )
-        ) : (
-          <p>
-            This study opens directly in <strong>{MODE_OPTIONS.find((m) => m.id === studyMode)?.name}</strong>. You can
-            enable additional modules (HAZOP, LOPA, P&amp;ID, Bowtie, Checklists, Risk Assessments) anytime in Project.
-          </p>
-        )}
+          ))}
 
         {showModes && (
           <fieldset className="encrypt-section">

@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { summarize } from '../study/lopa';
 import type { Entries, Index } from '../study/model';
+import { isComplete } from '../study/progress';
 import * as P from './projects';
-import { fileName, health } from '../study/recent';
+import { fileName, health, howFar, tally } from '../study/recent';
 import { BufferedInput, BufferedTextarea } from '../shared/BufferedInput';
 import { Button } from '../shared/ui';
 import './projects.scss';
@@ -29,7 +29,7 @@ const META = [
 
 const badgeOf = (st: P.ProjectRollup['status'], g: number) =>
   st === 'gaps' ? [`${g} LOPA ${g === 1 ? 'gap' : 'gaps'}`, 'warn']
-  : st === 'complete' ? ['All targets met', 'success'] : st === 'empty' ? ['New project', 'neutral'] : ['In progress', 'info'];
+  : st === 'complete' ? ['All done', 'success'] : st === 'empty' ? ['New project', 'neutral'] : ['In progress', 'info'];
 
 const Badge = ({ l, t }: { l: string; t: string }) => <span className={`project-badge tone-${t}`}>{l}</span>;
 const Section = ({ t, sub, act, children }: { t: string; sub: string; act?: ReactNode; children: ReactNode }) => (
@@ -71,21 +71,13 @@ export function ProjectsScreen(p: ProjectsScreenProps) {
   const effectiveStudies = useMemo<P.ProjectStudyRef[]>(() => {
     const base = sel?.studies ?? [];
     if (!live || !p.entries || !p.index) return base;
-    const lopaSheets = summarize(p.entries, p.index);
-    const met = lopaSheets.filter((s) => s.verdict.state === 'met').length;
-    const short = lopaSheets.filter((s) => s.verdict.state === 'short').length;
-    const check = lopaSheets.filter((s) => s.verdict.state === 'check').length;
     const livePath = p.currentStudyPath || '__current__';
     const liveRef: P.ProjectStudyRef = {
       path: livePath,
       title: cfg.projectName || (p.currentStudyPath ? fileName(p.currentStudyPath) : 'Current study'),
       studyMode: cfg.studyMode,
       updatedAt: new Date().toISOString(),
-      nodes: p.index.nodes.length,
-      sheets: lopaSheets.length,
-      met,
-      short,
-      check,
+      ...tally(p.entries, p.index),
       openActions: p.index.items.recommendation.length,
     };
     const rest = p.currentStudyPath ? base.filter((s) => s.path !== p.currentStudyPath) : base;
@@ -118,9 +110,11 @@ export function ProjectsScreen(p: ProjectsScreenProps) {
 
   const activeMods = P.MODULE_CATALOG.filter((m) => cfg.enabledModules[m.key]), [bLbl, bTone] = badgeOf(r.status, r.totalShort);
   const stats = [
-    [r.studyCount, r.studyCount === 1 ? 'Study' : 'Studies', ''], [r.totalNodes, 'HAZOP Nodes', ''], [r.totalSheets, 'LOPA Sheets', ''],
+    ...r.progress.map((c) => [`${c.done} of ${c.total}`, c.unit, isComplete(c) ? ' is-success' : ''] as const),
+    ...(r.totalSheets ? [[`${r.totalMet} of ${r.totalSheets}`, r.totalSheets === 1 ? 'LOPA sheet met' : 'LOPA sheets met', r.totalMet === r.totalSheets ? ' is-success' : ''] as const] : []),
+    ...(r.totalShort ? [[r.totalShort, r.totalShort === 1 ? 'LOPA gap' : 'LOPA gaps', ' is-warn'] as const] : []),
+    [r.studyCount, r.studyCount === 1 ? 'Study' : 'Studies', ''], [r.totalNodes, r.totalNodes === 1 ? 'HAZOP node' : 'HAZOP nodes', ''],
     [r.totalOpenActions, 'Recommendations', ''],
-    [r.totalShort > 0 ? `${r.totalShort} gaps` : `${r.completionPct}%`, r.totalShort > 0 ? 'LOPA Gaps' : 'Targets Met', r.totalShort > 0 ? ' is-warn' : r.totalMet > 0 ? ' is-success' : ''],
     ...(r.totalCheck ? [[r.totalCheck, 'LOPA Independence Checks', ' is-warn'] as const] : []),
     [r.linkedFileCount, 'Linked Files', ''],
   ] as const;
@@ -184,7 +178,7 @@ export function ProjectsScreen(p: ProjectsScreenProps) {
           <Section t={`Studies in This Project (${sel.studies.length})`} sub="Open linked .hazw studies.">
             {!sel.studies.length ? <p className="projects-subtitle">No studies attached yet.</p> : <div className="linked-items-list">{sel.studies.map((s) => {
               const h = health(s), cur = Boolean(p.currentStudyPath && p.currentStudyPath === s.path);
-              return <Row key={s.path} t={s.title} b={<>{cur && <Badge l="Open" t="info" />}<Badge l={h.label} t={h.tone} /></>} path={`${s.nodes} nodes · ${s.sheets} LOPA · ${s.path}`} open={p.onOpenStudy && !cur ? () => p.onOpenStudy?.(s.path) : undefined} rm={() => { P.removeStudyFromProject(sel.id, s.path); setProjects(P.loadProjects()); }} />;
+              return <Row key={s.path} t={s.title} b={<>{cur && <Badge l="Open" t="info" />}{h && <Badge l={h.label} t={h.tone} />}</>} path={[howFar(s), s.path].filter(Boolean).join(' · ')} open={p.onOpenStudy && !cur ? () => p.onOpenStudy?.(s.path) : undefined} rm={() => { P.removeStudyFromProject(sel.id, s.path); setProjects(P.loadProjects()); }} />;
             })}</div>}
           </Section>
         )}

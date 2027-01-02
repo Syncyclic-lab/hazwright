@@ -616,6 +616,9 @@ select.choice-box:focus-visible {
   &.ok {
     color: var(--hw-success);
   }
+  &.none {
+    color: var(--hw-ink-2);
+  }
 }
 
 .tree-list .tree-deviation.resolved::before {

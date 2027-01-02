@@ -11,6 +11,7 @@ import {
   computePrepReadiness,
   editPrepAction,
   logPsiGapAction,
+  markReadyAction,
   PREP_NODE_CONDITIONS_KEY,
   PREP_NODE_PID_KEY,
   prepNodeField,
@@ -754,27 +755,45 @@ export function PrepWorkTab({ entries, send, change, onOpenPidStudio }: PrepWork
       <SettingsGroup title="6. Ready-to-meet checklist">
         <SettingsExpander
           title="Pre-PHA gate checklist"
-          about="Verify every pre-work item is complete before bringing the team into the room."
+          about="What should be in place before the team meets. Hazwright checks what it can from the study."
           state={`${readiness.readyDone}/${readiness.readyTotal} (${readiness.percent}%)`}
           open
         >
           <ul className="prep-ready-list">
-            {prep.readyChecklist.map((item) => (
-              <li key={item.id}>
-                <label className="tick">
-                  <input
-                    type="checkbox"
-                    aria-label={item.label}
-                    checked={item.done}
-                    onChange={(e) => {
-                      const done = e.target.checked;
-                      patchPrep((p) => ({ readyChecklist: p.readyChecklist.map((x) => (x.id === item.id ? { ...x, done } : x)) }));
-                    }}
-                  />
-                  <span className={item.done ? 'prep-done-text' : undefined}>{item.label}</span>
-                </label>
-              </li>
-            ))}
+            {readiness.ready.map((item) => {
+              const mark = (done: boolean) => change((latest) => markReadyAction(latest, item.id, done));
+              const words = <span className={item.ready ? 'prep-done-text' : undefined}>{item.label}</span>;
+              return (
+                <li key={item.id}>
+                  {item.missing === null ? (
+                    <label className="tick">
+                      <input type="checkbox" aria-label={item.label} checked={item.ready !== null} onChange={(e) => mark(e.target.checked)} />
+                      {words}
+                    </label>
+                  ) : (
+                    <>
+                      <span className="prep-ready-state" aria-hidden="true">
+                        {item.ready ? '✓' : '○'}
+                      </span>
+                      {words}
+                      {!item.ready && <span className="prep-ready-missing">{item.missing}</span>}
+                    </>
+                  )}
+                  {item.ready === 'study' && <span className="prep-muted">Ready</span>}
+                  {item.ready === 'hand' && (
+                    <span className="prep-muted">Marked ready by hand{item.missing ? `. ${item.missing}` : ''}</span>
+                  )}
+                  {item.missing && (
+                    <Button
+                      aria-label={`${item.ready ? 'Take the mark off' : 'Mark ready anyway'}: ${item.label}`}
+                      onClick={() => mark(!item.ready)}
+                    >
+                      {item.ready ? 'Take the mark off' : 'Mark ready anyway'}
+                    </Button>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </SettingsExpander>
       </SettingsGroup>

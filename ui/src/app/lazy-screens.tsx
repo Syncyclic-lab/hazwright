@@ -41,7 +41,7 @@ export const LazyMethodologyScreen = lazy(async () => {
   ]);
   return {
     default: ({ entries, open, restored, onDraft, onUpdate }: {
-      entries: Entries; open?: { assessmentId?: string; groupId?: string } | null; restored: Draft | null; onDraft: (cell: string, text: string | null) => void;
+      entries: Entries; open?: { assessmentId?: string; groupId?: string; cell?: string } | null; restored: Draft | null; onDraft: (cell: string, text: string | null) => void;
       onUpdate: (build: (cur: Entries) => string) => void;
     }) => {
       const data = useMemo(() => methodologiesOf(entries), [entries]);
@@ -51,6 +51,7 @@ export const LazyMethodologyScreen = lazy(async () => {
           data={data}
           initialAssessmentId={open?.assessmentId}
           initialGroupId={open?.groupId}
+          initialCell={open?.cell}
           restored={restored}
           onDraft={onDraft}
           onEdit={(e) => onUpdate((cur) => JSON.stringify(applyMethodologyEdit(methodologiesOf(cur), e)))}

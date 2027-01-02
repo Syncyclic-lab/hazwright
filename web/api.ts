@@ -149,10 +149,11 @@ export const api: (typeof windows)['api'] = {
     throw 'Importing works only in the Windows program.';
   },
   pickNewFile: async (suggested) => {
-    if (suggested !== 'New study.hazw') {
+    // Every other name offered is for a copy. A new study can have any name.
+    if (/ (export|encrypted|recovered|update)\.hazw$/.test(suggested)) {
       throw 'Saving a copy to a file works only in the Windows program.';
     }
-    const name = await ask('Name the new study. It replaces the one kept on this phone.', 'New study');
+    const name = await ask('Name the new study. It replaces the one kept on this phone.', suggested.replace(/\.hazw$/, ''));
     return name?.trim() ? `${name.trim()}.hazw` : null;
   },
   saveSetup: async () => {},

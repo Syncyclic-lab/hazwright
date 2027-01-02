@@ -88,7 +88,7 @@ export function DailyWrapUp({ open, data, entries, studyTitle, initialDate, onCl
           <>
             <div className="wrapup-kpis">
               {([
-                [s.touchedNodes.length, 'Nodes Reviewed', ''],
+                [s.touchedNodes.length, 'Nodes worked on', ''],
                 [s.highRiskFindings.length, 'High-Risk Findings', s.highRiskFindings.length ? ' danger' : ''],
                 [s.openRecommendations.length, 'Open Recommendations', ''],
                 [s.openPsiGaps.length, 'Open PSI Gaps', s.openPsiGaps.length ? ' warn' : ''],
@@ -105,17 +105,17 @@ export function DailyWrapUp({ open, data, entries, studyTitle, initialDate, onCl
             )}
 
             <section className="wrapup-section">
-              <h3>Nodes Reviewed ({s.touchedNodes.length})</h3>
+              <h3>Nodes worked on ({s.touchedNodes.length})</h3>
               {!s.touchedNodes.length ? (
-                <p className="wrapup-empty">No nodes were reviewed in a session on {s.date}. Start a session to record who reviewed each node.</p>
+                <p className="wrapup-empty">No nodes were worked on in a session on {s.date}. Start a session to record who was present for each node.</p>
               ) : (
                 <table className="wrapup-table">
-                  <thead><tr><th>Node</th><th>Design Intent</th><th>Deviations</th><th>Causes &amp; Consequences</th></tr></thead>
+                  <thead><tr><th>Node</th><th>Design Intent</th><th>Progress</th><th>Causes &amp; Consequences</th></tr></thead>
                   <tbody>
                     {s.touchedNodes.map((n) => (
                       <tr key={n.id}>
                         <td>{onSelectNode ? <button type="button" className="wrapup-link-btn" onClick={() => { onSelectNode(n.id); onClose(); }}>Node {n.number}: {n.name}</button> : <strong>Node {n.number}: {n.name}</strong>}</td>
-                        <td>{n.intent || '—'}</td><td>{n.deviationCount}</td><td>{causeCountLabel(n.causeCount, n.scenarioCount)}</td>
+                        <td>{n.intent || '—'}</td><td>{n.progress}</td><td>{causeCountLabel(n.causeCount, n.scenarioCount)}</td>
                       </tr>
                     ))}
                   </tbody>

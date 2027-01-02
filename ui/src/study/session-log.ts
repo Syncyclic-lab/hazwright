@@ -1,5 +1,7 @@
 import { newId } from './columns';
 import { buildIndex, causeCountLabel, linkedItems, type Entries, type Entry } from './model';
+import { setupOf } from './hazop';
+import { measureOf, progressOf, progressSentence } from './progress';
 import { detailsOf } from './report';
 import { matrixOf, ratingOf, ratingText, type Matrix, type RiskLevel } from './risk';
 import { deviationCounts, walkDeviation } from './study-walk';
@@ -340,7 +342,7 @@ export function formatParkingLotAppendix(data: SessionLogData, entries: Entries)
   ].join('\n');
 }
 
-export type WrapUpTouchedNode = { id: string; number: number; name: string; intent: string; deviationCount: number; causeCount: number; scenarioCount: number };
+export type WrapUpTouchedNode = { id: string; number: number; name: string; intent: string; /** "2 of 12 deviations done", by the measure the team chose. */ progress: string; causeCount: number; scenarioCount: number };
 export type WrapUpRiskFinding = { causeId: string; ref: string; nodeId: string; nodeName: string; deviationName: string; cause: string; consequence: string; riskName: string; riskCode: string; riskColor: string; stageName: string; isResidual: boolean };
 export type WrapUpRecommendation = { itemId: string; ref: string; text: string; nodeNames: string[]; causeRefs: string[]; owner?: string; status?: string };
 export type WrapUpPsiGap = ParkingLotItem & { nodeName?: string };
@@ -353,7 +355,7 @@ const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 export function buildDailyWrapUp(data: SessionLogData, entries: Entries, date?: string, studyTitle?: string): DailyWrapUpSummary {
   const dt = date?.trim() || getActiveSession(data)?.date || (data.sessions.length ? data.sessions[data.sessions.length - 1].date : formatLocalDate());
   const title = studyTitle?.trim() || detailsOf(entries).title?.trim() || 'PHA / HAZOP Study';
-  const idx = buildIndex(entries), mat = matrixOf(entries);
+  const idx = buildIndex(entries), mat = matrixOf(entries), measure = measureOf(setupOf(entries));
   const sessions = data.sessions.filter((s) => s.date === dt), tIds = new Set<string>(sessions.flatMap((s) => s.touchedNodeIds));
   const nNum = new Map<string, number>(), nName = new Map<string, string>();
   idx.nodes.forEach((n, i) => { nNum.set(n.id, i + 1); nName.set(n.id, n.text || `Node ${i + 1}`); });
@@ -366,7 +368,7 @@ export function buildDailyWrapUp(data: SessionLogData, entries: Entries, date?: 
       causeCount += c.causes;
       scenarioCount += c.consequences;
     }
-    return { id: n.id, number: nNum.get(n.id) ?? 0, name: nName.get(n.id) ?? n.text, intent: n.detail, deviationCount: ds.length, causeCount, scenarioCount };
+    return { id: n.id, number: nNum.get(n.id) ?? 0, name: nName.get(n.id) ?? n.text, intent: n.detail, progress: measure.by === 'hidden' ? `${ds.length} ${ds.length === 1 ? 'deviation' : 'deviations'}` : progressSentence(progressOf(idx, ds, measure), measure), causeCount, scenarioCount };
   });
 
   const scope = tIds.size ? tIds : new Set(idx.nodes.map((n) => n.id));
@@ -410,9 +412,9 @@ export function buildDailyWrapUp(data: SessionLogData, entries: Entries, date?: 
 
   const markdown = [
     `# Daily summary: ${title}`, `**Date:** ${dt}`, '', '## Executive Summary',
-    `- **Sessions Held:** ${sessStr}`, `- **Nodes Reviewed Today:** ${touchedNodes.length}`, `- **Active High-Risk Findings:** ${highRiskFindings.length}`, `- **Open Recommendations:** ${recs.length}`, `- **Open PSI Gaps:** ${psi.length} (${openCnt} total open parking lot items)`, '',
+    `- **Sessions Held:** ${sessStr}`, `- **Nodes worked on:** ${touchedNodes.length}`, `- **Active High-Risk Findings:** ${highRiskFindings.length}`, `- **Open Recommendations:** ${recs.length}`, `- **Open PSI Gaps:** ${psi.length} (${openCnt} total open parking lot items)`, '',
     ...(warns.length ? ['## OSHA 29 CFR 1910.119(e)(4) Attendance Alerts', '', ...warns.map((w) => `- **${w.nodeName}:** Missing ${w.missing.join(', ')} representation.`), ''] : []),
-    '## Nodes Reviewed Today', '', ...(touchedNodes.length ? [...mdTbl(['Node', 'Design Intent', 'Deviations', 'Causes & Consequences'], touchedNodes.map((n) => [`Node ${n.number}: ${n.name}`, n.intent || '—', String(n.deviationCount), causeCountLabel(n.causeCount, n.scenarioCount)])), ''] : ['_No nodes were reviewed in a session on this date._', '']),
+    '## Nodes worked on', '', ...(touchedNodes.length ? [...mdTbl(['Node', 'Design Intent', 'Progress', 'Causes & Consequences'], touchedNodes.map((n) => [`Node ${n.number}: ${n.name}`, n.intent || '—', n.progress, causeCountLabel(n.causeCount, n.scenarioCount)])), ''] : ['_No nodes were worked on in a session on this date._', '']),
     '## Active High-Risk Findings', '', ...(highRiskFindings.length ? [...mdTbl(['Ref', 'Node', 'Deviation', 'Cause', 'Consequence', 'Risk Rating'], highRiskFindings.map((f) => [f.ref, f.nodeName, f.deviationName, f.cause, f.consequence, `${f.riskCode} (${f.stageName})`])), ''] : ['_No active High-Risk scenarios identified in scope._', '']),
     '## Open Recommendations', '', ...(recs.length ? [...recs.map((r) => { const m = [r.nodeNames.join(', '), r.owner ? `Owner: ${r.owner}` : ''].filter(Boolean).join(' · '); return `- **${r.ref}:** ${r.text}${m ? ` _(${m})_` : ''}`; }), ''] : ['_No open recommendations in scope._', '']),
     '## Open PSI Gaps', '', ...(psi.length ? psi.map((g) => `- **${g.title}** (${g.nodeName ?? 'Study-wide'} · ${g.owner ? `Owner: ${g.owner}` : 'Unassigned'})${g.detail ? ` — ${g.detail}` : ''}`) : ['_No open Process Safety Information (PSI) gaps._']),
@@ -420,22 +422,22 @@ export function buildDailyWrapUp(data: SessionLogData, entries: Entries, date?: 
 
   const emailText = [
     `Subject: Daily summary: ${title} (${dt})`, '', 'Team,', '', `Here is the daily summary of ${dt} for ${title}:`, '', 'SUMMARY',
-    `  Sessions:             ${sessStr}`, `  Nodes Reviewed Today: ${touchedNodes.length}`, `  High-Risk Findings:   ${highRiskFindings.length}`, `  Open Recommendations: ${recs.length}`, `  Open PSI Gaps:        ${psi.length}`, '',
+    `  Sessions:             ${sessStr}`, `  Nodes worked on:      ${touchedNodes.length}`, `  High-Risk Findings:   ${highRiskFindings.length}`, `  Open Recommendations: ${recs.length}`, `  Open PSI Gaps:        ${psi.length}`, '',
     ...(warns.length ? ['OSHA 29 CFR 1910.119(e)(4) ATTENDANCE ALERTS', ...warns.map((w) => `  ! ${w.nodeName}: Missing ${w.missing.join(', ')}`), ''] : []),
-    'NODES REVIEWED TODAY', ...(touchedNodes.length ? touchedNodes.map((n) => `  - Node ${n.number}: ${n.name} (${n.deviationCount} deviations, ${causeCountLabel(n.causeCount, n.scenarioCount)})`) : ['  (None on this date)']), '',
+    'NODES WORKED ON', ...(touchedNodes.length ? touchedNodes.map((n) => `  - Node ${n.number}: ${n.name} (${n.progress}, ${causeCountLabel(n.causeCount, n.scenarioCount)})`) : ['  (None on this date)']), '',
     'HIGH-RISK FINDINGS', ...(highRiskFindings.length ? highRiskFindings.flatMap((f) => [`  - [${f.ref}] ${f.nodeName} / ${f.deviationName}: ${f.cause}`, `      Consequence: ${f.consequence}`, `      Rating: ${f.riskCode} (${f.stageName})`]) : ['  (None in scope)']), '',
     'OPEN RECOMMENDATIONS', ...(recs.length ? recs.map((r) => `  - ${r.ref}: ${r.text} [${r.nodeNames.join(', ')}${r.owner ? `; Owner: ${r.owner}` : ''}]`) : ['  (None in scope)']), '',
     'OPEN PSI GAPS', ...(psi.length ? psi.flatMap((g) => [`  - ${g.title} [${g.nodeName ?? 'Study-wide'}; Owner: ${g.owner || 'Unassigned'}]`, ...(g.detail ? [`      ${g.detail}`] : [])]) : ['  (None open)']), '',
     'Generated by Hazwright PHA Workshop Suite.',
   ].join('\n');
 
-  const hN = !touchedNodes.length ? '<p class="muted">No nodes were reviewed in a session on this date.</p>' : `<table><thead><tr><th>Node</th><th>Design Intent</th><th>Deviations</th><th>Causes &amp; Consequences</th></tr></thead><tbody>${touchedNodes.map((n) => `<tr><td><strong>Node ${n.number}: ${esc(n.name)}</strong></td><td>${esc(n.intent || '—')}</td><td>${n.deviationCount}</td><td>${esc(causeCountLabel(n.causeCount, n.scenarioCount))}</td></tr>`).join('')}</tbody></table>`;
+  const hN = !touchedNodes.length ? '<p class="muted">No nodes were worked on in a session on this date.</p>' : `<table><thead><tr><th>Node</th><th>Design Intent</th><th>Progress</th><th>Causes &amp; Consequences</th></tr></thead><tbody>${touchedNodes.map((n) => `<tr><td><strong>Node ${n.number}: ${esc(n.name)}</strong></td><td>${esc(n.intent || '—')}</td><td>${esc(n.progress)}</td><td>${esc(causeCountLabel(n.causeCount, n.scenarioCount))}</td></tr>`).join('')}</tbody></table>`;
   const hR = !highRiskFindings.length ? '<p class="muted">No active High-Risk scenarios identified in scope.</p>' : `<table><thead><tr><th>Ref</th><th>Node / Deviation</th><th>Cause &amp; Consequence</th><th>Risk</th></tr></thead><tbody>${highRiskFindings.map((f) => `<tr><td><code>${esc(f.ref)}</code></td><td><strong>${esc(f.nodeName)}</strong><br/>${esc(f.deviationName)}</td><td>${esc(f.cause)}<br/><span class="muted">${esc(f.consequence)}</span></td><td><span class="badge" style="background:${esc(f.riskColor)};color:#fff">${esc(f.riskCode)}</span><br/><small>${esc(f.stageName)}</small></td></tr>`).join('')}</tbody></table>`;
   const hO = !recs.length ? '<p class="muted">No open recommendations in scope.</p>' : `<ul>${recs.map((r) => `<li><strong>${esc(r.ref)}:</strong> ${esc(r.text)} <span class="muted">(${esc(r.nodeNames.join(', '))}${r.owner ? ` · Owner: ${esc(r.owner)}` : ''})</span></li>`).join('')}</ul>`;
   const hP = !psi.length ? '<p class="muted">No open PSI gaps.</p>' : `<ul>${psi.map((g) => `<li><strong>${esc(g.title)}</strong> <span class="muted">(${esc(g.nodeName ?? 'Study-wide')} · Owner: ${esc(g.owner || 'Unassigned')})</span>${g.detail ? `<br/><span class="muted">${esc(g.detail)}</span>` : ''}</li>`).join('')}</ul>`;
   const hW = warns.length ? `<div class="alert"><strong>OSHA 29 CFR 1910.119(e)(4) Representation Alerts:</strong><ul>${warns.map((w) => `<li><strong>${esc(w.nodeName)}:</strong> Missing ${esc(w.missing.join(', '))}</li>`).join('')}</ul></div>` : '';
   const kpi = (v: number, l: string) => `<div class="kpi"><strong>${v}</strong><span>${l}</span></div>`;
-  const printableHtml = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"/><title>Daily summary: ${esc(title)} (${esc(dt)})</title><style>body{font-family:'Segoe UI',system-ui,sans-serif;color:#18212d;margin:32px;line-height:1.45}h1{font-size:20px;margin:0 0 4px}h2{font-size:14px;text-transform:uppercase;letter-spacing:.04em;color:#4a5567;margin:22px 0 8px;border-bottom:1px solid #dde4ed;padding-bottom:4px}.meta{color:#4a5567;font-size:13px;margin-bottom:16px}.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:16px}.kpi{border:1px solid #dde4ed;border-radius:6px;padding:10px 12px;background:#f6f8fb}.kpi strong{display:block;font-size:20px}.kpi span,.muted{font-size:12px;color:#4a5567}.alert{border:1px solid #92400e;background:#fef3c7;color:#92400e;padding:10px 14px;border-radius:6px;margin-bottom:16px;font-size:13px}table{width:100%;border-collapse:collapse;font-size:13px}th,td{border:1px solid #dde4ed;padding:6px 8px;text-align:left;vertical-align:top}th{background:#f6f8fb;font-weight:600}ul{padding-left:20px;font-size:13px}li{margin-bottom:6px}.badge{display:inline-block;padding:2px 6px;border-radius:4px;font-weight:600;font-size:12px}@media print{body{margin:16px}}</style></head><body><h1>Daily summary: ${esc(title)}</h1><div class="meta">Date: <strong>${esc(dt)}</strong> · Sessions: ${esc(sessions.map((x) => x.label).join(', ') || 'None logged')}</div><div class="kpis">${kpi(touchedNodes.length, 'Nodes Reviewed')}${kpi(highRiskFindings.length, 'High-Risk Findings')}${kpi(recs.length, 'Open Recommendations')}${kpi(psi.length, 'Open PSI Gaps')}</div>${hW}<h2>Nodes Reviewed Today</h2>${hN}<h2>Active High-Risk Findings</h2>${hR}<h2>Open Recommendations</h2>${hO}<h2>Open PSI Gaps</h2>${hP}</body></html>`;
+  const printableHtml = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"/><title>Daily summary: ${esc(title)} (${esc(dt)})</title><style>body{font-family:'Segoe UI',system-ui,sans-serif;color:#18212d;margin:32px;line-height:1.45}h1{font-size:20px;margin:0 0 4px}h2{font-size:14px;text-transform:uppercase;letter-spacing:.04em;color:#4a5567;margin:22px 0 8px;border-bottom:1px solid #dde4ed;padding-bottom:4px}.meta{color:#4a5567;font-size:13px;margin-bottom:16px}.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:16px}.kpi{border:1px solid #dde4ed;border-radius:6px;padding:10px 12px;background:#f6f8fb}.kpi strong{display:block;font-size:20px}.kpi span,.muted{font-size:12px;color:#4a5567}.alert{border:1px solid #92400e;background:#fef3c7;color:#92400e;padding:10px 14px;border-radius:6px;margin-bottom:16px;font-size:13px}table{width:100%;border-collapse:collapse;font-size:13px}th,td{border:1px solid #dde4ed;padding:6px 8px;text-align:left;vertical-align:top}th{background:#f6f8fb;font-weight:600}ul{padding-left:20px;font-size:13px}li{margin-bottom:6px}.badge{display:inline-block;padding:2px 6px;border-radius:4px;font-weight:600;font-size:12px}@media print{body{margin:16px}}</style></head><body><h1>Daily summary: ${esc(title)}</h1><div class="meta">Date: <strong>${esc(dt)}</strong> · Sessions: ${esc(sessions.map((x) => x.label).join(', ') || 'None logged')}</div><div class="kpis">${kpi(touchedNodes.length, 'Nodes worked on')}${kpi(highRiskFindings.length, 'High-Risk Findings')}${kpi(recs.length, 'Open Recommendations')}${kpi(psi.length, 'Open PSI Gaps')}</div>${hW}<h2>Nodes worked on</h2>${hN}<h2>Active High-Risk Findings</h2>${hR}<h2>Open Recommendations</h2>${hO}<h2>Open PSI Gaps</h2>${hP}</body></html>`;
 
   return { date: dt, studyTitle: title, sessions, touchedNodes, highRiskFindings, openRecommendations: recs, openPsiGaps: psi, openParkingLotCount: openCnt, attendanceWarnings: warns, markdown, emailText, printableHtml };
 }

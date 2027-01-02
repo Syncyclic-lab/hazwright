@@ -56,6 +56,8 @@ type Props = {
   focus: (cell: string) => void;
   onCause: (node: string, deviation: string) => void;
   onSetup: () => void;
+  /** Without a HAZOP in the study, nothing here speaks of HAZOP causes. */
+  hazopOn: boolean;
   tagCatalog?: TagCatalogEntry[];
   onOpenBowtieFromLopa?: (sheetId: string) => void;
 };
@@ -93,6 +95,7 @@ export function Lopa(props: Props) {
       })),
     [entries, index],
   );
+  const hazop = props.hazopOn || causes.length > 0;
 
   return (
     <div className="body">
@@ -101,18 +104,20 @@ export function Lopa(props: Props) {
           <Button kind="primary" onClick={() => add(null)}>
             New LOPA sheet
           </Button>
-          <label>
-            Or start from a HAZOP cause
-            <select value="" disabled={!causes.length} onChange={(e) => e.target.value && add(e.target.value)}>
-              <option value="">{causes.length ? 'Choose a cause…' : 'No causes written yet'}</option>
-              {causes.map((cause) => (
-                <option key={cause.id} value={cause.id}>
-                  {cause.label}
-                  {started.has(cause.id) ? ' (has a sheet)' : ''}
-                </option>
-              ))}
-            </select>
-          </label>
+          {hazop && (
+            <label>
+              Or start from a HAZOP cause
+              <select value="" disabled={!causes.length} onChange={(e) => e.target.value && add(e.target.value)}>
+                <option value="">{causes.length ? 'Choose a cause…' : 'No causes written yet'}</option>
+                {causes.map((cause) => (
+                  <option key={cause.id} value={cause.id}>
+                    {cause.label}
+                    {started.has(cause.id) ? ' (has a sheet)' : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
         </div>
         <h2>Sheets{sheets.length > 0 && `: target met on ${met} of ${sheets.length}`}</h2>
         {sheets.map(({ sheet, verdict }, i) => {
@@ -141,6 +146,7 @@ export function Lopa(props: Props) {
           <SheetView
             key={current.sheet.id}
             {...props}
+            hazopOn={hazop}
             setup={setup}
             sheet={current.sheet}
             input={current.input}
@@ -157,7 +163,7 @@ export function Lopa(props: Props) {
               A LOPA sheet checks one serious consequence: how often its cause happens, what stands in the way, and
               whether that is enough.
             </p>
-            <p>Start a blank sheet, or choose a HAZOP cause on the left to carry its words and safeguards over.</p>
+            {hazop && <p>Start a blank sheet, or choose a HAZOP cause on the left to carry its words and safeguards over.</p>}
             <Button kind="primary" onClick={() => add(null)}>
               New LOPA sheet
             </Button>
@@ -365,7 +371,7 @@ function SheetView(props: SheetProps) {
           <div className="lopa-name">
             {text(sheet, 'Sheet title')}
             {label.name !== sheet.text.trim() && <p className="what">{label.name}</p>}
-            <p>{from ? `From HAZOP: ${from.node.text} › ${from.deviation.text}` : 'Not linked to a HAZOP cause'}</p>
+            {(from || props.hazopOn) && <p>{from ? `From HAZOP: ${from.node.text} › ${from.deviation.text}` : 'Not linked to a HAZOP cause'}</p>}
           </div>
           {from && <Button onClick={() => props.onCause(from.node.id, from.deviation.id)}>Go to HAZOP cause</Button>}
           {props.onOpenBowtieFromLopa && (

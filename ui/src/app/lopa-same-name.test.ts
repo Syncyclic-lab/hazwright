@@ -102,7 +102,7 @@ describe('two layers with the same name on one sheet', () => {
           onDraft: () => {},
           focus: () => {},
           onCause: () => {},
-          onSetup: () => {},
+          onSetup: () => {}, hazopOn: true,
         }),
       );
     const open = render([{ name: 'Alarm' }, { name: 'alarm' }]);

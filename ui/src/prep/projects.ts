@@ -1,7 +1,8 @@
 import { summarize } from '../study/lopa';
 import type { StudyMode } from '../study/study-mode';
 import type { Entries, Index } from '../study/model';
-import { fileName } from '../study/recent';
+import { fileName, isFinished, type Tally } from '../study/recent';
+import type { KeptCount } from '../study/progress';
 import type { Action } from '../study/api';
 import { saveProjectAction } from '../study/study-details';
 
@@ -22,9 +23,9 @@ export type ProjectEdit =
   | { change: 'updateLinkedFile'; id: string; patch: Partial<Omit<LinkedFile, 'id'>> } | { change: 'removeLinkedFile'; id: string }
   | { change: 'replace'; config: ProjectConfig };
 
-export type ProjectStudyRef = { path: string; title: string; studyMode: StudyMode; updatedAt: string; nodes: number; sheets: number; met: number; short: number; check?: number; openActions?: number };
+export type ProjectStudyRef = { path: string; title: string; studyMode: StudyMode; updatedAt: string; openActions?: number } & Tally;
 export type ProjectSummary = Omit<ProjectConfig, 'projectId'> & { id: string; studies: ProjectStudyRef[]; updatedAt: string };
-export type ProjectRollup = { studyCount: number; totalNodes: number; totalSheets: number; totalMet: number; totalShort: number; totalCheck?: number; totalIncomplete: number; totalOpenActions: number; linkedFileCount: number; completionPct: number; status: 'empty' | 'gaps' | 'complete' | 'in-progress' };
+export type ProjectRollup = { studyCount: number; totalNodes: number; totalSheets: number; totalMet: number; totalShort: number; totalCheck?: number; totalIncomplete: number; totalOpenActions: number; linkedFileCount: number; /** One for each thing counted, as studies can count deviations or rows. */ progress: KeptCount[]; status: 'empty' | 'gaps' | 'complete' | 'in-progress' };
 export type StorageLike = { getItem: (key: string) => string | null; setItem: (key: string, value: string) => void };
 export type StudyModeMeta = { id: StudyMode; label: string; description: string };
 export type ModuleMeta = { key: ModuleKey; label: string; description: string };
@@ -163,12 +164,15 @@ const samePath = (a: string, b: string) => normPath(a) === normPath(b);
 const EPOCH = new Date(0).toISOString(), nowIso = () => new Date().toISOString();
 const getStore = (s?: StorageLike): StorageLike | null => { if (s) return s; try { return typeof localStorage !== 'undefined' ? localStorage : null; } catch { return null; } };
 
+const normProgress = (raw: unknown): { progress?: KeptCount } =>
+  isObj(raw) ? { progress: { done: num(raw.done), total: num(raw.total), unit: str(raw.unit) } } : {};
+
 function normRef(raw: unknown): ProjectStudyRef | null {
   if (!isObj(raw) || !str(raw.path).trim()) return null;
   const path = str(raw.path), t = str(raw.title), oa = raw.openActions, check = num(raw.check);
   return {
     path, title: t.trim() ? t : fileName(path), studyMode: normMode(raw.studyMode), updatedAt: str(raw.updatedAt, EPOCH),
-    nodes: num(raw.nodes), sheets: num(raw.sheets), met: num(raw.met), short: num(raw.short), ...(check ? { check } : {}),
+    nodes: num(raw.nodes), sheets: num(raw.sheets), met: num(raw.met), short: num(raw.short), ...(check ? { check } : {}), ...normProgress(raw.progress),
     ...(typeof oa === 'number' && Number.isFinite(oa) ? { openActions: oa } : {}),
   };
 }
@@ -219,10 +223,17 @@ export const summaryFromConfig = ({ projectId, ...c }: ProjectConfig, studies: P
 
 export function projectProgressRollup(p: Pick<ProjectSummary, 'studies' | 'linkedFiles'>): ProjectRollup {
   const xs = p.studies ?? [], fc = (p.linkedFiles ?? []).length;
+  const progress: KeptCount[] = [];
   let n = 0, sh = 0, met = 0, short = 0, check = 0, acts = 0;
-  for (const s of xs) { n += s.nodes; sh += s.sheets; met += s.met; short += s.short; check += s.check ?? 0; acts += s.openActions ?? 0; }
-  const status: ProjectRollup['status'] = !xs.length && !fc ? 'empty' : short > 0 ? 'gaps' : sh > 0 && met === sh ? 'complete' : 'in-progress';
-  return { studyCount: xs.length, totalNodes: n, totalSheets: sh, totalMet: met, totalShort: short, ...(check ? { totalCheck: check } : {}), totalIncomplete: Math.max(0, sh - met - short - check), totalOpenActions: acts, linkedFileCount: fc, completionPct: sh > 0 ? Math.round((met / sh) * 100) : n > 0 ? 50 : 0, status };
+  for (const s of xs) {
+    n += s.nodes; sh += s.sheets; met += s.met; short += s.short; check += s.check ?? 0; acts += s.openActions ?? 0;
+    if (!s.progress?.unit || !s.progress.total) continue;
+    const at = progress.findIndex((p) => p.unit === s.progress!.unit), was = progress[at];
+    if (was) progress[at] = { ...was, done: was.done + s.progress.done, total: was.total + s.progress.total };
+    else progress.push(s.progress);
+  }
+  const status: ProjectRollup['status'] = !xs.length && !fc ? 'empty' : short > 0 ? 'gaps' : xs.length > 0 && xs.every(isFinished) ? 'complete' : 'in-progress';
+  return { studyCount: xs.length, totalNodes: n, totalSheets: sh, totalMet: met, totalShort: short, ...(check ? { totalCheck: check } : {}), totalIncomplete: Math.max(0, sh - met - short - check), totalOpenActions: acts, linkedFileCount: fc, progress, status };
 }
 
 export function studyCountsFromEntries(entries: Entries, index: Index): Partial<Record<ModuleKey, number>> {

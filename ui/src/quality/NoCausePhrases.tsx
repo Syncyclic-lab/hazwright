@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Button } from '../shared/ui';
-import { NO_CAUSE_PHRASES } from './quality-rules';
+import { NO_CAUSE_PHRASES } from '../study/no-cause';
 
 /** The phrases that mark a row as "we looked and found nothing", for the team to read and change. */
 export function NoCausePhrases({ phrases, skipped, onSave }: { phrases?: string[]; skipped: number; onSave: (next: string[] | undefined) => void }) {

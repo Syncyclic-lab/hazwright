@@ -531,7 +531,8 @@ describe('buildDailyWrapUp', () => {
     };
 
     const wrapUp = buildDailyWrapUp(data, study, '2026-05-14', 'Sub-row Study');
-    expect(wrapUp.touchedNodes[0]).toMatchObject({ causeCount: 3, scenarioCount: 5 });
+    expect(wrapUp.touchedNodes[0]).toMatchObject({ causeCount: 3, scenarioCount: 5, progress: '2 of 2 deviations done' });
+    for (const text of [wrapUp.markdown, wrapUp.emailText, wrapUp.printableHtml]) expect(text).toContain('2 of 2 deviations done');
     expect(wrapUp.markdown).toContain('3 causes, 5 consequences');
     expect(wrapUp.emailText).toContain('3 causes, 5 consequences');
     expect(wrapUp.printableHtml).toContain('3 causes, 5 consequences');
