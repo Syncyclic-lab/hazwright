@@ -9,6 +9,7 @@ import {
   asChance,
   asFrequency,
   causeOf,
+  checkAnswer,
   count,
   formatNumber,
   frequencyWords,
@@ -17,8 +18,8 @@ import {
   layerInput,
   notCounted,
   rowsOf,
-  scientific,
   setupOf,
+  sheetLabel,
   shortAnswer,
   shown,
   silFor,
@@ -27,6 +28,8 @@ import {
   times,
   unlisted,
   usualEventValues,
+  usualLayerAction,
+  written,
   type LibraryRow,
   type LopaInput,
   type LopaSetup,
@@ -111,19 +114,24 @@ export function Lopa(props: Props) {
             </select>
           </label>
         </div>
-        <h2>Sheets{sheets.length > 0 && `: ${met} of ${sheets.length} meet target`}</h2>
-        {sheets.map(({ sheet, verdict }, i) => (
-          <button
-            key={sheet.id}
-            className="lopa-link"
-            aria-current={sheet.id === current?.sheet.id || undefined}
-            onClick={() => props.onSheet(sheet.id)}
-          >
-            <small>{numberOf(i)}</small>
-            {sheet.text || '(untitled)'}
-            <span className={`pill ${verdict.state}`}>{shortAnswer(verdict)}</span>
-          </button>
-        ))}
+        <h2>Sheets{sheets.length > 0 && `: target met on ${met} of ${sheets.length}`}</h2>
+        {sheets.map(({ sheet, verdict }, i) => {
+          const label = sheetLabel(entries, sheet);
+          return (
+            <button
+              key={sheet.id}
+              className="lopa-link"
+              aria-current={sheet.id === current?.sheet.id || undefined}
+              title={[label.name, label.about].filter(Boolean).join('\n')}
+              onClick={() => props.onSheet(sheet.id)}
+            >
+              <small>{numberOf(i)}</small>
+              <span className="what">{label.name}</span>
+              {label.about && <small>{label.about}</small>}
+              <span className={`pill ${verdict.state}`}>{shortAnswer(verdict)}</span>
+            </button>
+          );
+        })}
         <div className="lopa-new">
           <Button onClick={props.onSetup}>LOPA setup</Button>
         </div>
@@ -190,6 +198,7 @@ function SheetView(props: SheetProps) {
   const modifiers = useMemo(() => rowsOf(index, sheet.id, 'modifier'), [index, sheet.id]);
   const layers = useMemo(() => rowsOf(index, sheet.id, 'layer'), [index, sheet.id]);
   const from = useMemo(() => causeOf(entries, sheet), [entries, sheet]);
+  const label = useMemo(() => sheetLabel(entries, sheet), [entries, sheet]);
   const missing = useMemo(() => unlisted(entries, index, sheet), [entries, index, sheet]);
   const warningsByLayer = useMemo(() => {
     const map = new Map<string, TagIndependenceWarning[]>();
@@ -211,8 +220,8 @@ function SheetView(props: SheetProps) {
 
   const usual = (value: number | null, isEvent = false) => {
     if (value === null) return '';
-    if (!byFactor) return ` (${formatNumber(value)})`;
-    return ` (${isEvent ? frequencyWords(value, 'factor') : `RRF ${shown(String(value), 'factor')}`})`;
+    if (!byFactor) return ` (${formatNumber(value, setup.looks)})`;
+    return ` (${isEvent ? frequencyWords(value, setup) : `RRF ${shown(String(value), 'factor')}`})`;
   };
   const checks = setup.requireChecks ? setup.checks : [];
   const spread = checks.length <= 5;
@@ -224,6 +233,7 @@ function SheetView(props: SheetProps) {
     commit: (text: string) => void,
     problem?: string,
     allowTags = true,
+    display?: string,
   ) => (
     <>
       <Cell
@@ -231,6 +241,7 @@ function SheetView(props: SheetProps) {
         cell={cell}
         label={label}
         value={value}
+        display={display}
         restored={props.restored?.cell === cell ? props.restored.text : undefined}
         tagCatalog={allowTags ? props.tagCatalog : undefined}
         preferredNodeId={from?.node.id}
@@ -250,7 +261,7 @@ function SheetView(props: SheetProps) {
     const value = entry.values[key] ?? '';
     const problem = value && valid(value) === null ? problemWith(valid, setup.numbers) : undefined;
     const commit = (next: string) => setValues(entry.id, { [key]: kept(next, latest.current.numbers) });
-    return field(`${entry.id}:${key}`, label, shown(value, setup.numbers), commit, problem, false);
+    return field(`${entry.id}:${key}`, label, shown(value, setup.numbers), commit, problem, false, written(value, setup));
   };
 
   const addRow = (kind: 'layer' | 'modifier', name: string, values: Record<string, string>) =>
@@ -299,17 +310,49 @@ function SheetView(props: SheetProps) {
     </span>
   );
 
-  const tick = (layer: Entry, check: { id: string; name: string }, inColumn: boolean) => (
-    <label>
-      <input
-        type="checkbox"
-        aria-label={check.name}
-        checked={Boolean(layer.values[KEY.check(check.id)])}
-        onChange={(e) => setValues(layer.id, { [KEY.check(check.id)]: e.target.checked ? 'yes' : '' })}
-      />
-      {inColumn && <span className="word">{layer.values[KEY.check(check.id)] ? 'Yes' : 'No'}</span>}
-      <span className={inColumn ? 'name in-column' : 'name'}>{check.name}</span>
-    </label>
+  /** One check on a layer. Yes is plain; No and no answer at all ask for attention. Pressing an answer again takes it back. */
+  const checkOf = (layer: Entry, check: { id: string; name: string }, inColumn: boolean) => {
+    const answer = checkAnswer(layer, check.id);
+    return (
+      <div className={`layer-check ${answer ?? 'open'}`} role="group" aria-label={check.name}>
+        <span className={inColumn ? 'name in-column' : 'name'}>{check.name}</span>
+        {(['yes', 'no'] as const).map((choice) => (
+          <button
+            type="button"
+            key={choice}
+            aria-pressed={answer === choice}
+            onClick={() => setValues(layer.id, { [KEY.check(check.id)]: answer === choice ? '' : choice })}
+          >
+            {choice === 'yes' ? 'Yes' : 'No'}
+          </button>
+        ))}
+        {answer === null && <small>Not answered</small>}
+      </div>
+    );
+  };
+
+  const usualPfd = (layer: Entry, at: number) => (
+    <select
+      className="usual"
+      aria-label={`Use a usual value for layer ${at + 1}`}
+      value=""
+      onChange={(e) => {
+        const row = setup.layers.find((r) => r.id === e.target.value);
+        if (row) send(usualLayerAction(layer, { name: row.name, value: stored(row.value) }));
+        else if (e.target.value) props.focus(`${layer.id}:${KEY.pfd}`);
+      }}
+    >
+      <option value="">Use a usual value…</option>
+      {setup.layers
+        .filter((row) => row.value !== null)
+        .map((row) => (
+          <option key={row.id} value={row.id}>
+            {row.name}
+            {usual(row.value)}
+          </option>
+        ))}
+      <option value="blank">Type my own</option>
+    </select>
   );
 
   const customCols = setup.columns.filter((c) => !c.hidden);
@@ -321,7 +364,8 @@ function SheetView(props: SheetProps) {
           <span className="lopa-number">{props.number}</span>
           <div className="lopa-name">
             {text(sheet, 'Sheet title')}
-            <p>{from ? `From HAZOP: ${from.node.text} › ${from.deviation.text}${from.consequence ? ` · ${from.consequence}` : ''}` : 'Not linked to a HAZOP cause'}</p>
+            {label.name !== sheet.text.trim() && <p className="what">{label.name}</p>}
+            <p>{from ? `From HAZOP: ${from.node.text} › ${from.deviation.text}` : 'Not linked to a HAZOP cause'}</p>
           </div>
           {from && <Button onClick={() => props.onCause(from.node.id, from.deviation.id)}>Go to HAZOP cause</Button>}
           {props.onOpenBowtieFromLopa && (
@@ -568,18 +612,21 @@ function SheetView(props: SheetProps) {
                         </div>
                       )}
                     </td>
-                    <td data-title={words.pfd}>{number(layer, KEY.pfd, words.pfd, asChance)}</td>
+                    <td data-title={words.pfd}>
+                      {number(layer, KEY.pfd, words.pfd, asChance)}
+                      {usualPfd(layer, i)}
+                    </td>
                     {checks.length > 0 &&
                       (spread ? (
                         checks.map((check) => (
                           <td key={check.id} className="check">
-                            {tick(layer, check, true)}
+                            {checkOf(layer, check, true)}
                           </td>
                         ))
                       ) : (
                         <td className="check many">
                           {checks.map((c) => (
-                            <div key={c.id}>{tick(layer, c, false)}</div>
+                            <div key={c.id}>{checkOf(layer, c, false)}</div>
                           ))}
                         </td>
                       ))}
@@ -674,9 +721,9 @@ function Equation({ input, setup, verdict, event, severity }: EquationProps) {
   const byFactor = setup.numbers === 'factor';
   const often = (value: number | null) => {
     if (value === null) return '—';
-    return byFactor ? frequencyWords(value, 'factor') : `${scientific(value)} /yr`;
+    return byFactor ? frequencyWords(value, setup) : `${formatNumber(value, setup.looks)} /yr`;
   };
-  const part = (product: number) => (byFactor ? count(1 / product) : scientific(product));
+  const part = (product: number) => (byFactor ? count(1 / product) : formatNumber(product, setup.looks));
   const counted = (of: { counted: number; total: number }) =>
     of.total === 0 ? 'none listed' : `${of.counted} of ${of.total} counted`;
   const needed =
@@ -692,7 +739,7 @@ function Equation({ input, setup, verdict, event, severity }: EquationProps) {
       : verdict.state === 'short'
         ? `${times(verdict.factor)} short of target`
         : verdict.state === 'check'
-          ? 'numbers meet target — check independence'
+          ? 'low enough, but check independence'
           : verdict.mitigated === input.target
             ? 'exactly on target'
             : `${times(input.target! / verdict.mitigated)} better than target`;

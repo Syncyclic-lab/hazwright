@@ -64,7 +64,7 @@ function buildFixture() {
     checks: [{ id: 'ind', name: 'Independent' }],
     requireChecks: true,
     showModifiers: true,
-    numbers: 'probability',
+    numbers: 'probability', looks: 'power',
     names: { modifiers: 'Conditional modifiers', layers: 'Protection layers' },
     targets: { s3: 1e-4, s2: 1e-3, s1: 1e-2 },
     columns: [],
@@ -366,7 +366,7 @@ describe('High-Risk Scenarios Register', () => {
     expect(html).toContain('reg-reword-btn');
   });
 
-  it('reports Check independence on LOPA gap pills while a tag independence warning is open, then restores Meets target once justified', () => {
+  it('reports Check independence on LOPA gap pills while a tag independence warning is open, then restores Target met once justified', () => {
     const study = buildFixture();
     // Add a duplicate PSV-202 layer on lopa2 (which currently meets target with 0.1 * 0.01 = 1e-3 <= 1e-3)
     study.set(
@@ -393,7 +393,7 @@ describe('High-Risk Scenarios Register', () => {
     expect(openPill?.state).toBe('check');
     expect(openPill?.shortAnswer).toBe('Check independence');
 
-    // Recording justification restores Meets target
+    // Recording justification restores Target met
     const lay2b = study.get('lay2b')!;
     const resolvedStudy = new Map(study);
     resolvedStudy.set('lay2b', {
@@ -403,7 +403,7 @@ describe('High-Risk Scenarios Register', () => {
     const resolvedReg = buildRegisters(resolvedStudy);
     const resolvedPill = resolvedReg.scenarios.find((s) => s.causeId === 'c3')?.lopaSheets[0];
     expect(resolvedPill?.state).toBe('met');
-    expect(resolvedPill?.shortAnswer).toBe('Meets target');
+    expect(resolvedPill?.shortAnswer).toBe('Target met');
   });
 });
 

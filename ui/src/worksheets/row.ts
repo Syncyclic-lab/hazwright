@@ -16,7 +16,7 @@ const badness = (verdict: Verdict) =>
   verdict.state === 'short' ? 2 + verdict.factor : verdict.state === 'check' ? 1.5 : verdict.state === 'incomplete' ? 1 : 0;
 
 function words(verdict: Verdict) {
-  if (verdict.state === 'met') return 'LOPA: Met';
+  if (verdict.state === 'met') return 'LOPA: Target met';
   if (verdict.state === 'check') return 'LOPA: Check independence';
   if (verdict.state === 'incomplete') return 'LOPA: Not finished';
   return `LOPA: Gap ${Number(verdict.factor.toPrecision(3)).toLocaleString('en-US')}×`;

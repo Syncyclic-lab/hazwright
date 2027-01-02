@@ -698,7 +698,7 @@ try {
     const fallback = document.querySelector('select[aria-label="Cause Category"]');
     return fallback && fallback.options.length > 1 ? fallback.options[1].value : '';
   });
-  assert.ok(pickedOption, 'A08: Cause Category dropdown must be populated with LOPA Initiating Event options');
+  assert.ok(pickedOption, 'A08: Cause Category pick list must be populated with LOPA Initiating Event options');
 
   // Trigger real DOM change on the target select via WebDriver so React fires onChange cleanly
   const targetSelectIndex = await js(() => {

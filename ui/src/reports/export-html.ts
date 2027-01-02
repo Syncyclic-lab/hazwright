@@ -2,7 +2,7 @@
 import { readTrackingField } from '../study/tracking';
 import { BARRIER_TYPE_LABELS, EFFECTIVENESS_COLORS, EFFECTIVENESS_LABELS, bowtiesOf, type BowtieDiagram } from '../worksheets/bowtie';
 import { CHECKLISTS_ID, QUESTION_PRIORITY_LABELS, QUESTION_STATUS_LABELS, checklistsOf, type ChecklistQuestion, type ChecklistsData } from '../checklists/checklists';
-import { asChance, causeOf, frequencyWords, KEY, layerInput, notCounted, rowsOf, scientific, setupOf as lopaOf, shortAnswer, silFor, sumOf, times, type LopaSetup } from '../study/lopa';
+import { asChance, causeOf, formatNumber, frequencyWords, KEY, layerInput, notCounted, rowsOf, setupOf as lopaOf, shortAnswer, silFor, sumOf, times, type LopaSetup } from '../study/lopa';
 import { METHOD_CODE_LABELS, cellDisplayText, computeRpn, methodologiesOf, resolveRiskStage, rpnBand, type RiskAssessment } from '../worksheets/methodologies';
 import { linkedItems, type Entries, type ItemKind } from '../study/model';
 import { normHex } from '../study/ooxml';
@@ -80,7 +80,7 @@ function blocksHtml(blocks: Block[]): string {
   }).join('');
 }
 
-const fmtVal = (v: number | null, s: LopaSetup) => (v === null || !Number.isFinite(v) ? '—' : s.numbers === 'factor' ? frequencyWords(v, 'factor') : `${scientific(v)} /yr`);
+const fmtVal = (v: number | null, s: LopaSetup) => (v === null || !Number.isFinite(v) ? '—' : s.numbers === 'factor' ? frequencyWords(v, s) : `${formatNumber(v, s.looks)} /yr`);
 const badge = (label: string, color: string) => { if (!label) return '<span class="muted">—</span>'; const h = hex(color, 'e2e8f0'); return `<span class="risk-badge" style="background:${h};color:${textOn(h)}">${esc(label)}</span>`; };
 
 function matrixHtml(matrix: Matrix, stageId: string, stageLabel: string, counts: Map<string, number>): string {
@@ -197,7 +197,7 @@ export function makeInteractiveHtmlReport(entries: Entries, studyTitle: string, 
     if (verdict.state === 'short') lopaGaps++;
     const from = causeOf(entries, sheet), lRef = from?.cause ? (refs.get(from.cause.id) ?? '') : '', ni = from?.cause ? scenarioNode.get(from.cause.id) : undefined;
     const sev = sevMap.get(sheet.values[KEY.severity] ?? ''), sum = sumOf(input, lopaSetup);
-    const layers = rowsOf(index, sheet.id, 'layer').map((l) => { const g = layerInput(l, lopaSetup); if (notCounted(g, lopaSetup)) return ''; const pfd = asChance(g.pfd); return pfd === null ? l.text : `${l.text} (${lopaSetup.numbers === 'factor' ? `RRF ${times(1 / pfd)}` : `PFD ${scientific(pfd)}`})`; }).filter(Boolean).join('\n');
+    const layers = rowsOf(index, sheet.id, 'layer').map((l) => { const g = layerInput(l, lopaSetup); if (notCounted(g, lopaSetup)) return ''; const pfd = asChance(g.pfd); return pfd === null ? l.text : `${l.text} (${lopaSetup.numbers === 'factor' ? `RRF ${times(1 / pfd)}` : `PFD ${formatNumber(pfd, lopaSetup.looks)}`})`; }).filter(Boolean).join('\n');
     const vt =
       verdict.state === 'met'
         ? 'Target met'

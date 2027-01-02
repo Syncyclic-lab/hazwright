@@ -4,7 +4,7 @@ import type { LibraryRow } from './lopa';
 
 export const CAUSE_CATEGORY_COLUMN_ID = 'cause-category';
 
-/** Builds a standard Cause Category dropdown column whose choices link 1-to-1 to LOPA Initiating Events. */
+/** Builds a standard Cause Category pick list column whose choices link 1-to-1 to LOPA Initiating Events. */
 export function buildCauseCategoryColumn(events: LibraryRow[]): Column {
   const choices: Choice[] = events.map((ev, i) => ({
     id: `cc-${ev.id || i + 1}`,

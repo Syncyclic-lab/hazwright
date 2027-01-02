@@ -2,10 +2,10 @@
 import { BARRIER_TYPE_LABELS, EFFECTIVENESS_LABELS, bowtiesOf, type BowtieDiagram } from '../worksheets/bowtie';
 import { CHECKLISTS_ID, QUESTION_PRIORITY_LABELS, QUESTION_STATUS_LABELS, checklistsOf, type ChecklistQuestion, type ChecklistsData } from '../checklists/checklists';
 import { ownText, setupOf as hazopOf, stageOf, type HazopSetup } from '../study/hazop';
-import { asChance, causeOf, frequencyWords, KEY, layerInput, notCounted, rowsOf, scientific, setupOf as lopaOf, shortAnswer, silFor, sumOf, times, type LopaSetup } from '../study/lopa';
+import { asChance, causeOf, excelNumberFormat, formatNumber, frequencyWords, KEY, layerInput, notCounted, rowsOf, setupOf as lopaOf, shortAnswer, silFor, sumOf, times, type Looks, type LopaSetup } from '../study/lopa';
 import { METHOD_CODE_LABELS, cellDisplayText, computeRpn, methodologiesOf, resolveRiskStage, type RiskAssessment } from '../worksheets/methodologies';
 import { linkedItems, type Entries, type Entry, type ItemKind } from '../study/model';
-import { buildXlsx, cellRef, computeColWidths, normHex, sanitizeSheetName, SS_NS, XML_DECL, type XlsxCell, type XlsxCellValue, type XlsxSheet } from '../study/ooxml';
+import { buildXlsx, cellRef, computeColWidths, escXml, normHex, sanitizeSheetName, SS_NS, XML_DECL, type XlsxCell, type XlsxCellValue, type XlsxSheet } from '../study/ooxml';
 import { DIRECTION_WORDS, changesIn, lifecycleWords, rowChanges, type Changes } from './report-changes';
 import { isWorthListing, reviewCounts, type RowDelta } from './revalidation-diff';
 import { columnText, lettered, placeText, worstRank, read, reportColumns, studyCountLabel } from './report-content';
@@ -21,13 +21,16 @@ const fillXml = (hex: string) => `<fill><patternFill patternType="solid"><fgColo
 const xfXml = (nf: number, f: number, fl: number, bd: number, h: string, v: string, w: boolean) =>
   `<xf numFmtId="${nf}" fontId="${f}" fillId="${fl}" borderId="${bd}" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"${nf ? ' applyNumberFormat="1"' : ''}><alignment horizontal="${h}" vertical="${v}"${w ? ' wrapText="1"' : ''}/></xf>`;
 
-const S = { plain: 0, text: 1, header: 2, label: 3, title: 4, section: 5, muted: 6, integer: 7, zebraText: 8, zebraInt: 9, scientific: 10, met: 11, short: 12, warn: 13 } as const;
+const S = { plain: 0, text: 1, header: 2, label: 3, title: 4, section: 5, muted: 6, integer: 7, zebraText: 8, zebraInt: 9, small: 10, met: 11, short: 12, warn: 13 } as const;
 
-function createStyles(accentHex: string) {
+/** Our own number format, for frequencies. Excel keeps the ids below 164 for itself. */
+const SMALL = 164;
+
+function createStyles(accentHex: string, looks: Looks) {
   const accent = normHex(accentHex, '0f6cbd'), ink = textOn(`#${accent}`).slice(1);
   const fonts = [fontXml(10, '18212d', false), fontXml(10, ink, true), fontXml(10, '18212d', true), fontXml(14, accent, true), fontXml(10, '5b6678', false), fontXml(10, '166534', true), fontXml(10, '991b1b', true), fontXml(10, '92400e', true)];
   const fills = ['<fill><patternFill patternType="none"/></fill>', '<fill><patternFill patternType="gray125"/></fill>', fillXml(accent), fillXml('eef2f7'), fillXml('f8fafc'), fillXml('dcfce7'), fillXml('fee2e2'), fillXml('fef3c7')];
-  const xfs = ([[0, 0, 0, 0, 'left', 'top', false], [0, 0, 0, 1, 'left', 'top', true], [0, 1, 2, 1, 'left', 'center', true], [0, 2, 3, 1, 'left', 'top', true], [0, 3, 0, 0, 'left', 'center', false], [0, 2, 3, 1, 'left', 'center', true], [0, 4, 0, 1, 'left', 'top', true], [1, 0, 0, 1, 'right', 'top', false], [0, 0, 4, 1, 'left', 'top', true], [1, 0, 4, 1, 'right', 'top', false], [11, 0, 0, 1, 'right', 'top', false], [0, 5, 5, 1, 'left', 'top', true], [0, 6, 6, 1, 'left', 'top', true], [0, 7, 7, 1, 'left', 'top', true]] as const).map(([nf, f, fl, bd, h, v, w]) => xfXml(nf, f, fl, bd, h, v, w));
+  const xfs = ([[0, 0, 0, 0, 'left', 'top', false], [0, 0, 0, 1, 'left', 'top', true], [0, 1, 2, 1, 'left', 'center', true], [0, 2, 3, 1, 'left', 'top', true], [0, 3, 0, 0, 'left', 'center', false], [0, 2, 3, 1, 'left', 'center', true], [0, 4, 0, 1, 'left', 'top', true], [1, 0, 0, 1, 'right', 'top', false], [0, 0, 4, 1, 'left', 'top', true], [1, 0, 4, 1, 'right', 'top', false], [SMALL, 0, 0, 1, 'right', 'top', false], [0, 5, 5, 1, 'left', 'top', true], [0, 6, 6, 1, 'left', 'top', true], [0, 7, 7, 1, 'left', 'top', true]] as const).map(([nf, f, fl, bd, h, v, w]) => xfXml(nf, f, fl, bd, h, v, w));
   const riskMap = new Map<string, number>();
   return {
     riskStyle(rawColor: string): number {
@@ -38,7 +41,7 @@ function createStyles(accentHex: string) {
       return id;
     },
     toXml: () =>
-      `${XML_DECL}<styleSheet xmlns="${SS_NS}"><fonts count="${fonts.length}">${fonts.join('')}</fonts><fills count="${fills.length}">${fills.join('')}</fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFC9D3DF"/></left><right style="thin"><color rgb="FFC9D3DF"/></right><top style="thin"><color rgb="FFC9D3DF"/></top><bottom style="thin"><color rgb="FFC9D3DF"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${xfs.length}">${xfs.join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles><dxfs count="0"/><tableStyles count="0" defaultTableStyle="TableStyleMedium2" defaultPivotStyle="PivotStyleLight16"/></styleSheet>`,
+      `${XML_DECL}<styleSheet xmlns="${SS_NS}"><numFmts count="1"><numFmt numFmtId="${SMALL}" formatCode="${escXml(excelNumberFormat(looks))}"/></numFmts><fonts count="${fonts.length}">${fonts.join('')}</fonts><fills count="${fills.length}">${fills.join('')}</fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFC9D3DF"/></left><right style="thin"><color rgb="FFC9D3DF"/></right><top style="thin"><color rgb="FFC9D3DF"/></top><bottom style="thin"><color rgb="FFC9D3DF"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${xfs.length}">${xfs.join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles><dxfs count="0"/><tableStyles count="0" defaultTableStyle="TableStyleMedium2" defaultPivotStyle="PivotStyleLight16"/></styleSheet>`,
   };
 }
 
@@ -52,7 +55,7 @@ function riskCell(matrix: Matrix, scenario: Entry, stageId: string, styles: Styl
   return xc(matrix.categories.flatMap((c) => { const s = r.severities[c.id], rk = s && rankAt(matrix, likelihood.id, s.id); return rk ? [`${c.name}: ${s.code}${likelihood.code} ${rk.name}`] : []; }).join('\n'), styles.riskStyle(worst.risk.color));
 }
 
-const fmtNum = (v: number | null, s: LopaSetup): XlsxCellValue => (v === null || !Number.isFinite(v) ? '' : s.numbers === 'factor' ? frequencyWords(v, 'factor') : v);
+const fmtNum = (v: number | null, s: LopaSetup): XlsxCellValue => (v === null || !Number.isFinite(v) ? '' : s.numbers === 'factor' ? frequencyWords(v, s) : v);
 const headRow = (cols: string[]) => cols.map((h) => xc(h, S.header));
 
 function buildSummarySheet(name: string, study: Study, styles: Styles): XlsxSheet {
@@ -118,7 +121,7 @@ function buildActionSheet(name: string, study: Study, entries: Entries, hazop: H
       const ln = lopaByScenario.get(cid); if (ln) for (const n of ln) lSet.add(n);
     }
     const stCells = matrix.stages.length ? matrix.stages.map((st) => { const w = worstRank(study, it, st.id); return w ? xc(w.name, styles.riskStyle(w.color)) : xc('', bt); }) : [xc('', bt), xc('', bt)];
-    const lNotes = [...lSet], ls = lNotes.some((n) => n.includes('Short by')) ? S.short : lNotes.some((n) => n.includes('Check independence')) ? S.warn : lNotes.length > 0 && lNotes.every((n) => n.includes('Meets target')) ? S.met : bt;
+    const lNotes = [...lSet], ls = lNotes.some((n) => n.includes('Short by')) ? S.short : lNotes.some((n) => n.includes('Check independence')) ? S.warn : lNotes.length > 0 && lNotes.every((n) => n.includes('Target met')) ? S.met : bt;
     rows.push([
       xc(ref, z ? S.zebraText : S.label), xc(item.text, bt), xc(placeText(study, it), bt), xc(causes.length, bi),
       xc(lNodes.map((n) => n.text).filter(Boolean).join('; '), bt),
@@ -186,10 +189,10 @@ function buildLopaSheet(name: string, study: Study, entries: Entries): XlsxSheet
   const sevMap = new Map(matrix.severities.map((s) => [s.id, s])), u = factor ? ' (1 in N yr)' : ' (/yr)';
   const rows: XlsxCell[][] = [headRow(['Sheet #', 'Title', 'Linked Cause Ref', 'Consequence', 'Severity', 'Initiating Event', `Frequency${u}`, `Target${u}`, 'Counted Layers', 'Modifiers', `Mitigated Frequency${u}`, 'Verdict / Gap', 'SIL Band', 'Warnings', ...extra.map((c) => c.name)])];
   sheets.forEach(({ sheet, input, verdict, independenceWarnings }, i) => {
-    const z = i % 2 === 1, bt = z ? S.zebraText : S.text, bi = z ? S.zebraInt : S.integer, ns = factor ? bt : S.scientific;
+    const z = i % 2 === 1, bt = z ? S.zebraText : S.text, bi = z ? S.zebraInt : S.integer, ns = factor ? bt : S.small;
     const from = causeOf(entries, sheet), sev = sevMap.get(sheet.values[KEY.severity] ?? ''), sum = sumOf(input, setup);
-    const layers = rowsOf(index, sheet.id, 'layer').map((l) => { const g = layerInput(l, setup); if (notCounted(g, setup)) return ''; const pfd = asChance(g.pfd); return pfd === null ? l.text : `${l.text} (${factor ? `RRF ${times(1 / pfd)}` : `PFD ${scientific(pfd)}`})`; }).filter(Boolean).join('\n');
-    const mods = setup.showModifiers ? rowsOf(index, sheet.id, 'modifier').map((m) => { const raw = m.values[KEY.chance] ?? '', ch = asChance(raw); return ch === null ? (raw ? `${m.text} (${raw})` : m.text) : `${m.text} (${factor ? `RRF ${times(1 / ch)}` : scientific(ch)})`; }).join('\n') : '';
+    const layers = rowsOf(index, sheet.id, 'layer').map((l) => { const g = layerInput(l, setup); if (notCounted(g, setup)) return ''; const pfd = asChance(g.pfd); return pfd === null ? l.text : `${l.text} (${factor ? `RRF ${times(1 / pfd)}` : `PFD ${formatNumber(pfd, setup.looks)}`})`; }).filter(Boolean).join('\n');
+    const mods = setup.showModifiers ? rowsOf(index, sheet.id, 'modifier').map((m) => { const raw = m.values[KEY.chance] ?? '', ch = asChance(raw); return ch === null ? (raw ? `${m.text} (${raw})` : m.text) : `${m.text} (${factor ? `RRF ${times(1 / ch)}` : formatNumber(ch, setup.looks)})`; }).join('\n') : '';
     const vt =
       verdict.state === 'met'
         ? 'Target met'
@@ -370,7 +373,7 @@ function buildMethodologySheet(name: string, a: RiskAssessment, study: Study, st
 }
 
 export function makeWorkbook(entries: Entries, studyTitle: string, today: string): Uint8Array {
-  const study = read(entries, studyTitle, today), hazop = hazopOf(entries), styles = createStyles(study.report.accent);
+  const study = read(entries, studyTitle, today), hazop = hazopOf(entries), styles = createStyles(study.report.accent, lopaOf(entries).looks);
   const used = new Set<string>(), nm = (l: string) => sanitizeSheetName(l, used), scenarioNode = new Map<string, Entry>();
   for (const { node, deviations } of study.nodes) {
     for (const { causes } of deviations) {

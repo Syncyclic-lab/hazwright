@@ -8,6 +8,7 @@
 // consequence's severity.
 
 import type { Column } from './columns';
+import type { Action } from './api';
 import type { Entries, Entry, Index } from './model';
 import { matrixOf, type Matrix, type Named } from './risk';
 import { auditLopaSheetTagIndependence, layerNameKey, unresolvedIndependenceWarnings } from './tags';
@@ -23,6 +24,12 @@ export type LibraryRow = { id: string; name: string; value: number | null };
  */
 export type Numbers = 'probability' | 'factor';
 
+/** What a small number looks like: 0.0001, 1 × 10⁻⁴ or 1E-4. Only the look: what was typed is kept. */
+export type Looks = 'plain' | 'power' | 'exponent';
+
+/** The team's two choices about numbers, for anything that writes one. */
+export type Writing = { numbers: Numbers; looks: Looks };
+
 /** Everything a team can change about its own LOPA. */
 export type LopaSetup = {
   events: LibraryRow[];
@@ -33,6 +40,7 @@ export type LopaSetup = {
   requireChecks: boolean;
   showModifiers: boolean;
   numbers: Numbers;
+  looks: Looks;
   /** What this team calls the parts of the sheet. */
   names: { modifiers: string; layers: string };
   /** Severity id to the highest acceptable events per year. */
@@ -53,6 +61,7 @@ export type LopaEdit =
   | { change: 'setRequireChecks'; on: boolean }
   | { change: 'setShowModifiers'; on: boolean }
   | { change: 'setNumbers'; numbers: Numbers }
+  | { change: 'setLooks'; looks: Looks }
   | { change: 'setName'; part: 'modifiers' | 'layers'; name: string }
   | { change: 'setTarget'; severity: string; value: string }
   | { change: 'setColumns'; columns: Column[] };
@@ -67,6 +76,7 @@ export const EMPTY_SETUP: LopaSetup = {
   requireChecks: true,
   showModifiers: true,
   numbers: 'probability',
+  looks: 'power',
   names: { modifiers: 'Conditional modifiers', layers: 'Protection layers' },
   targets: {},
   columns: [],
@@ -124,16 +134,27 @@ export const asChance = (text: string): number | null => {
   return value !== null && value <= 1 ? value : null;
 };
 
-/** 0.00012 reads as "1.2 × 10⁻⁴". Ordinary-sized numbers stay ordinary. */
-export function formatNumber(value: number): string {
+/**
+ * Every frequency, PFD and chance on screen and in a report is written here. The one rule:
+ * from 0.01 up to 9,999 a number is written out (0.1, 0.01, 1). Anything smaller or larger
+ * takes the look the team chose, such as 1.2 × 10⁻⁴.
+ */
+export function formatNumber(value: number, looks: Looks, digits = 3): string {
   if (!Number.isFinite(value)) return '—';
-  if (value === 0) return '0';
-  const abs = Math.abs(value);
-  if (abs >= 0.01 && abs < 10000) return String(Number(value.toPrecision(3)));
-  const [mantissa, exponent] = value.toExponential(1).split('e');
-  const raised = [...String(Number(exponent))].map((c) => '⁻⁰¹²³⁴⁵⁶⁷⁸⁹'['-0123456789'.indexOf(c)]).join('');
-  return `${mantissa.replace(/\.0$/, '')} × 10${raised}`;
+  const round = Number(value.toPrecision(digits));
+  const size = Math.abs(round);
+  if (looks === 'plain' || round === 0 || (size >= 0.01 && size < 10000)) {
+    return round.toLocaleString('en-US', { maximumSignificantDigits: digits, useGrouping: false });
+  }
+  const [mantissa, power] = round.toExponential().split('e') as [string, string];
+  const exponent = String(Number(power));
+  if (looks === 'exponent') return `${mantissa}E${exponent}`;
+  return `${mantissa} × 10${[...exponent].map((c) => '⁻⁰¹²³⁴⁵⁶⁷⁸⁹'['-0123456789'.indexOf(c)]).join('')}`;
 }
+
+/** The same rule for a number cell in Excel, which stays a number and cannot hold a raised power. */
+export const excelNumberFormat = (looks: Looks): string =>
+  looks === 'plain' ? '[>=0.01]General;[>0]0.000##########;General' : '[>=0.01]General;[>0]0.0#E-0;General';
 
 // ---- the two ways of writing numbers ----
 
@@ -161,14 +182,25 @@ export function kept(typed: string, numbers: Numbers): string {
   return bottom === undefined ? `1/${top}` : `${bottom.trim()}/${top.trim()}`;
 }
 
+/** What the study holds, as a sheet, the Room view and a report show it. Words that are not a number stay as they are. */
+export function written(stored: string, { numbers, looks }: Writing): string {
+  const value = parseNumber(shown(stored, numbers));
+  if (value === null) return stored;
+  // More digits than elsewhere, so that a number someone typed never reads as a different one.
+  return numbers === 'factor'
+    ? value.toLocaleString('en-US', { maximumSignificantDigits: 6 })
+    : formatNumber(value, looks, 6);
+}
+
 /** "0.1 per year", or "1 in 10 years". */
-export function frequencyWords(perYear: number, numbers: Numbers): string {
-  if (numbers === 'probability') return `${formatNumber(perYear)} per year`;
+export function frequencyWords(perYear: number, { numbers, looks }: Writing): string {
+  if (numbers === 'probability') return `${formatNumber(perYear, looks)} per year`;
   const years = count(1 / perYear);
   return `1 in ${years} ${years === '1' ? 'year' : 'years'}`;
 }
 
-export type LayerInput = { name: string; pfd: string; passed: string[] };
+/** `passed` and `failed` hold the checks answered Yes and No. Any other check has not been answered. */
+export type LayerInput = { name: string; pfd: string; passed: string[]; failed?: string[] };
 export type ModifierInput = { name: string; chance: string };
 
 export type LopaInput = {
@@ -187,7 +219,14 @@ export function notCounted(layer: LayerInput, setup: LopaSetup): string | null {
   }
   if (!setup.requireChecks) return null;
   const missing = setup.checks.filter((check) => !layer.passed.includes(check.id));
-  return missing.length ? `Not ticked: ${missing.map((check) => check.name).join(', ')}` : null;
+  const saidNo = (check: Named) => layer.failed?.includes(check.id) ?? false;
+  const list = (words: string, checks: Named[]) =>
+    checks.length ? [`${words}: ${checks.map((check) => check.name).join(', ')}`] : [];
+  const why = [
+    ...list('Answered No', missing.filter(saidNo)),
+    ...list('Not answered', missing.filter((check) => !saidNo(check))),
+  ];
+  return why.length ? why.join('. ') : null;
 }
 
 export const INDEPENDENCE_BLOCK_REASON =
@@ -216,15 +255,6 @@ export function applyIndependence(verdict: Verdict, openWarningCount: number): V
 
 /** Rounds away the tiny errors of computer arithmetic, so 100 does not show as 100.00000000000001. */
 const tidy = (value: number) => Number(value.toPrecision(12));
-
-/** 0.00001 reads as "1.00E-05": every frequency and PFD lines up digit under digit. */
-export function scientific(value: number): string {
-  if (!Number.isFinite(value)) return '—';
-  if (value === 0) return '0.00E+00';
-  const [mantissa, exponent] = value.toExponential(2).split('e');
-  const size = String(Math.abs(Number(exponent))).padStart(2, '0');
-  return `${mantissa}E${Number(exponent) < 0 ? '-' : '+'}${size}`;
-}
 
 /** A gap reads best as a plain count: "10,000×", not a power of ten. */
 export const times = (factor: number): string =>
@@ -324,16 +354,23 @@ export const sheetsOf = (entries: Entries): Entry[] =>
 export const rowsOf = (index: Index, sheet: string, kind: 'layer' | 'modifier'): Entry[] =>
   index.childrenOf(sheet).filter((e) => e.kind === kind);
 
-const isChecked = (raw: string | undefined) => {
-  const v = raw?.trim().toLowerCase();
-  return v === 'true' || v === '1' || v === 'yes';
-};
+export type CheckAnswer = 'yes' | 'no' | null;
 
-export const layerInput = (layer: Entry, setup: LopaSetup): LayerInput => ({
-  name: layer.text,
-  pfd: layer.values[KEY.pfd] ?? '',
-  passed: setup.checks.filter((check) => isChecked(layer.values[KEY.check(check.id)])).map((check) => check.id),
-});
+/**
+ * How one check on a layer was answered. Studies from before "no" was kept hold nothing for
+ * an unticked check, so that reads as not answered. Only "yes" ever earns credit.
+ */
+export function checkAnswer(layer: Entry, check: string): CheckAnswer {
+  const value = (layer.values[KEY.check(check)] ?? '').trim().toLowerCase();
+  if (!value) return null;
+  return ['true', '1', 'yes'].includes(value) ? 'yes' : 'no';
+}
+
+export function layerInput(layer: Entry, setup: LopaSetup): LayerInput {
+  const answered = (answer: CheckAnswer) =>
+    setup.checks.filter((check) => checkAnswer(layer, check.id) === answer).map((check) => check.id);
+  return { name: layer.text, pfd: layer.values[KEY.pfd] ?? '', passed: answered('yes'), failed: answered('no') };
+}
 
 export function inputOf(setup: LopaSetup, matrix: Matrix, index: Index, sheet: Entry): LopaInput {
   return {
@@ -348,12 +385,31 @@ export function inputOf(setup: LopaSetup, matrix: Matrix, index: Index, sheet: E
   };
 }
 
-/** "Meets target", "Check independence", "Short by 50×" or "Not finished": the answer in a few words. */
+/** "Target met", "Check independence", "Short by 50×" or "Not finished": the answer in a few words. */
 export function shortAnswer(verdict: Verdict): string {
   if (verdict.state === 'incomplete') return 'Not finished';
-  if (verdict.state === 'met') return 'Meets target';
+  if (verdict.state === 'met') return 'Target met';
   if (verdict.state === 'check') return 'Check independence';
   return `Short by ${times(verdict.factor)}`;
+}
+
+/** The name a sheet is given when it is made: its node and deviation, or "New LOPA". */
+const madeName = (from: ReturnType<typeof causeOf>) => (from ? `${from.node.text}: ${from.deviation.text}` : 'New LOPA');
+
+/**
+ * What tells one sheet from the next in the list: its consequence, or the cause or title when
+ * that is not written yet, with the deviation it came from below. A title someone wrote
+ * themselves is shown too.
+ */
+export function sheetLabel(entries: Entries, sheet: Entry): { name: string; about: string } {
+  const from = causeOf(entries, sheet);
+  const title = sheet.text.trim();
+  const name =
+    [sheet.detail, from?.consequence, sheet.values[KEY.event], from?.text, title].find((words) => words?.trim())?.trim() ??
+    '(untitled)';
+  const own = title && title !== name && title !== madeName(from) ? title : '';
+  const about = [own, from ? `${from.deviation.text} (${from.node.text})` : ''].filter(Boolean).join(' · ');
+  return { name, about };
 }
 
 /** Every sheet with its answer, for the list at the side and for the projector. */
@@ -437,4 +493,12 @@ export function usualEventValues(
   return replaceName
     ? { [KEY.event]: usualName, [KEY.frequency]: storedFrequency }
     : { [KEY.frequency]: storedFrequency };
+}
+
+/** The step that puts a usual value on a layer. Its name is filled in only when the layer has none. */
+export function usualLayerAction(layer: Entry, row: { name: string; value: string }): Action {
+  const pfd: Action = { do: 'setValues', id: layer.id, values: { [KEY.pfd]: row.value } };
+  if (layer.text.trim()) return pfd;
+  const name: Action = { do: 'setText', id: layer.id, field: 'text', value: row.name };
+  return { do: 'batch', label: 'use a usual value', actions: [name, pfd] };
 }

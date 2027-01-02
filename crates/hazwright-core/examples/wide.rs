@@ -140,6 +140,7 @@ fn wide_matrix() -> Matrix {
         cells,
         severity_on_rows: false,
         locked: false,
+        examples: false,
     }
 }
 

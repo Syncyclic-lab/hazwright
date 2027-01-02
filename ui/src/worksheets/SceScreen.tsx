@@ -1,6 +1,6 @@
 import { Fragment, useMemo, useState } from 'react';
 import { api } from '../study/api';
-import { scientific } from '../study/lopa';
+import { formatNumber, setupOf as lopaOf } from '../study/lopa';
 import { buildIndex, type Entries, type Index } from '../study/model';
 import type { PidStudioData } from '../pid/pid-studio';
 import { detailsOf, sceTagKey } from '../study/report';
@@ -42,6 +42,7 @@ export function SceScreen({ entries, index: idxProp, pidState, studyTitle, onJum
 
   const index = useMemo(() => idxProp ?? buildIndex(entries), [idxProp, entries]);
   const reg = useMemo(() => buildSceRegister(entries, index, pidState), [entries, index, pidState]);
+  const { looks } = lopaOf(entries);
   const title = useMemo(() => studyTitle?.trim() || detailsOf(entries).title || 'Hazwright Study', [studyTitle, entries]);
 
   const leftOut = useMemo(() => {
@@ -78,7 +79,7 @@ export function SceScreen({ entries, index: idxProp, pidState, studyTitle, onJum
   const doExport = async (fmt: 'csv' | 'xlsx') => {
     setBusy(true); setStatus(null);
     try {
-      const csv = fmt === 'csv', bytes = csv ? new TextEncoder().encode(exportSceCsv(rows)) : exportSceXlsx(rows, title);
+      const csv = fmt === 'csv', bytes = csv ? new TextEncoder().encode(exportSceCsv(rows, looks)) : exportSceXlsx(rows, title, looks);
       const out = await save(`${base(title)} - SCE Register.${fmt}`, csv ? 'CSV file' : 'Excel workbook', fmt, bytes, csv ? 'text/csv;charset=utf-8' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
       if (out) setStatus({ kind: 'info', text: `Exported ${rows.length} SCE tags to ${out}.` });
     } catch (e) { setStatus({ kind: 'error', text: e instanceof Error ? e.message : `Failed to export ${fmt.toUpperCase()}.` }); }
@@ -140,7 +141,7 @@ export function SceScreen({ entries, index: idxProp, pidState, studyTitle, onJum
                     <span className={`sce-pill${l.counted ? ' counted' : ''}`}>{l.counted ? 'Counted IPL' : l.reason || 'Not counted'}</span>
                   </div>
                   <div>{l.layerName}</div>
-                  <div className="sce-sub">{l.sheetTitle}{l.pfdValue !== null ? ` · PFD ${scientific(l.pfdValue)} (RRF ${l.rrf}×)` : ' · No valid PFD'}</div>
+                  <div className="sce-sub">{l.sheetTitle}{l.pfdValue !== null ? ` · PFD ${formatNumber(l.pfdValue, looks)} (RRF ${l.rrf}×)` : ' · No valid PFD'}</div>
                 </div>
               );
             })}
@@ -205,7 +206,7 @@ export function SceScreen({ entries, index: idxProp, pidState, studyTitle, onJum
                     <td>{r.nodes.length ? r.nodes.map((n) => `Node ${n.nodeNumber}: ${n.nodeName}`).join(', ') : <span className="sce-muted">—</span>}</td>
                     <td className="sce-num">{r.safeguardCount}</td>
                     <td className="sce-num">{r.lopaIplCount}{r.totalLopaCount > r.lopaIplCount && <div className="sce-sub">of {r.totalLopaCount}</div>}</td>
-                    <td className="sce-num">{r.lowestPfd !== null ? <><div>{scientific(r.lowestPfd)}</div><div className="sce-sub">RRF {r.maxRrf}×{r.silBand ? ` · ${r.silBand}` : ''}</div></> : <span className="sce-muted">—</span>}</td>
+                    <td className="sce-num">{r.lowestPfd !== null ? <><div>{formatNumber(r.lowestPfd, looks)}</div><div className="sce-sub">RRF {r.maxRrf}×{r.silBand ? ` · ${r.silBand}` : ''}</div></> : <span className="sce-muted">—</span>}</td>
                     <td>{r.warningCount > 0 ? <span className={`sce-warn-badge${r.warnings.some((w) => w.severity === 'error') ? ' error' : ''}`} title={r.warnings.map((w) => w.message).join('\n')}>⚠ {r.warningCount} {r.warningCount === 1 ? 'warning' : 'warnings'}</span> : <span className="sce-muted">OK</span>}</td>
                     <td><div className="sce-standard-note">{r.performanceStandard}</div></td>
                   </tr>

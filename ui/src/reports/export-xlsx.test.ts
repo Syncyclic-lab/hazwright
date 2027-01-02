@@ -393,7 +393,7 @@ describe('makeWorkbook (.xlsx)', () => {
     expect(actionRows[1]![10]).toBe('2027-03-01');
     expect(actionRows[1]![11]).toBe('M. Rivera');
     expect(actionRows[2]![0]).toBe('R2');
-    expect(actionRows[2]![8]).toContain('Meets target');
+    expect(actionRows[2]![8]).toContain('Target met');
 
     // HAZOP sheet: frozen header, autoFilter, visible columns only, special chars & emoji preserved, controls stripped.
     const hazopDoc = docs.get('xl/worksheets/sheet3.xml')!;
@@ -443,9 +443,9 @@ describe('makeWorkbook (.xlsx)', () => {
     expect(lopaRows[1]![2]).toBe('1.1.1');
     expect(lopaRows[1]![6]).toBe('0.1');
     expect(lopaRows[1]![7]).toBe('0.00001');
-    expect(lopaRows[1]![8]).toContain('LSHH-103 trip (PFD 1.00E-02)');
+    expect(lopaRows[1]![8]).toContain('LSHH-103 trip (PFD 0.01)');
     expect(lopaRows[1]![8]).not.toContain('Operator alarm'); // uncounted because check not ticked
-    expect(lopaRows[1]![9]).toContain('Personnel present (5.00E-01)');
+    expect(lopaRows[1]![9]).toContain('Personnel present (0.5)');
     expect(lopaRows[1]![10]).toBe('0.0005');
     expect(lopaRows[1]![11]).toBe('Short by 50×');
     expect(lopaRows[1]![12]).toBe('SIL 1');

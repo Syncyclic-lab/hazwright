@@ -368,7 +368,7 @@ if(bpcs.length>1)er('lopa','lopa-bpcs-double-count',`multi:${sheet.id}`,`Multipl
 for(const l of counted){
 if(!isOperatorOrAlarmLayer(l.text))continue;
 const pfd=asChance(l.values[KEY.pfd]??'');
-if(pfd!==null&&pfd<0.1-1e-12)wn('lopa','lopa-aggressive-alarm-pfd',`${sheet.id}:${l.id}`,`Aggressive operator/alarm PFD (${formatNumber(pfd)})`,`Layer ${qt(l.text.trim())} claims PFD ${formatNumber(pfd)} (RRF ${count(1/pfd)}), stronger than the typical 0.1 limit (RRF 10) for operator/alarm response.`,loc,{...baseT,cell:`${l.id}:${KEY.pfd}`});
+if(pfd!==null&&pfd<0.1-1e-12)wn('lopa','lopa-aggressive-alarm-pfd',`${sheet.id}:${l.id}`,`Aggressive operator/alarm PFD (${formatNumber(pfd,lp.looks)})`,`Layer ${qt(l.text.trim())} claims PFD ${formatNumber(pfd,lp.looks)} (RRF ${count(1/pfd)}), stronger than the typical 0.1 limit (RRF 10) for operator/alarm response.`,loc,{...baseT,cell:`${l.id}:${KEY.pfd}`});
 }
 }
 fs.sort((a,b)=>RANK[a.severity]-RANK[b.severity]);

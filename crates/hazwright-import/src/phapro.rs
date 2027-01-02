@@ -760,8 +760,17 @@ fn build_native_matrix(
 
     // The file holds one set of ratings for each consequence.
     let stages = vec![Named { id: "after".into(), name: "After safeguards".into() }];
-    let matrix =
-        Matrix { severities, likelihoods, risks, categories, stages, cells, severity_on_rows: false, locked: false };
+    let matrix = Matrix {
+        severities,
+        likelihoods,
+        risks,
+        categories,
+        stages,
+        cells,
+        severity_on_rows: false,
+        locked: false,
+        examples: false,
+    };
     matrix.check().ok().map(|()| matrix)
 }
 

@@ -17,6 +17,8 @@ export type SetupProps = {
   /** For a part saved as one record: builds the action from the study as it is when its turn comes. */
   change: (build: (latest: Entries) => Action | null) => void;
   files: { saveMatrix: () => void; loadMatrix: () => void };
+  /** Opens another tab of Study setup, by its id. */
+  onTab?: (id: string) => void;
 };
 
 type Tab = { id: string; name: string; about: string; Tab: (props: SetupProps) => React.ReactNode };
@@ -74,7 +76,7 @@ export function Setup({ first = TABS[0]!.id, undo: _undo, onUndo: _onUndo, ...pr
           </div>
         </header>
         {/* The key gives each tab its own cards, so one tab's open card does not open another's. */}
-        <Tab key={id} {...props} />
+        <Tab key={id} {...props} onTab={setOpen} />
       </main>
     </div>
   );

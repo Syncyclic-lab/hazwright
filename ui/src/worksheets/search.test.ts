@@ -51,7 +51,7 @@ function buildFixture() {
     checks: [{ id: 'chk-ind', name: 'Independent' }],
     requireChecks: false,
     showModifiers: true,
-    numbers: 'probability',
+    numbers: 'probability', looks: 'power',
     names: { modifiers: 'Conditional modifiers', layers: 'Protection layers' },
     targets: {},
     columns: [{ id: 'note', name: 'Analyst note', type: 'text', choices: [], width: 'normal', hidden: false, builtin: false }],

@@ -92,21 +92,20 @@ export function HazopTab({ entries, send }: Props) {
       <SettingsGroup title="Worksheet">
         <SettingsExpander
           title="Columns"
-          about="Rename, drag to reorder, resize or hide any column, and add custom text or dropdown (pick list) columns. Rating columns come from the Risk matrix tab."
+          about="Rename, drag to reorder, resize or hide any column, and add your own columns of words or pick lists. Rating columns come from the Risk matrix tab."
           state={columnsSummary(columns)}
           open
         >
           {!hasCauseCategory && (
             <div className="hazop-preset-bar">
               <Button kind="subtle" onClick={addStandardCauseCategory}>
-                + Add standard “Cause Category” dropdown (linked to LOPA IEs)
+                + Add standard “Cause Category” pick list (linked to LOPA IEs)
               </Button>
             </div>
           )}
           <ColumnEditor
             columns={columns}
             onChange={(columns) => change({ change: 'columns', columns })}
-            defaultType="list"
             alwaysShown="cause"
             used={used('cause', 'scenario')}
             lopaEvents={lopaEvents}
@@ -121,7 +120,7 @@ export function HazopTab({ entries, send }: Props) {
         </SettingsExpander>
         <SettingsExpander
           title="Auto-bring to LOPA"
-          about="Automatically create a linked LOPA sheet with pre-filled initiating event frequency when severity reaches your threshold and the chosen dropdown matches a LOPA initiating event."
+          about="Automatically create a linked LOPA sheet with pre-filled initiating event frequency when severity reaches your threshold and the chosen pick list entry matches a LOPA initiating event."
           state={autoLopa.enabled ? 'Enabled' : 'Off'}
           open={autoLopa.enabled || hasCauseCategory}
         >
@@ -151,13 +150,13 @@ export function HazopTab({ entries, send }: Props) {
                 </select>
               </label>
               <label>
-                Cause Category dropdown column
+                Cause Category pick list
                 <select
                   aria-label="Cause category column for auto-LOPA"
                   value={autoLopa.causeCategoryColumnId}
                   onChange={(e) => saveAutoLopa({ causeCategoryColumnId: e.target.value })}
                 >
-                  <option value="">Select dropdown column…</option>
+                  <option value="">Choose a pick list column…</option>
                   {listColumns.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name}
@@ -167,7 +166,7 @@ export function HazopTab({ entries, send }: Props) {
               </label>
             </div>
             {!listColumns.length && (
-              <p className="hint">Add a dropdown column above (or click “+ Add standard Cause Category dropdown”) to link cause categories to LOPA initiating events.</p>
+              <p className="hint">Add a pick list column above (or click “+ Add standard Cause Category pick list”) to link cause categories to LOPA initiating events.</p>
             )}
           </div>
         </SettingsExpander>

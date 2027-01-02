@@ -9,7 +9,7 @@ import { BARRIER_TYPE_LABELS, EFFECTIVENESS_COLORS, EFFECTIVENESS_LABELS, bowtie
 import { CHECKLISTS_ID, QUESTION_PRIORITY_LABELS, QUESTION_STATUS_LABELS, checklistsOf, type ChecklistQuestion } from '../checklists/checklists';
 import { shares, type Column } from '../study/columns';
 import { causeSideColumns, layout, ownText, setupOf as hazopOf, stageOf, valueKey } from '../study/hazop';
-import { asChance, causeOf, formatNumber, KEY, layerInput, notCounted, rowsOf, scientific, setupOf as lopaOf, shortAnswer, silFor, sumOf, summarize, times } from '../study/lopa';
+import { asChance, causeOf, formatNumber, frequencyWords, KEY, layerInput, notCounted, rowsOf, setupOf as lopaOf, shortAnswer, silFor, sumOf, summarize, times, written } from '../study/lopa';
 import { METHOD_CODE_LABELS, cellDisplayText, computeRpn, methodologiesOf, resolveRiskStage, rpnBand, type MethodColumn, type RiskAssessment } from '../worksheets/methodologies';
 import { buildIndex, causeCountLabel, consequenceLetter, linkedItems, type Entries, type Entry, type Index, type ItemKind } from '../study/model';
 import { pidStudioOf } from '../pid/pid-studio';
@@ -145,7 +145,8 @@ function cover({ words }: Study, section: Section): Block {
   return { type: 'cover', kicker: fill(section.title, words), title: words.title!, subtitle: words.subtitle!, facts: facts.filter(([, v]) => v), text: fill(section.text, words) };
 }
 
-function matrixBlocks({ matrix }: Study): Block[] {
+function matrixBlocks({ matrix, entries }: Study): Block[] {
+  const writing = lopaOf(entries);
   const down = [...(matrix.severityOnRows ? matrix.severities : matrix.likelihoods)].reverse(), across = matrix.severityOnRows ? matrix.likelihoods : matrix.severities;
   const rows: Row[] = down.map((r) => ({ cells: [cell(`${r.code}  ${r.name}`, { bold: true }), ...across.map((c) => { const rk = matrix.severityOnRows ? rankAt(matrix, c.id, r.id) : rankAt(matrix, r.id, c.id); return rk ? filled(rk.color, rk.name) : cell(''); })] }));
   const sh = 1 / (across.length + 1.4);
@@ -154,10 +155,11 @@ function matrixBlocks({ matrix }: Study): Block[] {
     return tbl(meant ? [0.08, 0.2, 0.72] : [0.08, 0.2], ['Code', head, ...(meant ? ['What it means'] : [])], levels.map((l) => ({ cells: [cell(l.code, { bold: true }), cell(l.name), ...(meant ? [cell(extra(l))] : [])] })));
   };
   return [
+    ...(matrix.examples ? [txt('What the levels mean is example wording. Change it in Study setup, Risk matrix.', { muted: true })] : []),
     tbl([sh * 1.4, ...across.map(() => sh)], [matrix.severityOnRows ? 'Severity / Frequency' : 'Frequency / Severity', ...across.map((l) => `${l.code}  ${l.name}`)], rows),
     tbl([0.2, 0.8], ['Risk rank', 'What is required'], [...matrix.risks].reverse().map((r) => ({ cells: [filled(r.color, r.name, true), cell(r.action)] }))),
     scale(matrix.severities, (l) => [l.description, ...matrix.categories.map((c) => (l.byCategory[c.id] ? `${c.name}: ${l.byCategory[c.id]}` : ''))].filter(Boolean).join('\n'), 'Severity'),
-    scale(matrix.likelihoods, (l) => [l.description, l.perYear === null ? '' : `About ${l.perYear < 0.01 ? scientific(l.perYear) : formatNumber(l.perYear)} per year`].filter(Boolean).join('\n'), 'Frequency'),
+    scale(matrix.likelihoods, (l) => [l.description, l.perYear === null ? '' : `About ${frequencyWords(l.perYear, writing)}`].filter(Boolean).join('\n'), 'Frequency'),
   ];
 }
 
@@ -175,7 +177,7 @@ function summaryBlocks(study: Study): Block[] {
     ['Recommendations', rec],
     ['LOPA sheets', sheets.length],
   ];
-  if (sheets.length) facts.push(['LOPA sheets that meet their target', `${sheets.filter((s) => s.verdict.state === 'met').length} of ${sheets.length}`]);
+  if (sheets.length) facts.push(['LOPA sheets with target met', `${sheets.filter((s) => s.verdict.state === 'met').length} of ${sheets.length}`]);
   const stCounts = matrix.stages.map((st) => {
     const m = new Map<string, number>(); let un = 0;
     for (const sc of scenarios) { const id = ratingOf(matrix, sc, st.id).worst?.risk.id; if (id) m.set(id, (m.get(id) ?? 0) + 1); else un++; }
@@ -251,8 +253,8 @@ function hazopBlocks(study: Study): Block[] {
 
 function lopaBlocks({ entries, index, matrix, refs, sheets }: Study): Block[] {
   const setup = lopaOf(entries), factor = setup.numbers === 'factor';
-  const perYear = (v: number | null) => (v === null || !Number.isFinite(v) ? '' : !factor ? `${scientific(v)} /yr` : v > 0 ? `1 in ${times(1 / v).slice(0, -1)} years` : '');
-  const credit = (pfd: number) => (!Number.isFinite(pfd) ? '' : !factor ? scientific(pfd) : pfd > 0 ? times(1 / pfd).slice(0, -1) : '');
+  const perYear = (v: number | null) => (v === null || !Number.isFinite(v) ? '' : !factor ? `${formatNumber(v, setup.looks)} /yr` : v > 0 ? `1 in ${times(1 / v).slice(0, -1)} years` : '');
+  const credit = (pfd: number) => (!Number.isFinite(pfd) ? '' : !factor ? formatNumber(pfd, setup.looks) : pfd > 0 ? times(1 / pfd).slice(0, -1) : '');
   const sevMap = new Map(matrix.severities.map((s) => [s.id, s])), extra = setup.columns.filter((c) => !c.hidden), out: Block[] = [];
 
   sheets.forEach(({ sheet, input, verdict, independenceWarnings }, i) => {
@@ -268,7 +270,7 @@ function lopaBlocks({ entries, index, matrix, refs, sheets }: Study): Block[] {
             ? `Gap: ${times(verdict.factor)} more risk reduction needed (${silFor(verdict.factor)}). Mitigated frequency ${perYear(verdict.mitigated)}.`
             : `Not finished: ${verdict.reason}.`;
     out.push(hdg(2, `LOPA ${i + 1}: ${sheet.text}`), tbl([0.22, 0.58], undefined, facts.filter(([, v]) => v).map(([n, v]) => ({ cells: [cell(n, { bold: true }), cell(v)] }))));
-    if (setup.showModifiers && mods.length) out.push(tbl([0.62, 0.18], [setup.names.modifiers, 'Chance'], mods.map((m) => ({ cells: [cell(m.text), cell(m.values[KEY.chance] ?? '')] }))));
+    if (setup.showModifiers && mods.length) out.push(tbl([0.62, 0.18], [setup.names.modifiers, factor ? 'Reduction factor' : 'Chance'], mods.map((m) => ({ cells: [cell(m.text), cell(written(m.values[KEY.chance] ?? '', setup))] }))));
     out.push(
       layers.length
         ? tbl([0.34, 0.14, 0.32, 0.2], [setup.names.layers, factor ? 'Risk reduction factor' : 'PFD', 'Checks passed', 'Counted'], layers.map((l) => { const g = layerInput(l, setup), why = notCounted(g, setup), pfd = asChance(g.pfd); return { cells: [cell(l.text), cell(pfd === null ? g.pfd : credit(pfd)), cell(setup.checks.filter((c) => g.passed.includes(c.id)).map((c) => c.name).join(', ')), why ? cell(why, { muted: true }) : cell('Yes')] }; }))
@@ -397,6 +399,7 @@ export function priorBlocks(study: Study): Block[] {
 
 function sceBlocks(study: Study, allowed: boolean): Block[] {
   if (!allowed || !study.nodes.length) return [];
+  const { looks } = lopaOf(study.entries);
   const inc = new Set(study.nodes.map((n) => n.node.id));
   const rows = buildSceRegister(study.entries, study.index).map((e) => ({ ...e, nodes: e.nodes.filter((n) => inc.has(n.nodeId)) })).filter((e) => e.nodes.length > 0 || e.lopaLayers.length > 0);
   if (!rows.length) return [];
@@ -405,7 +408,7 @@ function sceBlocks(study: Study, allowed: boolean): Block[] {
     tbl([0.12, 0.14, 0.16, 0.08, 0.1, 0.1, 0.3], ['Tag', 'Category', 'Nodes', 'SG / IPL', 'Lowest PFD', 'Max RRF / SIL', 'Suggested Performance Standard'], rows.map((sce) => {
       const tr: Run[] = [{ text: sce.tag, bold: true }, ...(sce.inPid ? [{ text: 'P&ID tagged', muted: true }] : []), ...(sce.warningCount > 0 ? [{ text: `${sce.warningCount} independence warning${sce.warningCount === 1 ? '' : 's'}`, color: '#991b1b', bold: true }] : [])];
       const rs = [sce.maxRrf !== null ? times(sce.maxRrf) : '', sce.silBand ?? ''].filter(Boolean).join(' · ');
-      return { cells: [{ runs: tr }, cell(sce.category), cell(sce.nodes.map((n) => `N-${n.nodeNumber}: ${n.nodeName}`).join('; ') || '—'), cell(`${sce.safeguardCount} / ${sce.lopaIplCount}`), cell(sce.lowestPfd !== null ? scientific(sce.lowestPfd) : '—'), cell(rs || '—'), cell(sce.performanceStandard)] };
+      return { cells: [{ runs: tr }, cell(sce.category), cell(sce.nodes.map((n) => `N-${n.nodeNumber}: ${n.nodeName}`).join('; ') || '—'), cell(`${sce.safeguardCount} / ${sce.lopaIplCount}`), cell(sce.lowestPfd !== null ? formatNumber(sce.lowestPfd, looks) : '—'), cell(rs || '—'), cell(sce.performanceStandard)] };
     })),
   ];
 }

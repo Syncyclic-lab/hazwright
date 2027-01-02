@@ -413,6 +413,7 @@ fn matrix(study: &Value, report: &mut Report) -> Option<Risk> {
         risks,
         categories,
         cells,
+        examples: false,
         ..Matrix::default()
     };
     matrix.locked = false;

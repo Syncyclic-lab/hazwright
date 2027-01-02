@@ -2,6 +2,7 @@
 // Enter and Tab save what was typed & step on; Down first picks earlier wording or a tag;
 // Escape keeps the words and leaves the box; Ctrl+E toggles shared scope.
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { fitSoon } from './fit';
 import { useSyncedText } from './useSyncedText';
 import { breakAtSlashes, withoutBreaks } from './wrap';
@@ -16,6 +17,8 @@ type Props = {
   restored?: string;
   isAdd?: boolean;
   placeholder?: string;
+  /** How the value reads while nobody is typing in it, such as a number in the team's own style. */
+  display?: string;
   suggestions?: (typed: string) => Entry[];
   usage?: Pick<Map<string, number>, 'get'>;
   usageLabel?: (count: number) => string;
@@ -56,7 +59,7 @@ export const Cell = memo(
     const dirty = text !== props.value;
     // Only while it cannot be typed in, so the break points never reach the study.
     const readOnly = Boolean(props.managedSelection && !isEditing);
-    const shown = readOnly ? breakAtSlashes(text) : text;
+    const shown = props.display !== undefined && !focused && !dirty ? props.display : readOnly ? breakAtSlashes(text) : text;
     const list = focused && isEditing && dirty && props.suggestions ? props.suggestions(text) : [];
 
     const activeTagToken = useMemo(
@@ -328,7 +331,9 @@ export const Cell = memo(
               wrap.current?.focus();
               return;
             }
-            setFocused(true);
+            // Shown at once, so that selecting the words on the way in selects what will be edited.
+            if (props.display !== undefined) flushSync(() => setFocused(true));
+            else setFocused(true);
             setTagDismissed(false);
             setCursorPos(e.currentTarget.selectionStart ?? text.length);
             props.onSelectCell?.();
@@ -391,6 +396,7 @@ export const Cell = memo(
     a.restored === b.restored &&
     a.isAdd === b.isAdd &&
     a.placeholder === b.placeholder &&
+    a.display === b.display &&
     a.preferredNodeId === b.preferredNodeId &&
     a.managedSelection === b.managedSelection &&
     a.selected === b.selected &&
