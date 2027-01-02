@@ -290,7 +290,7 @@ impl LopaSetup {
                 row.id = clean(&row.id);
                 row.name = named(&row.name)?;
                 if row.id.is_empty() || !ids.insert(row.id.clone()) {
-                    return Err(Error::Rule("Two library rows share an id."));
+                    return Err(Error::Rule("Two usual values are the same row. Remove one."));
                 }
                 if row.value.is_some_and(|v| !fine(v, most)) {
                     return Err(Error::Rule(message));
@@ -313,7 +313,7 @@ impl LopaSetup {
             check.id = clean(&check.id);
             check.name = named(&check.name)?;
             if check.id.is_empty() || !check_ids.insert(check.id.clone()) {
-                return Err(Error::Rule("Two checks share an id."));
+                return Err(Error::Rule("Two checks are the same. Remove one."));
             }
             if !check_names.insert(match_key(&check.name)) {
                 return Err(Error::Rule("Two checks have the same name. Rename one."));

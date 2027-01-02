@@ -302,7 +302,7 @@ try {
     savedItem.loc.includes(chosenDevName),
     `A28a: saved parking lot item must retain deviation "${chosenDevName}" (got "${savedItem.loc}")`,
   );
-  await driver.findElement(By.css('.psi-drawer button[aria-label="Close Parking Lot Drawer"]')).click();
+  await driver.findElement(By.css('.psi-drawer button[aria-label="Close parking lot"]')).click();
   await pause(200);
   console.log('PASS A28a: Quick Parking Lot preserves Question category and deviation');
 

@@ -16,7 +16,7 @@ export type AiAssistantProps = {
 };
 
 const PREP: Record<string, [string, string]> = { parking_lot_question: ['park', 'Parking Lot'], equipment_hazard: ['haz', 'Equipment Hazard'] };
-const KINDS: [AiProviderKind, string, string][] = [['local', 'Local (On-Device)', 'Ollama, LM Studio, local'], ['api', 'Cloud API (BYO Key)', 'Anthropic, OpenAI, Gemini']];
+const KINDS: [AiProviderKind, string, string][] = [['local', 'On this computer', 'Ollama, LM Studio'], ['api', 'Online, with your own key', 'Anthropic, OpenAI, Gemini']];
 
 const F = (p: { id: string; label: string; hint?: string; children: ReactNode }) => (
   <div className="ai-f ai-col"><label htmlFor={p.id}>{p.label}</label>{p.children}{p.hint && <small>{p.hint}</small>}</div>
@@ -72,7 +72,7 @@ export function AiAssistant(props: AiAssistantProps) {
   const meta = providerMeta(cfg.provider), task = AI_TASKS.find((t) => t.id === taskId) ?? AI_TASKS[0];
   const cfgErr = validateAiConfig(cfg), tr = props.transport ?? fetchAiTransport;
   const ready = Boolean(cfg.enabled && !cfgErr);
-  const [pCls, pLbl] = !ready ? ['off', 'Offline'] : meta.kind === 'local' ? ['loc', `Local · ${meta.label.replace(' (Local)', '')}`] : ['api', `API · ${meta.label}`];
+  const [pCls, pLbl] = !ready ? ['off', 'Offline'] : meta.kind === 'local' ? ['loc', `Local · ${meta.label.replace(' (Local)', '')}`] : ['api', `Online · ${meta.label}`];
   const put = (k: keyof typeof inp) => (v: string) => setInp((p) => ({ ...p, [k]: v }));
   const patch = <K extends keyof AiConfig>(k: K, v: AiConfig[K]) => setCfg((p) => ({ ...p, [k]: v }));
   const saveOn = () => { const n = { ...cfg, enabled: true }; void saveAiConfigWithSecret(n); setCfg(n); return n; };
@@ -87,7 +87,7 @@ export function AiAssistant(props: AiAssistantProps) {
       {ready ? (
         <><strong>Offline by default.</strong> Sent only on <strong>Run</strong>; applied only on <strong>Apply to Study</strong>.</>
       ) : (
-        <><strong>No AI provider configured.</strong> Install <strong>Ollama</strong> or <strong>LM Studio</strong> for local models, or add an API key in <strong>Provider Setup</strong>.</>
+        <><strong>No AI is set up yet.</strong> Install <strong>Ollama</strong> or <strong>LM Studio</strong> to run AI on this computer, or add an API key in <strong>Provider Setup</strong>.</>
       )}
     </div>
     <div className="ai-box ai-col">
@@ -100,15 +100,15 @@ export function AiAssistant(props: AiAssistantProps) {
     {task.needsTopic && <Inp id="ai-topic-input" label="Topic / Equipment Focus" v={inp.topic} set={put('topic')} ph="Pump seal failure, API 521..." />}
     {task.isCustom && <F id="ai-custom-prompt" label="Prompt"><textarea id="ai-custom-prompt" value={inp.customPrompt} onChange={(e) => put('customPrompt')(e.target.value)} placeholder="Ask about this node or LOPA..." /></F>}
     <div className="ai-bar">
-      <Button kind="subtle" onClick={() => setPrev((v) => !v)}>{prev ? 'Hide Prompt Preview' : 'Preview Exact Prompt'}</Button>
+      <Button kind="subtle" onClick={() => setPrev((v) => !v)}>{prev ? 'Hide what is sent' : 'See what is sent'}</Button>
       {busy === 'run' ? <Button kind="danger" onClick={() => { abort.current?.abort(); setBusy(null); }}>Cancel</Button> : !ready ? (
-        <Button kind="primary" onClick={() => setTab('setup')}>Configure AI provider</Button>
+        <Button kind="primary" onClick={() => setTab('setup')}>Set up AI</Button>
       ) : (
         <Button kind="primary" disabled={Boolean(cfgErr)} onClick={() => void exec('run', async (sig) => {
           setErr(null); setDone({});
           try { setRes(await runAiTask(saveOn(), taskId, ctx, tr, sig)); }
           catch (e) { if ((e as Error)?.name !== 'AbortError') setErr(e instanceof Error ? e.message : String(e)); }
-        })}>Run {meta.kind === 'local' ? 'Locally' : 'via API'}</Button>
+        })}>Run {meta.kind === 'local' ? 'on this computer' : 'online'}</Button>
       )}
     </div>
     {cfgErr && <div className="ai-msg">{cfgErr} <button type="button" className="btn btn-subtle lnk" onClick={() => setTab('setup')}>Open Provider Setup</button></div>}
@@ -140,7 +140,7 @@ export function AiAssistant(props: AiAssistantProps) {
   </>;
 
   const setupView = <>
-    <div className="ai-box note"><strong>Bring Your Own AI.</strong> API keys are stored in your OS credential store (never in <code>localStorage</code> or <code>.hazw</code>). Remote endpoints require <code>https://</code>.</div>
+    <div className="ai-box note"><strong>Use your own AI key.</strong> Keys are kept protected on this computer, never in the study file. An online address must start with <code>https://</code>.</div>
     <div className="ai-g2" role="radiogroup" aria-label="Provider mode">
       {KINDS.map(([k, t, sub]) => (
         <button key={k} type="button" role="radio" aria-checked={meta.kind === k} className={`ai-kind ai-col${meta.kind === k ? ' on' : ''}`}
@@ -151,7 +151,7 @@ export function AiAssistant(props: AiAssistantProps) {
       const id = v as AiProviderId, m = providerMeta(id);
       setCfg((p) => ({ ...p, provider: id, endpoint: m.defaultEndpoint, model: m.defaultModel, apiKey: m.requiresApiKey ? p.apiKey : '' })); setNote(null);
     }} />
-    <Inp id="ai-endpoint-input" label="Endpoint URL" v={cfg.endpoint} set={(v) => patch('endpoint', v)} ph={meta.defaultEndpoint} />
+    <Inp id="ai-endpoint-input" label="Web address" v={cfg.endpoint} set={(v) => patch('endpoint', v)} ph={meta.defaultEndpoint} />
     <Inp id="ai-model-input" label="Model Name" v={cfg.model} set={(v) => patch('model', v)} ph={meta.defaultModel} />
     <F id="ai-key-input" label={`API Key ${meta.requiresApiKey ? '(Required)' : '(Optional)'}`}>
       <div className="ai-sec">
@@ -161,7 +161,7 @@ export function AiAssistant(props: AiAssistantProps) {
     </F>
     <div className="ai-g2">
       <Inp id="ai-temp-input" label={cfg.provider === 'anthropic' ? 'Temperature (not sent to Claude)' : 'Temperature (0–2)'} type="number" min={0} max={2} step={0.1} v={cfg.temperature} set={(v) => patch('temperature', Number(v) || 0)} />
-      <Inp id="ai-tokens-input" label="Max Tokens" type="number" min={128} max={8192} step={128} v={cfg.maxTokens} set={(v) => patch('maxTokens', Number(v) || 1600)} />
+      <Inp id="ai-tokens-input" label="Longest answer (tokens)" type="number" min={128} max={8192} step={128} v={cfg.maxTokens} set={(v) => patch('maxTokens', Number(v) || 1600)} />
     </div>
     {cfgErr && <div className="ai-msg">{cfgErr}</div>}
     {note && <div className={`ai-msg${note.ok ? ' ok' : ''}`}>{note.text}</div>}

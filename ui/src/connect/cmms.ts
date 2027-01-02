@@ -34,10 +34,10 @@ export type CmmsParsedResponse = { ok: boolean; status: number; ticketId?: strin
 export type CmmsSyncStatus = { synced: boolean; ticketId: string; ticketUrl: string; provider: string; syncedAt: string };
 
 export const CMMS_PROVIDERS: CmmsProviderMeta[] = ([
-  ['sap', 'SAP PM / EAM (OData REST)', 'SAP PM', 'https://sap.example.com/sap/opu/odata/sap/API_MAINTNOTIFICATION/MaintenanceNotification', 'basic', ['basic', 'bearer'], 'SAP PM OData.'],
-  ['maximo', 'IBM Maximo (OSLC REST)', 'Maximo', 'https://maximo.example.com/maximo/oslc/os/mxwo?lean=1', 'apikey', ['apikey', 'maxauth', 'basic'], 'IBM Maximo OSLC.'],
-  ['jira', 'Jira (Cloud / Data Center REST v3)', 'Jira', 'https://your-domain.atlassian.net/rest/api/3/issue', 'basic', ['basic', 'bearer'], 'Jira REST v3.'],
-  ['webhook', 'Generic Webhook (REST)', 'Webhook', 'https://hooks.example.com/hazwright/recommendations', 'bearer', ['none', 'bearer', 'basic', 'custom'], 'JSON webhook.'],
+  ['sap', 'SAP PM / EAM', 'SAP PM', 'https://sap.example.com/sap/opu/odata/sap/API_MAINTNOTIFICATION/MaintenanceNotification', 'basic', ['basic', 'bearer'], 'Makes a maintenance notification in SAP PM.'],
+  ['maximo', 'IBM Maximo', 'Maximo', 'https://maximo.example.com/maximo/oslc/os/mxwo?lean=1', 'apikey', ['apikey', 'maxauth', 'basic'], 'Makes a work order in Maximo.'],
+  ['jira', 'Jira (Cloud or Data Center)', 'Jira', 'https://your-domain.atlassian.net/rest/api/3/issue', 'basic', ['basic', 'bearer'], 'Makes an issue in Jira.'],
+  ['webhook', 'Web address (webhook)', 'Web address', 'https://hooks.example.com/hazwright/recommendations', 'bearer', ['none', 'bearer', 'basic', 'custom'], 'Sends each recommendation to a web address your IT team gives you.'],
 ] as const).map((a) => ({ id: a[0], label: a[1], shortLabel: a[2], defaultEndpoint: a[3], defaultAuthMode: a[4], supportedAuthModes: [...a[5]], description: a[6] }));
 
 type Obj = Record<string, unknown>;
@@ -76,20 +76,20 @@ const storeOf = (st?: CmmsStorageLike): CmmsStorageLike | null => {
 
 export function validateCmmsEndpointUrl(raw: string): string | null {
   const ep = raw.trim();
-  if (!ep) return 'Enter an endpoint URL.';
+  if (!ep) return 'Enter a web address.';
   let parsed: URL;
   try {
     parsed = new URL(ep);
   } catch {
-    return 'Endpoint must be a valid https:// URL (or http://localhost for local testing).';
+    return 'Enter a full web address, such as https://… (or http://localhost for a test on this computer).';
   }
   if (parsed.protocol === 'https:') return null;
   if (parsed.protocol === 'http:') {
     const host = parsed.hostname.toLowerCase();
     if (host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1') return null;
-    return 'Remote CMMS endpoints must use https:// (http:// is only allowed for localhost, 127.0.0.1, or [::1]).';
+    return 'An online address must start with https://. Only an address on this computer, such as http://localhost, may use http://.';
   }
-  return 'Endpoint must start with https:// (or http:// for localhost only).';
+  return 'The address must start with https:// (or http://localhost for a test on this computer).';
 }
 
 export function loadCmmsConfig(st?: CmmsStorageLike): CmmsConfig {
@@ -201,10 +201,10 @@ export function validateCmmsConfig(c: CmmsConfig): string | null {
   if (c.provider === 'jira' && !c.jiraProjectKey.trim()) return 'Enter a Jira Project Key.';
   if (c.provider === 'sap' && !c.sapNotificationType.trim()) return 'Enter an SAP Notification Type.';
   if (c.provider === 'maximo' && !c.maximoSiteId.trim()) return 'Enter a Maximo Site ID.';
-  if ((c.authMode === 'basic' || c.authMode === 'maxauth') && (!u || !k)) return c.provider === 'jira' ? 'Enter Jira email and API token.' : 'Enter username and password.';
-  if (c.authMode === 'bearer' && !k) return 'Enter a Bearer token.';
+  if ((c.authMode === 'basic' || c.authMode === 'maxauth') && (!u || !k)) return c.provider === 'jira' ? 'Enter Jira email and API token.' : 'Enter the user name and password.';
+  if (c.authMode === 'bearer' && !k) return 'Enter the access token.';
   if (c.authMode === 'apikey' && !k) return 'Enter a Maximo API key.';
-  return c.authMode === 'custom' && (!c.customHeaderName.trim() || !c.customHeaderValue.trim()) ? 'Enter custom header.' : null;
+  return c.authMode === 'custom' && (!c.customHeaderName.trim() || !c.customHeaderValue.trim()) ? 'Enter the header name and value.' : null;
 }
 
 export const encodeBase64 = (input: string): string => {
@@ -305,11 +305,11 @@ export function parseCmmsResponse(p: CmmsProviderId, status: number, body: strin
   }
   if (p === 'sap') {
     const d = o(obj?.d) ?? obj, id = pick(d, 'MaintenanceNotification', 'Notification', 'NotifNo', 'id');
-    return id ? ok(id, ne(o(d?.__metadata)?.uri) ?? ne(d?.url)) : bad('Missing SAP notification ID.');
+    return id ? ok(id, ne(o(d?.__metadata)?.uri) ?? ne(d?.url)) : bad('SAP did not send back a notification number.');
   }
   if (p === 'maximo') {
     const id = pick(obj, 'wonum', 'spi:wonum', 'ticketid', 'spi:ticketid', 'workorderid', 'spi:workorderid', 'id');
-    return id ? ok(id, pick(obj, 'href', 'rdf:about', 'url')) : bad('Missing Maximo wonum.');
+    return id ? ok(id, pick(obj, 'href', 'rdf:about', 'url')) : bad('Maximo did not send back a work order number.');
   }
   if (p === 'jira') {
     const key = ne(obj?.key), id = key ?? ne(obj?.id), self = ne(obj?.self);

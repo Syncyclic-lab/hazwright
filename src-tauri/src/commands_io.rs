@@ -212,7 +212,7 @@ fn validate_request_url(raw: &str) -> Answer<reqwest::Url> {
                 Ok(parsed)
             } else {
                 Err(
-                    "Unencrypted http:// requests are only allowed for localhost, 127.0.0.1, or [::1]. Use https:// for remote servers."
+                    "An online address must start with https://. Only an address on this computer, such as http://localhost, may use http://."
                         .into(),
                 )
             }
@@ -227,9 +227,9 @@ fn ai_client() -> Result<&'static reqwest::Client, String> {
         .get_or_init(|| {
             let policy = reqwest::redirect::Policy::custom(|attempt| {
                 if attempt.previous().len() >= 10 {
-                    attempt.error("Too many redirects")
+                    attempt.error("The address sends on to too many others")
                 } else if validate_request_url(attempt.url().as_str()).is_err() {
-                    attempt.error("Redirect to an unencrypted or disallowed URL was blocked")
+                    attempt.error("The address sends on to one that is not safe, so it was stopped")
                 } else {
                     attempt.follow()
                 }
@@ -238,7 +238,7 @@ fn ai_client() -> Result<&'static reqwest::Client, String> {
                 .timeout(AI_REQUEST_TIMEOUT)
                 .redirect(policy)
                 .build()
-                .map_err(|error| format!("The AI client could not be created: {error}"))
+                .map_err(|error| format!("The connection could not be started: {error}"))
         })
         .as_ref()
         .map_err(Clone::clone)
@@ -257,9 +257,9 @@ pub async fn ai_request(request: AiHttpRequest) -> Answer<AiHttpResponse> {
     let mut header_map = reqwest::header::HeaderMap::with_capacity(request.headers.len());
     for (name, value) in &request.headers {
         let header_name = reqwest::header::HeaderName::from_bytes(name.as_bytes())
-            .map_err(|_| "One of the AI request header names is invalid.".to_string())?;
+            .map_err(|_| "The header name has a character that cannot be used.".to_string())?;
         let header_value = reqwest::header::HeaderValue::from_str(value)
-            .map_err(|_| "One of the AI request header values is invalid.".to_string())?;
+            .map_err(|_| "The key or header value has a character that cannot be used.".to_string())?;
         header_map.insert(header_name, header_value);
     }
 
@@ -269,21 +269,19 @@ pub async fn ai_request(request: AiHttpRequest) -> Answer<AiHttpResponse> {
         .body(request.body)
         .send()
         .await
-        .map_err(|error| format!("The AI request failed: {error}"))?;
+        .map_err(|error| format!("The request could not be sent: {error}"))?;
 
     let status = response.status().as_u16();
     let ok = response.status().is_success();
     if response.content_length().is_some_and(|len| len > LARGEST_AI_RESPONSE as u64) {
-        return Err("The AI response is too large (over 10 MB).".into());
+        return Err("The answer is too large (over 10 MB).".into());
     }
 
     let cap = response.content_length().map_or(0, |len| len as usize);
     let mut bytes = Vec::with_capacity(cap);
-    while let Some(chunk) =
-        response.chunk().await.map_err(|error| format!("The AI response could not be read: {error}"))?
-    {
+    while let Some(chunk) = response.chunk().await.map_err(|error| format!("The answer could not be read: {error}"))? {
         if bytes.len().saturating_add(chunk.len()) > LARGEST_AI_RESPONSE {
-            return Err("The AI response is too large (over 10 MB).".into());
+            return Err("The answer is too large (over 10 MB).".into());
         }
         bytes.extend_from_slice(&chunk);
     }

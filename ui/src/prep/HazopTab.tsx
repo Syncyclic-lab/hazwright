@@ -70,7 +70,7 @@ export function HazopTab({ entries, send }: Props) {
     const defaultMinSev = matrix.severities[Math.max(0, matrix.severities.length - 2)]?.id ?? matrix.severities[0]?.id ?? '';
     send({
       do: 'batch',
-      label: 'add Cause Category & LOPA auto-bring',
+      label: 'add Cause Category and send to LOPA',
       actions: [
         { do: 'hazop', edit: { change: 'columns', columns: nextCols } },
         {
@@ -121,9 +121,9 @@ export function HazopTab({ entries, send }: Props) {
           <ProgressSettings setup={setup} onChange={(rule) => change({ change: 'progress', rule })} />
         </SettingsExpander>
         <SettingsExpander
-          title="Auto-bring to LOPA"
-          about="Automatically create a linked LOPA sheet with pre-filled initiating event frequency when severity reaches your threshold and the chosen pick list entry matches a LOPA initiating event."
-          state={autoLopa.enabled ? 'Enabled' : 'Off'}
+          title="Send to LOPA automatically"
+          about="Starts a linked LOPA sheet, with its initiating event frequency filled in, when a row is severe enough and its pick list choice matches a LOPA initiating event."
+          state={autoLopa.enabled ? 'On' : 'Off'}
           open={autoLopa.enabled || hasCauseCategory}
         >
           <div className="auto-lopa-settings">
@@ -133,11 +133,11 @@ export function HazopTab({ entries, send }: Props) {
                 checked={autoLopa.enabled}
                 onChange={(e) => saveAutoLopa({ enabled: e.target.checked })}
               />
-              Auto-bring qualifying HAZOP scenarios into LOPA
+              Send matching HAZOP rows to LOPA
             </label>
             <div className="auto-lopa-grid">
               <label>
-                Minimum severity to trigger LOPA
+                Lowest severity that starts a LOPA
                 <select
                   aria-label="Minimum severity for auto-LOPA"
                   value={autoLopa.minSeverityId}

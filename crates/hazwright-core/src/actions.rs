@@ -257,7 +257,7 @@ pub enum Action {
 fn batch_label(label: &str) -> String {
     let cleaned = clean(label);
     if cleaned.is_empty() {
-        return "batch edit".into();
+        return "several changes".into();
     }
     cleaned.chars().take(MAX_BATCH_LABEL_CHARS).collect()
 }
@@ -285,7 +285,7 @@ impl Action {
             Action::Lopa { .. } => "change LOPA setup",
             Action::Hazop { .. } => "change HAZOP setup",
             Action::Report { .. } => "change report",
-            Action::Governance { .. } => "change governance",
+            Action::Governance { .. } => "change sessions or parking lot",
             Action::SetSection { section, .. } => match section.as_str() {
                 "project" => "edit project",
                 "pid" => "edit P&ID",
@@ -300,7 +300,7 @@ impl Action {
                 "prep" => "edit pre-PHA prep work",
                 "signoff" => "edit sign-off",
                 "baseline" => "change last study",
-                _ => "edit section",
+                _ => "edit study",
             },
             Action::UseSetup { .. } => "load setup file",
             Action::AddItem { kind: Kind::Safeguard, .. } => "add safeguard",
@@ -311,7 +311,7 @@ impl Action {
             Action::Delete { .. } => "delete",
             Action::Move { .. } => "move",
             Action::MoveConsequence { .. } => "move consequence",
-            Action::Batch { .. } => "batch edit",
+            Action::Batch { .. } => "several changes",
         }
     }
 }
@@ -321,7 +321,7 @@ impl Study {
         match action {
             Action::Batch { label, actions } => {
                 if actions.len() > MAX_BATCH_ACTIONS {
-                    return Err(Error::Rule("A batch can contain at most 2,000 actions."));
+                    return Err(Error::Rule("That is too many changes at once. Make at most 2,000."));
                 }
                 if actions.iter().any(|inner| matches!(inner, Action::Batch { .. })) {
                     return Err(Error::Rule("A batch cannot contain another batch."));

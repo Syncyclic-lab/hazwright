@@ -251,7 +251,7 @@ export function QualityScreen({
         <header className="quality-head">
           <div>
             <h1>Quality</h1>
-            <p>Checks Risk Matrix rules, rated rows, safeguards, recommendations, revalidation status, HAZOP↔LOPA / IPL rules, and custom checks.</p>
+            <p>Checks Risk Matrix rules, rated rows, safeguards, recommendations, revalidation status, how HAZOP and LOPA agree, and your own checks.</p>
           </div>
           <div className="quality-head-right">
             {onChangeConfig && (
@@ -260,7 +260,7 @@ export function QualityScreen({
                 aria-expanded={studioOpen}
                 onClick={() => setStudioOpen((o) => !o)}
               >
-                {studioOpen ? 'Hide check builder' : 'Customize checks'}
+                {studioOpen ? 'Hide check builder' : 'Change checks'}
               </Button>
             )}
             <div className={`quality-health ${tone}`} role="status" aria-live="polite">
@@ -272,7 +272,7 @@ export function QualityScreen({
         {!allowFormulas && pendingFormulaCount > 0 && onApproveFormulas && (
           <div className="quality-trust-banner" role="alert">
             <span>
-              This study contains <strong>{pendingFormulaCount}</strong> custom formula {pendingFormulaCount === 1 ? 'check' : 'checks'}. Formula evaluation is paused until approved.
+              This study contains <strong>{pendingFormulaCount}</strong> {pendingFormulaCount === 1 ? 'check' : 'checks'} written as a formula. Formulas do not run until you approve them.
             </span>
             <Button kind="primary" onClick={onApproveFormulas}>
               Approve formula checks
@@ -291,7 +291,7 @@ export function QualityScreen({
                 <strong>Tell Hazwright which ranks need a recommendation</strong>
                 <p>
                   This matrix does not say which risk ranks require a recommendation yet. Until you save your choices,
-                  Hazwright uses its default rule (the highest rank or ranks named High/Critical).
+                  Hazwright uses its own rule (the highest rank or ranks named High/Critical).
                 </p>
               </div>
               <Button
@@ -327,7 +327,7 @@ export function QualityScreen({
         )}
 
         {studioOpen && onChangeConfig && (
-          <section className="quality-studio" aria-label="Customize quality checks">
+          <section className="quality-studio" aria-label="Change quality checks">
             <div className="quality-matrix-strip">
               <span>
                 <strong>Risk Matrix rules:</strong>{' '}
@@ -335,7 +335,7 @@ export function QualityScreen({
                 Needs LOPA: <em>{matrixLopaRanks.length ? matrixLopaRanks.join(', ') : 'None'}</em> ·{' '}
                 Owner/Due: <em>{matrixOwnerRanks.length ? matrixOwnerRanks.join(', ') : 'None'}</em>
               </span>
-              <span className="quality-matrix-note">Configure per-rank requirements in Study Setup → Risk Matrix.</span>
+              <span className="quality-matrix-note">Set what each rank requires in Study setup, Risk matrix.</span>
             </div>
 
             <div className="quality-studio-tabs" role="tablist" aria-label="Check builder tabs">
@@ -449,7 +449,7 @@ export function QualityScreen({
                   <div className="quality-rule-row">
                     <label className="quality-grow">
                       <span>Finding message</span>
-                      <input type="text" placeholder="Shown when a scenario violates this check" value={sMsg} onChange={(e) => setSMsg(e.target.value)} />
+                      <input type="text" placeholder="Shown when a scenario does not meet this check" value={sMsg} onChange={(e) => setSMsg(e.target.value)} />
                     </label>
                     <Button kind="primary" disabled={!sName.trim()} onClick={addSimpleRule}>
                       Add simple rule
@@ -467,7 +467,7 @@ export function QualityScreen({
                         </label>
                         <span className={`quality-badge sev-${r.severity}`}>{SEVERITY_LABELS[r.severity]}</span>
                         <span className="quality-rule-meta">
-                          When <code>{r.whenField}</code> {r.whenOp} {r.whenValue ? <code>{r.whenValue}</code> : ''} → require <code>{r.requireTarget}</code>
+                          When <code>{r.whenField}</code> {r.whenOp} {r.whenValue ? <code>{r.whenValue}</code> : ''} needs <code>{r.requireTarget}</code>
                           {(r.requireTarget === 'safeguard' || r.requireTarget === 'recommendation') && (r.requireMinCount ?? 1) > 1 ? ` ≥ ${r.requireMinCount}` : ''}
                         </span>
                         <Button kind="subtle" onClick={() => deleteCustom(r.id)}>Delete</Button>
@@ -505,26 +505,26 @@ export function QualityScreen({
                   </div>
 
                   <label className="quality-formula-field">
-                    <span>Flag scenario when expression is true (safe sandboxed formula)</span>
+                    <span>Flag a row when this formula is true</span>
                     <textarea
                       rows={2}
                       className="quality-formula-input"
-                      aria-label="Formula expression"
+                      aria-label="Formula"
                       value={fExpr}
                       onChange={(e) => setFExpr(e.target.value)}
                     />
                     <span className={formulaError ? 'quality-formula-status err' : 'quality-formula-status ok'}>
-                      {formulaError ? `Syntax error: ${formulaError}` : 'Valid expression'}
+                      {formulaError ? `Check the formula: ${formulaError}` : 'The formula can be read'}
                     </span>
                   </label>
                   <p className="quality-formula-help">
-                    Variables: <code>severityCode</code>, <code>severityName</code>, <code>beforeRisk</code>, <code>afterRisk</code>, <code>effectiveRisk</code>, <code>safeguardCount</code>, <code>recommendationCount</code>, <code>hasLopa</code>, <code>hasOwner</code>, <code>hasDueDate</code>, <code>cause</code>, <code>consequence</code>, <code>col("column-id")</code> · Methods: <code>.includes("text")</code>, <code>.startsWith("text")</code>, <code>.length</code>
+                    Words you can use: <code>severityCode</code>, <code>severityName</code>, <code>beforeRisk</code>, <code>afterRisk</code>, <code>effectiveRisk</code>, <code>safeguardCount</code>, <code>recommendationCount</code>, <code>hasLopa</code>, <code>hasOwner</code>, <code>hasDueDate</code>, <code>cause</code>, <code>consequence</code>, <code>col("column-id")</code> · Text checks: <code>.includes("text")</code>, <code>.startsWith("text")</code>, <code>.length</code>
                   </p>
 
                   <div className="quality-rule-row">
                     <label className="quality-grow">
                       <span>Finding message</span>
-                      <input type="text" placeholder="Shown when the formula evaluates to true" value={fMsg} onChange={(e) => setFMsg(e.target.value)} />
+                      <input type="text" placeholder="Shown when the formula is true" value={fMsg} onChange={(e) => setFMsg(e.target.value)} />
                     </label>
                     <Button kind="primary" disabled={!fName.trim() || Boolean(formulaError)} onClick={addFormulaRule}>
                       Add formula rule

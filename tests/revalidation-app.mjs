@@ -234,14 +234,14 @@ try {
   // -------------------------------------------------------------------------
   // Card 7: the last study is kept, and what changed since then is in the report
   // -------------------------------------------------------------------------
-  await click('//button[@role="tab"][contains(., "Change Log")]');
+  await click('//button[@role="tab"][contains(., "Changes since last study")]');
   await button('Load last study');
   await app.answerFileBox(lastStudy);
   await find('//*[contains(., "Comparing with Cooler unit 2021")]');
   await reopen();
   await openTool('Revalidation');
   await find('//*[contains(., "Comparing with Cooler unit 2021")]');
-  /** The small cards at the top, such as { 'Causes & Consequences': '+1 / ~1 / -1' }. */
+  /** The small cards at the top, such as { 'Causes & Consequences': '1 added, 1 changed, 1 removed' }. */
   const counts = await js(() =>
     Object.fromEntries(
       [...document.querySelectorAll('.rev-kpi')].map((card) => [
@@ -250,11 +250,11 @@ try {
       ]),
     ),
   );
-  assert.equal(counts['Causes & Consequences'], '+1 / ~1 / -1', 'one row new, one changed, one removed');
+  assert.equal(counts['Causes & Consequences'], '1 added, 1 changed, 1 removed', 'one row new, one changed, one removed');
   await shot('7-last-study');
 
   const changeLog = join(folder, 'What changed.md');
-  await button('Export .md');
+  await button('Save change log (.md)');
   await app.answerFileBox(changeLog);
   await driver.wait(() => existsSync(changeLog), 10000, 'the change log is where the save box said');
   await pause();

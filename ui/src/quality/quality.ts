@@ -79,7 +79,7 @@ const RULE_LABELS:Record<FindingRule,[string,string]>={
 'empty-deviation':['untouched deviation','untouched deviations'],
 'missing-consequence':['rated row with no consequence','rated rows with no consequence'],
 'missing-safeguard':['missing safeguard','missing safeguards'],
-'orphan-recommendation':['orphan recommendation','orphan recommendations'],
+'orphan-recommendation':['recommendation with no cause or no words','recommendations with no cause or no words'],
 'missing-risk':['incomplete risk rating','incomplete risk ratings'],
 'risk-increased':['risk increase after safeguards','risk increases after safeguards'],
 'high-risk-unmitigated':['high-risk consequence needing action','high-risk consequences needing action'],
@@ -98,8 +98,8 @@ const RULE_LABELS:Record<FindingRule,[string,string]>={
 };
 export type BuiltinRuleMeta={rule:Exclude<FindingRule,'custom-rule'>;label:string;category:FindingCategory;description:string};
 export const BUILTIN_RULES:readonly BuiltinRuleMeta[]=[
-{rule:'high-risk-unmitigated',label:'Matrix rank requires recommendation',category:'risk',description:'Flags scenarios whose Risk Matrix rank has “Needs recommendation” enabled without a recommendation or LOPA.'},
-{rule:'matrix-requires-lopa',label:'Matrix rank requires LOPA',category:'risk',description:'Flags scenarios whose Risk Matrix rank has “Needs LOPA” enabled without a linked LOPA sheet.'},
+{rule:'high-risk-unmitigated',label:'Matrix rank requires recommendation',category:'risk',description:'Flags scenarios whose Risk Matrix rank has “Needs recommendation” ticked without a recommendation or LOPA.'},
+{rule:'matrix-requires-lopa',label:'Matrix rank requires LOPA',category:'risk',description:'Flags scenarios whose Risk Matrix rank has “Needs LOPA” ticked without a linked LOPA sheet.'},
 {rule:'missing-owner-due',label:'Recommendation without owner or due date',category:'risk',description:'Flags every open recommendation that has no owner or no due date, and says when its Risk Matrix rank requires them.'},
 {rule:'missing-risk',label:'Incomplete risk rating',category:'risk',description:'Flags a rating that has a severity without a frequency, or a frequency without a severity. A rating that is wholly blank is not flagged.'},
 {rule:'risk-increased',label:'Risk increased after safeguards',category:'risk',description:'Flags scenarios whose risk rank increases between Before and After safeguards.'},
@@ -107,7 +107,7 @@ export const BUILTIN_RULES:readonly BuiltinRuleMeta[]=[
 {rule:'missing-safeguard',label:'Missing safeguards',category:'hazop',description:'Flags rated scenarios that have no safeguards listed. A row with no rating is not flagged.'},
 {rule:'empty-deviation',label:'Untouched empty deviation',category:'hazop',description:'Flags deviations with no causes and no Reviewed / N/A status.'},
 {rule:'repeated-cause',label:'Duplicate cause wording',category:'hazop',description:'Flags two separate causes with identical wording under the same deviation.'},
-{rule:'orphan-recommendation',label:'Orphan or empty recommendation',category:'hazop',description:'Flags recommendations that are unlinked, dangling, or empty.'},
+{rule:'orphan-recommendation',label:'Recommendation with no cause or no words',category:'hazop',description:'Flags recommendations that are not linked to a cause, whose cause was deleted, or that have no words.'},
 {rule:'unreviewed-row',label:'Unreviewed revalidation row',category:'revalidation',description:'Flags rows missing a value in the Revalidation review column.'},
 {rule:'lopa-unlisted-safeguard',label:'LOPA missing HAZOP safeguards',category:'lopa',description:'Flags LOPA sheets that omit safeguards linked to the source HAZOP scenario.'},
 {rule:'lopa-unchecked-ipl',label:'Excluded LOPA protection layer',category:'lopa',description:'Flags LOPA layers excluded from credit due to missing PFD or unchecked IPL criteria.'},
@@ -326,14 +326,14 @@ for(const rec of index.items.recommendation){
 const rt=rec.text.trim();
 const placed=isPlaced(rec);
 if(!placed&&!(index.usage.get(rec.id)??0)){
-wn('hazop','orphan-recommendation',rec.id,!rt?'Empty orphan recommendation':'Orphan recommendation',!rt?'A recommendation has empty wording and is not linked to any cause.':`${qt(rt)} is not linked to any cause.`,RECS,hz());
+wn('hazop','orphan-recommendation',rec.id,!rt?'Recommendation with no words or cause':'Recommendation with no cause',!rt?'A recommendation has no words and is not linked to any cause.':`${qt(rt)} is not linked to any cause.`,RECS,hz());
 continue;
 }
 let live:Entry|undefined,dang=0;
 for(const lk of rL.get(rec.id)??[]){const p=lk.parent?entries.get(lk.parent):undefined;if(p?.kind==='scenario')live??=p;else dang++;}
 if(dang>0&&!placed){
 const rl=qt(rt||'(empty recommendation)');
-wn('hazop','orphan-recommendation',`dangling:${rec.id}`,!live?'Recommendation points to missing cause':'Recommendation has dangling link',!live?`${rl} only links to a deleted or missing cause.`:`${rl} has ${dang} ${dang===1?'link':'links'} pointing to a deleted or missing cause.`,RECS,hz());
+wn('hazop','orphan-recommendation',`dangling:${rec.id}`,!live?'The cause of this recommendation was deleted':'Recommendation is linked to a deleted cause',!live?`${rl} is linked only to a deleted cause.`:`${rl} has ${dang} ${dang===1?'link':'links'} to a deleted cause.`,RECS,hz());
 }
 const at=live?locate(entries,live.id):undefined,dev=at?.deviation,n=at?.node;
 const place=n&&dev?`${lbl(n,UN_N)} · ${lbl(dev,UN_D)}`:placed?placeOf(entries,index,rec).label:RECS,go=n&&dev&&live?hz(n.id,dev.id,live.id,`add:recommendation:${live.id}`):hz();
@@ -346,7 +346,7 @@ wn('risk','missing-owner-due',rec.id,`Recommendation has no ${lacks.join(' or ')
 }
 if(!rt&&live){
 const lt=at?(at.cause.kind==='cause'?at.cause.text:at.scenario.text):'';
-wn('hazop','orphan-recommendation',`empty:${rec.id}`,'Recommendation has empty wording',`A recommendation linked to ${qt(lt.trim()||UN_C)} has no wording.`,place,go);
+wn('hazop','orphan-recommendation',`empty:${rec.id}`,'Recommendation has no words',`A recommendation linked to ${qt(lt.trim()||UN_C)} has no words.`,place,go);
 }
 }
 let lMet=0,lCheck=0,lShort=0,lInc=0;

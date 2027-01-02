@@ -151,7 +151,7 @@ export function newAssessmentFromSchema(schema: MethodologySchema, title?: strin
 export const newAssessmentFromStandard = (code: Exclude<MethodCode, 'custom'>, title?: string): RiskAssessment => newAssessmentFromSchema(standardMethodology(code), title);
 
 export const createCustomSchema = (name = 'Custom Risk Assessment'): MethodologySchema => ({
-  id: newId(), name: name.trim() || 'Custom Risk Assessment', code: 'custom', description: 'User-defined non-HAZOP risk assessment methodology.', groupLabel: 'Area', itemLabel: 'Item',
+  id: newId(), name: name.trim() || 'Custom Risk Assessment', code: 'custom', description: 'Your own risk assessment method.', groupLabel: 'Area', itemLabel: 'Item',
   columns: [col(newId(), 'Hazard / Scenario', 'text', 'wide', { required: true }), col(newId(), 'Consequence', 'text', 'wide'), col(newId(), 'Existing Controls', 'controls', 'wide'), col(newId(), 'Risk Rating', 'risk', 'narrow', { stageId: 'after' }), col(newId(), 'Actions', 'actions', 'wide')],
 });
 
@@ -197,22 +197,22 @@ export type ParseTemplateResult = { ok: true; schema: MethodologySchema } | { ok
 export function parseMethodTemplate(raw: string): ParseTemplateResult {
   const fail = (error: string): ParseTemplateResult => ({ ok: false, error });
   let p: unknown;
-  try { p = JSON.parse(raw); } catch { return fail('Invalid JSON in .hazmethod template.'); }
-  if (!isObj(p)) return fail('Template must be a JSON object.');
+  try { p = JSON.parse(raw); } catch { return fail('That is not a method file, or it is damaged.'); }
+  if (!isObj(p)) return fail('That is not a method file.');
   const cand = p.format === 'hazwright-method' ? p.schema : p;
-  if (!isObj(cand)) return fail('Template is missing a schema object.');
+  if (!isObj(cand)) return fail('There is no method in the file.');
   const name = str(cand.name).trim();
-  if (!name) return fail('Methodology schema requires a non-empty name.');
-  if (!Array.isArray(cand.columns) || !cand.columns.length) return fail('Methodology schema must define at least one column.');
+  if (!name) return fail('The method in the file has no name.');
+  if (!Array.isArray(cand.columns) || !cand.columns.length) return fail('The method in the file has no columns.');
 
   const columns: MethodColumn[] = [], seen = new Set<string>();
   for (let i = 0; i < cand.columns.length; i++) {
     const c = cand.columns[i];
-    if (!isObj(c)) return fail(`Column ${i + 1} is not a valid object.`);
+    if (!isObj(c)) return fail(`Column ${i + 1} could not be read.`);
     const cn = str(c.name).trim();
-    if (!cn) return fail(`Column ${i + 1} requires a non-empty name.`);
+    if (!cn) return fail(`Column ${i + 1} has no name.`);
     const type = c.type as MethodColumnType;
-    if (!V_TYPES.has(type)) return fail(`Column "${cn}" has unsupported type "${String(c.type)}".`);
+    if (!V_TYPES.has(type)) return fail(`Column "${cn}" is of a kind Hazwright does not know: "${String(c.type)}".`);
     let id = str(c.id).trim() || newId();
     if (seen.has(id)) id = newId();
     seen.add(id);

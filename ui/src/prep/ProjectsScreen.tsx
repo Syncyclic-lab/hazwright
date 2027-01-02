@@ -145,7 +145,7 @@ export function ProjectsScreen(p: ProjectsScreenProps) {
       </aside>
       <main className="projects-main">
         <header className="projects-header">
-          <div><h1>{cfg.projectName || 'Project'}</h1><p className="projects-subtitle">{[cfg.projectCode, cfg.client, cfg.site, cfg.facility].filter(Boolean).join(' · ') || 'Configure project metadata, modules, and linked files.'}</p></div>
+          <div><h1>{cfg.projectName || 'Project'}</h1><p className="projects-subtitle">{[cfg.projectCode, cfg.client, cfg.site, cfg.facility].filter(Boolean).join(' · ') || 'Set the project’s details, the parts of the study in use, and linked files.'}</p></div>
           <div className="projects-header-actions">
             <Badge l={bLbl} t={bTone} />
             {!sel && p.config && <Button kind="secondary" onClick={saveToHub}>Save to project list</Button>}
@@ -155,7 +155,7 @@ export function ProjectsScreen(p: ProjectsScreenProps) {
           </div>
         </header>
         <section className="project-rollup-strip" aria-label="Project progress summary">{stats.map(([val, lbl, cls]) => <div key={lbl} className={`rollup-stat${cls}`}><div className="rollup-value">{val}</div><div className="rollup-label">{lbl}</div></div>)}</section>
-        <Section t="Quick-Launch Workspace Modules" sub={`${activeMods.length} of ${P.MODULE_CATALOG.length} modules active.`}>
+        <Section t="Open a part of the study" sub={`${activeMods.length} of ${P.MODULE_CATALOG.length} parts in use.`}>
           <div className="quick-launch-grid">{activeMods.map((m) => (
             <button key={m.key} type="button" className="module-launch-card" disabled={!p.onOpenModule} onClick={() => p.onOpenModule?.(m.key)}>
               <div className="launch-card-top"><span className="launch-card-title">{m.label}</span>{counts[m.key] !== undefined && <span className="launch-card-count">{counts[m.key]}</span>}</div>
@@ -163,11 +163,11 @@ export function ProjectsScreen(p: ProjectsScreenProps) {
             </button>
           ))}</div>
         </Section>
-        <Section t="Study Mode & Enabled Modules" sub="Switch study presets or toggle modules.">
-          <div className="study-mode-pills" role="radiogroup" aria-label="Study mode presets">{P.STUDY_MODES.map((m) => <button key={m.id} type="button" role="radio" aria-checked={cfg.studyMode === m.id} className={`study-mode-pill${cfg.studyMode === m.id ? ' active' : ''}`} onClick={() => commit({ change: 'studyMode', mode: m.id, resetModules: true })}><span className="mode-title">{m.label}</span><span className="mode-desc">{m.description}</span></button>)}</div>
-          <div className="module-toggles-grid" aria-label="Individual module toggles">{P.MODULE_CATALOG.map((m) => <label key={m.key} className={`module-toggle-chip${cfg.enabledModules[m.key] ? ' enabled' : ''}`}><input type="checkbox" checked={cfg.enabledModules[m.key]} onChange={(e) => commit({ change: 'toggleModule', module: m.key, enabled: e.target.checked })} /><span>{m.label}</span></label>)}</div>
+        <Section t="Study type and parts in use" sub="Choose a study type, or switch single parts on and off.">
+          <div className="study-mode-pills" role="radiogroup" aria-label="Study type">{P.STUDY_MODES.map((m) => <button key={m.id} type="button" role="radio" aria-checked={cfg.studyMode === m.id} className={`study-mode-pill${cfg.studyMode === m.id ? ' active' : ''}`} onClick={() => commit({ change: 'studyMode', mode: m.id, resetModules: true })}><span className="mode-title">{m.label}</span><span className="mode-desc">{m.description}</span></button>)}</div>
+          <div className="module-toggles-grid" aria-label="Parts in use">{P.MODULE_CATALOG.map((m) => <label key={m.key} className={`module-toggle-chip${cfg.enabledModules[m.key] ? ' enabled' : ''}`}><input type="checkbox" checked={cfg.enabledModules[m.key]} onChange={(e) => commit({ change: 'toggleModule', module: m.key, enabled: e.target.checked })} /><span>{m.label}</span></label>)}</div>
         </Section>
-        <Section t="Project Metadata" sub="Kept in this study and in the project list. The report's cover uses the same client, site, facility and number.">
+        <Section t="Project details" sub="Kept in this study and in the project list. The report's cover uses the same client, site, facility and number.">
           <div className="project-meta-grid">
             {META.map(([id, lbl, k, ph]) => <PF key={id} id={id} l={lbl} v={cfg[k]} ph={ph} buffered rk={selId || 'live'} set={(v) => commit({ change: 'metadata', [k]: v })} />)}
             {live && p.onEditScope && <PF id="proj-scope" l="Study scope" v={p.scope ?? ''} area ph="What the study covers, as in Prep" buffered rk={selId || 'live'} set={p.onEditScope} />}
@@ -186,7 +186,7 @@ export function ProjectsScreen(p: ProjectsScreenProps) {
           {cfg.linkedFiles.length > 0 && <div className="linked-items-list">{cfg.linkedFiles.map((f) => <Row key={f.id} t={f.name} b={<Badge l={f.kind} t="neutral" />} path={f.path} kind="secondary" open={f.kind === 'study' && p.onOpenStudy ? () => p.onOpenStudy?.(f.path) : undefined} rm={() => commit({ change: 'removeLinkedFile', id: f.id })} />)}</div>}
           <div className="linked-file-form">
             <PF id="link-kind" l="Type" v={lKind} opts={P.LINKED_FILE_KINDS} set={(v) => setLKind(v as P.LinkedFileKind)} />
-            <PF id="link-name" l="Display Name" v={lName} ph="e.g. P&ID-400-01 Rev C" set={setLName} />
+            <PF id="link-name" l="Name to show" v={lName} ph="e.g. P&ID-400-01 Rev C" set={setLName} />
             <PF id="link-path" l="File Path" v={lPath} ph="e.g. /drawings/PID-400-01.pdf" enter={submitLink} set={setLPath} />
             <Button kind="secondary" disabled={!lPath.trim()} onClick={submitLink}>Add Link</Button>
           </div>

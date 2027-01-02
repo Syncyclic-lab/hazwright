@@ -48,12 +48,12 @@ export function ActionSyncDialog({ entries, studyTitle, onApply, onClose, onExpo
     try {
       const bytes = exportActionTrackerXlsx(entries, studyTitle, new Date().toISOString().slice(0, 10));
       const suggested = `${safeBase(studyTitle)} - Action Tracker.xlsx`;
-      if (onExportBytes) { await onExportBytes(bytes, suggested); setMsg(`Exported ${suggested} (${recCount} recommendations).`); }
+      if (onExportBytes) { await onExportBytes(bytes, suggested); setMsg(`Saved ${suggested} (${recCount} recommendations).`); }
       else {
         try { const p = await api.pickExportFile(suggested, 'Excel Action Tracker', 'xlsx'); if (!p) return; await api.saveBytes(p, bytes); setMsg(`Saved Action Tracker to ${p}.`); }
         catch { downloadXlsx(bytes, suggested); setMsg(`Downloaded ${suggested}.`); }
       }
-    } catch (e) { setErr(e instanceof Error ? e.message : 'Failed to export Action Tracker.'); }
+    } catch (e) { setErr(e instanceof Error ? e.message : 'The action tracker could not be saved.'); }
     finally { setBusy(false); }
   };
 
@@ -64,7 +64,7 @@ export function ActionSyncDialog({ entries, studyTitle, onApply, onClose, onExpo
       setName(file.name);
       setRows(parsed);
       computeDiff(parsed, allowRefFallback);
-    } catch (e) { setRows(null); setRes(null); setSel(new Set()); setErr(e instanceof Error ? e.message : 'Could not parse the selected .xlsx file.'); }
+    } catch (e) { setRows(null); setRes(null); setSel(new Set()); setErr(e instanceof Error ? e.message : 'That Excel file could not be read.'); }
     finally { setBusy(false); }
   };
 
@@ -78,20 +78,20 @@ export function ActionSyncDialog({ entries, studyTitle, onApply, onClose, onExpo
     if (!batch) return;
     setErr(''); setBusy(true);
     try { await onApply(batch); onClose(); }
-    catch (e) { setErr(e instanceof Error ? e.message : 'Failed to apply tracking updates.'); }
+    catch (e) { setErr(e instanceof Error ? e.message : 'The updates could not be made.'); }
     finally { setBusy(false); }
   };
 
   return (
-    <Dialog title="Excel Action Tracker Sync" primaryText={selDiffs.length ? `Apply ${selDiffs.length} Update${selDiffs.length === 1 ? '' : 's'}` : 'Apply Updates'} secondaryText="Close" primaryDisabled={busy || !selDiffs.length} onPrimary={() => void handleApply()} onSecondary={onClose} onClose={onClose}>
+    <Dialog title="Excel action tracker" primaryText={selDiffs.length ? `Apply ${selDiffs.length} Update${selDiffs.length === 1 ? '' : 's'}` : 'Apply Updates'} secondaryText="Close" primaryDisabled={busy || !selDiffs.length} onPrimary={() => void handleApply()} onSecondary={onClose} onClose={onClose}>
       <div className="action-sync">
         <section className="action-sync-card"><div className="action-sync-card-head">
-          <div><h3>1. Export Action Tracker (.xlsx)</h3><p>Generate a 2-sheet workbook with {recCount} recommendation{recCount === 1 ? '' : 's'} for plant engineers to update Owner, Status, Due Date, Closure Date, and Closure Notes.</p></div>
-          <Button kind="secondary" disabled={busy} onClick={() => void handleExport()} data-autofocus>Export Tracker .xlsx</Button>
+          <div><h3>1. Save the tracker to Excel</h3><p>Makes an Excel file with {recCount} recommendation{recCount === 1 ? '' : 's'} for plant engineers to update Owner, Status, Due Date, Closure Date, and Closure Notes.</p></div>
+          <Button kind="secondary" disabled={busy} onClick={() => void handleExport()} data-autofocus>Save tracker (.xlsx)</Button>
         </div></section>
 
         <section className="action-sync-card">
-          <div className="action-sync-card-head"><div><h3>2. Import Updated Tracker (.xlsx)</h3><p>Upload the returned spreadsheet to preview field-by-field deltas. Locked HAZOP causes, consequences, safeguards, and recommendation wording are never modified.</p></div></div>
+          <div className="action-sync-card-head"><div><h3>2. Load the filled-in tracker</h3><p>Choose the returned file to see every change first. The words of causes, consequences, safeguards and recommendations are never changed.</p></div></div>
           <div className={`action-sync-dropzone${drag ? ' is-dragging' : ''}`} onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={(e: DragEvent<HTMLDivElement>) => { e.preventDefault(); setDrag(false); const f = e.dataTransfer.files?.[0]; if (f) void loadFile(f); }}>
             <input ref={fileRef} type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="action-sync-file-input" onChange={(e: ChangeEvent<HTMLInputElement>) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void loadFile(f); }} />
             <div className="action-sync-drop-text">{name ? <><strong>Loaded:</strong> {name}</> : 'Drop an updated Action Tracker .xlsx here, or choose a file'}</div>
@@ -101,7 +101,7 @@ export function ActionSyncDialog({ entries, studyTitle, onApply, onClose, onExpo
             <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer' }}>
               <input type="checkbox" checked={allowRefFallback} onChange={(e) => toggleRefFallback(e.target.checked)} />
               <span>
-                Allow fallback matching by Ref (R1, R2…) when ID is missing
+                Match rows by their number (R1, R2…) when the Hazwright ID is missing
                 <span style={{ display: 'block', color: 'var(--muted, #5b6678)', fontSize: 11.5, marginTop: 2 }}>
                   Caution: R1, R2… numbers can shift if recommendations were added, deleted, or reordered since export. Verify every matched row carefully before applying.
                 </span>
@@ -125,7 +125,7 @@ export function ActionSyncDialog({ entries, studyTitle, onApply, onClose, onExpo
               <div className="action-sync-table-wrap"><table className="action-sync-table">
                 <thead><tr>
                   <th className="col-check"><input type="checkbox" checked={allSel} onChange={() => setSel(allSel ? new Set() : new Set(res.diffs.map((d) => d.itemId)))} aria-label="Select all updates" /></th>
-                  <th className="col-ref">Ref</th><th className="col-rec">Recommendation</th><th className="col-changes">Field Changes (Old → New)</th>
+                  <th className="col-ref">Ref</th><th className="col-rec">Recommendation</th><th className="col-changes">Changes (old, then new)</th>
                 </tr></thead>
                 <tbody>
                   {res.diffs.map((diff) => {
@@ -133,7 +133,7 @@ export function ActionSyncDialog({ entries, studyTitle, onApply, onClose, onExpo
                     return (
                       <tr key={diff.itemId} className={on ? 'is-selected' : undefined}>
                         <td className="col-check"><input type="checkbox" checked={on} onChange={() => setSel((p) => { const n = new Set(p); if (n.has(diff.itemId)) n.delete(diff.itemId); else n.add(diff.itemId); return n; })} aria-label={`Select update for ${diff.ref}`} /></td>
-                        <td className="col-ref"><span className="action-sync-ref">{diff.ref}</span>{diff.matchedBy === 'ref' && <span className="action-sync-match-note" title="Matched by Ref fallback">ref</span>}</td>
+                        <td className="col-ref"><span className="action-sync-ref">{diff.ref}</span>{diff.matchedBy === 'ref' && <span className="action-sync-match-note" title="Matched by its number, not its ID">ref</span>}</td>
                         <td className="col-rec" title={diff.recommendationText}>{diff.recommendationText}</td>
                         <td className="col-changes"><ul className="action-sync-deltas">{diff.changes.map((d) => <li key={d.field} className="action-sync-delta"><span className="delta-label">{d.label}:</span> <span className="delta-old">{d.before || '(blank)'}</span><span className="delta-arrow" aria-hidden="true">→</span><span className="delta-new">{d.after || '(blank)'}</span></li>)}</ul></td>
                       </tr>

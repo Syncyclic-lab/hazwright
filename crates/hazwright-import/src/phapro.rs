@@ -1693,7 +1693,7 @@ pub(crate) fn read_jet(bytes: &[u8], stem: &str) -> Result<Source, String> {
             for row_bytes in parse_data_page_rows(page, spec) {
                 if rows.len() >= MAX_JET_ROWS_PER_TABLE {
                     warnings.push(format!(
-                        "Table “{name}” exceeded {MAX_JET_ROWS_PER_TABLE} rows and was truncated for safety."
+                        "Table “{name}” exceeded {MAX_JET_ROWS_PER_TABLE} rows and was cut off there. Check the rest by hand."
                     ));
                     break;
                 }
@@ -1726,7 +1726,7 @@ pub(crate) fn read_jet(bytes: &[u8], stem: &str) -> Result<Source, String> {
 
 pub(crate) fn read_sqlite(path: &Path, stem: &str) -> Result<Source, String> {
     const ALREADY_HAZW: &str = "That is already a Hazwright study. Open it, then use Save a copy to start the update.";
-    const DAMAGED: &str = "That SQLite database file is damaged or could not be read.";
+    const DAMAGED: &str = "That PHA-Pro file is damaged or could not be read.";
     if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("hazw")) {
         return Err(ALREADY_HAZW.into());
     }
@@ -1745,7 +1745,7 @@ pub(crate) fn read_sqlite(path: &Path, stem: &str) -> Result<Source, String> {
         return Err(ALREADY_HAZW.into());
     }
     if table_names.is_empty() {
-        return Err("That SQLite database contains no tables to import.".into());
+        return Err("That PHA-Pro file has nothing in it to import.".into());
     }
 
     let (mut raw_tables, mut warnings, mut notes, mut total_cells) = (Vec::new(), Vec::new(), Vec::new(), 0usize);
@@ -1772,13 +1772,13 @@ pub(crate) fn read_sqlite(path: &Path, stem: &str) -> Result<Source, String> {
         while let Ok(Some(row)) = query_rows.next() {
             if rows.len() >= MAX_SQLITE_ROWS_PER_TABLE {
                 warnings.push(format!(
-                    "Table “{table_name}” exceeded {MAX_SQLITE_ROWS_PER_TABLE} rows and was truncated for safety."
+                    "Table “{table_name}” exceeded {MAX_SQLITE_ROWS_PER_TABLE} rows and was cut off there. Check the rest by hand."
                 ));
                 break;
             }
             total_cells = total_cells.saturating_add(columns.len());
             if total_cells > MAX_SQLITE_TOTAL_CELLS {
-                warnings.push("The SQLite database reached the safety cell limit and was partially read.".into());
+                warnings.push("The file is very large, so only part of it was read. Check the rest by hand.".into());
                 break;
             }
             use rusqlite::types::ValueRef::*;
@@ -1796,15 +1796,15 @@ pub(crate) fn read_sqlite(path: &Path, stem: &str) -> Result<Source, String> {
                 rows.push(vals);
             }
         }
-        notes.push(format!("SQLite table “{table_name}”: {} columns, {} rows", columns.len(), rows.len()));
+        notes.push(format!("Table “{table_name}”: {} columns, {} rows", columns.len(), rows.len()));
         raw_tables.push(RawTable { name: table_name, columns, rows });
     }
 
     if !raw_tables.iter().any(|t| !t.rows.is_empty()) {
-        return Err("That SQLite database has no readable data rows to import.".into());
+        return Err("That PHA-Pro file has no rows that can be read.".into());
     }
-    warnings.push("This SQLite-backed PHA-Pro file was converted directly by Hazwright. Review all imported records against the original.".into());
-    Ok(build_from_raw_tables(raw_tables, "PHA-Pro (SQLite database)", stem, warnings, notes))
+    warnings.push("Hazwright read this PHA-Pro file directly. Check everything imported against the original.".into());
+    Ok(build_from_raw_tables(raw_tables, "PHA-Pro file", stem, warnings, notes))
 }
 
 // ---- 3. XML & ZIP-wrapped PHA-Pro (.phapro / .phax / .xml) reader ----
@@ -1964,7 +1964,7 @@ pub(crate) fn read_zip(bytes: Vec<u8>, stem: &str) -> Result<Source, String> {
             let mut source = read_jet(&buf, stem)?;
             if let Source::PhaPro(ref mut data) = source {
                 data.format = "PHA-Pro archive (embedded Jet database)";
-                data.notes.push(format!("Unpacked Jet database entry: {name}"));
+                data.notes.push(format!("Read from inside the file: {name}"));
             }
             return Ok(source);
         }
@@ -1986,7 +1986,7 @@ pub(crate) fn read_zip(bytes: Vec<u8>, stem: &str) -> Result<Source, String> {
         (PhaProStudy::default(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for (entry_name, xml_text) in xml_docs {
         let part = convert_xml_tree(&parse_xml_tree(&xml_text)?, "PHA-Pro archive (XML)", stem)?;
-        notes.push(format!("Read archive entry: {entry_name}"));
+        notes.push(format!("Read from inside the file: {entry_name}"));
         warnings.extend(part.warnings);
         notes.extend(part.notes);
         left_out.extend(part.left_out);
@@ -2028,7 +2028,7 @@ fn convert_xml_tree(root: &XmlNode, format: &'static str, stem: &str) -> Result<
     walk_xml_study(root, &sg_lib, &rec_lib, &mut study, &mut flat_headers, &mut flat_rows, &mut left_out, stem);
 
     if !study.nodes.is_empty() {
-        notes.push(format!("Parsed PHA-Pro XML root <{}> with {} node(s).", root.name, study.nodes.len()));
+        notes.push(format!("Read the PHA-Pro XML file (<{}>): {} node(s).", root.name, study.nodes.len()));
         return Ok(PhaProData {
             format,
             payload: PhaProPayload::Structured(Box::new(study)),
@@ -2757,7 +2757,7 @@ fn build_from_raw_tables(
         }));
     }
 
-    warnings.push("The database schema did not match standard PHA-Pro table names. Every table row has been preserved as a reviewable entry and listed in the import report.".into());
+    warnings.push("The file is not laid out like a usual PHA-Pro file. Every row is kept for you to check, and is listed in the import report.".into());
     let (mut study, mut left_out) = (PhaProStudy::default(), Vec::new());
     for rt in by_role.values().flatten().filter(|rt| !rt.rows.is_empty()) {
         record_table_left_out(rt, &mut left_out);

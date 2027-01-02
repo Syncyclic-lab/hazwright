@@ -83,14 +83,14 @@ export function StatusBar({
       {remoteConfigured && (
         <span
           className="remote-note"
-          title="Study files remain on your drive; configured cloud AI or CMMS connectors send data only when you explicitly run them."
+          title="Study files stay on your drive. Online AI and CMMS send data only when you run them."
         >
-          Local study · Cloud AI/CMMS sends data only when you run it
+          Local study · Online AI and CMMS send data only when you run it
         </span>
       )}
       {encrypted && (
-        <span className="encrypted-badge" title="Encrypted at rest with SQLCipher">
-          Encrypted
+        <span className="encrypted-badge" title="This study opens only with its password">
+          Password protected
         </span>
       )}
       {progress && <span className="progress">{progress}</span>}

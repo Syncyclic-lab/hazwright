@@ -40,7 +40,7 @@ async function openPages(doc: PidDocument): Promise<PageSource | null> {
       const height = (canvas.height = Math.max(1, Math.ceil(viewport.height)));
       // With no see-through pixels the PNG goes into the PDF as it is (see report-png.ts).
       const ctx = canvas.getContext('2d', { alpha: false });
-      if (!ctx) throw new Error('No canvas to draw on.');
+      if (!ctx) throw new Error('The drawing could not be drawn.');
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, width, height);
       await page.render({ canvasContext: ctx, viewport, canvas }).promise;

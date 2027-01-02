@@ -147,7 +147,7 @@ describe('parking lot edits and openParkingCount', () => {
     });
     expect(state.parkingLot[1]!.status).toBe('promoted');
     expect(state.parkingLot[1]!.promotedItemId).toBe('rec-42');
-    expect(state.parkingLot[1]!.resolution).toBe('Promoted to recommendation');
+    expect(state.parkingLot[1]!.resolution).toBe('Recommendation made');
     expect(openParkingCount(state)).toBe(0);
 
     // Explicit resolution overrides default text

@@ -105,7 +105,7 @@ export function ReportAppendicesManager({ data, onSave }: Props) {
       } catch (err) {
         setNotice({
           kind: 'error',
-          text: err instanceof Error ? err.message : `Failed to read ${file.name}.`,
+          text: err instanceof Error ? err.message : `${file.name} could not be read.`,
         });
       }
     })();
@@ -114,9 +114,9 @@ export function ReportAppendicesManager({ data, onSave }: Props) {
   const copyMarkdown = async () => {
     try {
       await navigator.clipboard.writeText(formatted.markdown);
-      setNotice({ kind: 'info', text: 'Copied Report Appendices Markdown to clipboard.' });
+      setNotice({ kind: 'info', text: 'The appendices were copied. Paste them where you need them.' });
     } catch {
-      setNotice({ kind: 'error', text: 'Could not copy Report Appendices Markdown to clipboard.' });
+      setNotice({ kind: 'error', text: 'The appendices could not be copied.' });
     }
   };
 
@@ -141,14 +141,14 @@ export function ReportAppendicesManager({ data, onSave }: Props) {
 
       <div className="appx-toolbar">
         <Button onClick={() => fileRef.current?.click()}>
-          Upload CSV / TSV / TXT / MD
+          Add from a file
         </Button>
         <Button kind="primary" onClick={() => openNewDraft('custom')}>
           + Add Appendix
         </Button>
         {includedCount > 0 && (
           <Button kind="subtle" onClick={() => void copyMarkdown()}>
-            Copy (.md)
+            Copy as text
           </Button>
         )}
         <input
@@ -164,7 +164,7 @@ export function ReportAppendicesManager({ data, onSave }: Props) {
         <div className="appx-empty">
           <h3>No report appendices attached yet</h3>
           <p>
-            Upload CSV/TSV/TXT/MD files or start from a common PHA appendix template so it prints automatically in PDF,
+            Add a table or text file (.csv, .tsv, .txt or .md), or start from a common appendix. It then prints in PDF,
             Word, and HTML reports.
           </p>
           <div className="appx-starters">
@@ -315,11 +315,11 @@ export function ReportAppendicesManager({ data, onSave }: Props) {
                   value={draft.format}
                   onChange={(e) => setDraft({ ...draft, format: e.target.value as AttachmentFormat })}
                 >
-                  <option value="csv">CSV Table</option>
-                  <option value="tsv">TSV Table</option>
-                  <option value="markdown">Markdown</option>
+                  <option value="csv">Table, split by commas (CSV)</option>
+                  <option value="tsv">Table, split by tabs (TSV)</option>
+                  <option value="markdown">Text with headings (Markdown)</option>
                   <option value="text">Plain Text</option>
-                  <option value="metadata">Document Metadata</option>
+                  <option value="metadata">Document details</option>
                 </select>
               </div>
             </div>
@@ -348,7 +348,7 @@ export function ReportAppendicesManager({ data, onSave }: Props) {
                 checked={draft.includeInReport}
                 onChange={(e) => setDraft({ ...draft, includeInReport: e.target.checked })}
               />
-              Include in generated PHA reports
+              Include in reports
             </label>
           </div>
         </Dialog>

@@ -168,7 +168,7 @@ export function Import({ onDone, onCancel }: Props) {
                 <strong>Open-PHA:</strong> choose the .opha file.
               </li>
               <li>
-                <strong>PHA-Pro:</strong> choose a native .pha file directly (reads the risk matrix, nodes, deviations,
+                <strong>PHA-Pro:</strong> choose the .pha file itself (reads the risk matrix, nodes, deviations,
                 causes, consequences, safeguards, recommendations, ratings, and checklists), or import a PHA-Pro Word, Excel, CSV,
                 or XML export.
               </li>

@@ -17,7 +17,7 @@ const KEY_HELP = [
   ['Ctrl+E', 'Shared words: all rows or one'],
   ['Ctrl+F, Ctrl+H', 'Find, replace'],
   ['Ctrl+Shift+N', 'Quick parking lot'],
-  ['Ctrl+Shift+Q', 'PSI / Parking Lot drawer'],
+  ['Ctrl+Shift+Q', 'Parking lot'],
   ['Ctrl+Shift+A', 'AI Assistant'],
   ['Ctrl+Shift+D', 'Row spacing'],
   ['Ctrl+Shift+P', 'Freeze Room view'],

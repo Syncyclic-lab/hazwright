@@ -266,7 +266,7 @@ describe('Round-Trip Excel Action Tracking Sync', () => {
     const batch = buildActionSyncBatch(entries, syncResult.diffs);
     expect(batch).toEqual({
       do: 'batch',
-      label: 'sync 1 action tracker row',
+      label: 'update 1 row from the action tracker',
       actions,
     });
   });

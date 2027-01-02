@@ -115,5 +115,5 @@ export async function applyAiSuggestion(suggestion: AiSuggestion, where: Where):
     nodeId: node?.id,
   });
   await apply({ do: 'setSection', section: 'sessions', json: serializeSessionLog(nextSessions) });
-  return isPrep ? 'Saved PHA Prep item to Parking Lot & PSI drawer.' : 'Saved AI suggestion to Parking Lot & PSI drawer.';
+  return isPrep ? 'Saved PHA Prep item to the Parking lot.' : 'Saved AI suggestion to the Parking lot.';
 }

@@ -330,7 +330,7 @@ function tokenize(src: string): Tok[] {
         }
         i++;
       }
-      if (i >= src.length) throw new Error('Unterminated string literal');
+      if (i >= src.length) throw new Error('A quotation mark is not closed');
       i++;
       out.push({ k: 'str', v: s });
       continue;
@@ -355,7 +355,7 @@ function tokenize(src: string): Tok[] {
       let j = i;
       while (j < src.length && /[0-9.]/.test(src[j]!)) j++;
       const num = Number(src.slice(i, j));
-      if (!Number.isFinite(num)) throw new Error(`Invalid number "${src.slice(i, j)}"`);
+      if (!Number.isFinite(num)) throw new Error(`Not a number: "${src.slice(i, j)}"`);
       out.push({ k: 'num', v: num });
       i = j;
       continue;
@@ -367,7 +367,7 @@ function tokenize(src: string): Tok[] {
       i = j;
       continue;
     }
-    throw new Error(`Unexpected character "${ch}"`);
+    throw new Error(`The character "${ch}" cannot be used here`);
   }
   return out;
 }
@@ -491,7 +491,7 @@ export function parseAndEvalFormula(expr: string, ctx: ScenarioRuleContext): boo
     while (peek()?.k === 'punc' && peek()!.v === '.') {
       take();
       const prop = take();
-      if (!prop || prop.k !== 'id') throw new Error('Expected property or method name after "."');
+      if (!prop || prop.k !== 'id') throw new Error('Something is missing after the "."');
       if (prop.v === 'length') {
         val = String(val).length;
         continue;
@@ -507,16 +507,16 @@ export function parseAndEvalFormula(expr: string, ctx: ScenarioRuleContext): boo
           }
         }
         const close = take();
-        if (!close || close.k !== 'punc' || close.v !== ')') throw new Error('Expected ")"');
+        if (!close || close.k !== 'punc' || close.v !== ')') throw new Error('A closing ")" is missing');
         const s = String(val);
         if (prop.v === 'includes') val = s.toLowerCase().includes(String(args[0] ?? '').toLowerCase());
         else if (prop.v === 'startsWith') val = s.toLowerCase().startsWith(String(args[0] ?? '').toLowerCase());
         else if (prop.v === 'endsWith') val = s.toLowerCase().endsWith(String(args[0] ?? '').toLowerCase());
         else if (prop.v === 'toLowerCase') val = s.toLowerCase();
         else if (prop.v === 'trim') val = s.trim();
-        else throw new Error(`Unsupported method "${prop.v}"`);
+        else throw new Error(`Hazwright does not know the check "${prop.v}"`);
       } else {
-        throw new Error(`Unsupported property "${prop.v}"`);
+        throw new Error(`Hazwright does not know "${prop.v}"`);
       }
     }
     return val;
@@ -524,12 +524,12 @@ export function parseAndEvalFormula(expr: string, ctx: ScenarioRuleContext): boo
 
   function parsePrimary(): Val {
     const t = take();
-    if (!t) throw new Error('Unexpected end of expression');
+    if (!t) throw new Error('The formula stops too early');
     if (t.k === 'num' || t.k === 'str') return t.v;
     if (t.k === 'punc' && t.v === '(') {
       const inner = parseOr();
       const close = take();
-      if (!close || close.k !== 'punc' || close.v !== ')') throw new Error('Missing closing ")"');
+      if (!close || close.k !== 'punc' || close.v !== ')') throw new Error('A closing ")" is missing');
       return inner;
     }
     if (t.k === 'id') {
@@ -537,22 +537,22 @@ export function parseAndEvalFormula(expr: string, ctx: ScenarioRuleContext): boo
         take();
         const arg = parseOr();
         const close = take();
-        if (!close || close.k !== 'punc' || close.v !== ')') throw new Error('Expected ")" after col(...)');
+        if (!close || close.k !== 'punc' || close.v !== ')') throw new Error('A closing ")" is missing after col(...)');
         return ctx.columns[String(arg)] ?? '';
       }
       return lookup(t.v);
     }
-    throw new Error('Unexpected token in expression');
+    throw new Error('Something in the formula is out of place');
   }
 
   const res = parseOr();
-  if (pos < tokens.length) throw new Error('Unexpected trailing tokens in expression');
+  if (pos < tokens.length) throw new Error('There is something extra at the end of the formula');
   return Boolean(res);
 }
 
 /** Validates a formula expression without needing real study rows. Returns error message or null if valid. */
 export function validateFormula(expr: string): string | null {
-  if (!expr.trim()) return 'Enter a formula expression.';
+  if (!expr.trim()) return 'Enter a formula.';
   const sample: ScenarioRuleContext = {
     node: '',
     deviation: '',

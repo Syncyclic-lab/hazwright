@@ -265,7 +265,7 @@ export const api = {
     if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) {
       return Promise.reject(
         new Error(
-          'Reading .hazw files directly is only available in the Hazwright desktop app. Use "Upload JSON Snapshot" in the browser.',
+          'A .hazw study can be read only in the Windows program. Here, use "Load an earlier study".',
         ),
       );
     }

@@ -458,7 +458,7 @@ export function ReportScreen({ entries, title, send, change, startAt, qualityNot
         <div className="report-actions-row">
           <div className="report-export-group">
             <Menu label="Export" primary items={formats} />
-            <Button onClick={() => setActionSyncOpen(true)}>Sync Action Tracker (.xlsx)</Button>
+            <Button onClick={() => setActionSyncOpen(true)}>Excel action tracker</Button>
           </div>
 
           {qualityNote && (
@@ -608,7 +608,7 @@ export function ReportScreen({ entries, title, send, change, startAt, qualityNot
               </div>
               <p className="hint">
                 Attach Chemical Inventory Lists, P&amp;ID Registers, Incident Histories, Process Descriptions, or custom
-                CSV/TSV/Markdown files directly to this PHA report.
+                table and text files directly to this PHA report.
               </p>
               {attachmentsSection && !attachmentsSection.on && (
                 <div className="report-appendix-off-note" role="status">
@@ -911,8 +911,8 @@ function SectionChoices({
             )}
             <p className="hint">
               {studio.documents.length
-                ? `Embeds highlighted P&IDs with visible node highlights, clouds, tags, and pins from P&ID (${studio.markups.length} markups).`
-                : 'No P&ID PDFs attached yet. Upload and highlight them in P&ID to embed them here.'}
+                ? `Prints the drawings with their highlights, clouds, tags and pins from P&ID (${studio.markups.length} markups).`
+                : 'No P&ID PDFs attached yet. Upload and highlight them in P&ID to print them here.'}
             </p>
           </>
         )}

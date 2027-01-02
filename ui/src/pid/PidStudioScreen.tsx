@@ -44,12 +44,12 @@ type Placing = { kind: 'pin' | 'quick-link' | 'tag' | 'callout'; docId: string; 
 const TOOLS: readonly [MarkupTool, string, string][] = [
   ['select', 'Select', 'Select markups, quick links, or PHA pins'],
   ['pan', 'Pan', 'Drag to pan (or hold Space / middle-click)'],
-  ['node-highlight', 'Node Highlight', 'Highlight piping/equipment for active node'],
+  ['node-highlight', 'Node Highlight', 'Highlight piping/equipment for the chosen node'],
   ['flow-arrow', 'Flow Arrow', 'Draw process flow direction arrow'],
-  ['cloud', 'Cloud', 'Draw redline revision cloud'],
+  ['cloud', 'Cloud', 'Draw a revision cloud'],
   ['callout', 'Callout', 'Add leader line + callout note'],
   ['tag', 'Tag', 'Place equipment/instrument tag badge'],
-  ['quick-link', 'Quick Link', 'Place off-page connector jump badge'],
+  ['quick-link', 'Quick Link', 'Place a link to another drawing'],
   ['pin-pha', 'Pin', 'Pin a cause or a consequence to the drawing'],
 ];
 /** Tools whose marks belong to a node. The form of a pin asks for its node itself. */
@@ -232,7 +232,7 @@ export function PidStudioScreen({
         if (!dead) {
           setMissingDocs((p) => ({
             ...p,
-            [activeDoc.id]: 'Blocked network/UNC path for security. Click "Relink PDF" to embed a local copy.',
+            [activeDoc.id]: 'For safety, drawings are not read from network folders. Copy the PDF to this computer, then choose "Relink PDF".',
           }));
         }
         return;
@@ -410,7 +410,7 @@ export function PidStudioScreen({
     setErrMsg('');
     for (const it of mode === 'relink' ? [list[0]] : list) {
       try { await ingestPdf(mode, it.name, await it.load(), it.fp, it.f); }
-      catch (e) { setErrMsg(`Failed to ${mode === 'relink' ? 'relink' : 'load'} ${it.name}: ${String(e)}`); }
+      catch (e) { setErrMsg(`${it.name} could not be loaded: ${String(e)}`); }
     }
   };
 
@@ -421,7 +421,7 @@ export function PidStudioScreen({
       const paths = (await api.pickPdfFiles()) ?? [];
       const blocked = paths.filter((fp) => PS.isNetworkPath(fp));
       if (blocked.length) {
-        setErrMsg(`Refused to read network/UNC path (${blocked[0]}). Copy the PDF to a local folder first.`);
+        setErrMsg(`For safety, drawings are not read from network folders (${blocked[0]}). Copy the PDF to this computer first.`);
       }
       const safePaths = paths.filter((fp) => !PS.isNetworkPath(fp));
       await runLoad(mode, safePaths.map((fp) => ({ name: fp.split(/[\\/]/).pop() || activeDoc?.name || 'drawing.pdf', fp, load: () => api.readBinaryFile(fp) })));
@@ -510,12 +510,12 @@ export function PidStudioScreen({
       };
       // C6: Never save a pin with synthetic IDs if creating the PHA scenario fails or returns null.
       if (!onCreatePhaFromPin) {
-        setErrMsg('Could not create PHA scenario from pin: worksheet handler is not connected.');
+        setErrMsg('The pin could not be added to the worksheet.');
         return;
       }
       const c = await onCreatePhaFromPin(req);
       if (!c || !c.nodeId || !c.deviationId || !c.scenarioId) {
-        setErrMsg('Could not create the HAZOP cause/consequence for this pin. The pin was not saved.');
+        setErrMsg('The cause or consequence could not be added to the worksheet, so the pin was not saved.');
         return;
       }
       const pin: PidPhaPin = {
@@ -525,7 +525,7 @@ export function PidStudioScreen({
       };
       onEdit({ change: 'addPin', pin }); setSel({ kind: 'pin', id: pin.id }); onSelectPin?.(pin); setPlacing(null);
     } catch (e) {
-      setErrMsg(`Could not create PHA scenario from pin: ${e instanceof Error ? e.message : String(e)}`);
+      setErrMsg(`The pin could not be added to the worksheet: ${e instanceof Error ? e.message : String(e)}`);
     } finally { patchPop({ busy: false }); }
   };
 
@@ -680,20 +680,20 @@ export function PidStudioScreen({
                 <Button type="submit" kind="primary" disabled={pop.busy || !canPlace}>{pop.busy ? 'Saving…' : 'Place'}</Button>
               </div>
             </form>
-          ) : !drawerOpen ? <Button kind="subtle" aria-label="Expand P&ID drawer" onClick={() => setDrawerOpen(true)}>»</Button> : (
+          ) : !drawerOpen ? <Button kind="subtle" aria-label="Show the side panel" onClick={() => setDrawerOpen(true)}>»</Button> : (
             <>
               <div className="pid-drawer-tabs" role="tablist">
                 {([['drawings', `PDFs (${data.documents.length})`], ['bookmarks', `Bookmarks (${data.bookmarks.length})`], ['pins', `Pins (${data.pins.length})`]] as const).map(([id, lbl]) => (
                   <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? 'is-active' : ''} onClick={() => setTab(id)}>{lbl}</button>
                 ))}
-                <button type="button" className="pid-drawer-collapse" aria-label="Collapse drawer" onClick={() => setDrawerOpen(false)}>«</button>
+                <button type="button" className="pid-drawer-collapse" aria-label="Hide the side panel" onClick={() => setDrawerOpen(false)}>«</button>
               </div>
               <div className="pid-drawer-content">
                 {tab === 'drawings' && (
                   <>
                     <Button onClick={() => void pickPdfs('add')}>+ Upload PDF(s)</Button>
                     {data.documents.map((doc) => (
-                      <Card key={doc.id} active={doc.id === docId} title={doc.name} onOpen={() => jumpTo({ docId: doc.id, page: 1, x: 0.5, y: 0.5, zoom })} del={`Remove ${doc.name}`} onDel={() => remove({ change: 'removeDocument', id: doc.id })} meta={`${doc.pageCount} ${doc.pageCount === 1 ? 'page' : 'pages'}${doc.assetId ? ' · Embedded in study' : doc.filePath ? ' · Linked file' : ''}`}>
+                      <Card key={doc.id} active={doc.id === docId} title={doc.name} onOpen={() => jumpTo({ docId: doc.id, page: 1, x: 0.5, y: 0.5, zoom })} del={`Remove ${doc.name}`} onDel={() => remove({ change: 'removeDocument', id: doc.id })} meta={`${doc.pageCount} ${doc.pageCount === 1 ? 'page' : 'pages'}${doc.assetId ? ' · Kept in the study' : doc.filePath ? ' · Linked file' : ''}`}>
                         {doc.id === docId && Array.from({ length: doc.pageCount }, (_, i) => i + 1).some((p) => !doc.drawingNumbers?.[p]) && (
                           <Button disabled={!pdfProxy || reading} title="Reads the number in each title block. What you typed is kept." onClick={() => void readNumbers()}>{reading ? 'Reading…' : 'Read drawing numbers'}</Button>
                         )}
@@ -749,7 +749,7 @@ export function PidStudioScreen({
           <div ref={paneRef} className="pid-canvas-pane" style={{ flex: view === 'split' ? `0 0 ${(splitRatio * 100).toFixed(2)}%` : '1 1 auto' }}>
             {errMsg && <div className="message error pid-message" role="alert"><p>{errMsg}</p><Button kind="subtle" aria-label="Close message" onClick={() => setErrMsg('')}>✕</Button></div>}
             {!activeDoc ? (
-              <div className="pid-empty-wrap"><div className="pid-empty-state"><h3>P&amp;ID PDF Studio</h3><p>Upload P&amp;ID PDFs to highlight PHA nodes, draw flow arrows and clouds, bookmark off-page tie-ins, and pin causes or consequences directly onto the drawing. Each drawing goes into the register in the Drawings tab.</p><Button kind="primary" onClick={() => void pickPdfs('add')}>+ Upload P&amp;ID PDF</Button></div></div>
+              <div className="pid-empty-wrap"><div className="pid-empty-state"><h3>P&amp;ID drawings</h3><p>Upload P&amp;ID PDFs to highlight PHA nodes, draw flow arrows and clouds, bookmark off-page tie-ins, and pin causes or consequences directly onto the drawing. Each drawing goes into the register in the Drawings tab.</p><Button kind="primary" onClick={() => void pickPdfs('add')}>+ Upload P&amp;ID PDF</Button></div></div>
             ) : (
               <>
                 {!activeBytes && loadingDocId !== activeDoc.id && (
@@ -801,7 +801,7 @@ export function PidStudioScreen({
               <div className={`pid-splitter${draggingSplit ? ' is-dragging' : ''}`} role="separator" aria-orientation="vertical" aria-label="Resize P&ID and HAZOP worksheet split" onPointerDown={onSplitDown} />
               <div className="pid-worksheet-pane">
                 {renderWorksheetSlot ? renderWorksheetSlot({ selectedPin: selLivePin, activeNodeId: nodeId || null }) : (
-                  <div className="pid-worksheet-empty"><h4>HAZOP Worksheet (Split View)</h4><p>Connect `renderWorksheetSlot` from App to edit the live HAZOP worksheet beside the P&amp;ID.</p></div>
+                  <div className="pid-worksheet-empty"><h4>HAZOP Worksheet (Split View)</h4><p>The worksheet cannot be shown here.</p></div>
                 )}
               </div>
             </>

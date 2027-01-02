@@ -99,7 +99,7 @@ function sameTagCatalog(a: TagCatalogEntry[], b: TagCatalogEntry[]) {
 }
 
 const isPassphraseError = (reason: unknown) =>
-  /This study is encrypted|That passphrase did not unlock|PassphraseRequired/.test(String(reason));
+  /This study is password protected|That password did not unlock|PassphraseRequired/.test(String(reason));
 
 const isDamagedError = (reason: unknown) => /damaged/i.test(String(reason));
 
@@ -612,10 +612,10 @@ export function App() {
       (cur) => {
         const { itemId, actions } = promoteActions(cur, { text, where, itemId: before, values });
         const marked = mark(cur, itemId, text.trim(), where);
-        return { do: 'batch', label: updated ? 'update recommendation' : 'promote to recommendation', actions: marked ? [...actions, marked] : actions };
+        return { do: 'batch', label: updated ? 'update recommendation' : 'make a recommendation', actions: marked ? [...actions, marked] : actions };
       },
       () => {
-        setNote(updated ? 'Recommendation updated.' : node ? `Promoted to a recommendation on “${node}”.` : 'Promoted to a study-level recommendation.');
+        setNote(updated ? 'Recommendation updated.' : node ? `Recommendation made on “${node}”.` : 'Recommendation made for the whole study.');
         setNoteUndo(true);
       },
     );
@@ -965,7 +965,7 @@ export function App() {
       await api.saveCopy(path);
       setNote(
         curStudy?.encrypted
-          ? `Encrypted study copy exported to ${path} — opens with the same passphrase.`
+          ? `Study exported to ${path}. It opens with the same password.`
           : `Study exported to ${path}. It opens in Hazwright on any PC, and leaves out the edit history.`,
       );
     });
@@ -979,10 +979,10 @@ export function App() {
   const confirmEncryptCopy = (pass: string) => {
     setEncrypting(false);
     run(async () => {
-      const path = await api.pickNewFile(`${studyRef.current?.title ?? study?.title} encrypted.hazw`);
+      const path = await api.pickNewFile(`${studyRef.current?.title ?? study?.title} password protected.hazw`);
       if (!path) return;
       await api.encryptCopy(path, pass);
-      setNote(`Encrypted study copy saved to ${path} (SQLCipher). Keep the passphrase safe — it cannot be recovered.`);
+      setNote(`Password protected copy saved to ${path}. Keep the password safe: it cannot be recovered.`);
     });
   };
 
@@ -1024,7 +1024,7 @@ export function App() {
           if (Object.keys(values).length) send({ do: 'setValues', id: added.id, values });
           const often = asFrequency(match.frequency);
           setNote(
-            `Auto-brought to LOPA: ${match.eventName}${often === null ? '' : ` (${frequencyWords(often, lopaSetupOf(curEntries))})`}`,
+            `Sent to LOPA: ${match.eventName}${often === null ? '' : ` (${frequencyWords(often, lopaSetupOf(curEntries))})`}`,
           );
         });
       }
@@ -1312,7 +1312,7 @@ export function App() {
   useEffect(() => {
     const GLOBAL_KEYS: Record<string, string> = {
       'ctrl+shift+a': 'Open AI Assistant', 'ctrl+f': 'Find in study', 'ctrl+h': 'Find and replace',
-      'ctrl+shift+n': 'Quick parking lot', 'ctrl+shift+q': 'Toggle Parking lot drawer',
+      'ctrl+shift+n': 'Quick parking lot', 'ctrl+shift+q': 'Show or hide the Parking lot',
       'ctrl+shift+s': 'Export study file', 'ctrl+l': 'Go to LOPA',
     };
     const HAZOP_KEYS: Record<string, string> = {
@@ -1458,7 +1458,7 @@ export function App() {
           items={[
             { name: 'New study', run: newStudy }, { name: 'Open a study', run: openStudy },
             { name: 'Import an existing PHA', run: importPha }, { name: 'Export study file', run: saveCopy },
-            { name: 'Export encrypted copy…', run: startEncryptCopy }, { name: 'Report…', run: () => goView('report') },
+            { name: 'Save a password protected copy…', run: startEncryptCopy }, { name: 'Report…', run: () => goView('report') },
             { name: 'Start screen', run: closeStudy },
           ]}
         />

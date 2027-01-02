@@ -96,10 +96,10 @@ export function PsiDrawer({
   const nodeDevs = nodeId ? (devsByNode.get(nodeId) ?? []) : [];
 
   return (
-    <aside className="psi-drawer" role="complementary" aria-label="Global Parking Lot and PSI Gaps" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } }}>
+    <aside className="psi-drawer" role="complementary" aria-label="Parking lot and PSI gaps" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } }}>
       <header className="psi-drawer-head">
-        <div><h2>Parking Lot &amp; PSI Gaps</h2><span className="psi-drawer-shortcut">Ctrl+Shift+Q · Non-blocking quick capture</span></div>
-        <Button kind="subtle" aria-label="Close Parking Lot Drawer" onClick={onClose}>✕</Button>
+        <div><h2>Parking Lot &amp; PSI Gaps</h2><span className="psi-drawer-shortcut">Ctrl+Shift+Q · Stays open while you work</span></div>
+        <Button kind="subtle" aria-label="Close parking lot" onClick={onClose}>✕</Button>
       </header>
 
       <form className="psi-quick-add" onSubmit={(e) => {
@@ -173,7 +173,7 @@ export function PsiDrawer({
             <article key={it.id} className={`psi-item${it.resolved ? ' resolved' : ''}`} data-parking-id={it.id}>
               <div className="psi-item-top">
                 <span className={`psi-badge cat-${it.category}`}>{PARKING_LOT_CATEGORY_LABELS[it.category]}</span>
-                {promoted(it) && <span className="psi-promoted-badge">Converted to Rec</span>}
+                {promoted(it) && <span className="psi-promoted-badge">Recommendation made</span>}
                 {it.owner && <span className="psi-owner">Owner: {it.owner}</span>}
                 {loc && (canJump ? (
                   <button
@@ -196,10 +196,10 @@ export function PsiDrawer({
               {it.detail && <p className="psi-item-detail">{it.detail}</p>}
               <div className="psi-item-actions">
                 {!promoted(it) && onConvertToRecommendation && (
-                  <Button kind="primary" onClick={() => onConvertToRecommendation(it)}>Convert to Rec</Button>
+                  <Button kind="primary" onClick={() => onConvertToRecommendation(it)}>Make a recommendation</Button>
                 )}
                 {isLinked && (
-                  <Button kind="subtle" onClick={() => onChange(disconnectParkingLotItem(data, it.id))}>Disconnect</Button>
+                  <Button kind="subtle" onClick={() => onChange(disconnectParkingLotItem(data, it.id))}>Unlink</Button>
                 )}
                 <Button kind="subtle" onClick={() => onChange(toggleParkingLotResolved(data, it.id))}>{it.resolved ? 'Reopen' : 'Resolve'}</Button>
                 <Button kind="danger" onClick={() => onChange(deleteParkingLotItem(data, it.id))}>Delete</Button>

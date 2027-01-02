@@ -16,7 +16,7 @@ export function RoomMatrixPanel({ context, compact }: Props) {
         <div className="room-panel-head">
           <h2>Risk Matrix</h2>
         </div>
-        <p className="none">No risk matrix configured for this study.</p>
+        <p className="none">This study has no risk matrix.</p>
       </section>
     );
   }
