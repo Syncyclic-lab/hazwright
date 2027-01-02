@@ -18,7 +18,7 @@ import {
   DETAIL_FIELDS, detailsOf, includeEdits, isRepeatableSection, nodeKey, pictureOf, reportOf, sceTagKey,
   type Margins, type Orientation, type Paper, type ReportEdit, type ReportOption, type ReportSetup, type Section, type SectionField, type SectionKind, type Slot, type TextAlign,
 } from '../study/report';
-import { sectionState } from './section-state';
+import { sectionState, sectionWords } from './section-state';
 import { TickList } from './TickList';
 import { ReportAppendicesManager } from './ReportAppendicesManager';
 import { baselineOf } from './baseline';
@@ -938,6 +938,10 @@ function SectionChoices({
           <div className="report-section-appendices">
             <ReportAppendicesManager data={attachments} onSave={onSaveAttachments} />
           </div>
+        )}
+
+        {section.kind === 'text' && !section.text.trim() && sectionWords(section, entries) && (
+          <p className="hint">While this is empty, the report prints the scope from Prep: {sectionWords(section, entries)}</p>
         )}
 
         {section.kind !== 'contents' && section.kind !== 'pagebreak' && (

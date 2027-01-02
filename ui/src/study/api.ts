@@ -83,6 +83,7 @@ export type Action =
         | 'quality'
         | 'appearance'
         | 'prep'
+        | 'signoff'
         | 'baseline';
       json: string;
     }

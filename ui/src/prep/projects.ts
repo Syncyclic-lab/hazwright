@@ -50,7 +50,7 @@ export const MODULE_CATALOG: ModuleMeta[] = ([
   ['methodologies', 'Methods', 'What-If, FMEA, HAZID, and SWIFT study templates.'],
   ['registers', 'Recommendations', 'Centralized recommendation tracking, safeguard inventory, and owners.'],
   ['quality', 'Quality', 'Automated completeness checks, weak safeguard flags, and consistency audits.'],
-  ['governance', 'Governance & Sign-Off', 'Team attendance, revision history, MOC links, and approval sign-offs.'],
+  ['governance', 'Sign-off', 'Who approved the study, when, and what was still unfinished.'],
   ['report', 'Report', 'Executive summaries, Word/PDF/Excel study deliverables.'],
 ] as const).map(([key, label, description]) => ({ key, label, description }));
 
