@@ -6,7 +6,7 @@ import { asChance, causeOf, frequencyWords, KEY, layerInput, notCounted, rowsOf,
 import { METHOD_CODE_LABELS, cellDisplayText, computeRpn, methodologiesOf, resolveRiskStage, rpnBand, type RiskAssessment } from '../worksheets/methodologies';
 import { linkedItems, type Entries, type ItemKind } from '../study/model';
 import { normHex } from '../study/ooxml';
-import { columnText, lettered, priorBlocks, read, reportColumns, studyCountLabel } from './report-content';
+import { columnText, lettered, placeText, worstRank, priorBlocks, read, reportColumns, studyCountLabel } from './report-content';
 import { rankAt, ratingOf, textOn, type Matrix, type RiskLevel } from '../study/risk';
 import { formatIndependenceJustification } from '../study/tags';
 import type { Block } from './report-blocks';
@@ -82,16 +82,6 @@ function blocksHtml(blocks: Block[]): string {
 
 const fmtVal = (v: number | null, s: LopaSetup) => (v === null || !Number.isFinite(v) ? '—' : s.numbers === 'factor' ? frequencyWords(v, 'factor') : `${scientific(v)} /yr`);
 const badge = (label: string, color: string) => { if (!label) return '<span class="muted">—</span>'; const h = hex(color, 'e2e8f0'); return `<span class="risk-badge" style="background:${h};color:${textOn(h)}">${esc(label)}</span>`; };
-
-function worstRisk(matrix: Matrix, rankIdx: Map<string, number>, entries: Entries, causes: string[], stageId: string): RiskLevel | undefined {
-  if (!stageId) return undefined;
-  let best: RiskLevel | undefined, bestIdx = -1;
-  for (const id of causes) {
-    const c = entries.get(id), r = c ? ratingOf(matrix, c, stageId).worst?.risk : undefined;
-    if (r && (rankIdx.get(r.id) ?? -1) > bestIdx) { bestIdx = rankIdx.get(r.id)!; best = r; }
-  }
-  return best;
-}
 
 function matrixHtml(matrix: Matrix, stageId: string, stageLabel: string, counts: Map<string, number>): string {
   if (!matrix.severities.length || !matrix.likelihoods.length) return '<p class="muted">No risk matrix configured for this study.</p>';
@@ -180,21 +170,23 @@ export function makeInteractiveHtmlReport(entries: Entries, studyTitle: string, 
 
   const actRows: string[] = [], priSet = new Set<string>(matrix.risks.map((r) => r.name)), ownSet = new Set<string>(), stSet = new Set<string>();
   let actCount = 0, openRecs = 0;
-  for (const { ref, item, causes } of items.values()) {
+  for (const it of items.values()) {
+    const { ref, item, causes } = it;
     if (!ref.startsWith('R')) continue;
     actCount++;
     const owner = readTrackingField(item.values, 'owner').trim(), status = readTrackingField(item.values, 'status').trim() || 'Open';
     const due = readTrackingField(item.values, 'dueDate').trim(), cDate = readTrackingField(item.values, 'closureDate').trim(), cNotes = readTrackingField(item.values, 'closureNotes').trim();
-    const wPre = worstRisk(matrix, rankIdx, entries, causes, preId), wPost = worstRisk(matrix, rankIdx, entries, causes, postId);
+    const wPre = worstRank(study, it, preId), wPost = worstRank(study, it, postId);
     const pri = (item.values.priority ?? item.values['rec.priority'] ?? item.values['col.priority'] ?? '').trim() || wPre?.name || '';
     if (pri) priSet.add(pri); if (owner) ownSet.add(owner); if (status) stSet.add(status);
-    const cRefs: string[] = [], nIds = new Set<string>(), nNames = new Set<string>(), lSet = new Set<string>();
+    const nIds = new Set<string>(), nNames = new Set<string>(), lSet = new Set<string>();
     for (const cid of causes) {
-      const r = refs.get(cid); if (r) cRefs.push(r);
       const ni = scenarioNode.get(cid); if (ni) { nIds.add(ni.nodeId); if (ni.nodeLabel) nNames.add(ni.nodeLabel); }
       const ln = lopaByScenario.get(cid); if (ln) for (const x of ln) lSet.add(x);
     }
-    const cStr = cRefs.join(', '), nStr = [...nNames].join('; '), lStr = [...lSet].join('\n'), isOpen = !CLOSED.has(status.toLowerCase());
+    const ownNode = nodes.find((n) => n.node.id === it.nodeId);
+    if (ownNode) { nIds.add(ownNode.node.id); nNames.add(`Node ${ownNode.number}: ${ownNode.node.text}`); }
+    const cStr = placeText(study, it), nStr = [...nNames].join('; '), lStr = [...lSet].join('\n'), isOpen = !CLOSED.has(status.toLowerCase());
     if (isOpen) openRecs++;
     actRows.push(`<tr data-row="action" data-nodes="${esc([...nIds].join('|'))}" data-risk="${esc([pri, wPre?.name ?? '', wPost?.name ?? ''].map((x) => x.toLowerCase()).join('|'))}" data-owner="${esc(owner.toLowerCase())}" data-status="${esc(status.toLowerCase())}" data-search="${esc(`${ref} ${item.text} ${pri} ${owner} ${status} ${due} ${cDate} ${cNotes} ${cStr} ${nStr} ${lStr}`.toLowerCase())}"><td class="mono nowrap"><strong>${esc(ref)}</strong></td><td>${esc(item.text)}</td><td>${wPre ? badge(pri || wPre.name, wPre.color) : esc(pri || '—')}</td><td>${esc(owner || '—')}</td><td><span class="status-pill ${isOpen ? 'status-open' : 'status-closed'}">${esc(status)}</span></td><td class="mono nowrap">${esc(due || '—')}</td><td class="mono nowrap">${esc(cDate || '—')}</td><td class="pre-wrap">${esc(cNotes)}</td><td class="mono">${esc(cStr)}</td><td>${esc(nStr)}</td><td class="pre-wrap">${esc(lStr)}</td></tr>`);
   }

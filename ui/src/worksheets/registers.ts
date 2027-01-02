@@ -2,7 +2,10 @@ import {asChance,causeOf,KEY,notCounted,rowsOf,setupOf as lopaOf,shortAnswer,sil
 import {buildIndex,causeCountLabel,type Entries,type Entry,type ItemKind} from '../study/model';
 import {detailsOf,nodeKey} from '../study/report';
 import {highActionRiskIds,matrixOf,ratingOf,ratingText,type Matrix,type Named,type RiskLevel} from '../study/risk';
+import {isPlaced,isPlaceKey,placedRecommendations,placeOf,REC_KEY} from '../study/recommendations';
 import {compareRefs,walkDeviation} from '../study/study-walk';
+import {methodActionsOf} from './method-actions';
+import type {JumpTarget} from './search';
 export type RegisterTab='recommendations'|'safeguards'|'scenarios'|'sce';
 export type SortDirection='asc'|'desc';
 export type RiskSummary={
@@ -17,7 +20,9 @@ sheetId:string;sheetNumber:number;title:string;state:'met'|'check'|'short'|'inco
 shortAnswer:string;gapFactor:number|null;sil:string|null;reason:string|null;
 };
 export type CustomColumnDef={key:string;label:string};
-type ItemBase={itemId:string;ref:string;text:string;primaryLinkId:string|null;causes:CauseRefInfo[];nodeIds:string[];nodeNames:string[];inReport:boolean};
+type ItemBase={itemId:string;ref:string;text:string;
+/** What to name in `editItem`: its first link, or the item itself when it has none. Null when it is reworded elsewhere. */
+primaryLinkId:string|null;causes:CauseRefInfo[];nodeIds:string[];nodeNames:string[];inReport:boolean};
 export type RecommendationRow=ItemBase&{
 worstByStage:Record<string,RiskSummary|null>;worstBefore:RiskSummary|null;worstAfter:RiskSummary|null;
 lopaGaps:LopaGapSummary[];hasLopaGap:boolean;customFields:Record<string,string>;shared:boolean;
@@ -25,7 +30,16 @@ lopaGaps:LopaGapSummary[];hasLopaGap:boolean;customFields:Record<string,string>;
 suggestedDueDays:number|null;
 /** Effective recommendation status (defaults to 'Open' when unset). */
 effectiveStatus:string;
+/** "HAZOP", "Checklist: Human Factors", "TRA: Pump job". */
+source:string;
+/** Opens the sheet or checklist it came from. HAZOP ones open from their causes instead. */
+sourceTarget:JumpTarget|null;
+/** Shown where the cause numbers would be: "Study-level", a node, or the group on a Methods sheet. */
+place:string;
+/** Owner, due date, status and the rest, as stored. */
+values:Record<string,string>;
 };
+export const HAZOP_SOURCE='HAZOP';
 export type SafeguardLopaUse={
 sheetId:string;sheetNumber:number;title:string;layerId:string;layerName:string;
 pfd:string;counted:boolean;reason:string|null;causeRef:string|null;sameCause:boolean;
@@ -91,9 +105,9 @@ addPre(`w:${norm(layer.text)}`,pre);
 const causeRefs=new Map<string,string>(),seenCauses=new Set<string>();
 type Acc={ref:string;kind:ItemKind;item:Entry;causes:CauseRefInfo[];inReport:boolean;nodeIds:string[];nodeNames:string[];worst:(RiskSummary|null)[]};
 const items=new Map<string,Acc>(),cnt={safeguard:0,recommendation:0},scenarios:ScenarioRow[]=[];
-for(const nm of [...nodes.filter((n)=>n.inReport),...nodes.filter((n)=>!n.inReport)]){
+const addNode=(nm:(typeof nodes)[number])=>{
 const nodeEntry=entries.get(nm.id);
-if(!nodeEntry)continue;
+if(!nodeEntry)return;
 index.childrenOf(nm.id).forEach((dev,d)=>{
 if(dev.kind!=='deviation')return;
 const loc:NodeLoc={nodeId:nm.id,nodeNumber:nm.number,nodeName:nm.name,deviationId:dev.id,deviationName:dev.text,inReport:nm.inReport};
@@ -126,7 +140,22 @@ const isHighRisk=Boolean((eff&&hiIds.has(eff.riskId))||(before&&hiIds.has(before
 scenarios.push({...loc,causeId:sc.id,causeRecordId:causeRec.id,ref,cause:ct,consequence:cq,ratings,before,after,safeguardRefs:sRefs,safeguardCount:sRefs.length,recommendationRefs:rRefs,recommendationCount:rRefs.length,lopaSheets:shs,hasRecommendation:rRefs.length>0,hasLopa:shs.length>0,hasLopaGap:shs.some((g)=>g.state==='short'),isHighRisk});
 });
 });
+};
+// The order the report numbers them in: nodes it prints, the study and its nodes, Methods sheets, then the nodes left out.
+const inNodes=nodes.filter((n)=>n.inReport),outNodes=nodes.filter((n)=>!n.inReport),outIds=new Set(outNodes.map((n)=>n.id));
+const addPlaced=(out:boolean)=>{
+for(const it of placedRecommendations(index)){
+const at=placeOf(entries,index,it);
+if(items.has(it.id)||outIds.has(at.nodeId)!==out)continue;
+items.set(it.id,{ref:`R${++cnt.recommendation}`,kind:'recommendation',item:it,causes:[],inReport:!out,nodeIds:at.nodeId?[at.nodeId]:[],nodeNames:at.nodeId?[at.nodeName]:[],worst:m.stages.map(()=>null)});
 }
+};
+inNodes.forEach(addNode);
+addPlaced(false);
+const methodRows=new Map(methodActionsOf(entries).map((a)=>[a.item.id,a]));
+for(const a of methodRows.values())items.set(a.item.id,{ref:`R${++cnt.recommendation}`,kind:'recommendation',item:a.item,causes:[],inReport:true,nodeIds:[],nodeNames:[],worst:m.stages.map((st)=>rate({...a.item,...a.rated},st))});
+outNodes.forEach(addNode);
+addPlaced(true);
 const customKeys=new Set<string>(),recommendations:RecommendationRow[]=[],safeguards:SafeguardRow[]=[];
 for(const acc of items.values()){
 const base:ItemBase={itemId:acc.item.id,ref:acc.ref,text:acc.item.text,primaryLinkId:acc.causes[0]?.linkId??null,causes:acc.causes,nodeIds:acc.nodeIds,nodeNames:acc.nodeNames,inReport:acc.inReport};
@@ -136,13 +165,18 @@ m.stages.forEach((st,s)=>{worstByStage[st.id]=acc.worst[s]!;});
 const gapMap=new Map<string,LopaGapSummary>();
 for(const c of acc.causes)for(const g of lopaByCause.get(c.causeId)??[])gapMap.set(g.sheetId,g);
 const lopaGaps=[...gapMap.values()],customFields:Record<string,string>={};
-for(const [k,v] of Object.entries(acc.item.values))if(v){customKeys.add(k);customFields[k]=v;}
+for(const [k,v] of Object.entries(acc.item.values))if(v&&!isPlaceKey(k)){customKeys.add(k);customFields[k]=v;}
 const worstBefore=firstSt?acc.worst[0]!:null,worstAfter=lastSt?acc.worst[sLen-1]!:null;
 const driveRank=worstAfter??worstBefore;
 const riskDef=driveRank?rMap.get(driveRank.riskId):undefined;
 const suggestedDueDays=typeof riskDef?.suggestedDueDays==='number'?riskDef.suggestedDueDays:null;
 const rawStatus=(acc.item.values.status??acc.item.values['rec.status']??acc.item.values['col.status']??'').trim();
-recommendations.push({...base,worstByStage,worstBefore,worstAfter,lopaGaps,hasLopaGap:lopaGaps.some((g)=>g.state==='short'),customFields,shared:acc.causes.length>1,suggestedDueDays,effectiveStatus:rawStatus||'Open'});
+const method=methodRows.get(acc.item.id),{[REC_KEY.source]:source,[REC_KEY.sourceId]:sourceId}=acc.item.values;
+recommendations.push({...base,primaryLinkId:method?null:base.primaryLinkId??acc.item.id,
+source:source||HAZOP_SOURCE,
+sourceTarget:method?{view:'methodologies',assessmentId:method.assessmentId,groupId:method.groupId}:sourceId?{view:'checklists',checklistId:sourceId}:null,
+place:method?method.groupName:isPlaced(acc.item)?placeOf(entries,index,acc.item).label:'',values:acc.item.values,
+worstByStage,worstBefore,worstAfter,lopaGaps,hasLopaGap:lopaGaps.some((g)=>g.state==='short'),customFields,shared:acc.causes.length>1,suggestedDueDays,effectiveStatus:rawStatus||'Open'});
 }else{
 const cIds=new Set(acc.causes.map((c)=>c.causeId));
 const distinctCauses=new Set(acc.causes.map((c)=>c.causeRecordId??c.causeId)).size;
@@ -184,10 +218,10 @@ return [...rows].sort((a,b)=>fn(a,b)*f||cmpRef(a.ref,b.ref));
 };
 const itemCmp=(k:string,a:ItemBase,b:ItemBase)=>k==='ref'?cmpRef(a.ref,b.ref):k==='text'?a.text.localeCompare(b.text):k==='causeCount'?a.causes.length-b.causes.length:null;
 const okIt=(r:ItemBase,f:{inReportOnly?:boolean;nodeId?:string})=>(!f.inReportOnly||r.inReport)&&(!f.nodeId||r.nodeIds.includes(f.nodeId));
-export type RecommendationFilter={search?:string;nodeId?:string;riskId?:string;status?:string;lopaGapOnly?:boolean;sharedOnly?:boolean;inReportOnly?:boolean};
-export type RecommendationSortKey='ref'|'text'|'causeCount'|'worstBefore'|'worstAfter'|'lopaGap';
-export const filterRecommendations=(rows:RecommendationRow[],f:RecommendationFilter={})=>rows.filter((r)=>okIt(r,f)&&(!f.riskId||r.worstBefore?.riskId===f.riskId)&&(!f.status||r.effectiveStatus===f.status)&&(!f.lopaGapOnly||r.hasLopaGap)&&(!f.sharedOnly||r.shared)&&hasQ(f.search,[r.ref,r.text,r.effectiveStatus,...cHay(r.causes),...gHay(r.lopaGaps),...Object.values(r.customFields)]));
-export const sortRecommendations=(rows:RecommendationRow[],k:RecommendationSortKey,dir:SortDirection='asc')=>sortBy(rows,dir,(a,b)=>itemCmp(k,a,b)??(k==='worstBefore'?cmpRisk(a.worstBefore,b.worstBefore):k==='worstAfter'?cmpRisk(a.worstAfter,b.worstAfter):Number(a.hasLopaGap)-Number(b.hasLopaGap)||Math.max(0,...a.lopaGaps.map((g)=>g.gapFactor??0))-Math.max(0,...b.lopaGaps.map((g)=>g.gapFactor??0))));
+export type RecommendationFilter={search?:string;source?:string;nodeId?:string;riskId?:string;status?:string;lopaGapOnly?:boolean;sharedOnly?:boolean;inReportOnly?:boolean};
+export type RecommendationSortKey='ref'|'text'|'source'|'causeCount'|'worstBefore'|'worstAfter'|'lopaGap';
+export const filterRecommendations=(rows:RecommendationRow[],f:RecommendationFilter={})=>rows.filter((r)=>okIt(r,f)&&(!f.riskId||r.worstBefore?.riskId===f.riskId)&&(!f.status||r.effectiveStatus===f.status)&&(!f.source||r.source===f.source)&&(!f.lopaGapOnly||r.hasLopaGap)&&(!f.sharedOnly||r.shared)&&hasQ(f.search,[r.ref,r.text,r.effectiveStatus,r.source,r.place,...cHay(r.causes),...gHay(r.lopaGaps),...Object.values(r.customFields)]));
+export const sortRecommendations=(rows:RecommendationRow[],k:RecommendationSortKey,dir:SortDirection='asc')=>sortBy(rows,dir,(a,b)=>itemCmp(k,a,b)??(k==='source'?a.source.localeCompare(b.source):k==='worstBefore'?cmpRisk(a.worstBefore,b.worstBefore):k==='worstAfter'?cmpRisk(a.worstAfter,b.worstAfter):Number(a.hasLopaGap)-Number(b.hasLopaGap)||Math.max(0,...a.lopaGaps.map((g)=>g.gapFactor??0))-Math.max(0,...b.lopaGaps.map((g)=>g.gapFactor??0))));
 export type SafeguardFilter={search?:string;nodeId?:string;warningsOnly?:boolean;lopaCountedOnly?:boolean;inReportOnly?:boolean};
 export type SafeguardSortKey='ref'|'text'|'causeCount'|'countedLopa'|'warning';
 const REUSE_RANK:Record<SafeguardRow['reuseScope'],number>={none:0,causes:1,lopa:2,both:3};

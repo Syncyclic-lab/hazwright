@@ -1,10 +1,10 @@
-import {useEffect,useMemo,useState,type ReactNode} from 'react';
-import { readTrackingField, TRACKING_KEYS } from '../study/tracking';
+import {useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
+import { readTrackingField, STATUS_OPTIONS } from '../study/tracking';
 import type {Action} from '../study/api';
-import {BufferedInput} from '../shared/BufferedInput';
+import {DueBox,OwnerBox,StatusPick} from './TrackingBoxes';
 import {buildIndex,causeCountLabel,type Entries,type Index} from '../study/model';
 import type {PidStudioData} from '../pid/pid-studio';
-import {buildRegisters,filterRecommendations,filterSafeguards,filterScenarios,sortRecommendations,sortSafeguards,sortScenarios,type CauseRefInfo,type LopaGapSummary,type RecommendationRow,type RecommendationSortKey,type RegisterTab,type RiskSummary,type SafeguardRow,type SafeguardSortKey,type ScenarioSortKey,type SortDirection} from './registers';
+import {buildRegisters,filterRecommendations,filterSafeguards,filterScenarios,sortRecommendations,sortSafeguards,sortScenarios,HAZOP_SOURCE,type CauseRefInfo,type LopaGapSummary,type RecommendationRow,type RecommendationSortKey,type RegisterTab,type RiskSummary,type SafeguardRow,type SafeguardSortKey,type ScenarioSortKey,type SortDirection} from './registers';
 import {textOn} from '../study/risk';
 import {SceScreen} from './SceScreen';
 import type {JumpTarget} from './search';
@@ -21,21 +21,25 @@ onJump:(target:JumpTarget)=>void;
 onEditItem?:(linkId:string,text:string,everywhere:boolean)=>void;
 onUpdateTracking?:(itemId:string,key:string,value:string)=>void;
 onSend?:(action:Action)=>void;
+/** Deletes a recommendation that no cause links to. */
+onDelete?:(itemId:string)=>void;
+/** A recommendation to show, with the cursor in one of its boxes. `onFocused` is called once it is there. */
+focusItem?:{itemId:string;field?:'owner'|'dueDate'}|null;
+onFocused?:()=>void;
 onOpenBowtieFromScenario?:(causeId:string)=>void;
 undo?:string|null;
 onUndo?:()=>void;
 };
 type Editing={id:string;link:string;text:string;all:boolean;n:number};
 const TABS:[RegisterTab,string,string][]=[
-['recommendations','Recommendations','Every recommendation once, with owner, due date, risk-based target days, status (defaults to Open), linked causes, risk ranks, and LOPA gaps.'],
+['recommendations','Recommendations','Every recommendation once, from the HAZOP, the checklists and the Methods sheets, with its owner, due date and status.'],
 ['safeguards','Safeguards / IPLs','Every safeguard once, showing credited LOPA sheets and cross-cause / multi-LOPA reuse warnings (same-cause consequences are not flagged).'],
 ['scenarios','High-Risk Scenarios','HAZOP scenarios landing in Risk Matrix ranks that require action (uncheck “High-risk ranks only” to view every scenario).'],
 ['sce','Safety-Critical Equipment (SCE)','Deduplicated equipment & instrument tags credited in HAZOP safeguards or LOPA IPLs, with ISA-5.1 loop independence checks.'],
 ];
-const STATUS_OPTIONS=['Open','In Progress','Closed','Deferred'] as const;
 const TRACKING_HIDDEN_KEYS=new Set(['owner','rec.owner','col.owner','status','rec.status','col.status','dueDate','due_date','due','rec.due','rec.dueDate','col.dueDate']);
 const DASH=<span className="reg-muted">—</span>,NONE=<span className="reg-muted">None</span>;
-const plusDaysIso=(days:number)=>{const d=new Date();d.setDate(d.getDate()+days);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
+const ALL_ROWS={q:'',node:'',risk:'',status:'',source:'',stage:'',highRiskOnly:true,gap:false,shared:false,warn:false,counted:false,noRec:false,noLopa:false};
 const cT=(nodeId:string,deviationId:string,scenarioId:string):JumpTarget=>({view:'hazop',nodeId,deviationId,scenarioId,cell:`${scenarioId}:detail`});
 const Sel=(p:{l:string;v:string;opts:[string,string][];set:(v:string)=>void})=><select aria-label={p.l} value={p.v} onChange={(e)=>p.set(e.target.value)}>{p.opts.map(([k,t])=><option key={k} value={k}>{t}</option>)}</select>;
 const RiskBadge=({r}:{r:RiskSummary|null})=>r?<span className="reg-risk-chip" style={{backgroundColor:r.riskColor,color:textOn(r.riskColor)}} title={`${r.stageName}: ${r.severityCode} ${r.severityName} / ${r.likelihoodCode} ${r.likelihoodName}`}>{r.label}</span>:DASH;
@@ -48,10 +52,10 @@ return (
 </table>
 );
 }
-export function RegistersScreen({entries,index:idxProp,pidState,studyTitle,initialTab='recommendations',onJump,onEditItem,onUpdateTracking,onSend,onOpenBowtieFromScenario:onBt}:RegistersScreenProps){
+export function RegistersScreen({entries,index:idxProp,pidState,studyTitle,initialTab='recommendations',onJump,onEditItem,onUpdateTracking,onSend,onDelete,focusItem,onFocused,onOpenBowtieFromScenario:onBt}:RegistersScreenProps){
 const [tab,setTab]=useState<RegisterTab>(initialTab);
 useEffect(()=>{setTab(initialTab);},[initialTab]);
-const [flt,setFlt]=useState({q:'',node:'',risk:'',status:'',stage:'',highRiskOnly:true,gap:false,shared:false,warn:false,counted:false,noRec:false,noLopa:false});
+const [flt,setFlt]=useState(ALL_ROWS);
 const patch=(p:Partial<typeof flt>)=>setFlt((f)=>({...f,...p}));
 const [srt,setSrt]=useState<{r:[RecommendationSortKey,SortDirection];g:[SafeguardSortKey,SortDirection];c:[ScenarioSortKey,SortDirection]}>({r:['ref','asc'],g:['ref','asc'],c:['rank','desc']});
 const [ed,setEd]=useState<Editing|null>(null);
@@ -63,10 +67,21 @@ const updateTracking=(itemId:string,key:string,value:string)=>{
 if(onUpdateTracking)onUpdateTracking(itemId,key,value);
 else onSend?.({do:'setValues',id:itemId,values:{[key]:value}});
 };
+const screenRef=useRef<HTMLDivElement>(null);
+useEffect(()=>{if(focusItem){setTab('recommendations');setFlt(ALL_ROWS);}},[focusItem]);
+// After every drawing until the row is there: the filters above may have hidden it.
+useEffect(()=>{
+if(!focusItem)return;
+const row=screenRef.current?.querySelector(`tr[data-item="${CSS.escape(focusItem.itemId)}"]`);
+if(!row)return;
+row.scrollIntoView({block:'center'});
+row.querySelector<HTMLElement>(focusItem.field?`[data-track="${focusItem.field}"]`:'button')?.focus({preventScroll:true});
+onFocused?.();
+});
 const goL=(sheetId:string)=>onJump({view:'lopa',sheetId});
 const flip=<T extends 'r'|'g'|'c'>(t:T,k:(typeof srt)[T][0],def:SortDirection='asc')=>setSrt((s)=>({...s,[t]:[k,s[t][0]===k?(s[t][1]==='asc'?'desc':'asc'):def]}));
 const baseF={search:flt.q,nodeId:flt.node||undefined};
-const recRows=useMemo(()=>tab==='recommendations'?sortRecommendations(filterRecommendations(reg.recommendations,{...baseF,riskId:flt.risk||undefined,status:flt.status||undefined,lopaGapOnly:flt.gap,sharedOnly:flt.shared}),srt.r[0],srt.r[1]):[],[tab,reg.recommendations,flt,srt.r]);
+const recRows=useMemo(()=>tab==='recommendations'?sortRecommendations(filterRecommendations(reg.recommendations,{...baseF,riskId:flt.risk||undefined,status:flt.status||undefined,source:flt.source||undefined,lopaGapOnly:flt.gap,sharedOnly:flt.shared}),srt.r[0],srt.r[1]):[],[tab,reg.recommendations,flt,srt.r]);
 const sgRows=useMemo(()=>tab==='safeguards'?sortSafeguards(filterSafeguards(reg.safeguards,{...baseF,warningsOnly:flt.warn,lopaCountedOnly:flt.counted}),srt.g[0],srt.g[1]):[],[tab,reg.safeguards,flt,srt.g]);
 const scRows=useMemo(()=>tab==='scenarios'?sortScenarios(filterScenarios(reg.scenarios,{...baseF,stageId:stId||undefined,riskId:flt.risk||undefined,highRiskOnly:flt.highRiskOnly,missingRec:flt.noRec,missingLopa:flt.noLopa,hasLopaGap:flt.gap}),srt.c[0],srt.c[1],stId||undefined):[],[tab,reg.scenarios,flt,stId,srt.c]);
 const saveEdit=()=>{
@@ -89,21 +104,22 @@ const lead=(r:RecommendationRow|SafeguardRow,isRec=false)=>(
 </div>
 </div>
 ):(
-<div className="reg-wording"><span>{r.text}</span>{canEdit&&r.primaryLinkId&&<Button kind="subtle" className="reg-reword-btn" aria-label={`Reword ${r.ref}`} onClick={()=>setEd({id:r.itemId,link:r.primaryLinkId!,text:r.text,all:true,n:r.causes.length})}>Reword</Button>}</div>
+<div className="reg-wording"><span>{r.text}</span>{canEdit&&r.primaryLinkId&&<Button kind="subtle" className="reg-reword-btn" aria-label={`Reword ${r.ref}`} onClick={()=>setEd({id:r.itemId,link:r.primaryLinkId!,text:r.text,all:true,n:r.causes.length})}>Reword</Button>}{onDelete&&isRec&&r.primaryLinkId===r.itemId&&<Button kind="subtle" className="reg-reword-btn" aria-label={`Delete ${r.ref}`} onClick={()=>onDelete(r.itemId)}>Delete</Button>}</div>
 )}
 </td>
-<td className="reg-fit"><div className="reg-link-list">{(r.causes as CauseRefInfo[]).map((c)=><button key={`${c.causeId}-${c.linkId??''}`} type="button" className="reg-ref-btn" title={`${c.nodeName} · ${c.deviationName}: ${c.text||'(no cause text)'}${c.consequence?` → ${c.consequence}`:''}`} onClick={()=>onJump(cT(c.nodeId,c.deviationId,c.causeId))}>{c.ref}</button>)}</div><div className="reg-sub">{r.nodeNames.join(', ')}</div></td>
+<td className="reg-fit"><div className="reg-link-list">{(r.causes as CauseRefInfo[]).map((c)=><button key={`${c.causeId}-${c.linkId??''}`} type="button" className="reg-ref-btn" title={`${c.nodeName} · ${c.deviationName}: ${c.text||'(no cause text)'}${c.consequence?` → ${c.consequence}`:''}`} onClick={()=>onJump(cT(c.nodeId,c.deviationId,c.causeId))}>{c.ref}</button>)}</div>{'place' in r&&r.place?<div className={r.causes.length?'reg-sub':'reg-place'}>{r.place}</div>:null}{r.causes.length>0&&<div className="reg-sub">{r.nodeNames.join(', ')}</div>}</td>
 </>
 );
 const counts:Record<RegisterTab,number>={recommendations:reg.recommendations.length,safeguards:reg.safeguards.length,scenarios:reg.highRiskScenarioCount,sce:sceCount};
 const warns=reg.safeguards.filter((s)=>s.commonCauseWarning).length;
 const checks:[string,'highRiskOnly'|'gap'|'shared'|'warn'|'counted'|'noRec'|'noLopa'][] =tab==='recommendations'?[['LOPA gaps only','gap'],['Shared only','shared']]:tab==='safeguards'?[['Reuse warnings only','warn'],['Credited in LOPA','counted']]:[['High-risk ranks only','highRiskOnly'],['Missing rec','noRec'],['Missing LOPA','noLopa'],['LOPA gap','gap']];
-const recCols:[RecommendationSortKey,string,SortDirection?,string?][]=[['ref','Ref',undefined,'reg-ref-cell'],['text','Recommendation',undefined,'rec-col'],['causeCount','Linked causes','desc','reg-fit'],['worstBefore',reg.stages[0]?.name??'Before risk','desc','reg-fit'],...(multi?([['worstAfter',reg.stages[reg.stages.length-1]!.name,'desc','reg-fit']] as [RecommendationSortKey,string,SortDirection?,string?][]):[]),['lopaGap','LOPA status','desc','reg-fit']];
+const recCols:[RecommendationSortKey,string,SortDirection?,string?][]=[['ref','Ref',undefined,'reg-ref-cell'],['text','Recommendation',undefined,'rec-col'],['causeCount','Linked causes','desc','reg-fit'],['source','Source',undefined,'reg-source'],['worstBefore',reg.stages[0]?.name??'Before risk','desc','reg-fit'],...(multi?([['worstAfter',reg.stages[reg.stages.length-1]!.name,'desc','reg-fit']] as [RecommendationSortKey,string,SortDirection?,string?][]):[]),['lopaGap','LOPA status','desc','reg-fit']];
 const extraRecCols=reg.recommendationCustomColumns.filter((c)=>!TRACKING_HIDDEN_KEYS.has(c.key));
-const recExtraHeaders=[{key:'__owner',label:'Owner',cls:'reg-fit'},{key:'__target',label:'Target',cls:'reg-fit'},{key:'__due',label:'Due Date',cls:'reg-fit'},{key:'__status',label:'Status',cls:'reg-fit'},...extraRecCols];
+const recExtraHeaders=[{key:'__owner',label:'Owner',cls:'reg-fit'},{key:'__due',label:'Due Date',cls:'reg-fit'},{key:'__status',label:'Status',cls:'reg-fit'},...extraRecCols];
+const sources=[...new Set([HAZOP_SOURCE,...reg.recommendations.map((r)=>r.source)])];
 const activeDesc=TABS.find((t)=>t[0]===tab)![2];
 return (
-<div className="registers-screen">
+<div className="registers-screen" ref={screenRef}>
 <header className="reg-header"><div><h1>Registers</h1><p>{activeDesc}{tab==='scenarios'&&reg.consequenceCount>0?` (${reg.highRiskScenarioCount} high-risk of ${causeCountLabel(reg.causeCount,reg.consequenceCount)})`:''}</p></div></header>
 <div className="reg-tabs" role="tablist" aria-label="Registers">{TABS.map(([id,lbl])=><button key={id} type="button" role="tab" aria-selected={tab===id} className={`reg-tab${tab===id?' active':''}`} onClick={()=>setTab(id)}><span>{lbl}</span><span className="reg-tab-count">{counts[id]}</span>{id==='safeguards'&&warns>0&&<span className="reg-tab-warn" title={`${warns} reuse warnings`}>{warns} !</span>}</button>)}</div>
 {tab==='sce'?(
@@ -114,27 +130,25 @@ return (
 <input type="search" className="reg-search" aria-label="Filter register rows" placeholder="Search ref, wording, node, cause, or LOPA…" value={flt.q} onChange={(e)=>patch({q:e.target.value})}/>
 <Sel l="Filter by node" v={flt.node} opts={[['','All nodes'],...reg.nodes.map((n):[string,string]=>[n.id,`Node ${n.number}: ${n.name}`])]} set={(v)=>patch({node:v})}/>
 {tab==='scenarios'&&multi&&<Sel l="Risk rating stage" v={stId} opts={reg.stages.map((s)=>[s.id,`Stage: ${s.name}`])} set={(v)=>patch({stage:v})}/>}
+{tab==='recommendations'&&<Sel l="Filter by source" v={flt.source} opts={[['','All sources'],...sources.map((s):[string,string]=>[s,s])]} set={(v)=>patch({source:v})}/>}
 {(tab==='recommendations'||tab==='scenarios')&&<Sel l="Filter by risk rank" v={flt.risk} opts={[['','All risk ranks'],...[...reg.risks].reverse().map((r):[string,string]=>[r.id,r.name]),...(tab==='scenarios'?([['unrated','Not rated']] as [string,string][]):[])]} set={(v)=>patch({risk:v})}/>}
 {tab==='recommendations'&&<Sel l="Filter by status" v={flt.status} opts={[['','All statuses'],...STATUS_OPTIONS.map((s):[string,string]=>[s,s])]} set={(v)=>patch({status:v})}/>}
 {checks.map(([l,k])=><label key={k} className="reg-check"><input type="checkbox" checked={flt[k]} onChange={(e)=>patch({[k]:e.target.checked})}/>{l}</label>)}
 </div>
 <div className="reg-table-wrap">
 {tab==='recommendations'&&<RegTable c={recCols} s={srt.r} fn={(k,d)=>flip('r',k,d)} ex={recExtraHeaders} em="No recommendations match the current filters." rs={recRows} rd={(r)=>{
-const vals=entries.get(r.itemId)?.values??r.customFields;
-const owner=readTrackingField(vals,'owner');
-const dueDate=readTrackingField(vals,'dueDate');
-const status=readTrackingField(vals,'status')||r.effectiveStatus;
-const statusChoices=status&&!(STATUS_OPTIONS as readonly string[]).includes(status)?[...STATUS_OPTIONS,status]:STATUS_OPTIONS;
+const track={name:r.ref,itemId:r.itemId,values:r.values,onSet:(key:string,value:string)=>updateTracking(r.itemId,key,value)};
+const target=r.sourceTarget;
 return (
-<tr key={r.itemId}>
+<tr key={r.itemId} data-item={r.itemId}>
 {lead(r,true)}
+<td className="reg-source">{target?<button type="button" className="reg-inline-link" title={`Open ${r.source}`} onClick={()=>onJump(target)}>{r.source}</button>:r.source}</td>
 <td className="reg-fit"><RiskBadge r={r.worstBefore}/></td>
 {multi&&<td className="reg-fit"><RiskBadge r={r.worstAfter}/></td>}
 <td className="reg-fit">{r.lopaGaps.length?<div className="reg-link-list">{r.lopaGaps.map((g)=><LopaPill key={g.sheetId} g={g} onJump={onJump}/>)}</div>:DASH}</td>
-<td className="reg-fit reg-track-cell">{canTrack?<BufferedInput type="text" className="reg-owner-input" aria-label={`Owner for ${r.ref}`} placeholder="Owner" value={owner} resetKey={r.itemId} trimOnBlur onCommit={(v)=>updateTracking(r.itemId,TRACKING_KEYS.owner,v)}/>:(owner||DASH)}</td>
-<td className="reg-fit">{r.suggestedDueDays?(!dueDate&&canTrack?<button type="button" className="reg-target-btn" title={`Set due date to ${r.suggestedDueDays} days from today`} onClick={()=>updateTracking(r.itemId,TRACKING_KEYS.dueDate,plusDaysIso(r.suggestedDueDays!))}>+{r.suggestedDueDays}d</button>:<span className="reg-muted">{r.suggestedDueDays}d</span>):DASH}</td>
-<td className="reg-fit reg-track-cell">{canTrack?<BufferedInput type="date" className="reg-due-input" aria-label={`Due date for ${r.ref}`} value={dueDate} resetKey={r.itemId} onCommit={(v)=>updateTracking(r.itemId,TRACKING_KEYS.dueDate,v)}/>:(dueDate||DASH)}</td>
-<td className="reg-fit reg-track-cell">{canTrack?<select className="reg-status-select" aria-label={`Status for ${r.ref}`} value={status} onChange={(e)=>updateTracking(r.itemId,TRACKING_KEYS.status,e.target.value)}>{statusChoices.map((opt)=><option key={opt} value={opt}>{opt}</option>)}</select>:(status||DASH)}</td>
+<td className="reg-fit reg-track-cell">{canTrack?<OwnerBox {...track}/>:(readTrackingField(r.values,'owner')||DASH)}</td>
+<td className="reg-fit reg-track-cell">{canTrack?<DueBox {...track} days={r.suggestedDueDays}/>:(readTrackingField(r.values,'dueDate')||DASH)}</td>
+<td className="reg-fit reg-track-cell">{canTrack?<StatusPick {...track}/>:r.effectiveStatus}</td>
 {extraRecCols.map((c)=><td key={c.key}>{r.customFields[c.key]||DASH}</td>)}
 </tr>
 );

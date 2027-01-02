@@ -10,6 +10,7 @@ import { Field } from '../shared/Field';
 import { layout, setupOf as hazopOf } from '../study/hazop';
 import { useSyncedText } from '../shared/useSyncedText';
 import { scientific } from '../study/lopa';
+import { methodActionsOf } from '../worksheets/method-actions';
 import { methodologiesOf } from '../worksheets/methodologies';
 import { buildIndex, type Entries } from '../study/model';
 import { inTurn } from './in-turn';
@@ -194,7 +195,7 @@ export function ReportScreen({ entries, title, send, onExportStudy, qualityNote,
     return {
       nodes: index.nodes.length,
       lopa,
-      recommendations: index.items.recommendation.length,
+      recommendations: index.items.recommendation.length + methodActionsOf(entries).length,
       safeguards: index.items.safeguard.length,
       sessions: sessionData.sessions.length,
       parkingLot: sessionData.parkingLot.length,

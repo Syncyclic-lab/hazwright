@@ -977,7 +977,14 @@ describe('Gate 4 — Matrix-driven quality checks & customizable rules (A25, A26
 
     expect(res.findings.some((f) => f.rule === 'high-risk-unmitigated' && f.target.scenarioId === 's1')).toBe(true);
     expect(res.findings.some((f) => f.rule === 'matrix-requires-lopa' && f.target.scenarioId === 's2')).toBe(true);
-    expect(res.findings.some((f) => f.rule === 'missing-owner-due' && f.target.scenarioId === 's2')).toBe(true);
+    expect(res.findings.some((f) => f.rule === 'missing-owner-due' && f.target.itemId === 'rec1')).toBe(true);
+  });
+
+  it('opens the register on the box that is empty, and never calls a study-level recommendation an orphan', () => {
+    const due = (values: Record<string, string>) => audit([...setups(), entry('r1', 'recommendation', { text: 'Write a startup procedure', values: { 'rec.level': 'study', ...values } })]).findings;
+    expect(due({}).map((f) => [f.rule, f.location, f.target])).toEqual([['missing-owner-due', 'Study-level', { view: 'registers', itemId: 'r1', field: 'owner' }]]);
+    expect(due({ owner: 'Operations' }).map((f) => f.target.field)).toEqual(['dueDate']);
+    expect(due({ owner: 'Operations', dueDate: '2030-01-01' })).toEqual([]);
   });
 
   it('supports disabling built-in rules, Simple Rules, and safe sandboxed Formula Rules with trust gating (A26)', async () => {

@@ -7,7 +7,7 @@ import {
   type CmmsAuthMode, type CmmsConfig, type CmmsHttpMethod, type CmmsProviderId, type CmmsTransport,
 } from './cmms';
 import type { Entries } from '../study/model';
-import { buildRegisters, type RecommendationRow } from '../worksheets/registers';
+import { buildRegisters, HAZOP_SOURCE, type RecommendationRow } from '../worksheets/registers';
 import { textOn } from '../study/risk';
 import type { JumpTarget } from '../worksheets/search';
 import { Button, Dialog } from '../shared/ui';
@@ -28,7 +28,7 @@ const FIELDS: Partial<Record<CmmsProviderId, [string, string, StrKey, string][][
   maximo: [[['cmms-max-site', 'Site ID', 'maximoSiteId', 'BEDFORD'], ['cmms-max-wt', 'Work Type', 'maximoWorkType', 'CM']], [['cmms-max-asset', 'Asset Num', 'maximoAssetNum', 'Optional']]],
   jira: [[['cmms-jira-project', 'Project Key', 'jiraProjectKey', 'PHA'], ['cmms-jira-type', 'Issue Type', 'jiraIssueType', 'Task']], [['cmms-jira-labels', 'Labels', 'jiraLabels', 'hazwright,pha']]],
 };
-const SAMPLE: RecommendationRow = { itemId: 'sample', ref: 'R1', text: 'Verify PSV-101 sizing', primaryLinkId: null, causes: [], nodeIds: [], nodeNames: ['Node 1'], worstByStage: {}, worstBefore: null, worstAfter: null, lopaGaps: [], hasLopaGap: false, customFields: {}, shared: false, inReport: true, suggestedDueDays: null, effectiveStatus: 'Open' };
+const SAMPLE: RecommendationRow = { itemId: 'sample', ref: 'R1', text: 'Verify PSV-101 sizing', primaryLinkId: null, causes: [], nodeIds: [], nodeNames: ['Node 1'], worstByStage: {}, worstBefore: null, worstAfter: null, lopaGaps: [], hasLopaGap: false, customFields: {}, shared: false, inReport: true, suggestedDueDays: null, effectiveStatus: 'Open', source: HAZOP_SOURCE, sourceTarget: null, place: '', values: {} };
 const fmt = (s: string) => { const d = s ? new Date(s) : null; return !d || Number.isNaN(d.getTime()) ? s : d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }); };
 
 const F = (p: { id: string; label: string; hint?: string; children: ReactNode }) => <div className="cmms-f cmms-col"><label htmlFor={p.id}>{p.label}</label>{p.children}{p.hint && <small>{p.hint}</small>}</div>;
@@ -62,11 +62,11 @@ export function CmmsScreen(props: CmmsScreenProps) {
   const studyMeta = useMemo(() => ({ studyTitle: props.studyTitle }), [props.studyTitle]);
   const put = <K extends keyof CmmsConfig>(k: K, v: CmmsConfig[K]) => { setTouched(true); setCfg((p) => ({ ...p, [k]: v })); };
 
-  const rows = useMemo(() => recs.map((rec) => ({ rec, st: cmmsStatusOf(props.entries.get(rec.itemId)) })), [recs, props.entries]);
+  const rows = useMemo(() => recs.map((rec) => ({ rec, st: cmmsStatusOf(rec) })), [recs]);
   const nSync = useMemo(() => rows.filter((r) => r.st.synced).length, [rows]), nPend = rows.length - nSync;
   const vis = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return rows.filter(({ rec, st }) => !((flt === 'unsynced' && st.synced) || (flt === 'synced' && !st.synced)) && (!s || [rec.ref, rec.text, st.ticketId, st.provider, ...rec.nodeNames, ...rec.causes.map((c) => `${c.ref} ${c.text} ${c.consequence}`)].join(' ').toLowerCase().includes(s)));
+    return rows.filter(({ rec, st }) => !((flt === 'unsynced' && st.synced) || (flt === 'synced' && !st.synced)) && (!s || [rec.ref, rec.text, rec.source, rec.place, st.ticketId, st.provider, ...rec.nodeNames, ...rec.causes.map((c) => `${c.ref} ${c.text} ${c.consequence}`)].join(' ').toLowerCase().includes(s)));
   }, [rows, flt, q]);
 
   const selRecs = useMemo(() => rows.filter(({ rec }) => sel[rec.itemId]).map((r) => r.rec), [rows, sel]);
@@ -174,7 +174,8 @@ export function CmmsScreen(props: CmmsScreenProps) {
         <td>
           <div>{rec.text || '(no text)'}</div>
           <div className="cmms-meta">
-            {rec.nodeNames.length > 0 && <span>{rec.nodeNames.join(', ')}</span>}
+            {rec.source !== HAZOP_SOURCE && <span>{rec.source}</span>}
+            {rec.place ? <span>{rec.place}</span> : rec.nodeNames.length > 0 && <span>{rec.nodeNames.join(', ')}</span>}
             {rec.causes.map((c) => props.onJump ? <button key={`${c.causeId}-${c.linkId ?? ''}`} type="button" className="cmms-chip" title={`${c.nodeName} · ${c.deviationName}: ${c.text}${c.consequence ? ` → ${c.consequence}` : ''}`} onClick={() => props.onJump?.({ view: 'hazop', nodeId: c.nodeId, deviationId: c.deviationId, scenarioId: c.causeId, cell: `${c.causeId}:detail` })}>{c.ref}</button> : <span key={`${c.causeId}-${c.linkId ?? ''}`} className="cmms-chip">{c.ref}</span>)}
           </div>
         </td>

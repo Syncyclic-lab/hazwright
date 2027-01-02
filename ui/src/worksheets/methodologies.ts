@@ -15,7 +15,11 @@ export const METHOD_CODE_LABELS: Record<MethodCode, string> = { tra: 'TRA / JSA'
 export type RpnFactor = 'severity' | 'occurrence' | 'detection';
 export type MethodColumn = { id: string; name: string; type: MethodColumnType; width: Width; choices?: Choice[]; stageId?: string; required?: boolean; min?: number; max?: number; rpnFactor?: RpnFactor };
 export type MethodologySchema = { id: string; name: string; code: MethodCode; description: string; groupLabel: string; itemLabel: string; columns: MethodColumn[]; useRpn?: boolean; starterRows?: Record<string, string>[] };
-export type AssessmentRow = { id: string; cells: Record<string, string>; riskValues: Record<string, string> };
+export type AssessmentRow = {
+  id: string; cells: Record<string, string>; riskValues: Record<string, string>;
+  /** Due date, status and the like of the row's action, set in the register. Kept by the names in study/tracking.ts. */
+  tracking?: Record<string, string>;
+};
 export type AssessmentGroup = { id: string; name: string; description: string; rows: AssessmentRow[] };
 export type RiskAssessment = { id: string; title: string; schema: MethodologySchema; groups: AssessmentGroup[]; createdAt: string; updatedAt: string };
 export type MethodologiesData = { studyMode?: StudyMode; assessments: RiskAssessment[] };
@@ -225,6 +229,7 @@ export type MethodologyEdit =
   | { change: 'updateRow'; assessmentId: string; groupId: string; rowId: string; cells: Record<string, string> }
   | { change: 'setCell'; assessmentId: string; groupId: string; rowId: string; columnId: string; value: string }
   | { change: 'setRiskValues'; assessmentId: string; groupId: string; rowId: string; values: Record<string, string> }
+  | { change: 'setTracking'; assessmentId: string; rowId: string; values: Record<string, string> }
   | { change: 'removeRow'; assessmentId: string; groupId: string; rowId: string }
   | { change: 'reorderRow'; assessmentId: string; groupId: string; rowId: string; toIndex: number };
 
@@ -255,6 +260,14 @@ export function applyMethodologyEdit(data: MethodologiesData, e: MethodologyEdit
     case 'updateRow': return mapA(data, e.assessmentId, (a) => mapG(a, e.groupId, (g) => ({ ...g, rows: g.rows.map((r) => (r.id === e.rowId ? { ...r, cells: { ...r.cells, ...e.cells } } : r)) })));
     case 'setCell': return mapA(data, e.assessmentId, (a) => mapG(a, e.groupId, (g) => ({ ...g, rows: g.rows.map((r) => (r.id === e.rowId ? { ...r, cells: { ...r.cells, [e.columnId]: e.value } } : r)) })));
     case 'setRiskValues': return mapA(data, e.assessmentId, (a) => mapG(a, e.groupId, (g) => ({ ...g, rows: g.rows.map((r) => { if (r.id !== e.rowId) return r; const rv = { ...r.riskValues }; for (const [k, v] of Object.entries(e.values)) { if (v === '') delete rv[k]; else rv[k] = v; } return { ...r, riskValues: rv }; }) })));
+    case 'setTracking': return mapA(data, e.assessmentId, (a) => ({
+      ...a,
+      groups: a.groups.map((g) => (!g.rows.some((r) => r.id === e.rowId) ? g : { ...g, rows: g.rows.map((r) => {
+        if (r.id !== e.rowId) return r;
+        const tracking = Object.fromEntries(Object.entries({ ...r.tracking, ...e.values }).filter(([, v]) => v));
+        return { ...r, tracking };
+      }) })),
+    }));
     case 'removeRow': return mapA(data, e.assessmentId, (a) => mapG(a, e.groupId, (g) => ({ ...g, rows: g.rows.filter((r) => r.id !== e.rowId) })));
     case 'reorderRow': return mapA(data, e.assessmentId, (a) => mapG(a, e.groupId, (g) => { const rs = mv(g.rows, g.rows.findIndex((r) => r.id === e.rowId), e.toIndex); return rs === g.rows ? g : { ...g, rows: rs }; }));
   }

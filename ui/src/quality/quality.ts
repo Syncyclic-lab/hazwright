@@ -6,6 +6,7 @@ import {consequenceLetter,sameWording,type Entries,type Entry,type Index} from '
 import {evaluateSimpleRule,parseAndEvalFormula,qualityConfigOf,statesNoCause,type ScenarioRuleContext} from './quality-rules';
 import {matrixOf,rankRequiresLopa,rankRequiresOwnerDueDate,rankRequiresRecommendation,ratingOf,type Level,type Rating} from '../study/risk';
 import {filledCauseGroups,isBlankCauseGroup,locate,type CauseGroup} from '../study/study-walk';
+import {isPlaced,placeOf} from '../study/recommendations';
 import {unresolvedIndependenceWarnings} from '../study/tags';
 export type FindingSeverity='error'|'warning'|'info';
 export type FindingCategory='hazop'|'risk'|'lopa'|'revalidation';
@@ -13,7 +14,8 @@ export const SEVERITY_ORDER:FindingSeverity[]=['error','warning','info'];
 export const CATEGORY_ORDER:FindingCategory[]=['hazop','risk','lopa','revalidation'];
 export const SEVERITY_LABELS:Record<FindingSeverity,string>={error:'Error',warning:'Warning',info:'Info'};
 export const CATEGORY_LABELS:Record<FindingCategory,string>={hazop:'HAZOP',risk:'Risk',lopa:'LOPA',revalidation:'Revalidation'};
-export type JumpTarget={view:'hazop'|'lopa';nodeId?:string;deviationId?:string;scenarioId?:string;sheetId?:string;cell?:string};
+import type {JumpTarget} from '../worksheets/search';
+export type {JumpTarget};
 export type FindingRule='empty-deviation'|'missing-consequence'|'missing-safeguard'|'orphan-recommendation'|'missing-risk'|'risk-increased'|'high-risk-unmitigated'|'matrix-requires-lopa'|'missing-owner-due'|'unreviewed-row'|'repeated-cause'|'lopa-unlisted-safeguard'|'lopa-unchecked-ipl'|'lopa-severity-mismatch'|'lopa-no-recommendation'|'lopa-bpcs-double-count'|'lopa-open-independence'|'lopa-aggressive-alarm-pfd'|'custom-rule';
 export type Finding={id:string;rule:FindingRule;customRuleId?:string;severity:FindingSeverity;category:FindingCategory;title:string;detail:string;location:string;target:JumpTarget};
 export type QualityCounts={total:number;error:number;warning:number;info:number;byCategory:Record<FindingCategory,number>};
@@ -301,23 +303,24 @@ if(gRated&&m.stages.length>0)cRated++;
 }
 for(const rec of index.items.recommendation){
 const rt=rec.text.trim();
-if(!(index.usage.get(rec.id)??0)){
+const placed=isPlaced(rec);
+if(!placed&&!(index.usage.get(rec.id)??0)){
 wn('hazop','orphan-recommendation',rec.id,!rt?'Empty orphan recommendation':'Orphan recommendation',!rt?'A recommendation has empty wording and is not linked to any cause.':`${qt(rt)} is not linked to any cause.`,RECS,hz());
 continue;
 }
 let live:Entry|undefined,dang=0;
 for(const lk of rL.get(rec.id)??[]){const p=lk.parent?entries.get(lk.parent):undefined;if(p?.kind==='scenario')live??=p;else dang++;}
-if(dang>0){
+if(dang>0&&!placed){
 const rl=qt(rt||'(empty recommendation)');
 wn('hazop','orphan-recommendation',`dangling:${rec.id}`,!live?'Recommendation points to missing cause':'Recommendation has dangling link',!live?`${rl} only links to a deleted or missing cause.`:`${rl} has ${dang} ${dang===1?'link':'links'} pointing to a deleted or missing cause.`,RECS,hz());
 }
 const at=live?locate(entries,live.id):undefined,dev=at?.deviation,n=at?.node;
-const place=n&&dev?`${lbl(n,UN_N)} · ${lbl(dev,UN_D)}`:RECS,go=n&&dev&&live?hz(n.id,dev.id,live.id,`add:recommendation:${live.id}`):hz();
-if(rt&&live&&isOpenAction(rec.values)){
-const lacks=[!readTrackingField(rec.values,'owner').trim()&&'owner',!readTrackingField(rec.values,'dueDate').trim()&&'due date'].filter(Boolean);
+const place=n&&dev?`${lbl(n,UN_N)} · ${lbl(dev,UN_D)}`:placed?placeOf(entries,index,rec).label:RECS,go=n&&dev&&live?hz(n.id,dev.id,live.id,`add:recommendation:${live.id}`):hz();
+if(rt&&(live||placed)&&isOpenAction(rec.values)){
+const noOwner=!readTrackingField(rec.values,'owner').trim(),lacks=[noOwner&&'owner',!readTrackingField(rec.values,'dueDate').trim()&&'due date'].filter(Boolean);
 if(lacks.length){
 const rank=rankNeedsOwner.get(rec.id);
-wn('risk','missing-owner-due',rec.id,`Recommendation has no ${lacks.join(' or ')}`,`${qt(rt)} is open with no ${lacks.join(' or ')}.${rank?` Its risk rank, ${rank}, requires both.`:''}`,place,go);
+wn('risk','missing-owner-due',rec.id,`Recommendation has no ${lacks.join(' or ')}`,`${qt(rt)} is open with no ${lacks.join(' or ')}.${rank?` Its risk rank, ${rank}, requires both.`:''}`,place,{view:'registers',itemId:rec.id,field:noOwner?'owner':'dueDate'});
 }
 }
 if(!rt&&live){

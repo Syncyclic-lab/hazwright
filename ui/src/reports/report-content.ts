@@ -23,6 +23,8 @@ import { buildAttendanceMatrix, PARKING_LOT_CATEGORY_LABELS, sessionsOf } from '
 import { filledCauseGroups } from '../study/study-walk';
 import { pidImageKey, pidPagesOf } from './pid-pages';
 import { buildSceRegister } from '../worksheets/tag-catalog';
+import { methodActionsOf } from '../worksheets/method-actions';
+import { placedRecommendations, placeOf, REC_KEY } from '../study/recommendations';
 import { formatIndependenceJustification } from '../study/tags';
 
 export type { Block, Cell, PageOrientation, Row, Run } from './report-blocks';
@@ -36,6 +38,31 @@ export type CauseRows = { cause: Entry; text: string; ref: string; subs: SubRow[
 export type DeviationRows = { deviation: Entry; number: number; causes: CauseRows[] };
 export type NodeRows = { node: Entry; number: number; deviations: DeviationRows[] };
 
+/** `causes` are the SCENARIO ids that link it. */
+export type StudyItem = {
+  ref: string; item: Entry; causes: string[];
+  /** Where it belongs when no cause says so: "Study-level", a node, or a Methods sheet. */
+  place?: string;
+  /** The node it was put on, when it was put on one. */
+  nodeId?: string;
+  /** Its own risk ratings, for an action on a Methods sheet. */
+  rated?: Pick<Entry, 'values'>;
+};
+
+/** The worst rank at one stage among the rows that raised an item. */
+export function worstRank({ entries, matrix }: Pick<Study, 'entries' | 'matrix'>, it: StudyItem, stageId: string | undefined): RiskLevel | undefined {
+  if (!stageId) return undefined;
+  let best: RiskLevel | undefined, bestAt = -1;
+  for (const row of it.rated ? [it.rated] : it.causes.map((id) => entries.get(id))) {
+    const risk = row && ratingOf(matrix, row, stageId).worst?.risk, at = risk ? matrix.risks.findIndex((r) => r.id === risk.id) : -1;
+    if (at > bestAt) { bestAt = at; best = risk; }
+  }
+  return best;
+}
+
+/** What stands for an item's causes: their numbers, or where it belongs. */
+export const placeText = (study: Pick<Study, 'refs'>, it: StudyItem): string => it.causes.map((id) => study.refs.get(id)).filter(Boolean).join(', ') || (it.place ?? '');
+
 export type Study = {
   entries: Entries; index: Index; report: ReportSetup; matrix: Matrix; words: Record<string, string>;
   /** The day the report is made, as the caller wrote it. */
@@ -44,8 +71,8 @@ export type Study = {
   nodes: NodeRows[];
   /** Number of every cause (1.1.1) and every scenario (1.1.1, or 1.1.1a / 1.1.1b when its cause has several). */
   refs: Map<string, string>;
-  /** Each safeguard and recommendation once; `causes` are the SCENARIO ids that link it. */
-  items: Map<string, { ref: string; item: Entry; causes: string[] }>;
+  /** Each safeguard and recommendation once. */
+  items: Map<string, StudyItem>;
   sheets: ReturnType<typeof summarize>;
   /** Every scenario (consequence) in the report, in worksheet order. */
   scenarios: Entry[];
@@ -97,6 +124,15 @@ export function read(entries: Entries, studyTitle: string, today: string): Study
     });
     nodes.push({ node, number, deviations });
   });
+  // Numbered as the register numbers them: see buildRegisters.
+  for (const item of placedRecommendations(index)) {
+    const at = placeOf(entries, index, item), source = item.values[REC_KEY.source], known = items.get(item.id);
+    if (details[nodeKey(at.nodeId)] === 'out') continue;
+    const place = source ? `${at.label} (${source})` : at.label;
+    if (known) known.place = place;
+    else items.set(item.id, { ref: `R${++rec}`, item, causes: [], place, ...(at.nodeId ? { nodeId: at.nodeId } : {}) });
+  }
+  for (const a of methodActionsOf(entries)) items.set(a.item.id, { ref: `R${++rec}`, item: a.item, causes: [], place: `${a.source}, ${a.groupName}`, rated: a.rated });
   const causeSide = new Set(causeSideColumns(layout(hazopOf(entries), matrix.stages)).map((c) => c.id));
   return { entries, index, report, matrix, words: wordsFor(details, studyTitle, today), today, nodes, refs, items, sheets: summarize(entries, index), scenarios, causeCount, causeSide };
 }
@@ -252,23 +288,17 @@ function lopaBlocks({ entries, index, matrix, refs, sheets }: Study): Block[] {
   return out;
 }
 
-function register({ entries, matrix, refs, items }: Study, letter: 'S' | 'R'): Block[] {
+function register(study: Study, letter: 'S' | 'R'): Block[] {
+  const { matrix, items } = study;
   const mine = [...items.values()].filter((i) => i.ref.startsWith(letter)), word = letter === 'R' ? 'Recommendation' : 'Safeguard';
   if (!mine.length) return [txt(`No ${word.toLowerCase()}s were recorded.`, { muted: true })];
-  const stage = matrix.stages[0]?.id ?? '', rankIdx = new Map(matrix.risks.map((r, i) => [r.id, i]));
-  const worst = (causes: string[]): RiskLevel | undefined => {
-    if (!stage) return undefined;
-    let best: RiskLevel | undefined, bestIdx = -1;
-    for (const id of causes) { const r = ratingOf(matrix, entries.get(id)!, stage).worst?.risk; if (r && (rankIdx.get(r.id) ?? -1) > bestIdx) { bestIdx = rankIdx.get(r.id)!; best = r; } }
-    return best;
-  };
   return [tbl(
     letter === 'R' ? [0.06, 0.36, 0.13, 0.11, 0.13, 0.11, 0.1] : [0.06, 0.7, 0.24],
     ['No.', word, 'For scenarios', ...(letter === 'R' ? ['Highest risk', 'Owner', 'Due', 'Status'] : [])],
-    mine.map(({ ref, item, causes }) => {
-      const cells = [cell(ref, { bold: true }), cell(item.text), cell(causes.map((id) => refs.get(id)).join(', '))];
+    mine.map((it) => {
+      const { ref, item } = it, cells = [cell(ref, { bold: true }), cell(item.text), cell(placeText(study, it))];
       if (letter === 'R') {
-        const rk = worst(causes);
+        const rk = worstRank(study, it, matrix.stages[0]?.id);
         cells.push(
           rk ? filled(rk.color, rk.name) : cell(''),
           cell(readTrackingField(item.values, 'owner').trim()),

@@ -1,6 +1,6 @@
 import { api } from '../study/api';
 import type { Entry } from '../study/model';
-import type { RecommendationRow } from '../worksheets/registers';
+import { HAZOP_SOURCE, type RecommendationRow } from '../worksheets/registers';
 
 export const CMMS_STORAGE_KEY = 'hazwright.cmms.v1';
 export const CMMS_SECRET_KEYS = {
@@ -239,6 +239,7 @@ export function buildCmmsRequest(c: CmmsConfig, rec: RecommendationRow, meta?: C
   const head = [
     meta?.studyTitle && `Study: ${meta.studyTitle}`, `Ref: ${rec.ref}`, `Action: ${rec.text || '(no text)'}`,
     owner && `Owner: ${owner}`, rec.nodeNames.length ? `Nodes: ${rec.nodeNames.join(', ')}` : '',
+    rec.source !== HAZOP_SOURCE && `Source: ${rec.source}`, rec.place && `Belongs to: ${rec.place}`,
     rec.worstBefore && `Before Risk: ${rec.worstBefore.label} (${rec.worstBefore.riskName})`,
     rec.worstAfter && `After Risk: ${rec.worstAfter.label} (${rec.worstAfter.riskName})`, gap && `LOPA Gap: ${gap}`,
   ].filter((x): x is string => Boolean(x));
@@ -278,7 +279,7 @@ export function buildCmmsRequest(c: CmmsConfig, rec: RecommendationRow, meta?: C
   return send(ep, c.webhookMethod, {
     source: 'hazwright', studyTitle: meta?.studyTitle ?? '',
     recommendation: {
-      ref: rec.ref, text: rec.text,
+      ref: rec.ref, text: rec.text, source: rec.source, place: rec.place || null,
       causes: rec.causes.map((x) => ({ ref: x.ref, node: x.nodeName, deviation: x.deviationName, cause: x.text, consequence: x.consequence })),
       nodes: rec.nodeNames, worstBeforeRisk: rec.worstBefore?.label ?? null, worstAfterRisk: rec.worstAfter?.label ?? null,
       lopaGap: gap || null, owner: owner || null, priority: expPrio || tier,
@@ -350,6 +351,7 @@ export const pushRecommendationToCmms = async (c: CmmsConfig, rec: Recommendatio
 const TEST_REC: RecommendationRow = {
   itemId: 'cmms_test', ref: 'R0', text: 'Hazwright CMMS test', primaryLinkId: null, causes: [], nodeIds: [], nodeNames: ['Test Node'],
   worstByStage: {}, worstBefore: null, worstAfter: null, lopaGaps: [], hasLopaGap: false, customFields: { priority: 'Low' }, shared: false, inReport: false, suggestedDueDays: null, effectiveStatus: 'Open',
+  source: HAZOP_SOURCE, sourceTarget: null, place: '', values: {},
 };
 
 export const testCmmsConnection = (c: CmmsConfig, meta?: CmmsStudyMeta, tr: CmmsTransport = fetchCmmsTransport, sig?: AbortSignal): Promise<CmmsParsedResponse> =>

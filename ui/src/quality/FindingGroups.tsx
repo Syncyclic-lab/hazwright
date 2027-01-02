@@ -29,7 +29,7 @@ function FindingCard({ f, entries, onJump, onSetDeviationStatus }: Shown & { f: 
           <span className={`quality-badge sev-${f.severity}`}>{SEVERITY_LABELS[f.severity]}</span>
           <span className="quality-badge cat">{CATEGORY_LABELS[f.category]}</span>
           <span className="quality-finding-location">{f.location}</span>
-          <span className="quality-finding-jump">{f.target.view === 'lopa' ? 'Open LOPA →' : 'Open HAZOP →'}</span>
+          <span className="quality-finding-jump">{f.target.view === 'registers' ? 'Open in Registers' : f.target.view === 'lopa' ? 'Open LOPA →' : 'Open HAZOP →'}</span>
         </div>
         <span className="quality-finding-title">{f.title}</span>
         <span className="quality-finding-detail">{f.detail}</span>

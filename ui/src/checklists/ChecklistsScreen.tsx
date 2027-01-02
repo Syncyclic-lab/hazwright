@@ -17,9 +17,9 @@ export type ChecklistsMode = 'answer' | 'builder';
 export type StatusFilter = 'all' | QuestionStatus;
 export type ChecklistsScreenProps = {
   entries: Entries; data?: ChecklistsData; onEdit: (edit: ChecklistEdit) => void;
-  onPromoteToRecommendation?: (checklistId: string, question: ChecklistQuestion, nodeId?: string) => void;
+  /** Opens the app's Promote box for this question. */
+  onPromoteToRecommendation?: (from: CustomChecklist, question: ChecklistQuestion) => void;
   onJumpToNode?: (nodeId: string) => void; initialChecklistId?: string; initialMode?: ChecklistsMode;
-  undo?: string | null; onUndo?: () => void;
 };
 
 const lbl = (e: Entry | undefined, fb: string) => e?.text.trim() || fb;
@@ -44,7 +44,7 @@ const SEGS: Partial<Record<QuestionType, [string, readonly [string, string, stri
   rating: ['Rating 1 to 5', ['1', '2', '3', '4', '5'].map((v) => [v, v, Number(v) <= 2 ? 'is-negative' : 'is-positive'])],
 };
 
-export function ChecklistsScreen({ entries, data: dataProp, onEdit, onPromoteToRecommendation, onJumpToNode, initialChecklistId, initialMode = 'answer', undo, onUndo }: ChecklistsScreenProps) {
+export function ChecklistsScreen({ entries, data: dataProp, onEdit, onPromoteToRecommendation, onJumpToNode, initialChecklistId, initialMode = 'answer' }: ChecklistsScreenProps) {
   const data = dataProp ?? checklistsOf(entries), index = useMemo(() => buildIndex(entries), [entries]), sum = useMemo(() => allChecklistsSummary(data), [data]);
   const [selId, setSelId] = useState(() => initialChecklistId ?? data.checklists[0]?.id ?? '');
   const [mode, setMode] = useState<ChecklistsMode>(initialMode);
@@ -53,7 +53,6 @@ export function ChecklistsScreen({ entries, data: dataProp, onEdit, onPromoteToR
   const [qStr, setQStr] = useState('');
   const [menu, setMenu] = useState(false);
   const [msg, setMsg] = useState<{ kind: 'info' | 'error'; text: string } | null>(null);
-  const [prom, setProm] = useState<{ cid: string; q: ChecklistQuestion; text: string; nid: string } | null>(null);
   const [del, setDel] = useState<CustomChecklist | null>(null);
   const fileRef = useRef<HTMLInputElement>(null), menuRef = useRef<HTMLDivElement>(null);
 
@@ -105,6 +104,8 @@ export function ChecklistsScreen({ entries, data: dataProp, onEdit, onPromoteToR
     } catch { setMsg({ kind: 'error', text: 'Could not read the selected .hazcheck file.' }); }
   }
 
+  /** Not when its recommendation has been deleted since. */
+  const isPromoted = (q: ChecklistQuestion) => entries.get(q.promotedItemId ?? '')?.kind === 'recommendation';
   const ql = qStr.trim().toLowerCase();
   const grouped = useMemo(() => {
     if (!active) return [];
@@ -148,7 +149,7 @@ export function ChecklistsScreen({ entries, data: dataProp, onEdit, onPromoteToR
             )}
           </div>
           <div className="chk-io-row">
-            <Button className="chk-io-wide" onClick={() => fileRef.current?.click()}>Import .hazcheck</Button>
+            <Button onClick={() => fileRef.current?.click()}>Import .hazcheck</Button>
             <Button disabled={!active} onClick={() => void onExport(false)}>Export questions</Button>
             <Button disabled={!active} onClick={() => void onExport(true)}>Export with answers</Button>
             <input ref={fileRef} type="file" accept=".hazcheck,.json,application/json" className="chk-sr-only" onChange={onImport} />
@@ -165,7 +166,6 @@ export function ChecklistsScreen({ entries, data: dataProp, onEdit, onPromoteToR
             <header className="chk-header">
               <div className="chk-header-text"><h1><span>{active.title}</span>{active.standard && <span className="chk-standard-tag">{active.standard}</span>}</h1>{active.description && <p>{active.description}</p>}</div>
               <div className="chk-header-controls">
-                {undo && onUndo && <Button kind="subtle" onClick={onUndo} title={`Undo ${undo}`}>Undo</Button>}
                 <div className="chk-mode-toggle" role="group" aria-label="Checklist mode">
                   <button type="button" aria-pressed={mode === 'answer'} onClick={() => setMode('answer')}>Answer / Review</button>
                   <button type="button" aria-pressed={mode === 'builder'} onClick={() => setMode('builder')}>Builder</button>
@@ -174,7 +174,7 @@ export function ChecklistsScreen({ entries, data: dataProp, onEdit, onPromoteToR
             </header>
 
             <section className="chk-stats-strip" aria-label="Checklist progress">
-              {([['Completion', `${st.percentComplete}% (${st.answered}/${st.total})`, ''], ['Compliant', st.compliant, ' is-compliant'], ['Gaps', st.gaps, ' is-gap'], ['N/A', st.na, ''], ['Promoted', st.promoted, ' is-promoted']] as const).map(([l, v, cls]) => (
+              {([['Completion', `${st.percentComplete}% (${st.answered}/${st.total})`, ''], ['Compliant', st.compliant, ' is-compliant'], ['Gaps', st.gaps, ' is-gap'], ['N/A', st.na, ''], ['Promoted', active.questions.filter(isPromoted).length, ' is-promoted']] as const).map(([l, v, cls]) => (
                 <div key={l} className={`chk-stat-card${cls}`}><span className="chk-stat-label">{l}</span><span className="chk-stat-value">{v}</span></div>
               ))}
             </section>
@@ -197,7 +197,7 @@ export function ChecklistsScreen({ entries, data: dataProp, onEdit, onPromoteToR
                     return (
                       <section key={section} className="chk-section-group">
                         <div className="chk-section-heading"><h3>{section}</h3>{sec && <span>{sec.answered}/{sec.total} answered{sec.gaps > 0 ? ` · ${sec.gaps} gap${sec.gaps === 1 ? '' : 's'}` : ''}</span>}</div>
-                        {questions.map((q) => <AnswerCard key={q.id} cid={active.id} q={q} nodes={index.nodes} onEdit={onEdit} onJump={onJumpToNode} onPromote={() => setProm({ cid: active.id, q, text: q.recommendationText?.trim() || `Address checklist gap: ${q.prompt}`, nid: q.linkedNodeId ?? '' })} />)}
+                        {questions.map((q) => <AnswerCard key={q.id} cid={active.id} q={q} nodes={index.nodes} onEdit={onEdit} onJump={onJumpToNode} promoted={isPromoted(q)} onPromote={() => onPromoteToRecommendation?.(active, q)} />)}
                       </section>
                     );
                   })}
@@ -208,23 +208,6 @@ export function ChecklistsScreen({ entries, data: dataProp, onEdit, onPromoteToR
         )}
       </main>
 
-      {prom && (
-        <Dialog title="Promote to Recommendation" primaryText="Promote" secondaryText="Cancel" primaryDisabled={!prom.text.trim()}
-          onPrimary={() => {
-            const t = prom.text.trim();
-            onEdit({ change: 'updateQuestion', checklistId: prom.cid, questionId: prom.q.id, patch: { recommendationText: t, linkedNodeId: prom.nid || null } });
-            onPromoteToRecommendation?.(prom.cid, { ...prom.q, recommendationText: t, ...(prom.nid ? { linkedNodeId: prom.nid } : {}) }, prom.nid || undefined);
-            setProm(null);
-          }}
-          onSecondary={() => setProm(null)} onClose={() => setProm(null)}
-        >
-          <div className="chk-dialog-form">
-            <Ta id="chk-promote-text" l="Recommendation wording" rows={4} af live v={prom.text} fn={(text) => setProm((p) => (p ? { ...p, text } : null))} />
-            {index.nodes.length > 0 && <F id="chk-promote-node" l="Link to study node (optional)"><select id="chk-promote-node" value={prom.nid} onChange={(e) => setProm((p) => (p ? { ...p, nid: e.target.value } : null))}><option value="">Study-level (no specific node)</option>{index.nodes.map((n) => <option key={n.id} value={n.id}>{lbl(n, 'Untitled node')}</option>)}</select></F>}
-          </div>
-        </Dialog>
-      )}
-
       {del && (
         <Dialog title="Delete checklist" primaryText="Delete" secondaryText="Cancel" onPrimary={() => { onEdit({ change: 'removeChecklist', id: del.id }); setDel(null); }} onSecondary={() => setDel(null)} onClose={() => setDel(null)}>
           <p>Remove <strong>{del.title}</strong> and its {del.questions.length} question{del.questions.length === 1 ? '' : 's'}? You can undo this change.</p>
@@ -234,7 +217,7 @@ export function ChecklistsScreen({ entries, data: dataProp, onEdit, onPromoteToR
   );
 }
 
-function AnswerCard({ cid, q, nodes, onEdit, onPromote, onJump }: { cid: string; q: ChecklistQuestion; nodes: Entry[]; onEdit: (e: ChecklistEdit) => void; onPromote: () => void; onJump?: (nid: string) => void }) {
+function AnswerCard({ cid, q, nodes, promoted, onEdit, onPromote, onJump }: { cid: string; q: ChecklistQuestion; nodes: Entry[]; promoted: boolean; onEdit: (e: ChecklistEdit) => void; onPromote: () => void; onJump?: (nid: string) => void }) {
   const ans = (answer: string) => onEdit({ change: 'answerQuestion', checklistId: cid, questionId: q.id, answer });
   const patch = (p: ChecklistQuestionPatch) => onEdit({ change: 'updateQuestion', checklistId: cid, questionId: q.id, patch: p });
   const seg = SEGS[q.type], last = lastTimeText(q);
@@ -245,7 +228,7 @@ function AnswerCard({ cid, q, nodes, onEdit, onPromote, onJump }: { cid: string;
         <div className="chk-question-badges">
           {q.priority && <span className={`chk-priority-pill priority-${q.priority}`}>{QUESTION_PRIORITY_LABELS[q.priority]} priority</span>}
           <span className={`chk-status-pill status-${q.status}`}>{QUESTION_STATUS_LABELS[q.status]}</span>
-          {q.promotedItemId && <span className="chk-promoted-pill">Promoted ✓</span>}
+          {promoted && <span className="chk-promoted-pill">Promoted ✓</span>}
         </div>
       </div>
       {last !== null && <p className="chk-last-time"><strong>Last time</strong> <span>{last}</span></p>}
@@ -265,7 +248,7 @@ function AnswerCard({ cid, q, nodes, onEdit, onPromote, onJump }: { cid: string;
           {nodes.length > 0 && <select aria-label="Linked study node" value={q.linkedNodeId ?? ''} onChange={(e) => patch({ linkedNodeId: e.target.value || null })}><option value="">No linked node</option>{nodes.map((n) => <option key={n.id} value={n.id}>Node: {lbl(n, 'Untitled node')}</option>)}</select>}
           {q.linkedNodeId && onJump && <Button kind="subtle" onClick={() => onJump(q.linkedNodeId!)}>Jump to node →</Button>}
         </div>
-        <Button kind={q.status === 'gap' && !q.promotedItemId ? 'primary' : 'secondary'} onClick={onPromote}>{q.promotedItemId ? 'Update / Re-promote' : 'Promote to Recommendation'}</Button>
+        <Button kind={q.status === 'gap' && !promoted ? 'primary' : 'secondary'} onClick={onPromote}>{promoted ? 'Update recommendation' : 'Promote to Recommendation'}</Button>
       </div>
     </article>
   );
