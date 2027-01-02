@@ -6,6 +6,7 @@ import { layout, setupOf, type HazopSetup } from './hazop';
 import type { Entries } from './model';
 import { matrixOf } from './risk';
 
+/** The Review column an import adds, or a pick list of that name the team made itself. */
 export const reviewColumnOf = (setup: HazopSetup): Column | undefined =>
   setup.columns.find((c) => c.id === 'review' && c.type === 'list') ??
   setup.columns.find((c) => c.type === 'list' && /^(update |revalidation )?review( status)?$/i.test(c.name.trim()));

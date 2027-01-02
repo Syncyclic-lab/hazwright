@@ -170,7 +170,6 @@ const REVIEW_KINDS: [ReviewKind, RegExp][] = [
 const reviewKind = (id: string, name: string): ReviewKind =>
   id === 'valid' || id === 'changed' || id === 'gone' || id === 'new' ? id : (REVIEW_KINDS.find(([, words]) => words.test(name))?.[0] ?? 'other');
 
-/** The Review column an import adds, or a pick list of that name the team made itself. */
 /** Where the team writes why: a column named for review notes, or else plain Notes or Comments. */
 export const reviewNoteColumnOf = (setup: HazopSetup): Column | undefined => {
   const written = setup.columns.filter((c) => c.type === 'text' && !c.builtin && !c.hidden);
