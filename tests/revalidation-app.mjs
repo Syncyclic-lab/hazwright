@@ -165,7 +165,7 @@ try {
   // One row reworded and one taken out, so that there are changes to report.
   const before = 'Liquid reaches the compressor';
   const after = 'Liquid carries over and wrecks the compressor';
-  await click('//button[contains(@class, "tree-all-devs")]');
+  await click('//div[contains(@class, "scope-switch")]//button[normalize-space()="Whole study"]');
   await js((before) => [...document.querySelectorAll('textarea[aria-label="Consequence"]')].find((t) => t.value === before).focus(), before);
   await ctrl('a');
   await type(after, Key.TAB);

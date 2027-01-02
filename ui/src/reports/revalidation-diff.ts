@@ -7,7 +7,7 @@
 //   2. inside the same deviation: the same cause wording, then the closest wording
 //   3. anywhere else in the study: exactly the same cause and consequence
 import type { Column } from '../study/columns';
-import { causeSideColumns, layout, ownText, setupOf as hazopOf, valueKey, type HazopSetup } from '../study/hazop';
+import { causeSideColumns, layout, NODE_TYPE_KEY, ownText, setupOf as hazopOf, valueKey, type HazopSetup } from '../study/hazop';
 import { buildIndex, causeCountLabel, linkedItems, toEntries, type Entries, type Entry, type Index, type StudyRecord } from '../study/model';
 import { matrixOf, ratingOf, ratingText, type Matrix } from '../study/risk';
 import { locate, walkScenarios, type ScenarioSlot } from '../study/study-walk';
@@ -400,6 +400,7 @@ function nodeFields(setup: HazopSetup, node: Entry): Map<string, FieldChange> {
   const out = new Map<string, FieldChange>();
   for (const [key, raw] of Object.entries(node.values)) {
     if (!raw.trim()) continue;
+    if (key === NODE_TYPE_KEY) continue; // only which list its deviations came from
     const field = setup.nodeFields.find((f) => valueKey(f.id) === key), name = field?.name || key.replace(/^col\./, '');
     out.set(normalizeText(name), { field: name, before: '', after: (field && ownText(field, node)) || raw.trim() });
   }

@@ -6,13 +6,15 @@ import { Dialog } from '../shared/ui';
 
 type Props = {
   setup: HazopSetup;
+  /** The node it is added to, by name. */
+  nodeName: string;
   /** Deviations the node already has, which are not offered again. */
   taken: string[];
   onAdd: (name: string) => void;
   onClose: () => void;
 };
 
-export function AddDeviation({ setup, taken, onAdd, onClose }: Props) {
+export function AddDeviation({ setup, nodeName, taken, onAdd, onClose }: Props) {
   const [guideword, setGuideword] = useState('');
   const [parameter, setParameter] = useState('');
   const [name, setName] = useState('');
@@ -38,7 +40,7 @@ export function AddDeviation({ setup, taken, onAdd, onClose }: Props) {
 
   return (
     <Dialog
-      title="Add a deviation"
+      title={`Add a deviation to ${nodeName}`}
       primaryText="Add deviation"
       secondaryText="Cancel"
       primaryDisabled={!name.trim()}

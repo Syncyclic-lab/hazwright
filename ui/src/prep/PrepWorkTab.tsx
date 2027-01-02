@@ -4,7 +4,7 @@
 // PHA team roster, and a "Ready to meet" gate checklist.
 import { useMemo, useState, type KeyboardEvent } from 'react';
 import { newId } from '../study/columns';
-import { setupOf as hazopOf } from '../study/hazop';
+import { NODE_TYPE_KEY, setupOf as hazopOf } from '../study/hazop';
 import { buildIndex, DEFAULT_DEVIATIONS } from '../study/model';
 import { pidStudioOf } from '../pid/pid-studio';
 import {
@@ -140,7 +140,7 @@ export function PrepWorkTab({ entries, send, change, onOpenPidStudio }: SetupPro
       send({ do: 'hazop', edit: { change: 'nodeFields', fields: nextFields } });
     }
     send(
-      { do: 'addNode', name: trimmed, intent: nodeIntent.trim(), deviations },
+      { do: 'addNode', name: trimmed, intent: nodeIntent.trim(), deviations, values: type ? { [NODE_TYPE_KEY]: type.id } : {} },
       (patch) => {
         const added = patch.changes.find((c) => !c.before && c.after?.kind === 'node')?.after;
         if (added && (pidText || condText)) {

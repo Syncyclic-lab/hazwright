@@ -1,7 +1,8 @@
 // The team's own HAZOP layout, as the screen reads it. Pure logic, so it is easy to test.
 // The shapes match crates/hazwright-core/src/hazop.rs, which alone saves them.
+import type { Action } from './api';
 import { newId, type Column } from './columns';
-import type { Entries, Entry } from './model';
+import { DEFAULT_DEVIATIONS, type Entries, type Entry } from './model';
 
 export type NodeType = { id: string; name: string; deviations: string[] };
 
@@ -177,3 +178,35 @@ export function deviationName(guideword: string, parameter: string): string {
 }
 
 export const newNodeType = (name: string): NodeType => ({ id: newId(), name, deviations: [] });
+
+/** Where a node keeps the id of its type. A node from before types were kept has none. */
+export const NODE_TYPE_KEY = 'node.type';
+
+/** The node's type, or nothing when none was kept or the team has since taken the type away. */
+export const nodeTypeOf = (setup: HazopSetup, node: Pick<Entry, 'values'>): NodeType | undefined =>
+  setup.nodeTypes.find((t) => t.id === node.values[NODE_TYPE_KEY]);
+
+/** A new node with the deviations of a type, or of the first type when none was chosen. */
+export function newNodeAction(setup: HazopSetup, name: string, typeId?: string): Action {
+  const type = setup.nodeTypes.find((t) => t.id === typeId) ?? setup.nodeTypes[0];
+  return {
+    do: 'addNode',
+    name,
+    intent: '',
+    deviations: type?.deviations ?? DEFAULT_DEVIATIONS,
+    values: type ? { [NODE_TYPE_KEY]: type.id } : {},
+  };
+}
+
+/** The deviations a type has that are not in `have`, whatever the capitals. */
+export function missingDeviations(type: NodeType, have: string[]): string[] {
+  const key = (name: string) => name.trim().toLowerCase();
+  const seen = new Set(have.map(key));
+  return type.deviations.filter((d) => !seen.has(key(d)) && seen.add(key(d)));
+}
+
+/** Gives a node another type, and adds these deviations to it. Nothing on the node is taken away. */
+export const nodeTypeActions = (node: string, type: NodeType, add: string[]): Action[] => [
+  { do: 'setValues', id: node, values: { [NODE_TYPE_KEY]: type.id } },
+  ...add.map((name): Action => ({ do: 'addDeviation', node, name })),
+];

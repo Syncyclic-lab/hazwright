@@ -15,7 +15,13 @@ type Props = {
   tally: string;
   nodeMenu: ReactNode;
   deviationMenu: ReactNode;
-  deviationExtra?: ReactNode;
+  typePicker: ReactNode;
+  scopeSwitch: ReactNode;
+  /**
+   * Beside a P&ID there is no study tree and little room. These two lists then choose the node
+   * and deviation, and the boxes to rename them move in with the details.
+   */
+  pickers?: { node: ReactNode; deviation: ReactNode };
   /** One line that stands in for the folded details. */
   preview: string;
   /** Words recovered after a crash are in a folded box, so it must be shown. */
@@ -84,28 +90,82 @@ export function NodeBanner(props: Props) {
     if (propNameText === null && domNameText !== text) setDomNameText(text);
   }, [propNameText, domNameText, props.name]);
 
-  const folded = chosen && !unfoldNew && !props.mustOpen;
+  const { pickers } = props;
+  // Beside a P&ID the details start folded every time, and leave the saved choice alone.
+  const [shortFolded, setShortFolded] = useState(true);
+  const folded = (pickers ? shortFolded : chosen && !unfoldNew) && !props.mustOpen;
 
   const fold = (next: boolean) => {
+    if (pickers) return setShortFolded(next);
     setUnfoldNew(false);
     prevRef.current.unfoldNew = false;
     setFolded(next);
     localStorage.setItem(KEY, next ? 'folded' : 'open');
   };
 
+  const toggle = (
+    <button
+      type="button"
+      className="banner-toggle"
+      aria-expanded={!folded}
+      aria-label="Node details"
+      title={folded ? 'Show node details' : 'Hide node details'}
+      onClick={() => fold(!folded)}
+    >
+      Node details
+    </button>
+  );
+  // Folded boxes are not drawn at all, so that Enter never moves to a box nobody can see.
+  const details = !folded && (
+    <div className="banner-details">
+      {pickers && (
+        <label>
+          <span>Node name</span>
+          {props.name}
+        </label>
+      )}
+      <label className="intent">
+        <span>Design intent</span>
+        {props.intent}
+      </label>
+      {props.fields.map((field) => (
+        <label key={field.id}>
+          <span>{field.name}</span>
+          {field.box}
+        </label>
+      ))}
+      {pickers && props.typePicker}
+      {pickers && (
+        <label>
+          <span>Deviation name</span>
+          {props.deviation}
+        </label>
+      )}
+    </div>
+  );
+
+  if (pickers) {
+    return (
+      <header className="node-banner is-short">
+        <div className="banner-pick">
+          {toggle}
+          {pickers.node}
+          {props.nodeMenu}
+        </div>
+        {details}
+        <div className="banner-pick">
+          {pickers.deviation}
+          {props.deviationMenu}
+        </div>
+        {props.scopeSwitch}
+      </header>
+    );
+  }
+
   return (
     <header className={folded ? 'node-banner folded' : 'node-banner'}>
       <div className="banner-node">
-        <button
-          type="button"
-          className="banner-toggle"
-          aria-expanded={!folded}
-          aria-label="Node details"
-          title={folded ? 'Show node details' : 'Hide node details'}
-          onClick={() => fold(!folded)}
-        >
-          Node details
-        </button>
+        {toggle}
         <label>
           <span>
             Node {props.number} of {props.count}
@@ -120,23 +180,10 @@ export function NodeBanner(props: Props) {
           </div>
         </label>
       </div>
-      {/* Folded boxes are not drawn at all, so that Enter never moves to a box nobody can see. */}
-      {!folded && (
-        <div className="banner-details">
-          <label className="intent">
-            <span>Design intent</span>
-            {props.intent}
-          </label>
-          {props.fields.map((field) => (
-            <label key={field.id}>
-              <span>{field.name}</span>
-              {field.box}
-            </label>
-          ))}
-        </div>
-      )}
-      {/* Placed after node fields in DOM order and out of Tab order so Tab moves directly to Design intent or Deviation. */}
+      {details}
+      {/* Placed after node fields in DOM order, so Tab moves directly to Design intent or Deviation. */}
       <div className="banner-node-menu" ref={nodeMenuRef}>
+        {props.typePicker}
         {props.nodeMenu}
       </div>
       <div className="banner-deviation">
@@ -145,14 +192,31 @@ export function NodeBanner(props: Props) {
           {props.deviation}
         </label>
         <span className="banner-tally">{props.tally}</span>
-        {props.deviationExtra}
         {props.deviationMenu}
       </div>
+      {props.scopeSwitch}
       {folded && props.preview && (
         <button type="button" className="banner-preview" title="Show node details" onClick={() => fold(false)}>
           {props.preview}
         </button>
       )}
+    </header>
+  );
+}
+
+/** The header when the whole study is on the sheet: no one node's details belong above it. */
+export function StudyBanner({ tally, scopeSwitch, pickers }: Pick<Props, 'tally' | 'scopeSwitch' | 'pickers'>) {
+  return (
+    <header className={pickers ? 'node-banner is-short whole-study' : 'node-banner whole-study'}>
+      <h2>Whole study</h2>
+      <span className="banner-tally">{tally}</span>
+      {pickers && (
+        <div className="banner-pick">
+          {pickers.node}
+          {pickers.deviation}
+        </div>
+      )}
+      {scopeSwitch}
     </header>
   );
 }

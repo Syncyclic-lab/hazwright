@@ -27,8 +27,6 @@ type Props = {
   onAddDeviation: (node: string, name: string) => void;
   onSetDeviationStatus?: (deviationId: string, status: DeviationStatus) => void;
   onProgressRule: (rule: ProgressRule) => void;
-  viewAllDeviations?: boolean;
-  onToggleViewAllDeviations?: () => void;
 };
 
 /** Which nodes are open, scoped per study so IDs do not leak across closed studies. */
@@ -45,8 +43,6 @@ export function StudyTree(props: Props) {
     onNode,
     onDeviation,
     onSetDeviationStatus,
-    viewAllDeviations = false,
-    onToggleViewAllDeviations,
   } = props;
   if (openStudyKey !== studyKey) {
     openStudyKey = studyKey;
@@ -62,7 +58,6 @@ export function StudyTree(props: Props) {
   const measure = measureOf(setup);
   const branches = studyTree(index, filter, measure);
   const progress = studyProgress(index, measure);
-  const deviationTotal = index.nodes.reduce((sum, n) => sum + index.childrenOf(n.id).length, 0);
 
   const deviationStatusItems = (d: Entry): MenuItem[] => {
     if (!onSetDeviationStatus) return [];
@@ -163,22 +158,6 @@ export function StudyTree(props: Props) {
             {measure.by === 'hidden' ? 'Show progress' : progressText(progress, measure)} ▾
           </button>
         </h2>
-        {onToggleViewAllDeviations && (
-          <button
-            type="button"
-            className={viewAllDeviations ? 'tree-all-devs is-active' : 'tree-all-devs'}
-            aria-pressed={viewAllDeviations}
-            title={
-              viewAllDeviations
-                ? 'Return to single deviation view'
-                : 'View all deviations across the entire workbook on one sheet'
-            }
-            onClick={onToggleViewAllDeviations}
-          >
-            <span>{viewAllDeviations ? 'All workbook deviations' : 'View all deviations'}</span>
-            <span className="tree-count">{deviationTotal}</span>
-          </button>
-        )}
         <input
           type="search"
           aria-label="Filter nodes and deviations"
@@ -291,6 +270,7 @@ export function StudyTree(props: Props) {
       {adding && (
         <AddDeviation
           setup={setup}
+          nodeName={node.text.trim() || 'this node'}
           taken={index.childrenOf(node.id).map((d) => d.text)}
           onAdd={(name) => props.onAddDeviation(node.id, name)}
           onClose={() => setAdding(false)}

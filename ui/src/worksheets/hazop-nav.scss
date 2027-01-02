@@ -55,37 +55,6 @@
   }
 }
 
-.tree-all-devs {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: $spacing-02;
-  width: 100%;
-  min-height: 30px;
-  padding: 4px $spacing-03;
-  border: 1px solid var(--hw-stroke-strong);
-  border-radius: var(--hw-radius);
-  background: var(--hw-surface);
-  color: var(--hw-ink);
-  font-size: 12.5px;
-  font-weight: 600;
-  text-align: left;
-  cursor: pointer;
-
-  &:hover {
-    border-color: var(--hw-accent);
-    color: var(--hw-accent);
-    background: color-mix(in srgb, var(--hw-selected) 55%, var(--hw-surface));
-  }
-  &.is-active,
-  &[aria-pressed='true'] {
-    border-color: var(--hw-accent);
-    background: var(--hw-selected);
-    color: var(--hw-accent);
-    font-weight: 700;
-  }
-}
-
 .tree-list {
   flex: 1;
   min-height: 0;
@@ -288,7 +257,7 @@
 }
 
 // ---- The work area: a header that stays, and the sheet that scrolls under it ----
-.body > main.workbench {
+:is(.body, .pid-split-sheet) > main.workbench {
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -368,9 +337,11 @@
   grid-row: 1;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  gap: $spacing-03;
 }
 .banner-deviation {
-  grid-column: 1 / -1;
+  grid-column: 1;
 }
 .banner-node-name {
   position: relative;
@@ -483,14 +454,16 @@
   align-items: center;
 
   .banner-node {
-    flex: 1 1 400px;
+    flex: 1 1 380px;
   }
   .banner-deviation {
-    flex: 1 1 440px;
+    flex: 1 1 300px;
     padding-left: 0;
   }
+  // Takes what is left of the line with the switch.
   .banner-preview {
-    flex: 1 1 100%;
+    flex: 1 1 240px;
+    width: 0;
   }
   // Half a line has no room for the tally; the status bar still counts.
   .banner-tally {
@@ -509,6 +482,149 @@
   white-space: nowrap;
   font-size: 12px;
   color: var(--hw-ink-2);
+}
+
+// What is on the sheet: one of three, side by side.
+.scope-switch {
+  flex: none;
+  display: flex;
+  align-items: center;
+
+  > span {
+    margin-right: $spacing-03;
+    font-size: 12px;
+    color: var(--hw-ink-2);
+  }
+  button {
+    min-height: 28px;
+    margin-left: -1px; // one line between two buttons, not two
+    padding: 0 10px;
+    border: 1px solid var(--hw-stroke-strong);
+    border-radius: 0;
+    background: var(--hw-surface);
+    font-size: 12.5px;
+    white-space: nowrap;
+
+    &:first-of-type {
+      border-radius: var(--hw-radius) 0 0 var(--hw-radius);
+    }
+    &:last-of-type {
+      border-radius: 0 var(--hw-radius) var(--hw-radius) 0;
+    }
+    &:hover {
+      background: var(--hw-hover);
+    }
+    &[aria-pressed='true'] {
+      z-index: 1;
+      position: relative;
+      border-color: var(--hw-accent);
+      background: var(--hw-selected);
+      color: var(--hw-accent);
+      font-weight: 700;
+    }
+    &:focus-visible {
+      z-index: 2;
+      position: relative;
+    }
+  }
+}
+
+.node-banner .banner-type {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: $spacing-02;
+
+  select {
+    width: 150px;
+    min-height: 28px;
+    font-size: 13px;
+  }
+}
+.type-missing {
+  max-height: 30vh;
+  overflow: auto;
+  margin: $spacing-03 0;
+  padding-left: $spacing-06;
+}
+
+.node-banner.whole-study {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+
+  h2 {
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .banner-tally {
+    flex: 1 1 auto;
+  }
+}
+
+// Beside a P&ID: short lines that fit in 400 px, one under the other.
+.node-banner.is-short {
+  display: flex;
+  flex-flow: column nowrap;
+  align-items: stretch;
+  gap: $spacing-02;
+  padding: $spacing-02 $spacing-03;
+
+  .banner-tally {
+    display: none;
+  }
+  .scope-switch button {
+    flex: 0 1 auto;
+    padding: 0 $spacing-03;
+  }
+  .banner-type {
+    flex: 1 1 260px;
+  }
+  .banner-type select {
+    flex: 1;
+  }
+}
+.banner-pick {
+  display: flex;
+  align-items: center;
+  gap: $spacing-02;
+  min-width: 0;
+
+  > select {
+    flex: 1 1 0;
+    min-width: 0;
+    font-size: 13px;
+  }
+  > .menu {
+    flex: none;
+  }
+}
+
+// The two answers for a deviation with no causes: outlined, and filled once one is given.
+.dev-status {
+  flex: none;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $spacing-02;
+
+  .btn {
+    min-height: 26px;
+    padding: 0 10px;
+    font-size: 12.5px;
+  }
+  .btn[aria-pressed='false'] {
+    border-color: var(--hw-stroke-strong);
+  }
+  .btn[aria-pressed='true'] {
+    border-color: var(--hw-success);
+    background: var(--hw-success-tint);
+    color: var(--hw-success);
+    font-weight: 700;
+  }
+  .btn[aria-pressed='true']::before {
+    content: '✓ ';
+  }
 }
 
 // A narrower window puts the tally away before it squeezes the names.

@@ -793,25 +793,23 @@ try {
   await driver.findElement(By.xpath('//div[contains(@class,"cell-action-bar")]//button[normalize-space()="Clear clipboard"]')).click().catch(() => {});
   console.log('PASS UX-1: Persistent Copy/Cut/Paste cause works across empty deviations and different nodes');
 
-  // ---- A07: Prominent "View all deviations" shows all deviations across the entire workbook ----
-  const treeAllBtnVisible = await js(() => {
-    const b = document.querySelector('nav button.tree-all-devs');
-    return Boolean(b && b.offsetParent !== null && /view all deviations/i.test(b.textContent ?? ''));
-  });
-  assert.equal(treeAllBtnVisible, true, 'A07: StudyTree must display a prominent "View all deviations" button');
+  // ---- A07: "Whole study" shows all deviations across the entire workbook ----
+  const scopes = await js(() => [...document.querySelectorAll('.node-banner .scope-switch button')].map((b) => b.textContent));
+  assert.deepEqual(scopes, ['This deviation', 'This node', 'Whole study'], 'A07: the sheet header has one switch for what is shown');
+  const showScope = (name) =>
+    driver.findElement(By.xpath(`//div[contains(@class,"scope-switch")]//button[normalize-space()="${name}"]`)).click();
 
-  const allDevsBtn = await driver.findElement(By.css('button.all-devs-toggle'));
-  await allDevsBtn.click();
+  await showScope('Whole study');
   await pause(450);
   const allDevsState = await js(() => ({
-    pressed: document.querySelector('button.all-devs-toggle')?.getAttribute('aria-pressed'),
-    treePressed: document.querySelector('nav button.tree-all-devs')?.getAttribute('aria-pressed'),
+    pressed: [...document.querySelectorAll('.scope-switch [aria-pressed="true"]')].map((b) => b.textContent),
+    heading: document.querySelector('.node-banner h2')?.textContent,
     nodeBands: [...document.querySelectorAll('tbody.node-band strong')].map((el) => el.textContent.trim()),
     bands: [...document.querySelectorAll('tbody.deviation-band strong')].map((el) => el.textContent.trim()),
     causeValues: [...document.querySelectorAll('tbody tr[data-scenario] textarea[aria-label="Cause"]')].map((t) => t.value),
   }));
-  assert.equal(allDevsState.pressed, 'true', 'A07: All deviations toggle is pressed');
-  assert.equal(allDevsState.treePressed, 'true', 'A07: StudyTree all-deviations toggle reflects active state');
+  assert.deepEqual(allDevsState.pressed, ['Whole study'], 'A07: only Whole study is pressed');
+  assert.equal(allDevsState.heading, 'Whole study', 'A07: the header says what is on the sheet');
   assert.ok(allDevsState.nodeBands.length >= 2, `A07: workbook-wide view must show node bands for all nodes (got ${JSON.stringify(allDevsState.nodeBands)})`);
   assert.ok(allDevsState.bands.length >= 4, `A07: expected deviation bands across both nodes, got ${JSON.stringify(allDevsState.bands)}`);
   assert.ok(
@@ -820,10 +818,22 @@ try {
     `A07: causes from multiple deviations & nodes must render together (got ${JSON.stringify(allDevsState.causeValues)})`,
   );
   await shot('12-all-deviations-view');
-  console.log('PASS A07: Prominent View all deviations renders every deviation across all nodes in the workbook');
+  // Choosing a deviation in the tree goes to it and stays in this view.
+  await driver.findElement(By.css('nav .tree-list > li:first-child ul li:nth-child(2) button.tree-deviation')).click();
+  await pause(300);
+  const wentTo = await js(() => ({
+    pressed: document.querySelector('.scope-switch [aria-pressed="true"]')?.textContent,
+    here: [...document.querySelectorAll('tbody.deviation-band[data-here]')].map((el) => el.dataset.deviationBand),
+    tree: document.querySelector('.tree-deviation[aria-current] span')?.textContent,
+    band: document.querySelector('tbody.deviation-band[data-here] strong')?.textContent.trim(),
+  }));
+  assert.equal(wentTo.pressed, 'Whole study', 'A07: the tree keeps the view');
+  assert.equal(wentTo.here.length, 1, 'A07: one deviation is marked as the one being looked at');
+  assert.ok(wentTo.band.endsWith(wentTo.tree), `A07: the sheet and the tree agree (${wentTo.band}, ${wentTo.tree})`);
+  console.log('PASS A07: Whole study renders every deviation across all nodes in the workbook');
 
   // Return to single deviation & undo temporary Node 2 + dev 3 copy/cut so downstream gates start on clean 1-node study
-  await driver.findElement(By.css('button.all-devs-toggle')).click();
+  await showScope('This deviation');
   await pause(300);
   for (let u = 0; u < 4; u++) {
     await chord(Key.CONTROL, 'z');

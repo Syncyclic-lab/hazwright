@@ -8,6 +8,10 @@ import {
   isCauseSide,
   isMergedColumn,
   layout,
+  missingDeviations,
+  newNodeAction,
+  nodeTypeActions,
+  nodeTypeOf,
   ownText,
   valueKey,
   type HazopSetup,
@@ -85,5 +89,38 @@ describe('own columns', () => {
   it('name a deviation from its two words', () => {
     expect(deviationName('More', 'Flow')).toBe('More flow');
     expect(deviationName('', 'Flow')).toBe('Flow');
+  });
+});
+
+describe('the type of a node', () => {
+  const typed: HazopSetup = {
+    ...setup,
+    nodeTypes: [
+      { id: 'vessel', name: 'Vessel', deviations: ['High level', 'Low level'] },
+      { id: 'pump', name: 'Pump', deviations: ['No flow', 'high level ', 'Leak', 'leak'] },
+    ],
+  };
+
+  it('is kept on a new node, also when nobody chose one', () => {
+    expect(newNodeAction(typed, 'Node 1')).toMatchObject({ deviations: ['High level', 'Low level'], values: { 'node.type': 'vessel' } });
+    expect(newNodeAction(typed, 'Node 2', 'pump')).toMatchObject({ values: { 'node.type': 'pump' } });
+    expect(newNodeAction(setup, 'Node 1')).toMatchObject({ values: {} });
+  });
+
+  it('is not set on an old node, or when the type is gone', () => {
+    expect(nodeTypeOf(typed, { values: { 'node.type': 'pump' } })?.name).toBe('Pump');
+    expect(nodeTypeOf(typed, { values: {} })).toBeUndefined();
+    expect(nodeTypeOf(typed, { values: { 'node.type': 'gone' } })).toBeUndefined();
+  });
+
+  it('adds only the deviations the node lacks, once each', () => {
+    const pump = typed.nodeTypes[1]!;
+    const add = missingDeviations(pump, ['High level', 'Our own']);
+    expect(add).toEqual(['No flow', 'Leak']);
+    expect(nodeTypeActions('n1', pump, add)).toEqual([
+      { do: 'setValues', id: 'n1', values: { 'node.type': 'pump' } },
+      { do: 'addDeviation', node: 'n1', name: 'No flow' },
+      { do: 'addDeviation', node: 'n1', name: 'Leak' },
+    ]);
   });
 });

@@ -351,35 +351,39 @@ table.sheet tbody.deviation-band td {
     color: var(--hw-accent);
     border: 1px solid color-mix(in srgb, var(--hw-accent) 45%, var(--hw-stroke));
   }
-  .dev-band-status {
-    padding: 1px 6px;
-    border-radius: 999px;
-    background: var(--hw-selected);
-    color: var(--hw-accent);
-    font-size: 11px;
-    font-weight: 600;
-  }
 }
 
-.all-devs-toggle {
-  flex: none;
-  white-space: nowrap;
-  border: 1px solid var(--hw-stroke-strong);
-  background: var(--hw-surface);
-  color: var(--hw-ink);
-  font-weight: 600;
-  padding: 0 10px;
+// The deviation being looked at, when others are on the sheet with it.
+table.sheet tbody.deviation-band[data-here] td {
+  background: var(--hw-selected);
+  box-shadow: inset 4px 0 0 var(--hw-accent);
+}
 
-  &:hover {
-    border-color: var(--hw-accent);
-    color: var(--hw-accent);
-    background: color-mix(in srgb, var(--hw-selected) 55%, var(--hw-surface));
+// A deviation with no causes takes one line.
+table.sheet tbody.deviation-band.is-empty td {
+  padding-block: 2px;
+  border-top: 1px solid var(--hw-stroke-strong);
+
+  .dev-band-title {
+    flex: 0 1 200px; // the same for each, so the boxes stand under one another
+    min-width: 120px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  &[aria-pressed='true'] {
-    border-color: var(--hw-accent);
-    background: var(--hw-selected);
-    color: var(--hw-accent);
-    font-weight: 700;
+  .plain {
+    min-height: 26px;
+  }
+  .cell {
+    flex: 1 1 140px;
+    max-width: 420px;
+  }
+  .cell textarea {
+    border-bottom: 1px solid var(--hw-stroke-strong);
+    background: var(--hw-surface);
+  }
+  .dev-band-paste {
+    margin-left: 0;
   }
 }
 
