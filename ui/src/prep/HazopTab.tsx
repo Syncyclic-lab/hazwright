@@ -6,6 +6,7 @@ import { buildCauseCategoryColumn, CAUSE_CATEGORY_COLUMN_ID } from '../study/cau
 import { ColumnEditor } from '../shared/ColumnEditor';
 import { moved } from '../study/columns';
 import { DragHandle } from '../shared/DragHandle';
+import { ReviewFirst } from '../shared/ReviewFirst';
 import { EMPTY_AUTO_LOPA, layout, newNodeType, setupOf, valueKey, type AutoLopaRule, type HazopEdit, type NodeType } from '../study/hazop';
 import { setupOf as lopaOf } from '../study/lopa';
 import type { Entries, Kind } from '../study/model';
@@ -103,6 +104,7 @@ export function HazopTab({ entries, send }: Props) {
               </Button>
             </div>
           )}
+          <ReviewFirst entries={entries} send={send} />
           <ColumnEditor
             columns={columns}
             onChange={(columns) => change({ change: 'columns', columns })}

@@ -137,6 +137,11 @@ pub struct Section {
     /// Printed under the title. Line breaks are kept.
     pub text: String,
     pub on: bool,
+    /// True while nobody has ticked or unticked the section: the screen then shows and prints it
+    /// only once it has something in it. None in a layout saved before this was kept, which
+    /// `ui/src/reports/section-state.ts` reads.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto: Option<bool>,
     pub new_page: bool,
     pub orientation: Orientation,
     pub align: TextAlign,
@@ -195,6 +200,7 @@ impl Default for ReportSetup {
             title: title.into(),
             text: text.into(),
             on,
+            auto: Some(true),
             new_page,
             orientation: Orientation::Inherit,
             align: TextAlign::Left,
@@ -513,7 +519,10 @@ impl ReportSetup {
                 match field {
                     SectionField::Title => section.title = value,
                     SectionField::Text => section.text = value,
-                    SectionField::On => section.on = on(&value),
+                    SectionField::On => {
+                        section.on = on(&value);
+                        section.auto = Some(false);
+                    }
                     SectionField::NewPage => section.new_page = on(&value),
                     SectionField::Orientation => {
                         section.orientation = match value.trim().to_ascii_lowercase().as_str() {
@@ -573,6 +582,7 @@ impl ReportSetup {
                     title: if clean(&title).is_empty() { default_title.into() } else { clean(&title) },
                     text: default_text.into(),
                     on: true,
+                    auto: None,
                     new_page: matches!(kind, SectionKind::Pid | SectionKind::PageBreak),
                     orientation: orientation.unwrap_or(default_orientation),
                     align: TextAlign::Left,
@@ -706,6 +716,28 @@ mod tests {
         let mut layout = ReportSetup::default();
         layout.check().unwrap();
         assert_eq!(layout, ReportSetup::default());
+    }
+
+    #[test]
+    fn a_section_someone_ticked_is_no_longer_automatic() {
+        let mut layout = ReportSetup::default();
+        assert_eq!(layout.section("lopa").unwrap().auto, Some(true));
+        let tick =
+            |value: &str| ReportEdit::SetSection { id: "lopa".into(), field: SectionField::On, value: value.into() };
+        layout.change(tick("false")).unwrap();
+        let lopa = layout.section("lopa").unwrap();
+        assert_eq!((lopa.on, lopa.auto), (false, Some(false)));
+        layout.change(tick("true")).unwrap();
+        let lopa = layout.section("lopa").unwrap();
+        assert_eq!((lopa.on, lopa.auto), (true, Some(false)));
+    }
+
+    #[test]
+    fn a_layout_saved_before_automatic_sections_is_kept_as_it_was() {
+        let old = r#"{"id":"lopa","kind":"lopa","title":"LOPA","on":true}"#;
+        let section: Section = serde_json::from_str(old).unwrap();
+        assert_eq!(section.auto, None);
+        assert!(!serde_json::to_string(&section).unwrap().contains("auto"));
     }
 
     #[test]

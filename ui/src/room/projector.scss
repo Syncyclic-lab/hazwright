@@ -454,6 +454,14 @@
       }
     }
   }
+  // The presenter's controls inside the panels fade when the mouse rests. They keep their
+  // place, so nothing moves, and the keyboard still reaches them.
+  :is(.section-size, .room-pid-controls, .word-heavy-hint .btn) {
+    transition: opacity 0.2s;
+  }
+  &.is-quiet :is(.section-size, .room-pid-controls, .word-heavy-hint .btn):not(:focus-visible, :has(:focus-visible)) {
+    opacity: 0;
+  }
   .live-badge {
     display: inline-block;
     margin-left: 0.5em;

@@ -16,9 +16,14 @@ describe('matching columns', () => {
     expect(next.tables.map((t) => t.roles[1])).toEqual(['cause', 'keep', 'cause']);
   });
 
-  it('offers Consequence category right after Recommendations', () => {
+  it('offers the recommendation details and Consequence category after Recommendations', () => {
     const recIdx = ROLES.findIndex(([role]) => role === 'recommendations');
-    expect(ROLES[recIdx + 1]).toEqual(['category', 'Consequence category']);
+    expect(ROLES.slice(recIdx + 1, recIdx + 5)).toEqual([
+      ['recommendationOwner', 'Recommendation owner'],
+      ['recommendationDue', 'Recommendation due date'],
+      ['recommendationStatus', 'Recommendation status'],
+      ['category', 'Consequence category'],
+    ]);
     const tables = [table(['Cause', 'Cat']), table(['Cause', 'Cat']), table(['Other', 'Col'])];
     const next = setRole(plan, tables, 0, 1, 'category');
     expect(next.tables.map((t) => t.roles[1])).toEqual(['category', 'category', 'keep']);

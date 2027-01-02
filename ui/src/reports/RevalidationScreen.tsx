@@ -3,23 +3,24 @@ import { api, type Action } from '../study/api';
 import { buildIndex, type Entries } from '../study/model';
 import { baselineOf, baselineTitle, changesSince, loadBaselineAction, removeBaselineAction, type LoadedStudy } from './baseline';
 import { consequenceLabel, isWorthListing, nodeCauseParts, reviewCounts, type ReviewKind, type RowDelta } from './revalidation-diff';
-import { addMoc, attachmentsOf, formatRevalidationChangeLog, mergeImportedMocs, parseMocList, removeMoc, revalidationOf, saveChangeLog, serializeRevalidationData, updateMoc, updateRevalidationMeta, type AttachmentsData, type RevalidationData, type RevalidationMetadata } from './revalidation';
+import { addMoc, attachmentsOf, formatRevalidationChangeLog, mergeImportedMocs, parseMocList, removeMoc, revalidationOf, saveChangeLog, serializeRevalidationData, updateMoc, updateRevalidationMeta, type RevalidationData, type RevalidationMetadata } from './revalidation';
 import { type StudyRecord } from '../study/model';
 import { MOC_STATUS_OPTIONS, PRIOR_KIND_NAMES, editPriorAction, mocsOf, newMocItem, priorItemsOf, saveMocsAction, statusChoices, type MocItem } from '../study/prior';
 import { revalidationFacilitator, setRevalidationFacilitatorAction, takeSharedOnRevalidation } from '../study/study-details';
 import { BufferedInput } from '../shared/BufferedInput';
-import { ReportAppendicesManager } from './ReportAppendicesManager';
+import { ReviewFirst } from '../shared/ReviewFirst';
 import { Button, Dialog, Message } from '../shared/ui';
 import './revalidation.scss';
 
-export type RevalidationTab = 'diff' | 'moc' | 'attachments';
+type RevalidationTab = 'diff' | 'moc';
 type DeltaFilter = 'all' | 'nodes' | 'causes' | 'safeguards' | 'risk' | 'recommendations';
 
 export type RevalidationScreenProps = {
-  entries: Entries; attachmentsData?: AttachmentsData;
+  entries: Entries;
   /** Builds a change from the study as it is when its turn comes to be saved. */
   onChange: (build: (latest: Entries) => Action | null) => void;
-  onSaveAttachments: (data: AttachmentsData) => void;
+  /** Opens the appendices of the report, which are kept there. */
+  onOpenAppendices: () => void;
   /** Keeps or removes the last study, as one step that Undo can take back. */
   onSend: (action: Action) => void;
   onLoadBaseline?: () => Promise<LoadedStudy | null>;
@@ -92,10 +93,9 @@ const REVIEW_BADGE: Record<ReviewKind, string> = { valid: 'unchanged', changed: 
 const isListed = (r: RowDelta) => isWorthListing(r) && (r.status !== 'modified' || r.changes.length > 0 || (r.review !== undefined && r.review.kind !== 'valid'));
 
 export function RevalidationScreen({
-  entries, attachmentsData: attProp,
-  onChange, onSaveAttachments: saveAtt, onSend, onLoadBaseline, onJumpToNode, initialTab = 'diff', studyTitle, encrypted = false,
+  entries, onChange, onOpenAppendices, onSend, onLoadBaseline, onJumpToNode, initialTab = 'diff', studyTitle, encrypted = false,
 }: RevalidationScreenProps) {
-  const rev = revalidationOf(entries), allMocs = mocsOf(entries), att = attProp ?? attachmentsOf(entries);
+  const rev = revalidationOf(entries), allMocs = mocsOf(entries);
   const index = useMemo(() => buildIndex(entries), [entries]);
   const base = baselineOf(entries);
   const nodeName = useMemo(() => new Map(index.nodes.map((n) => [n.id, n.text.trim() || '(Untitled node)'])), [index.nodes]);
@@ -123,7 +123,7 @@ export function RevalidationScreen({
     revalidationDate: rev.meta.revalidationDate, nextDueDate: rev.meta.nextDueDate,
     facilitator: lead.value, regulatoryBasis: rev.meta.regulatoryBasis, mocs: allMocs,
   }) : null, [diff, studyTitle, rev.meta, lead.value, allMocs, last?.label, last?.date]);
-  const incCount = useMemo(() => att.attachments.filter((a) => a.includeInReport).length, [att.attachments]);
+  const incCount = useMemo(() => attachmentsOf(entries).attachments.filter((a) => a.includeInReport).length, [entries]);
 
   /** Every MOC edit: made to the one list as it is when the edit is saved. */
   const changeMocs = (edit: (data: RevalidationData) => RevalidationData) => onChange((latest) => saveMocsAction(latest, edit({ ...revalidationOf(latest), mocs: mocsOf(latest) }).mocs));
@@ -197,11 +197,11 @@ export function RevalidationScreen({
           {([
             ['diff', '5-Year Diff & Change Log', diff && diff.summary.recommendationsOverdue > 0 ? <span className="rev-tab-badge is-danger">{diff.summary.recommendationsOverdue} overdue</span> : null],
             ['moc', 'MOCs & Prior Items', <span className="rev-tab-badge">{allMocs.length + priors.length}</span>],
-            ['attachments', 'Report Appendices', <span className="rev-tab-badge">{incCount}</span>],
           ] as [RevalidationTab, string, ReactNode][]).map(([id, lbl, b]) => (
             <button key={id} type="button" role="tab" className="rev-tab" aria-selected={tab === id} onClick={() => setTab(id)}>{lbl}{b}</button>
           ))}
         </div>
+        <Button onClick={onOpenAppendices}>Report appendices ({incCount})</Button>
       </header>
 
       {notice && <Message kind={notice.kind} text={notice.text} onClose={() => setNotice(null)} />}
@@ -209,6 +209,7 @@ export function RevalidationScreen({
       <div className="rev-body">
         {tab === 'diff' && (
           <>
+            <ReviewFirst entries={entries} send={onSend} />
             <Panel
               title="Last study"
               desc={base && last
@@ -405,23 +406,6 @@ export function RevalidationScreen({
           </Panel>
         )}
 
-        {tab === 'attachments' && (
-          <div className="rev-panel">
-            <ReportAppendicesManager
-              data={att}
-              onSave={saveAtt}
-              variant="full"
-              onNotice={setNotice}
-              headerNote={
-                <>
-                  <strong>Tip:</strong> Report Appendices can now be managed directly inside{' '}
-                  <strong>Report Builder</strong> (for both first-time PHAs and 5-year revalidations). Any changes made
-                  here stay synced automatically.
-                </>
-              }
-            />
-          </div>
-        )}
       </div>
 
       {mocDraft && (

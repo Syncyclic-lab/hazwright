@@ -413,6 +413,16 @@ table {
   }
 }
 
+// An offer to put Review beside the row number: a button and what it does.
+.review-first {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $spacing-02 $spacing-04;
+  color: var(--hw-ink-2);
+  font-size: 13px;
+}
+
 .hint {
   color: var(--hw-ink-2);
 }
@@ -521,6 +531,15 @@ table {
   }
   ul button:hover:not(:disabled) {
     background: var(--hw-hover);
+  }
+  ul button small {
+    display: block;
+    color: var(--hw-ink-2);
+    font-size: 12px;
+  }
+  > .btn-primary {
+    min-height: var(--hw-control-h);
+    color: var(--hw-accent-ink);
   }
 }
 

@@ -34,7 +34,7 @@ import { DEVIATION_STATUS_KEY, type DeviationStatus } from '../study/deviation-s
 import { setQualityConfigAction } from '../quality/quality-rules';
 import { addTemplate, remember, sortDropped, tally } from '../study/recent';
 import type { RegisterTab } from '../worksheets/registers';
-import { ReportScreen } from '../reports/ReportScreen';
+import { ReportScreen, type JumpPane } from '../reports/ReportScreen';
 import type { StudyRecord } from '../study/model';
 import { matrixOf } from '../study/risk';
 import { lopaPills } from '../worksheets/row';
@@ -133,6 +133,7 @@ export function App() {
   const [mergeDialog, setMergeDialog] = useState<MergeScope | null>(null);
   /** Which register to open, and a count, so that asking again goes back to it. */
   const [registers, setRegisters] = useState<{ tab: RegisterTab; asked: number }>({ tab: 'recommendations', asked: 0 });
+  const [reportAt, setReportAt] = useState<JumpPane>();
   const [registerFocus, setRegisterFocus] = useState<{ itemId: string; field?: 'owner' | 'dueDate' } | null>(null);
   /** The checklist or Methods sheet a recommendation came from, to open its screen on. */
   const [openSource, setOpenSource] = useState<JumpTarget | null>(null);
@@ -535,6 +536,7 @@ export function App() {
     setRegisterFocus(null);
     setOpenSource(null);
     setRestored(null);
+    setReportAt(undefined);
     setView(next);
   };
 
@@ -1509,7 +1511,7 @@ export function App() {
       ) : view === 'prep' ? (
         <PrepScreen entries={study.entries} send={send} change={change} onOpenPidStudio={() => goView('pid')} />
       ) : view === 'report' ? (
-        <ReportScreen entries={study.entries} title={study.title} send={send} change={change} onExportStudy={saveCopy} onOpenQuality={() => goView('quality')}
+        <ReportScreen entries={study.entries} title={study.title} send={send} change={change} startAt={reportAt} onOpenQuality={() => goView('quality')}
           qualityNote={audit && audit.counts.error + audit.counts.warning > 0 ? qualitySummaryText(audit.counts).replace(/^Quality:\s*/i, '') : undefined} />
       ) : view === 'lopa' ? (
         <Lopa
@@ -1644,7 +1646,7 @@ export function App() {
               onOpenBowtieFromScenario={handleOpenBowtieFromScenario}
             />
           ) : view === 'revalidation' ? (
-            <LazyRevalidationScreen entries={study.entries} encrypted={study.encrypted} studyTitle={study.title} onSaveSection={saveSection} onSend={(action) => send(action)} onChange={change} onLoadBaseline={handleLoadBaseline} onJumpToNode={goNode} />
+            <LazyRevalidationScreen entries={study.entries} encrypted={study.encrypted} studyTitle={study.title} onOpenAppendices={() => { goView('report'); setReportAt('appendices'); }} onSend={(action) => send(action)} onChange={change} onLoadBaseline={handleLoadBaseline} onJumpToNode={goNode} />
           ) : view === 'cmms' ? (
             <LazyCmmsScreen entries={study.entries} studyTitle={study.title} transport={(req) => api.aiRequest(req)} onMarkSynced={(id, values) => change((cur) => trackingAction(cur, id, values))} onJump={handleJump} />
           ) : (

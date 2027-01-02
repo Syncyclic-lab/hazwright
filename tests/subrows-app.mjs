@@ -622,7 +622,8 @@ try {
   await click('//header//button[normalize-space()="Report"]');
   const xlsx = join(folder, 'roundtrip.xlsx');
   await answerSaveBox(xlsx);
-  await click(button('Export Excel (.xlsx)'));
+  await click('//header[@aria-label="Report exports and status"]//button[starts-with(normalize-space(), "Export")]');
+  await click('//button[@role="menuitem" and starts-with(normalize-space(), "Excel")]');
   await driver.wait(() => existsSync(xlsx), 30000, 'the workbook is written');
   await pause(800);
   const zip = unzipSync(readFileSync(xlsx));

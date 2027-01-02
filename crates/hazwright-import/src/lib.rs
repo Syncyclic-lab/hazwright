@@ -73,6 +73,9 @@ pub struct PreviewRow {
     pub same_cause: bool,
     pub safeguards: Vec<String>,
     pub recommendations: Vec<String>,
+    /// For each recommendation, its owner, due date and status in words, or "".
+    #[serde(rename = "recommendationTracking")]
+    pub recommendation_tracking: Vec<String>,
     /// Ratings and the team's own columns, as "heading: words". Columns that
     /// belong to the cause are shown on each of its rows.
     pub other: Vec<String>,
@@ -365,7 +368,15 @@ fn rows(imported: &Imported, matrix: &Matrix) -> Vec<PreviewRow> {
                         let Some(item) = link.item.as_deref().and_then(|id| by_id.get(id)) else { continue };
                         match item.kind {
                             Kind::Safeguard => row.safeguards.push(item.text.clone()),
-                            _ => row.recommendations.push(item.text.clone()),
+                            _ => {
+                                let said = |key: &str, name: &str| {
+                                    item.values.get(key).map(|value| format!("{name}: {value}"))
+                                };
+                                let parts = [said("owner", "Owner"), said("dueDate", "Due"), said("status", "Status")];
+                                row.recommendations.push(item.text.clone());
+                                row.recommendation_tracking
+                                    .push(parts.into_iter().flatten().collect::<Vec<_>>().join(", "));
+                            }
                         }
                     }
                     for stage in &matrix.stages {

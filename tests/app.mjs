@@ -72,7 +72,7 @@ try {
   await type(Key.BACK_SPACE, Key.ENTER);
   await pause();
   assert.equal((await values()).filter((v) => v.startsWith('LSHH-103')).length, 2);
-  assert.equal((await driver.findElements(By.css('.message'))).length, 0, 'no error');
+  assert.equal((await driver.findElements(By.css('.message.error'))).length, 0, 'no error');
   await chord(Key.CONTROL, 'z');
   await pause();
 

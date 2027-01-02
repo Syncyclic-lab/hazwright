@@ -23,6 +23,7 @@ import { chipText, matrixOf, rankAt, ratingOf, type Level, type Matrix, type Ris
 import { buildAttendanceMatrix, PARKING_LOT_CATEGORY_LABELS, sessionsOf } from '../study/session-log';
 import { filledCauseGroups } from '../study/study-walk';
 import { pidImageKey, pidPagesOf } from './pid-pages';
+import { DATA_DRIVEN_KINDS, settledReport } from './section-state';
 import { buildSceRegister } from '../worksheets/tag-catalog';
 import { methodActionsOf } from '../worksheets/method-actions';
 import { placedRecommendations, placeOf, REC_KEY } from '../study/recommendations';
@@ -92,7 +93,7 @@ export function columnText(col: Column, cause: Entry, scenario: Entry, causeSide
 }
 
 export function read(entries: Entries, studyTitle: string, today: string): Study {
-  const index = buildIndex(entries), report = reportOf(entries), details = detailsOf(entries), matrix = matrixOf(entries);
+  const index = buildIndex(entries), report = settledReport(reportOf(entries), entries, index), details = detailsOf(entries), matrix = matrixOf(entries);
   const refs = new Map<string, string>(), items: Study['items'] = new Map(), scenarios: Entry[] = [];
   let sg = 0, rec = 0, causeCount = 0;
   const nodes: NodeRows[] = [];
@@ -341,9 +342,6 @@ const BODY: Partial<Record<Section['kind'], (s: Study, hasBody: boolean, rawHasK
   bowties: (s) => bowtieBlocks(s.entries),
   methodologies: (s) => methodologyBlocks(s.entries),
 };
-const DATA_DRIVEN_KINDS = new Set<Section['kind']>([
-  'lopa', 'changes', 'attendance', 'parkinglot', 'moc', 'prior', 'sce', 'attachments', 'checklists', 'bowties', 'methodologies',
-]);
 const nodeLabels = (study: Study) => new Map(study.index.nodes.map((n, i) => [n.id, `Node ${i + 1}: ${n.text || `Node ${i + 1}`}`]));
 
 function attendanceBlocks(entries: Entries): Block[] {

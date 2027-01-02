@@ -2,7 +2,7 @@
 // a button with words on it, so nobody has to know a key to do anything.
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 
-export type MenuItem = { name: string; keys?: string; run: () => void; disabled?: boolean };
+export type MenuItem = { name: string; keys?: string; /** A line under the name, in small print. */ note?: string; run: () => void; disabled?: boolean };
 
 /** Keeps the cursor where it is until we move it. Some browsers do not focus a clicked button. */
 const hold = (event: MouseEvent) => event.preventDefault();
@@ -33,6 +33,7 @@ function List({ items, onDone }: { items: MenuItem[]; onDone: () => void }) {
           >
             {item.name}
             {item.keys && <kbd>{item.keys}</kbd>}
+            {item.note && <small>{item.note}</small>}
           </button>
         </li>
       ))}
@@ -70,9 +71,9 @@ export function ContextMenu(props: { x: number; y: number; items: MenuItem[]; on
   );
 }
 
-type Props = { label: string; name?: string; caret?: boolean; items: MenuItem[] };
+type Props = { label: string; name?: string; caret?: boolean; /** The main action of its screen. */ primary?: boolean; items: MenuItem[] };
 
-export function Menu({ label, name, caret = true, items }: Props) {
+export function Menu({ label, name, caret = true, primary = false, items }: Props) {
   const [open, setOpen] = useState(false);
   return (
     <div
@@ -82,6 +83,7 @@ export function Menu({ label, name, caret = true, items }: Props) {
     >
       <button
         type="button"
+        className={primary ? 'btn btn-primary' : undefined}
         aria-label={name}
         aria-haspopup="menu"
         aria-expanded={open}

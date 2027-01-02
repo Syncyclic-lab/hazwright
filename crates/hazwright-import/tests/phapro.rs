@@ -1248,7 +1248,7 @@ fn a_study_rated_once_gets_one_rating_column() {
     assert_eq!(matrix.stages.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["after"]);
     let hazop: hazwright_core::HazopSetup = serde_json::from_str(&setting("setup:hazop")).unwrap();
     let columns: Vec<&str> = hazop.columns.iter().map(|c| c.id.as_str()).collect();
-    assert_eq!(columns[..5], ["cause", "consequence", "safeguards", "risk:after", "recommendations"]);
+    assert_eq!(columns[..5], ["review", "cause", "consequence", "safeguards", "risk:after"]);
     let scenario = records.iter().find(|r| r.kind == Kind::Scenario).unwrap();
     assert_eq!(scenario.values["risk.after.s.cat1"], "s2");
 }

@@ -7,6 +7,7 @@
 //   2. inside the same deviation: the same cause wording, then the closest wording
 //   3. anywhere else in the study: exactly the same cause and consequence
 import type { Column } from '../study/columns';
+import { reviewColumnOf } from '../study/review-column';
 import { causeSideColumns, layout, NODE_TYPE_KEY, ownText, setupOf as hazopOf, valueKey, type HazopSetup } from '../study/hazop';
 import { buildIndex, causeCountLabel, linkedItems, toEntries, type Entries, type Entry, type Index, type StudyRecord } from '../study/model';
 import { matrixOf, ratingOf, ratingText, type Matrix } from '../study/risk';
@@ -168,11 +169,6 @@ const REVIEW_KINDS: [ReviewKind, RegExp][] = [
 ];
 const reviewKind = (id: string, name: string): ReviewKind =>
   id === 'valid' || id === 'changed' || id === 'gone' || id === 'new' ? id : (REVIEW_KINDS.find(([, words]) => words.test(name))?.[0] ?? 'other');
-
-/** The Review column an import adds, or a pick list of that name the team made itself. */
-export const reviewColumnOf = (setup: HazopSetup): Column | undefined =>
-  setup.columns.find((c) => c.id === 'review' && c.type === 'list') ??
-  setup.columns.find((c) => c.type === 'list' && /^(update |revalidation )?review( status)?$/i.test(c.name.trim()));
 
 /** Where the team writes why: a column named for review notes, or else plain Notes or Comments. */
 export const reviewNoteColumnOf = (setup: HazopSetup): Column | undefined => {

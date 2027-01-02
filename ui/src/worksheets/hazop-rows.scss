@@ -6,6 +6,58 @@ table.sheet th {
   z-index: 2; // above the strips of the rows that scroll under it
 }
 
+// Review beside the row number: the tick box, the number and Review stay when the sheet
+// scrolls sideways. Above the strips of other cells, below the column titles. Each starts 2px
+// under the one before, because the lines between them scroll away.
+table.sheet.pins-review {
+  td:where(.row-select, .row-head, [data-col]) {
+    background-color: var(--hw-surface); // the stronger rules for hover, stripes and ticked rows still win
+  }
+  tbody tr > td.row-select,
+  tbody tr > td.row-head,
+  tbody tr > td.row-head + td[data-col],
+  &.each-row tbody tr.is-subrow > td[data-col]:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+  }
+  tbody tr > td.row-head {
+    left: 26px;
+
+    &:has([aria-expanded='true']) {
+      z-index: 6; // its list opens over the rows below
+    }
+  }
+  tbody tr > td.row-head + td[data-col],
+  &.each-row tbody tr.is-subrow > td[data-col]:first-child {
+    left: 74px;
+
+    &:not(.td-selected) {
+      box-shadow: inset -1px 0 0 var(--hw-stroke-strong), inset 0 1px 0 var(--hw-stroke);
+    }
+    &.td-selected {
+      background: color-mix(in srgb, var(--hw-selected) 48%, var(--hw-surface));
+    }
+  }
+  th {
+    z-index: 3;
+  }
+  th:nth-child(-n + 3) {
+    left: 0;
+    z-index: 4;
+  }
+  th:nth-child(2) {
+    left: 26px;
+  }
+  th:nth-child(3) {
+    left: 74px;
+  }
+}
+// Keeps a box reached with Tab clear of the columns that stay.
+.sheet-scroll:has(> .pins-review) {
+  scroll-padding-left: 200px;
+}
+
 // Stands in for rows that are off the screen and not drawn.
 table.sheet tbody.sheet-gap td {
   height: auto;

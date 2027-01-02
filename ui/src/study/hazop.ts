@@ -120,14 +120,14 @@ const NEVER_CAUSE_SIDE = new Set(['cause', 'consequence', 'safeguards', 'recomme
 /**
  * The team's own columns that belong to the cause rather than to each consequence:
  * those placed before the Consequence column (hidden ones included), other than the
- * cause itself, ratings, safeguards and recommendations. Their values live on the
- * cause record; every other column's value lives on the scenario (one consequence).
+ * cause itself, ratings, safeguards, recommendations and `perRow` columns. Their values
+ * live on the cause record; every other column's value lives on the scenario (one consequence).
  * Pass `layout(setup, stages)`, or the setup's columns.
  */
 export function causeSideColumns(columns: Column[]): Column[] {
   const at = columns.findIndex((c) => c.id === 'consequence');
   if (at <= 0) return [];
-  return columns.slice(0, at).filter((c) => !NEVER_CAUSE_SIDE.has(c.id) && c.type !== 'risk');
+  return columns.slice(0, at).filter((c) => !NEVER_CAUSE_SIDE.has(c.id) && c.type !== 'risk' && !c.perRow);
 }
 
 /** Is this column one of the cause-side columns (see `causeSideColumns`)? */
