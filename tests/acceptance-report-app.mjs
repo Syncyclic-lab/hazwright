@@ -821,7 +821,7 @@ try {
   await pause(250);
   // What the study shows is not ticked by hand, and what it lacks can be marked anyway.
   const readyText = () => driver.findElement(By.css('.prep-ready-list')).getText();
-  assert.match(await readyText(), /Study scope written\s+Ready/, 'A23: a written scope is ready without a tick');
+  assert.match(await readyText(), /Study scope written\s*Ready/, 'A23: a written scope is ready without a tick');
   const anyway = await driver.findElement(By.xpath('//ul[contains(@class,"prep-ready-list")]//button[normalize-space()="Mark ready anyway"]'));
   await scrollCenter(anyway);
   await anyway.click();

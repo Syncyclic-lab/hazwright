@@ -1,8 +1,8 @@
 // The actions written on the Methods sheets (TRA, What-If, FMEA and the rest), in the shape the
 // recommendations register, the reports and the action workbook read a recommendation in.
 import type { Action } from '../study/api';
-import type { Entries, Entry } from '../study/model';
-import { REC_KEY } from '../study/recommendations';
+import type { Entries, Entry, Index } from '../study/model';
+import { isPlaced, REC_KEY } from '../study/recommendations';
 import { readTrackingField, TRACKING_KEYS } from '../study/tracking';
 import { applyMethodologyEdit, METHOD_CODE_LABELS, methodologiesOf, type MethodologiesData, type MethodologySchema, type RiskAssessment } from './methodologies';
 
@@ -80,3 +80,9 @@ export function trackingActions(entries: Entries, changes: { itemId: string; val
 /** The same for one recommendation. Null when it is no longer there. */
 export const trackingAction = (entries: Entries, itemId: string, values: Record<string, string>): Action | null =>
   trackingActions(entries, [{ itemId, values }])[0] ?? null;
+
+/** Every recommendation in use: those on a cause, a node or the study, and the Methods actions. */
+export const recommendationsInUse = (entries: Entries, index: Index): Entry[] => [
+  ...index.items.recommendation.filter((r) => isPlaced(r) || index.usage.get(r.id)),
+  ...methodActionsOf(entries).map((m) => m.item),
+];

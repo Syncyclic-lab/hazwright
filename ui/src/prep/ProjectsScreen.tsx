@@ -78,11 +78,11 @@ export function ProjectsScreen(p: ProjectsScreenProps) {
       studyMode: cfg.studyMode,
       updatedAt: new Date().toISOString(),
       ...tally(p.entries, p.index),
-      openActions: p.index.items.recommendation.length,
+      openActions: p.moduleCounts?.registers ?? p.index.items.recommendation.length,
     };
     const rest = p.currentStudyPath ? base.filter((s) => s.path !== p.currentStudyPath) : base;
     return [liveRef, ...rest];
-  }, [sel?.studies, live, p.entries, p.index, p.currentStudyPath, cfg.projectName, cfg.studyMode]);
+  }, [sel?.studies, live, p.entries, p.index, p.moduleCounts, p.currentStudyPath, cfg.projectName, cfg.studyMode]);
   const r = useMemo(() => P.projectProgressRollup({ studies: effectiveStudies, linkedFiles: cfg.linkedFiles }), [effectiveStudies, cfg.linkedFiles]);
 
   const commit = (edit: P.ProjectEdit) => {

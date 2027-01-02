@@ -2,9 +2,8 @@
 import { setupOf } from '../study/hazop';
 import type { Entries, Index } from '../study/model';
 import { measureOf, notDoneLabel, progressOf } from '../study/progress';
-import { isPlaced } from '../study/recommendations';
 import { isOpenAction, readTrackingField } from '../study/tracking';
-import { methodActionsOf } from '../worksheets/method-actions';
+import { recommendationsInUse } from '../worksheets/method-actions';
 
 export type Unfinished = { text: string; open: 'hazop' | 'quality' | 'registers' };
 
@@ -23,8 +22,7 @@ export function unfinishedIn(entries: Entries, index: Index, quality: number, ha
     } else if (left) out.push({ text: `${count(left, 'deviation')} not done`, open: 'hazop' });
   }
   if (quality) out.push({ text: count(quality, 'open quality finding'), open: 'quality' });
-  const recommendations = [...index.items.recommendation.filter((r) => isPlaced(r) || index.usage.get(r.id)), ...methodActionsOf(entries).map((m) => m.item)];
-  const noOwner = recommendations.filter((r) => r.text.trim() && isOpenAction(r.values) && !readTrackingField(r.values, 'owner').trim()).length;
+  const noOwner = recommendationsInUse(entries, index).filter((r) => r.text.trim() && isOpenAction(r.values) && !readTrackingField(r.values, 'owner').trim()).length;
   if (noOwner) out.push({ text: `${count(noOwner, 'recommendation')} with no owner`, open: 'registers' });
   return out;
 }

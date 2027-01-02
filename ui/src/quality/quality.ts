@@ -149,7 +149,7 @@ if(l)l.push(f);else byNode.set(id,[f]);
 return {
 key,label:first.customRuleId?first.title:words[0]!.toUpperCase()+words.slice(1),count:fs.length,
 severity:fs.reduce<FindingSeverity>((a,f)=>RANK[f.severity]<RANK[a]?f.severity:a,first.severity),
-nodes:[...byNode].sort(([a],[b])=>(order.get(a)??nodes.length)-(order.get(b)??nodes.length)).map(([id,list])=>({key:id,name:id?lbl(nodes[order.get(id)!],UN_N):'Not under a node',findings:list})),
+nodes:[...byNode].sort(([a],[b])=>(order.get(a)??nodes.length)-(order.get(b)??nodes.length)).map(([id,list])=>({key:id,name:id?lbl(nodes[order.get(id)!],UN_N):'Whole study',findings:list})),
 };
 });
 return groups.sort((a,b)=>RANK[a.severity]-RANK[b.severity]||b.count-a.count);
@@ -341,7 +341,7 @@ if(rt&&(live||placed)&&isOpenAction(rec.values)){
 const noOwner=!readTrackingField(rec.values,'owner').trim(),lacks=[noOwner&&'owner',!readTrackingField(rec.values,'dueDate').trim()&&'due date'].filter(Boolean);
 if(lacks.length){
 const rank=rankNeedsOwner.get(rec.id);
-wn('risk','missing-owner-due',rec.id,`Recommendation has no ${lacks.join(' or ')}`,`${qt(rt)} is open with no ${lacks.join(' or ')}.${rank?` Its risk rank, ${rank}, requires both.`:''}`,place,{view:'registers',itemId:rec.id,field:noOwner?'owner':'dueDate'});
+wn('risk','missing-owner-due',rec.id,`Recommendation has no ${lacks.join(' or ')}`,`${qt(rt)} is open with no ${lacks.join(' or ')}.${rank?` Its risk rank, ${rank}, requires both.`:''}`,place,{view:'registers',nodeId:n?.id??(placeOf(entries,index,rec).nodeId||undefined),itemId:rec.id,field:noOwner?'owner':'dueDate'});
 }
 }
 if(!rt&&live){

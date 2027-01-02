@@ -265,7 +265,7 @@ export const api = {
     if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) {
       return Promise.reject(
         new Error(
-          'A .hazw study can be read only in the Windows program. Here, use "Load an earlier study".',
+          'A .hazw study can be read only in the Windows program. Here, use "Load from a .json copy".',
         ),
       );
     }

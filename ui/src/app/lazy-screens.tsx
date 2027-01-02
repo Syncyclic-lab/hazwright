@@ -130,11 +130,12 @@ export const LazyBowtieScreen = lazy(async () => {
 });
 
 export const LazyProjectsScreen = lazy(async () => {
-  const [{ ProjectsScreen }, bt, cl, meth] = await Promise.all([
+  const [{ ProjectsScreen }, bt, cl, meth, acts] = await Promise.all([
     import('../prep/ProjectsScreen'),
     import('../worksheets/bowtie'),
     import('../checklists/checklists'),
     import('../worksheets/methodologies'),
+    import('../worksheets/method-actions'),
   ]);
   return {
     default: (p: {
@@ -157,8 +158,9 @@ export const LazyProjectsScreen = lazy(async () => {
           checklists: c.checklists.length,
           bowties: bt.bowtiesOf(p.entries).diagrams.length,
           methodologies: meth.methodologiesOf(p.entries).assessments.length,
+          registers: acts.recommendationsInUse(p.entries, p.index).length,
         };
-      }, [p.entries, p.baseCounts]);
+      }, [p.entries, p.index, p.baseCounts]);
       const config = useMemo(() => p.config && { ...p.config, ...projectFactsOf(p.entries) }, [p.config, p.entries]);
       return (
         <ProjectsScreen

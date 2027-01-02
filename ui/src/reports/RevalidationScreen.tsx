@@ -217,7 +217,7 @@ export function RevalidationScreen({
                 : 'Load the study being revalidated. It is kept inside this one, and the report then includes what changed since.'}
               actions={<>
                 {onLoadBaseline && <Button kind={base ? 'secondary' : 'primary'} disabled={loading} onClick={async () => { setLoading(true); try { const l = await onLoadBaseline(); if (l) applyBase(l); } catch (e) { fail(e, String(e)); } finally { setLoading(false); } }}>{loading ? 'Loading…' : base ? 'Replace last study' : 'Load last study'}</Button>}
-                <Button kind={onLoadBaseline ? 'secondary' : 'primary'} onClick={() => snapRef.current?.click()}>Load an earlier study</Button>
+                <Button kind={onLoadBaseline ? 'secondary' : 'primary'} onClick={() => snapRef.current?.click()}>Load from a .json copy</Button>
                 {base && <Button kind="subtle" onClick={removeBase}>Remove last study</Button>}
                 <input ref={snapRef} type="file" accept=".json,application/json" className="rev-hidden-input" onChange={(e) => takeFile(e, async (f) => { try { applyBase(parseBaselineJson(await f.text(), f.name)); } catch (err) { fail(err, 'That file could not be read as an earlier study.'); } })} />
               </>}
