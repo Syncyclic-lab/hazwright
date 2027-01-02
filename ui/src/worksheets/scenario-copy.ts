@@ -250,6 +250,40 @@ export function captureCellClipboard(
   };
 }
 
+/** The value that one box of a rating cell holds, from the box's name (see RiskCell). */
+function levelKey(cell: string, matrix: Matrix): string {
+  const [stage = '', part, category] = cell.slice(cell.indexOf(':risk:') + ':risk:'.length).split(':');
+  return part === 'l' ? likelihoodKey(stage) : severityKey(stage, category ?? matrix.categories[0]?.id ?? '');
+}
+
+/**
+ * What Delete does on a selected cell: empties it, or takes one safeguard or recommendation off the row.
+ * With `oneLevel`, only the severity or frequency box named by the cell. Null when nothing is there.
+ */
+export function planClear(
+  entries: Entries,
+  index: Index,
+  columns: Column[],
+  matrix: Matrix,
+  target: CellTarget,
+  oneLevel = false,
+): { label: string; note: string; actions: Action[]; removes: ItemKind | null } | null {
+  const cut = captureCellClipboard(entries, index, columns, matrix, target, 'cut');
+  if (!cut?.cutActions.length) return null;
+  const { kind, singleItem, columnName } = cut.payload;
+  if (kind === 'safeguards' || kind === 'recommendations') {
+    // Only ever one: the box for adding another is empty, and Delete there must not take the rest.
+    if (!singleItem) return null;
+    const removes = kind === 'safeguards' ? 'safeguard' : 'recommendation';
+    return { label: `remove ${removes}`, note: `Removed the ${removes} from this row.`, actions: cut.cutActions, removes };
+  }
+  const plan = { label: `clear ${columnName.toLowerCase()}`, note: `Cleared ${columnName}.`, removes: null };
+  if (kind !== 'risk' || !oneLevel) return { ...plan, actions: cut.cutActions };
+  const key = levelKey(target.cell, matrix);
+  if (!entries.get(target.scenarioId)?.values[key]) return null;
+  return { ...plan, actions: [{ do: 'setValues', id: target.scenarioId, values: { [key]: '' } }] };
+}
+
 export function buildCellPasteActions(
   clip: CellClipboard,
   target: CellTarget,

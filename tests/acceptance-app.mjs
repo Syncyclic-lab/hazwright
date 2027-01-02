@@ -519,6 +519,14 @@ try {
   await pause(400);
   console.log('PASS A02 & A03: Single-click selects & syncs Room view, double-click edits, Escape preserves text');
 
+  /** Opens the ⋯ menu inside `place` and picks `item`. */
+  const rowMenu = async (place, item) => {
+    const more = await driver.findElement(By.css(`${place} .row-more`));
+    await js((el) => el.scrollIntoView({ block: 'center' }), more);
+    await more.click();
+    await driver.findElement(By.xpath(`//*[contains(@class,"menu context")]//button[@role="menuitem"][starts-with(normalize-space(), "${item}")]`)).click();
+  };
+
   // ---- A04: Copy consequence and paste into a DIFFERENT cause ----
   const causeIdsBefore = await js(() =>
     [...document.querySelectorAll('tbody[data-cause]')].map((tb) => ({
@@ -527,11 +535,8 @@ try {
     })),
   );
   assert.ok(causeIdsBefore.length >= 2, 'sample study has at least 2 causes');
-  // Click Copy consequence button on row 1
-  await js(() => {
-    const row = document.querySelector('tbody tr[data-scenario]');
-    row.querySelector('button[aria-label="Copy consequence"]').click();
-  });
+  // "Copy consequence" in the ⋯ menu of row 1
+  await rowMenu('tbody tr[data-scenario] .row-strip', 'Copy consequence');
   await pause(250);
   // Single-click a cell on Cause 2 and click Paste consequence into ...
   const cause2Cell = await driver.findElement(
@@ -667,11 +672,11 @@ try {
   );
   console.log('PASS A05: Drag consequences within same cause and across causes with Undo');
 
-  // ---- A06: Copy cell & proceeding columns and paste into another deviation ----
+  // ---- A06: Copy a cell with the rest of its row and paste into another deviation ----
   const row1Cons = await driver.findElement(By.css('tbody tr[data-scenario] textarea[aria-label="Consequence"]'));
-  await driver.actions().move({ origin: row1Cons }).click().perform();
+  await js((el) => el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 100 })), row1Cons);
   await pause(200);
-  await driver.findElement(By.xpath('//div[contains(@class,"cell-action-bar")]//button[contains(normalize-space(), "Copy cell & proceeding")]')).click();
+  await driver.findElement(By.xpath('//*[contains(@class,"menu context")]//button[@role="menuitem"][starts-with(normalize-space(), "Copy this cell and the rest of the row")]')).click();
   await pause(200);
 
   // Switch to Low level deviation and add a cause
@@ -688,7 +693,7 @@ try {
   await lowCons.click();
   await pause(200);
   const pasteProcBtn = await driver.wait(
-    until.elementLocated(By.xpath('//div[contains(@class,"cell-action-bar")]//button[starts-with(normalize-space(), "Paste proceeding")]')),
+    until.elementLocated(By.xpath('//div[contains(@class,"cell-action-bar")]//button[normalize-space()="Paste cells from Consequence on"]')),
     10000,
   );
   await pasteProcBtn.click();
@@ -714,13 +719,13 @@ try {
   assert.equal(pastedCheck.rating, '4D High', 'A06: Risk rating pasted into Low level deviation');
   assert.ok(pastedCheck.safeguards.some((s) => s.includes('LSHH-103')), `A06: Safeguards pasted (got ${JSON.stringify(pastedCheck.safeguards)})`);
   await shot('11-proceeding-pasted');
-  console.log('PASS A06: Copy cell & proceeding pastes across deviations');
+  console.log('PASS A06: Copying a cell with the rest of its row pastes across deviations');
 
   // ---- UX-1: Persistent Copy/Cut Cause across DIFFERENT empty deviation AND DIFFERENT node ----
   const lowCauseEl = await driver.findElement(By.css('tbody tr[data-scenario] textarea[aria-label="Cause"]'));
   await driver.actions().move({ origin: lowCauseEl }).click().perform();
   await pause(200);
-  await driver.findElement(By.xpath('//div[contains(@class,"cell-action-bar")]//button[normalize-space()="Copy cause"]')).click();
+  await rowMenu('tbody tr[data-scenario] .row-head', 'Copy cause');
   await pause(250);
 
   // Switch to the 3rd (empty) deviation of Node 1 and paste cause directly into the empty deviation
@@ -759,7 +764,7 @@ try {
   const dev3CauseEl = await driver.findElement(By.css('tbody tr[data-scenario] textarea[aria-label="Cause"]'));
   await driver.actions().move({ origin: dev3CauseEl }).click().perform();
   await pause(200);
-  await driver.findElement(By.xpath('//div[contains(@class,"cell-action-bar")]//button[normalize-space()="Cut cause"]')).click();
+  await rowMenu('tbody tr[data-scenario] .row-head', 'Cut cause');
   await driver.wait(
     () => js(() => document.querySelectorAll('tbody tr[data-scenario]').length === 0),
     10000,

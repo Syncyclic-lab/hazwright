@@ -1,6 +1,7 @@
 // One editable cell of the worksheet:
 // Enter and Tab save what was typed & step on; Down first picks earlier wording or a tag;
 // Escape keeps the words and leaves the box; Ctrl+E toggles shared scope.
+// Typing on a selected cell takes the place of its words, and then Escape brings them back.
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { fitSoon } from './fit';
@@ -68,6 +69,8 @@ export const Cell = memo(
     const wrap = useRef<HTMLDivElement>(null);
     const box = useRef<HTMLTextAreaElement>(null);
     const skipBlur = useRef(false);
+    /** The words being typed took the place of the old ones, so Escape brings those back. */
+    const replacing = useRef(false);
     const isEditing = !props.managedSelection || Boolean(props.editing);
     const dirty = text !== props.value;
     // Only while it cannot be typed in, so the break points never reach the study.
@@ -123,6 +126,7 @@ export const Cell = memo(
 
     const commit = (typed: string) => {
       const chosen = tidyText(typed, props.keepLines);
+      replacing.current = false;
       setChoice(-1);
       setTagChoice(-1);
       // Words nobody touched are left exactly as they are stored.
@@ -135,32 +139,38 @@ export const Cell = memo(
       setEverywhere(false);
     };
 
-    const enterEdit = (selectEnd = true): boolean => {
-      if (isEditing || (box.current && !box.current.readOnly && document.activeElement === box.current)) {
-        return true;
+    /**
+     * Opens the words for typing, with the cursor at the end. `typed` is the letter that opened them, and
+     * takes their place. All before the next key, or a quick Enter would go to the cell and be lost.
+     */
+    const enterEdit = (typed?: string): void => {
+      const el = box.current;
+      if (!el || (isEditing && document.activeElement === el)) return;
+      if (!isEditing) {
+        let refused = false;
+        flushSync(() => {
+          props.onSelectCell?.();
+          refused = props.onStartEdit?.() === false;
+        });
+        if (refused) return wrap.current?.focus();
       }
-      props.onSelectCell?.();
-      if (props.onStartEdit?.() === false) {
-        wrap.current?.focus();
-        return false;
-      }
-      requestAnimationFrame(() => {
-        const el = box.current;
-        if (!el) return;
-        el.focus();
-        if (selectEnd) {
-          const end = el.value.length;
-          el.setSelectionRange(end, end);
-        }
-      });
-      return true;
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+      if (typed === undefined) return;
+      replacing.current = true;
+      setText(typed);
+      setChoice(-1);
+      setTagChoice(-1);
+      setCursorPos(typed.length);
+      props.onDraft(props.cell, typed);
+      props.onFocusText(typed);
     };
 
     const onWrapperKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
       if (e.target !== wrap.current) return;
       if (e.key === 'Enter' || e.key === 'F2') {
         e.preventDefault();
-        enterEdit(true);
+        enterEdit();
       } else if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) {
         e.preventDefault();
         if (box.current) step(box.current, e.shiftKey ? -1 : 1);
@@ -177,17 +187,8 @@ export const Cell = memo(
         e.preventDefault();
         props.onNavigateGrid?.('right');
       } else if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
-        // Typing a character directly on a selected cell opens edit mode without losing that keystroke.
         e.preventDefault();
-        if (!enterEdit(true)) return;
-        const nextText = `${text}${e.key}`;
-        setText(nextText);
-        setChoice(-1);
-        setTagChoice(-1);
-        setTagDismissed(false);
-        setCursorPos(nextText.length);
-        props.onDraft(props.cell, nextText);
-        props.onFocusText(nextText);
+        enterEdit(e.key);
       }
     };
 
@@ -266,8 +267,11 @@ export const Cell = memo(
           return;
         }
         // A02: Escape exits text editing while maintaining all typed text and highlighting the cell.
-        if (props.escapeCancels) setText(props.value);
-        else commit(text);
+        if (props.escapeCancels || replacing.current) {
+          replacing.current = false;
+          setText(props.value);
+          props.onFocusText(props.value);
+        } else commit(text);
         props.onDraft(props.cell, null);
         leave(e.currentTarget);
       }
@@ -292,18 +296,19 @@ export const Cell = memo(
         tabIndex={-1}
         onKeyDown={onWrapperKeyDown}
         onMouseDown={(e) => {
-          if (!props.managedSelection || isEditing || e.button !== 0) return;
+          // A right click selects too, or the web view would start editing and show its own menu.
+          if (!props.managedSelection || isEditing || e.button === 1) return;
           if ((e.target as HTMLElement).closest('button, .scope, .suggestions')) return;
           e.preventDefault();
-          if (e.detail >= 2) {
-            enterEdit(true);
+          if (e.button === 0 && e.detail >= 2) {
+            enterEdit();
             return;
           }
           props.onSelectCell?.();
           wrap.current?.focus();
         }}
         onDoubleClick={() => {
-          if (props.managedSelection) enterEdit(true);
+          if (props.managedSelection) enterEdit();
         }}
       >
         {focused && isEditing && props.shared && (

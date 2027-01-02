@@ -30,6 +30,13 @@ export function readTrackingField(values: Record<string, string>, field: Trackin
   return '';
 }
 
+/** One quiet line for the worksheet: "No owner · No due date", or "Operations · Due 2030-01-31 · Open". Open alone goes without saying. */
+export function trackingSummary(values: Record<string, string>): string {
+  const [owner, due, status] = (['owner', 'dueDate', 'status'] as const).map((f) => readTrackingField(values, f).trim());
+  const line = [owner || 'No owner', due ? `Due ${due}` : 'No due date'];
+  return (owner || due || (status && status !== 'Open') ? [...line, status || 'Open'] : line).join(' · ');
+}
+
 /** The date this many days from now, as the date boxes store it. */
 export function dueInDays(days: number, from = new Date()): string {
   const d = new Date(from.getFullYear(), from.getMonth(), from.getDate() + days);

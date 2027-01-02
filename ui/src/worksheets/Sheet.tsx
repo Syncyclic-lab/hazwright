@@ -12,11 +12,11 @@ import {
   useState,
   type ClipboardEvent as ReactClipboardEvent,
   type KeyboardEvent,
-  type MouseEvent,
   type MutableRefObject,
 } from 'react';
 import type { Action } from '../study/api';
 import { planBulkCopy, planBulkMove, planBulkReview, selectRange, toggleSelect } from './bulk';
+import { appearanceOf } from '../shared/appearance';
 import { Cell } from '../shared/Cell';
 import { choosePaste, writeSystemClipboard, writtenText } from './clipboard';
 import { shares, type Column } from '../study/columns';
@@ -44,6 +44,7 @@ import {
   captureProceedingSlice,
   cellCopyText,
   columnIdFromCell,
+  planClear,
   proceedingCopyText,
   type CellClipboard,
   type CopiedCause,
@@ -55,7 +56,8 @@ import { buildConsequenceCatalog, buildSheetRows, neighbourCause, type SheetCaus
 import type { TagCatalogEntry } from '../study/tags';
 import { withoutLeadingNumber } from './tree';
 import { Button, Dialog } from '../shared/ui';
-import { CauseGroupRows, placeItems, subRowContextMenu } from './sheet/CauseGroupRows';
+import { CauseGroupRows, cellKeyForColumn } from './sheet/CauseGroupRows';
+import { causeItems, consequenceItems, pasteRestName, placeItems, rightClickItems } from './sheet/row-menus';
 import {
   HEAD_WIDTH,
   hold,
@@ -63,12 +65,12 @@ import {
   NARROWEST,
   plural,
   RATING_WIDTHS,
-  STRIP_WIDTH,
   type CopiedConsequence,
   type Edits,
   type LinkedRowItem,
   type LiveCtx,
   type ParkCellTarget,
+  type RowMenu,
   type SelectedSheetCell,
   type SheetScope,
   type Stage,
@@ -134,6 +136,13 @@ type SheetBlock = Block & { section: Section } & (
     | { kind: 'cause'; group: SheetCauseGroup; causeIndex: number }
   );
 
+/** Saving what was typed before a change takes the cursor off its box. This puts it back. */
+const keepFocus = (change: () => void) => {
+  const focused = document.activeElement as HTMLElement | null;
+  change();
+  if (document.activeElement === document.body) focused?.focus();
+};
+
 export function Sheet(props: Props) {
   const { entries, index, node, deviation, setup, matrix, restored, edits } = props;
   const deviations = index.childrenOf(node.id);
@@ -178,6 +187,8 @@ export function Sheet(props: Props) {
   );
 
   const [selectedCell, setSelectedCell] = useState<SelectedSheetCell | null>(null);
+  /** The cursor is in a box that is not in a row, such as the one for a new cause. Then no cell is selected. */
+  const [otherBox, setOtherBox] = useState<{ name: string; deviationId?: string } | null>(null);
   const [editingCell, setEditingCell] = useState<string | null>(null);
   const [moveDialog, setMoveDialog] = useState<{
     scenarioId: string;
@@ -320,6 +331,20 @@ export function Sheet(props: Props) {
     [copiedCell, columns, matrix, applyCellPaste],
   );
 
+  const planClearOf = (target: SelectedSheetCell, oneLevel?: boolean) => planClear(entries, index, columns, matrix, target, oneLevel);
+  const clearCell = (target: SelectedSheetCell, oneLevel?: boolean) => {
+    const plan = planClearOf(target, oneLevel);
+    if (!plan) return;
+    if (plan.removes) {
+      // The box is about to go, and would take the cursor with it.
+      const box = tableRef.current?.querySelector<HTMLElement>(`[data-cell-box="${CSS.escape(target.cell)}"]`);
+      const boxes = [...(box?.closest('td')?.querySelectorAll<HTMLElement>('[data-cell-box]') ?? [])];
+      const next = boxes[boxes.indexOf(box!) + 1];
+      if (next) focusCellTarget(next);
+    }
+    keepFocus(() => edits.batch(plan.label, plan.actions, plan.note));
+  };
+
   const focusBeforeCutRef = useRef<(causeId: string) => void>(() => {});
   const copyFullCause = useCallback(
     (causeId: string, sourceRef: string, mode: 'copy' | 'cut') => {
@@ -329,11 +354,10 @@ export function Sheet(props: Props) {
       if (mode === 'cut') {
         setEditingCell(null);
         focusBeforeCutRef.current(causeId);
-        const focused = document.activeElement as HTMLElement | null;
-        if (ctxRef.current.edits.cutCause) ctxRef.current.edits.cutCause(causeId);
-        else ctxRef.current.edits.batch('cut cause', [{ do: 'delete', id: causeId }]);
-        // Saving what was typed before the cut takes the focus off the box again.
-        if (document.activeElement === document.body) focused?.focus();
+        keepFocus(() => {
+          if (ctxRef.current.edits.cutCause) ctxRef.current.edits.cutCause(causeId);
+          else ctxRef.current.edits.batch('cut cause', [{ do: 'delete', id: causeId }]);
+        });
       }
     },
     [holdCopy],
@@ -438,7 +462,7 @@ export function Sheet(props: Props) {
     return map;
   }, [props.parkingLot]);
 
-  const ctxRef = useRef<LiveCtx>({
+  const live: LiveCtx = {
     entries,
     index,
     edits,
@@ -457,35 +481,15 @@ export function Sheet(props: Props) {
     copiedCell,
     copyCell,
     pasteCell,
-    copiedCause,
-    copyFullCause,
-    pasteFullCause,
-    openMoveDialog,
-  });
-  ctxRef.current = {
-    entries,
-    index,
-    edits,
-    nodeId: node.id,
-    deviationId: deviation.id,
-    columns,
-    consequenceCatalog,
-    onOpenBowtie: props.onOpenBowtieFromScenario,
-    onParkCell: props.onParkCell,
-    onOpenParkingLot: props.onOpenParkingLot,
-    copiedConsequence,
-    setCopiedConsequence: copyConsequence,
-    copiedSlice,
-    copyProceeding,
-    pasteProceeding,
-    copiedCell,
-    copyCell,
-    pasteCell,
+    planClear: planClearOf,
+    clearCell,
     copiedCause,
     copyFullCause,
     pasteFullCause,
     openMoveDialog,
   };
+  const ctxRef = useRef(live);
+  ctxRef.current = live;
   const liveUsage = useMemo(() => ({ get: (id: string) => ctxRef.current.index.usage.get(id) }), []);
   const consequenceUsage = useMemo(() => ({ get: (id: string) => ctxRef.current.consequenceCatalog.usage.get(id) }), []);
 
@@ -496,14 +500,6 @@ export function Sheet(props: Props) {
     const shareByCol = new Map<string, number>();
     words.forEach((c, i) => shareByCol.set(c.id, wordShares[i]!));
     const widths = columns.map((c) => (c.type === 'risk' ? riskWidths[c.width] : `${shareByCol.get(c.id) ?? 0}%`));
-    const fixed = HEAD_WIDTH + columns.reduce((s, c) => s + (c.type === 'risk' ? riskWidths[c.width] : 0), 0);
-    let foot = 0;
-    let share = 0;
-    for (const c of columns.slice(stripColIndex, stripColIndex + 2)) {
-      if (c.type === 'risk') foot += riskWidths[c.width];
-      else share += shareByCol.get(c.id) ?? 0;
-    }
-    const forStrip = share && foot < STRIP_WIDTH ? fixed + ((STRIP_WIDTH - foot) * 100) / share : 0;
     const minCols = HEAD_WIDTH + columns.reduce((s, c) => s + (c.type === 'risk' ? riskWidths : NARROWEST)[c.width], 0);
     const stages = new Map<string, Stage>();
     for (const c of columns) {
@@ -512,8 +508,8 @@ export function Sheet(props: Props) {
         if (st) stages.set(c.id, st);
       }
     }
-    return { colWidths: widths, tableWidth: Math.ceil(Math.max(forStrip, minCols)), stageByCol: stages };
-  }, [columns, matrix.categories.length, matrix.stages, stripColIndex]);
+    return { colWidths: widths, tableWidth: minCols, stageByCol: stages };
+  }, [columns, matrix.categories.length, matrix.stages]);
 
   const lopaEntry = entries.get('setup:lopa');
   const lopaSetup = useMemo(() => setupOf(entries), [lopaEntry]);
@@ -529,17 +525,7 @@ export function Sheet(props: Props) {
   const lopaTarget = useCallback((sev: string) => lopaTargets.get(sev) ?? null, [lopaTargets]);
 
   const pills = useMemo(() => lopaPills(summarize(entries, index)), [entries, index]);
-  const [rightClick, setRightClick] = useState<{
-    x: number;
-    y: number;
-    causeId: string;
-    nodeId: string;
-    deviationId: string;
-    scenarioId: string;
-    subRef: string;
-    colId: string;
-    clickedCellKey: string | null;
-  } | null>(null);
+  const [rowMenu, setRowMenu] = useState<RowMenu | null>(null);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [anchorRow, setAnchorRow] = useState<string | null>(null);
   const [pastePlan, setPastePlan] = useState<CausePastePlan | null>(null);
@@ -556,9 +542,10 @@ export function Sheet(props: Props) {
     setSelected(new Set());
     setAnchorRow(null);
     setPastePlan(null);
-    setRightClick(null);
+    setRowMenu(null);
     if (!multi) {
       setSelectedCell(null);
+      setOtherBox(null);
       setEditingCell(null);
     }
     // Choosing a cell in another deviation keeps the ticked rows while both are on the sheet.
@@ -571,9 +558,16 @@ export function Sheet(props: Props) {
 
   const selectCell = useCallback((sel: SelectedSheetCell) => {
     setSelectedCell(sel);
+    setOtherBox(null);
     setEditingCell((prev) => (prev === sel.cell ? prev : null));
     ctxRef.current.edits.selectScenario?.(sel.scenarioId, sel.deviationId, sel.columnId, sel.nodeId);
   }, []);
+
+  const selectOther = (name: string, deviationId?: string) => {
+    setOtherBox({ name, deviationId });
+    setSelectedCell(null);
+    setEditingCell(null);
+  };
 
   const startEdit = useCallback((cell: string): boolean => {
     setEditingCell(cell);
@@ -630,13 +624,14 @@ export function Sheet(props: Props) {
       if (!table) return;
       const currentEl =
         table.querySelector<HTMLElement>(`[data-cell-box="${CSS.escape(fromCell)}"]`) ??
-        table.querySelector<HTMLElement>(`[data-cell="${CSS.escape(fromCell)}"]`);
+        table.querySelector<HTMLElement>(`[data-cell="${CSS.escape(fromCell)}"]`) ??
+        table.querySelector<HTMLElement>(`[data-track-line="${CSS.escape(fromCell.replace('track:', ''))}"]`);
       if (!currentEl) return;
 
       if (dir === 'left' || dir === 'right') {
         const targets = Array.from(
           table.querySelectorAll<HTMLElement>(
-            'tbody tr[data-scenario] [data-cell-box], tbody tr[data-scenario] select[data-cell], tbody tr[data-scenario] input[data-cell], tbody tr[data-scenario] button[data-cell]',
+            'tbody tr[data-scenario] :is([data-cell-box], select[data-cell], input[data-cell], button[data-cell], [data-track-line])',
           ),
         );
         const idx = targets.indexOf(currentEl);
@@ -767,34 +762,10 @@ export function Sheet(props: Props) {
     }
   }, []);
 
-  const openRowMenu = useCallback(
-    (
-      event: MouseEvent,
-      causeId: string,
-      targetNodeId: string,
-      devId: string,
-      scenarioId: string,
-      subRef: string,
-      colId: string,
-      clickedCellKey: string | null,
-    ) => {
-      const target = event.target as HTMLElement;
-      if (target.closest('textarea:not([readonly]), input:not([type="checkbox"]), select')) return;
-      event.preventDefault();
-      setRightClick({
-        x: event.clientX,
-        y: event.clientY,
-        causeId,
-        nodeId: targetNodeId,
-        deviationId: devId,
-        scenarioId,
-        subRef,
-        colId,
-        clickedCellKey,
-      });
-    },
-    [],
-  );
+  /** A second click on the same ⋯ closes its menu. */
+  const openRowMenu = useCallback((menu: RowMenu) => {
+    setRowMenu((was) => (was && was.part === menu.part && was.scenarioId === menu.scenarioId && menu.part !== 'cell' ? null : menu));
+  }, []);
 
   const typingState = () => {
     const active = document.activeElement as HTMLElement | null;
@@ -810,7 +781,21 @@ export function Sheet(props: Props) {
     return { active, isCleanRiskInput, inEditableText };
   };
 
+  /** The parts of a cell that have the cursor while nothing is being typed. */
+  const CELL_AT_REST = '[data-cell-box], td[data-col], select[data-cell], button[data-cell], input.level-entry';
+
   const handleSheetKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    const at = event.target as HTMLElement;
+    if (
+      (event.key === 'Delete' || event.key === 'Backspace') &&
+      !(event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) &&
+      selectedCell && tableRef.current?.contains(at) && at.matches(CELL_AT_REST) && !typingState().inEditableText
+    ) {
+      event.preventDefault();
+      // Held down, it would go on to the next safeguard and the next.
+      if (!event.repeat) clearCell(selectedCell, at.matches('input.level-entry'));
+      return;
+    }
     if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
     const key = event.key.toLowerCase();
 
@@ -979,6 +964,7 @@ export function Sheet(props: Props) {
       restored={saved(cellName)}
       tagCatalog={props.tagCatalog}
       preferredNodeId={node.id}
+      onSelectCell={() => selectOther(label)}
       onCommit={onCommit}
       onDraft={(c, t) => ctxRef.current.edits.draft(c, t)}
       onFocusText={(t) => ctxRef.current.edits.typing(null, t, cellName)}
@@ -995,6 +981,7 @@ export function Sheet(props: Props) {
         data-cell={cellName}
         aria-label={column.name}
         value={ownText(column, entry) ? val : ''}
+        onFocus={() => selectOther(column.name)}
         onChange={(e) => ctxRef.current.edits.setValue(entry.id, key, e.target.value)}
       >
         <option value="">—</option>
@@ -1048,10 +1035,27 @@ export function Sheet(props: Props) {
     ),
   };
   const hasBowtie = Boolean(props.onOpenBowtieFromScenario);
+  const showTracking = !appearanceOf(entries).hideRecTracking;
 
-  const rightClickEntry = rightClick ? groupEntryById.get(rightClick.causeId) : undefined;
-  const rightClickSubIdx =
-    rightClick && rightClickEntry ? rightClickEntry.group.rows.findIndex((r) => r.scenario.id === rightClick.scenarioId) : -1;
+  const rowMenuItems = (menu: RowMenu): MenuItem[] | null => {
+    const entry = groupEntryById.get(menu.causeId);
+    const rows = entry?.group.rows ?? [];
+    const subAt = rows.findIndex((r) => r.scenario.id === menu.scenarioId);
+    if (!entry || subAt < 0) return null;
+    const { ref } = rows[subAt]!;
+    const { causeId, scenarioId, columnId } = menu;
+    const { nodeId, deviationId } = entry;
+    const row = {
+      nodeId, deviationId, causeId, causeRef: entry.group.causeRef, causeAt: entry.causeIndex, causeCount: entry.totalCauses,
+      scenarioId, ref, subAt, subCount: rows.length, lastScenarioId: rows[rows.length - 1]!.scenario.id,
+    };
+    if (menu.part === 'cause') return causeItems(row, live);
+    if (menu.part === 'consequence') return consequenceItems(row, live);
+    const column = columns.find((c) => c.id === columnId);
+    const cell = menu.cell ?? (column ? cellKeyForColumn(causeId, scenarioId, column, mergedColIds.has(columnId)) : `${scenarioId}:detail`);
+    return rightClickItems(row, { cell, causeId, scenarioId, deviationId, nodeId, columnId, ref }, column?.name ?? columnId, live);
+  };
+  const openItems = rowMenu && rowMenuItems(rowMenu);
 
   const deviationMenuItems: MenuItem[] = [
     ...(props.onOpenMergeDuplicates ? [{ name: 'Merge rows with the same cause', run: props.onOpenMergeDuplicates }] : []),
@@ -1117,6 +1121,7 @@ export function Sheet(props: Props) {
         restored={saved(box)}
         tagCatalog={props.tagCatalog}
         preferredNodeId={sec.node.id}
+        onSelectCell={() => selectOther('New cause', sec.deviation.id)}
         onCommit={(t) => t.trim() && ctxRef.current.edits.addCause(sec.deviation.id, null, t, (s, c) => boxAfterCause(all, s, c))}
         onDraft={(c, t) => ctxRef.current.edits.draft(c, t)}
         onFocusText={(t) => ctxRef.current.edits.typing(null, t, box)}
@@ -1208,7 +1213,7 @@ export function Sheet(props: Props) {
       );
     }
     if (block.kind === 'cause') {
-      const { group, causeIndex } = block;
+      const { group } = block;
       const groupRestored =
         restored &&
         (restored.cell.startsWith(`${group.cause.id}:`) ||
@@ -1228,12 +1233,9 @@ export function Sheet(props: Props) {
           key={group.cause.id}
           group={group}
           deviationId={secDev.id}
-          causeIndex={causeIndex}
-          totalCauses={sec.groups.length}
           isSelected={selected.has(group.cause.id)}
           selectedCellId={selectedCell?.cell ?? null}
           editingCellId={editingCell}
-          hasCopiedConsequence={Boolean(copiedConsequence)}
           dragScenarioId={dragScenarioId}
           dropHint={dropHint}
           pillsByScenario={pills}
@@ -1249,6 +1251,7 @@ export function Sheet(props: Props) {
           nodeId={secNode.id}
           tagCatalog={props.tagCatalog}
           hasBowtie={hasBowtie}
+          showTracking={showTracking}
           liveUsage={liveUsage}
           consequenceUsage={consequenceUsage}
           ctxRef={ctxRef}
@@ -1258,7 +1261,7 @@ export function Sheet(props: Props) {
           onNavigateGrid={navigateGrid}
           onPointerDownScenario={onPointerDownScenario}
           onToggleRow={toggleRow}
-          onContextMenu={openRowMenu}
+          onRowMenu={openRowMenu}
         />
       );
     }
@@ -1266,14 +1269,11 @@ export function Sheet(props: Props) {
       <tbody key={block.key} data-block={block.key} className="add-cause-body" data-deviation={secDev.id}>
         <tr>
           <td className="row-select" />
-          <td className="row-head">
-            <div className="row-strip">
-              {addCauseButton(secDev.id)}
-            </div>
-          </td>
-          {columns.map((col, i) => (
-            <td key={col.id} data-label={col.name} className={i < 2 ? 'under-strip' : undefined}>
+          <td className="row-head" />
+          {columns.map((col) => (
+            <td key={col.id} data-label={col.name}>
               {col.id === 'cause' && addCauseBox(sec)}
+              {col.id === 'cause' && addCauseButton(secDev.id)}
             </td>
           ))}
         </tr>
@@ -1284,6 +1284,11 @@ export function Sheet(props: Props) {
   const selectedColName = selectedCell
     ? columns.find((c) => c.id === selectedCell.columnId)?.name ?? selectedCell.columnId
     : '';
+
+  const otherSection = otherBox?.deviationId ? sections.find((sec) => sec.deviation.id === otherBox.deviationId) : undefined;
+  const otherRef = otherSection && `${otherSection.nodeIndex + 1}.${otherSection.devIndex + 1}`;
+  const clearPlan = selectedCell && planClearOf(selectedCell);
+  const pasteDeviationId = otherBox?.deviationId ?? deviation.id;
 
   const hasClipboard = Boolean(copiedCell || copiedCause || copiedSlice || copiedConsequence);
   const showCellBar = Boolean(selectedCell || hasClipboard);
@@ -1339,81 +1344,50 @@ export function Sheet(props: Props) {
         role="toolbar"
         aria-label="Cell and scenario copy tools"
       >
+        {otherBox && (
+          <span className="cell-action-loc">
+            {otherRef && `${otherRef} · `}
+            {otherBox.name}
+          </span>
+        )}
         {!showCellBar && (
           <span className="cell-action-hint">
-            Click a cell to copy, cut, paste, or park · Double-click or press Enter to edit
+            {otherBox
+              ? otherBox.deviationId ? 'Type it here and press Enter' : ''
+              : 'Click a cell and type to replace its words · Double-click or press Enter to edit · Right-click or ⋯ for more'}
           </span>
         )}
         {selectedCell && (
           <>
             <span className="cell-action-loc">
-              {selectedCell.ref} · {selectedColName}
+              {selectedCell.ref !== '–'
+                ? `${selectedCell.ref} · ${selectedColName}`
+                : selectedCell.columnId === 'cause' ? 'New cause' : `New cause · ${selectedColName}`}
             </span>
-              <span className="cell-action-group" role="group" aria-label="Cell clipboard">
-                <Button
-                  kind="subtle"
-                  title="Copy this cell (Ctrl+C)"
-                  onClick={() => copyCell(selectedCell, 'copy')}
-                >
-                  Copy cell
-                </Button>
-                <Button
-                  kind="subtle"
-                  title="Cut this cell (Ctrl+X)"
-                  onClick={() => copyCell(selectedCell, 'cut')}
-                >
-                  Cut
-                </Button>
-                {copiedCell && (
-                  <Button
-                    kind="primary"
-                    title={`Paste ${copiedCell.columnName} (“${copiedCell.preview}”) into this cell (Ctrl+V)`}
-                    onClick={() => pasteCell(selectedCell)}
-                  >
-                    Paste
-                  </Button>
-                )}
-              </span>
-              <span className="cell-action-sep" aria-hidden="true" />
-              <span className="cell-action-group" role="group" aria-label="Cause clipboard">
-                <Button
-                  kind="subtle"
-                  title="Copy this entire cause (and all its consequences) to paste in any deviation or node"
-                  onClick={() => copyFullCause(selectedCell.causeId, selectedCell.ref, 'copy')}
-                >
-                  Copy cause
-                </Button>
-                <Button
-                  kind="subtle"
-                  title="Cut this entire cause to move it to any deviation or node"
-                  onClick={() => copyFullCause(selectedCell.causeId, selectedCell.ref, 'cut')}
-                >
-                  Cut cause
-                </Button>
-                {copiedCause && (
-                  <Button
-                    kind="primary"
-                    title={`Paste cause “${copiedCause.preview}” below ${selectedCell.ref}`}
-                    onClick={() => pasteFullCause(selectedCell.deviationId, selectedCell.causeId)}
-                  >
-                    Paste cause
-                  </Button>
-                )}
-              </span>
-              <span className="cell-action-sep" aria-hidden="true" />
-              <Button
-                kind="subtle"
-                className="cell-action-secondary"
-                title="Copy this cell together with every column to its right on this row (Ctrl+Shift+C)"
-                onClick={() => copyProceeding(selectedCell.causeId, selectedCell.scenarioId, selectedCell.columnId, selectedCell.ref)}
-              >
-                Copy cell &amp; proceeding →
+              <Button kind="subtle" title="Copy this cell (Ctrl+C)" onClick={() => copyCell(selectedCell, 'copy')}>
+                Copy cell
               </Button>
-              {copiedSlice && (
-                <Button kind="primary" onClick={() => pasteProceeding(selectedCell.causeId, selectedCell.scenarioId)}>
-                  Paste proceeding ({copiedSlice.startColumnName} →)
+              <Button kind="subtle" title="Cut this cell (Ctrl+X)" onClick={() => copyCell(selectedCell, 'cut')}>
+                Cut cell
+              </Button>
+              {copiedCell && (
+                <Button
+                  kind="primary"
+                  title={`Paste ${copiedCell.columnName} (“${copiedCell.preview}”) into this cell (Ctrl+V)`}
+                  onClick={() => pasteCell(selectedCell)}
+                >
+                  Paste cell
                 </Button>
               )}
+              <Button
+                kind="subtle"
+                title={clearPlan?.removes ? `Remove this ${clearPlan.removes} from this row (Delete)` : 'Empty this cell (Delete)'}
+                disabled={!clearPlan}
+                onMouseDown={hold}
+                onClick={() => clearCell(selectedCell)}
+              >
+                {clearPlan?.removes ? `Remove ${clearPlan.removes}` : 'Clear cell'}
+              </Button>
               {props.onParkCell && (
                 <Button
                   kind="subtle"
@@ -1430,11 +1404,25 @@ export function Sheet(props: Props) {
                   📌 Park cell
                 </Button>
               )}
+              {copiedCause && (
+                <Button
+                  kind="primary"
+                  title={`Paste cause “${copiedCause.preview}” below ${selectedCell.ref}`}
+                  onClick={() => pasteFullCause(selectedCell.deviationId, selectedCell.causeId)}
+                >
+                  Paste cause
+                </Button>
+              )}
+              {copiedSlice && (
+                <Button kind="primary" title="Ctrl+Shift+V" onClick={() => pasteProceeding(selectedCell.causeId, selectedCell.scenarioId)}>
+                  {pasteRestName(copiedSlice.startColumnName)}
+                </Button>
+              )}
             </>
           )}
           {!selectedCell && copiedCell && (
             <span className="cell-action-clip">
-              {copiedCell.mode === 'cut' ? 'Cut' : 'Copied'} {copiedCell.columnName} from {copiedCell.sourceRef}: “{copiedCell.preview}” — click a cell to paste
+              {copiedCell.mode === 'cut' ? 'Cut' : 'Copied'} {copiedCell.columnName} from {copiedCell.sourceRef}: “{copiedCell.preview}”. Click a cell to paste
             </span>
           )}
           {!selectedCell && copiedCause && (
@@ -1444,7 +1432,7 @@ export function Sheet(props: Props) {
               </span>
               <Button
                 kind="primary"
-                onClick={() => pasteFullCause(deviation.id, null)}
+                onClick={() => pasteFullCause(pasteDeviationId, null)}
               >
                 Paste cause here
               </Button>
@@ -1452,7 +1440,7 @@ export function Sheet(props: Props) {
           )}
           {!selectedCell && copiedSlice && (
             <span className="cell-action-clip">
-              Copied from {copiedSlice.sourceRef} ({copiedSlice.startColumnName} →) — select a row to paste
+              Copied {copiedSlice.sourceRef} from {copiedSlice.startColumnName} on. Click a row to paste
             </span>
           )}
           {copiedConsequence && (
@@ -1469,9 +1457,6 @@ export function Sheet(props: Props) {
                   Paste consequence into {selectedCell.ref}
                 </Button>
               )}
-              <Button kind="subtle" onClick={() => edits.copyScenario(copiedConsequence.id)}>
-                Duplicate in source cause
-              </Button>
             </>
           )}
           {hasClipboard && (
@@ -1633,28 +1618,7 @@ export function Sheet(props: Props) {
           </div>
         )}
       </div>
-      {rightClick && rightClickEntry && rightClickSubIdx >= 0 && (
-        <ContextMenu
-          x={rightClick.x}
-          y={rightClick.y}
-          items={subRowContextMenu(
-            rightClick.causeId,
-            rightClick.nodeId,
-            rightClick.deviationId,
-            rightClickEntry.causeIndex,
-            rightClickEntry.totalCauses,
-            rightClick.scenarioId,
-            rightClickSubIdx,
-            rightClickEntry.group.rows.length,
-            rightClick.subRef,
-            rightClick.colId,
-            rightClick.clickedCellKey,
-            ctxRef,
-            hasBowtie,
-          )}
-          onClose={() => setRightClick(null)}
-        />
-      )}
+      {rowMenu && openItems && <ContextMenu x={rowMenu.x} y={rowMenu.y} items={openItems} onClose={() => setRowMenu(null)} />}
       {moveDialog && (
         <Dialog
           title="Move consequence to cause"

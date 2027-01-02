@@ -2,7 +2,7 @@
 // and applies the small patch that comes back.
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, room, type Action } from '../study/api';
-import { APPEARANCE_ID, appearanceOf, applyAppearanceToDocument } from '../shared/appearance';
+import { APPEARANCE_ID, appearanceOf, applyAppearanceToDocument, setAppearanceAction } from '../shared/appearance';
 import { autoLopaValues, evaluateAutoLopa, scenariosWithChangedValues } from '../worksheets/auto-lopa';
 import type { AiSuggestion, AiTaskId } from '../connect/ai';
 import type { BowtieDiagram } from '../worksheets/bowtie';
@@ -1106,7 +1106,15 @@ export function App() {
     },
     remove: (id) => requestDelete(id),
     bulkDelete: requestBulkDelete,
-    batch: (label, actions) => { if (actions.length) { flush(); send({ do: 'batch', label, actions }, maybeAutoBringToLopa); } },
+    batch: (label, actions, note) => {
+      if (!actions.length) return;
+      flush();
+      send({ do: 'batch', label, actions }, (patch) => {
+        if (note) { setNote(note); setNoteUndo(true); }
+        maybeAutoBringToLopa(patch);
+      });
+    },
+    track: (itemId, key, value) => change((cur) => trackingAction(cur, itemId, { [key]: value })),
     pasteCauses: (plan: CausePastePlan) => {
       flush();
       const actions = plan.buildBatch();
@@ -1142,7 +1150,7 @@ export function App() {
       if (scenario) setActiveScenarioId((prev) => (prev === scenario ? prev : scenario));
       publishRoom();
     },
-  }), [draftCopy, handleAddConsequence, lopaFrom, maybeAutoBringToLopa, newCause, publishRoom, requestBulkDelete, requestDelete, run, send]);
+  }), [change, draftCopy, handleAddConsequence, lopaFrom, maybeAutoBringToLopa, newCause, publishRoom, requestBulkDelete, requestDelete, run, send]);
 
   const openPanel = (fn: () => void) => () => { flush(); fn(); };
   const goPlace = ({ view: next, registersTab: tab }: Place) => {
@@ -1161,18 +1169,31 @@ export function App() {
   const deleteItemAtCursor = () => {
     const at = (document.activeElement as HTMLElement | null)?.dataset;
     const link = entriesRef.current.get((at?.cell ?? at?.cellBox ?? '').split(':')[0]!);
-    if (link?.kind !== 'link') return setNote('Click the safeguard or recommendation to delete first.');
+    if (link?.kind !== 'link') return setNote('Click the safeguard or recommendation to remove first.');
     const what = entriesRef.current.get(link.item ?? '')?.kind === 'recommendation' ? 'recommendation' : 'safeguard';
     flush();
     send({ do: 'delete', id: link.id }, () => {
-      setNote(`Deleted the ${what} from this row.`);
+      setNote(`Removed the ${what} from this row.`);
       setNoteUndo(true);
     });
   };
 
   const worksheetCommands: Command[] = view === 'hazop'
     ? [
-        { name: 'New cause', keys: 'Ctrl+Enter', usual: true, run: () => deviation && newCause(deviation.id, null, '') },
+        {
+          name: 'Add cause below',
+          usual: true,
+          keys: 'Ctrl+Enter',
+          keywords: 'new',
+          run: () => {
+            const active = document.activeElement as HTMLElement | null;
+            const typedNewCause = active?.dataset.dirty && active.dataset.cell?.startsWith('add:cause:');
+            const { scenario, cause } = flush();
+            const cur = entriesRef.current;
+            const { causeId, scenarioId } = resolveActiveRowTarget(cur, buildIndex(cur), scenario, cause);
+            if (deviation && !typedNewCause) newCause(deviation.id, causeId ?? scenarioId, '');
+          },
+        },
         {
           name: 'Add consequence',
           usual: true,
@@ -1184,7 +1205,8 @@ export function App() {
             if (causeId) handleAddConsequence(causeId, scenarioId);
           },
         },
-        { name: 'Copy cause', keys: 'Ctrl+D', run: () => onActiveCause((id) => ({ do: 'copyCause', id })) },
+        { name: 'Duplicate cause', keys: 'Ctrl+D', keywords: 'copy', run: () => onActiveCause((id) => ({ do: 'copyCause', id })) },
+        { name: 'Duplicate consequence', keywords: 'copy', run: () => onActiveScenario((id) => ({ do: 'copyScenario', id })) },
         {
           name: 'Delete cause',
           keys: 'Ctrl+Shift+Delete',
@@ -1193,6 +1215,15 @@ export function App() {
             const cur = entriesRef.current;
             const { causeId } = resolveActiveRowTarget(cur, buildIndex(cur), scenario, cause);
             if (causeId) requestDelete(causeId);
+          },
+        },
+        {
+          name: 'Delete consequence',
+          run: () => {
+            const { scenario, cause } = flush();
+            const cur = entriesRef.current;
+            const { scenarioId } = resolveActiveRowTarget(cur, buildIndex(cur), scenario, cause);
+            if (scenarioId) requestDelete(scenarioId);
           },
         },
         { name: 'Move cause up', keys: 'Alt+Up', run: () => onActiveCause((id) => ({ do: 'move', id, by: -1 })) },
@@ -1208,6 +1239,11 @@ export function App() {
           })),
         },
         { ...DELETE_ITEM, run: deleteItemAtCursor },
+        {
+          name: 'Show or hide owner and due date on the sheet',
+          keywords: 'recommendation status tracking line',
+          run: () => send(setAppearanceAction({ ...appearance, hideRecTracking: !appearance.hideRecTracking })),
+        },
         { name: 'Delete this deviation', run: () => deviation && requestDelete(deviation.id) },
         { name: 'Delete this node', run: () => node && requestDelete(node.id) },
       ]
@@ -1275,7 +1311,9 @@ export function App() {
       'ctrl+shift+s': 'Export study file', 'ctrl+l': 'Go to LOPA',
     };
     const HAZOP_KEYS: Record<string, string> = {
-      'ctrl+d': 'Copy cause',
+      'ctrl+enter': 'Add cause below',
+      'ctrl+shift+enter': 'Add consequence',
+      'ctrl+d': 'Duplicate cause',
       'ctrl+shift+delete': 'Delete cause',
       'alt+arrowup': 'Move cause up',
       'alt+arrowdown': 'Move cause down',
@@ -1300,20 +1338,7 @@ export function App() {
         return run_(key === 'y' || event.shiftKey ? 'Redo' : 'Undo');
       }
       if (view !== 'hazop') return;
-      if (event.ctrlKey && event.shiftKey && key === 'enter') {
-        event.preventDefault();
-        const { scenario, cause } = flush();
-        const cur = entriesRef.current;
-        const { causeId, scenarioId } = resolveActiveRowTarget(cur, buildIndex(cur), scenario, cause);
-        if (causeId) handleAddConsequence(causeId, scenarioId);
-      } else if (event.ctrlKey && key === 'enter') {
-        event.preventDefault();
-        const typedNewCause = active?.dataset.dirty && active.dataset.cell?.startsWith('add:cause:');
-        const { scenario, cause } = flush();
-        const cur = entriesRef.current;
-        const { causeId, scenarioId } = resolveActiveRowTarget(cur, buildIndex(cur), scenario, cause);
-        if (deviation && !typedNewCause) newCause(deviation.id, causeId ?? scenarioId, '');
-      } else if (HAZOP_KEYS[chord]) run_(HAZOP_KEYS[chord]!);
+      if (HAZOP_KEYS[chord]) run_(HAZOP_KEYS[chord]!);
       else if (event.altKey && (key === 'pagedown' || key === 'pageup')) {
         event.preventDefault();
         const next = deviations[deviations.indexOf(deviation!) + (key === 'pagedown' ? 1 : -1)];
