@@ -7,14 +7,15 @@ import { discussing, normalizeSelectedFieldId, parseLiveEdit } from './projector
 export type TypingRef = MutableRefObject<{ scenario: string | null; cell: string | null; text: string }>;
 
 const VIEW_LABELS: Record<string, string> = {
-  projects: 'Projects',
+  prep: 'Prep',
+  projects: 'Project',
   hazop: 'HAZOP',
   lopa: 'LOPA',
-  pid: 'P&ID Studio',
+  pid: 'P&ID',
   checklists: 'Checklists',
-  bowtie: 'BowTie',
+  bowtie: 'Bowtie',
   methodologies: 'Methods',
-  registers: 'Registers',
+  registers: 'Recommendations',
   revalidation: 'Revalidation',
   cmms: 'CMMS',
   quality: 'Quality',

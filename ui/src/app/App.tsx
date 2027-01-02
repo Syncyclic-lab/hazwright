@@ -1,12 +1,14 @@
 // Holds the screen's copy of the study, sends each action to Rust,
 // and applies the small patch that comes back.
-import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, room, type Action } from '../study/api';
 import { APPEARANCE_ID, appearanceOf, applyAppearanceToDocument } from '../shared/appearance';
 import { autoLopaValues, evaluateAutoLopa, scenariosWithChangedValues } from '../worksheets/auto-lopa';
 import type { AiSuggestion, AiTaskId } from '../connect/ai';
 import type { BowtieDiagram } from '../worksheets/bowtie';
 import { Commands, type Command } from './Commands';
+import { command, DELETE_ITEM, PLACES, placeCommand, setupCommand } from './command-catalog';
+import { FloatingNote } from './FloatingNote';
 import { useDensity } from '../shared/density';
 import { DropHint, useFileDrop } from '../shared/drop';
 import { fit } from '../shared/fit';
@@ -35,10 +37,11 @@ import { matrixOf } from '../study/risk';
 import { lopaPills } from '../worksheets/row';
 import { latestEvery, replaces, typedText } from './saving';
 import {
-  addParkingLotItem, getActiveSession, promoteParkingLotItem, serializeSessionLog, sessionsOf,
+  addParkingLotItem, endActiveSession, getActiveSession, promoteParkingLotItem, serializeSessionLog, sessionsOf,
   type ParkingLotItem, type SessionLogData,
 } from '../study/session-log';
 import { SessionStampBar } from './SessionStampBar';
+import { PrepScreen } from '../prep/PrepScreen';
 import { Setup, TABS } from '../prep/Setup';
 import { pasteCauseNote, type CellClipboard, type CopiedCause, type ProceedingSlice } from '../worksheets/scenario-copy';
 import { Sheet, type CopiedConsequence, type Edits, type ParkCellTarget, type SheetScope } from '../worksheets/Sheet';
@@ -53,7 +56,7 @@ import { type TagCatalogEntry } from '../study/tags';
 import { Button, Message } from '../shared/ui';
 import { Welcome } from './Welcome';
 import {
-  KeysPopover, LazyAiAssistant, LazyBowtieScreen, LazyChecklistsScreen, LazyCmmsScreen,
+  LazyAiAssistant, LazyBowtieScreen, LazyChecklistsScreen, LazyCmmsScreen,
   LazyDailyWrapUp, LazyFindReplace, LazyImport, LazyMethodologyScreen, LazyPidStudioScreen,
   LazyProjectsScreen, LazyPsiDrawer, LazyQualityScreen, LazyQuickParkingLot, LazyRegistersScreen,
   LazyRevalidationScreen, type SectionName,
@@ -66,7 +69,7 @@ import { useRoomSync } from '../room/useRoomSync';
 import { applyAiSuggestion } from './apply-ai-suggestion';
 import { EncryptCopyDialog, PromoteDialog, UnlockDialog, type PromoteTarget, type UnlockState } from './dialogs';
 import { createPhaFromPin } from './pha-from-pin';
-import { GO_TO_SPECS, HEADER_MODULES, primaryViewForMode, TOOL_ITEMS, type View } from './places';
+import { BAR_PLACES, primaryViewForMode, TOOL_PLACES, type Place, type View } from './places';
 import { DeleteDialog } from '../worksheets/DeleteDialog';
 import { planBulkDeletion, planDelete, type DeletePlan } from '../worksheets/delete-plan';
 import { MergeDuplicatesDialog, type MergeScope } from '../worksheets/MergeDuplicatesDialog';
@@ -118,16 +121,22 @@ export function App() {
   const [promote, setPromote] = useState<PromoteTarget | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<(DeletePlan & { onDone?: () => void }) | null>(null);
   const [mergeDialog, setMergeDialog] = useState<MergeScope | null>(null);
-  const [registersTab, setRegistersTab] = useState<RegisterTab>('recommendations');
+  /** Which register to open, and a count, so that asking again goes back to it. */
+  const [registers, setRegisters] = useState<{ tab: RegisterTab; asked: number }>({ tab: 'recommendations', asked: 0 });
   const [sessionStartReq, setSessionStartReq] = useState(0);
   const [setupTab, setSetupTab] = useState<string>();
   const [error, setError] = useState('');
   const [damagedStudy, setDamagedStudy] = useState<{ path: string; passphrase?: string } | null>(null);
   const [recovering, setRecovering] = useState(false);
-  const [note, setNote] = useState('');
-  const [noteUndo, setNoteUndo] = useState(false);
-  const recoveryNoteRef = useRef('');
-  const historyNoteRef = useRef('');
+  /** The note that floats at the bottom and goes by itself. `undoes` is the study its Undo button belongs to. */
+  const [note, setFloating] = useState<{ text: string; n: number; undoes: Entries | null }>({ text: '', n: 0, undoes: null });
+  const setNote = useCallback((text: string) => setFloating((cur) => ({ text, n: cur.n + 1, undoes: null })), []);
+  const setNoteUndo = useCallback(
+    (offered: boolean) => setFloating((cur) => ({ ...cur, undoes: offered ? studyRef.current?.entries ?? null : null })), [],
+  );
+  /** What was found on opening the study, and the words brought back after a crash. These stay until closed. */
+  const [openNotice, setOpenNotice] = useState('');
+  const [recovered, setRecovered] = useState('');
   const [unsaved, setUnsaved] = useState<Unsaved[]>([]);
   const [density, switchDensity] = useDensity();
   const [activeScenarioId, setActiveScenarioId] = useState<string | null>(null);
@@ -285,29 +294,15 @@ export function App() {
     [receive],
   );
 
-  const clearTransientNotice = useCallback(() => {
-    const rec = recoveryNoteRef.current;
-    const hist = historyNoteRef.current;
-    if (!rec && !hist) return;
-    recoveryNoteRef.current = '';
-    historyNoteRef.current = '';
-    setNote((cur) => {
-      let next = cur;
-      if (rec) next = next === rec ? '' : next.replace(rec, '').trim();
-      if (hist && next === hist) next = '';
-      return next;
-    });
-  }, []);
-
   const send = useCallback(
     (action: Action, after?: (patch: Patch) => void) => {
       setRestored(null);
-      clearTransientNotice();
+      setRecovered('');
       draftCopy.cancel();
       typing.current = { scenario: typing.current.scenario, cell: null, text: '' };
       run(() => applyInQueue(action, after));
     },
-    [applyInQueue, clearTransientNotice, draftCopy, run],
+    [applyInQueue, draftCopy, run],
   );
 
   /** Builds the action when its turn comes, from the study as it is then, so two quick changes both stay. */
@@ -318,11 +313,11 @@ export function App() {
       run(async () => {
         const action = build(studyRef.current?.entries ?? entriesRef.current);
         if (!action) return;
-        clearTransientNotice();
+        setRecovered('');
         await applyInQueue(action, after);
       });
     },
-    [applyInQueue, clearTransientNotice, draftCopy, run],
+    [applyInQueue, draftCopy, run],
   );
 
   const updateSection = useCallback(
@@ -333,14 +328,6 @@ export function App() {
       }, after),
     [change],
   );
-
-  // Before the new screen is painted, so that it does not jump up as the message goes.
-  useLayoutEffect(() => {
-    const hist = historyNoteRef.current;
-    if (!hist) return;
-    historyNoteRef.current = '';
-    setNote((cur) => (cur === hist ? '' : cur));
-  }, [view]);
 
   const saveSection = useCallback((section: SectionName, json: string) => send({ do: 'setSection', section, json }), [send]);
 
@@ -365,8 +352,10 @@ export function App() {
     setCopiedSlice(null);
     setCopiedCell(null);
     setCopiedCause(null);
-    setNoteUndo(false);
-  }, []);
+    setNote('');
+    setOpenNotice('');
+    setRecovered('');
+  }, [setNote]);
 
   const show = useCallback(
     (opened: Opened) => {
@@ -397,10 +386,8 @@ export function App() {
       setView(where?.kind === 'lopa' ? 'lopa' : where ? 'hazop' : primaryViewForMode(projectOf(map).studyMode));
       setSheetId(where?.kind === 'lopa' ? where.id : '');
       resetTransient();
-      const recovered = where && draft?.text ? `Recovered what you were typing: “${draft.text}”. Press Enter to keep it.` : '';
-      recoveryNoteRef.current = recovered;
-      setNote([opened.notice, recovered].filter(Boolean).join(' '));
-      setNoteUndo(false);
+      setOpenNotice(opened.notice ?? '');
+      setRecovered(where && draft?.text ? `Recovered what you were typing: “${draft.text}”. Press Enter to keep it.` : '');
       const firstDev = idx.nodes[0] ? idx.childrenOf(idx.nodes[0].id)[0] : undefined;
       const firstDevHasCauses = firstDev ? causeGroups(idx, firstDev.id).length > 0 : false;
       focusNext.current = where && draft ? draft.cell : firstDev && !firstDevHasCauses ? `add:cause:${firstDev.id}` : null;
@@ -743,13 +730,9 @@ export function App() {
       const label = way === 'undo' ? studyRef.current?.undo : studyRef.current?.redo;
       const patch = await (way === 'undo' ? api.undo() : api.redo());
       receive(patch);
-      if (way === 'undo') setNoteUndo(false);
       if (patch.changes.length > 0 && label) {
-        const msg = way === 'undo' ? `Undid: ${label}` : `Redid: ${label}`;
-        recoveryNoteRef.current = '';
-        historyNoteRef.current = msg;
-        setNote(msg);
-        setNoteUndo(false);
+        setRecovered('');
+        setNote(`${way === 'undo' ? 'Undid' : 'Redid'}: ${label}`);
       }
       focusNext.current = cell;
     });
@@ -843,7 +826,7 @@ export function App() {
     if (cur) remember(cur.path, tally(cur.entries, buildIndex(cur.entries)));
     studyRef.current = null;
     entriesRef.current = EMPTY_MAP;
-    setNote(''); setError(''); setDamagedStudy(null); resetTransient(); setStudy(null);
+    setError(''); setDamagedStudy(null); resetTransient(); setStudy(null);
   }));
   const importPha = () => whenClean(() => setImporting(true));
   const newStudy = () => whenClean(() => setChoosing(true));
@@ -1039,7 +1022,6 @@ export function App() {
           setNote(
             `Auto-brought to LOPA: ${match.eventName}${match.frequency ? ` (${match.frequency}/yr)` : ''}`,
           );
-          setNoteUndo(false);
         });
       }
     },
@@ -1164,15 +1146,31 @@ export function App() {
   }), [draftCopy, handleAddConsequence, lopaFrom, maybeAutoBringToLopa, newCause, publishRoom, requestBulkDelete, requestDelete, run, send]);
 
   const openPanel = (fn: () => void) => () => { flush(); fn(); };
-  const cmd = (group: Command['group'], name: string, run: () => void, keys?: string, keywords?: string, note?: Command['note']): Command => ({
-    group, name, keys, keywords, note, run,
-  });
+  const goPlace = ({ view: next, registersTab: tab }: Place) => {
+    if (tab) setRegisters((cur) => ({ tab, asked: cur.asked + 1 }));
+    goView(next);
+  };
+  const startSession = () => setSessionStartReq((n) => n + 1);
+
+  /** Takes the safeguard or recommendation the cursor is in off its row. */
+  const deleteItemAtCursor = () => {
+    const at = (document.activeElement as HTMLElement | null)?.dataset;
+    const link = entriesRef.current.get((at?.cell ?? at?.cellBox ?? '').split(':')[0]!);
+    if (link?.kind !== 'link') return setNote('Click the safeguard or recommendation to delete first.');
+    const what = entriesRef.current.get(link.item ?? '')?.kind === 'recommendation' ? 'recommendation' : 'safeguard';
+    flush();
+    send({ do: 'delete', id: link.id }, () => {
+      setNote(`Deleted the ${what} from this row.`);
+      setNoteUndo(true);
+    });
+  };
 
   const worksheetCommands: Command[] = view === 'hazop'
     ? [
-        { name: 'New cause', keys: 'Ctrl+Enter', run: () => deviation && newCause(deviation.id, null, '') },
+        { name: 'New cause', keys: 'Ctrl+Enter', usual: true, run: () => deviation && newCause(deviation.id, null, '') },
         {
           name: 'Add consequence',
+          usual: true,
           keys: 'Ctrl+Shift+Enter',
           run: () => {
             const { scenario, cause } = flush();
@@ -1214,6 +1212,7 @@ export function App() {
             if (added) { setDeviationId(added.id); focusNext.current = `${added.id}:text`; }
           })),
         },
+        { ...DELETE_ITEM, run: deleteItemAtCursor },
         { name: 'Delete this deviation', run: () => deviation && requestDelete(deviation.id) },
         { name: 'Delete this node', run: () => node && requestDelete(node.id) },
       ]
@@ -1221,73 +1220,64 @@ export function App() {
 
   const commands: Command[] = study
     ? [
-        ...GO_TO_SPECS.map((s) =>
-          cmd(
-            'Go to',
-            s.name,
-            () => {
-              if (s.registersTab) setRegistersTab(s.registersTab);
-              goView(s.view);
-            },
-            s.keys,
-            s.keywords,
-          ),
-        ),
-        ...index.nodes.map((n) => cmd('Go to', `Go to node: ${n.text}`, () => goNode(n.id))),
-        ...sheets.map(({ sheet, verdict }, i): Command => cmd(
-          'Go to',
-          `Go to LOPA sheet ${i + 1}: ${sheet.text}`,
-          () => { goView('lopa'); setSheetId(sheet.id); },
-          undefined,
-          undefined,
-          verdict.state === 'met' ? { text: 'Target met', tone: 'good' }
+        ...PLACES.map((place) => placeCommand(place, () => goPlace(place))),
+        ...index.nodes.map((n): Command => ({
+          group: 'Go to', name: `Go to node: ${n.text}`, searchOnly: true, run: () => goNode(n.id),
+        })),
+        ...sheets.map(({ sheet, verdict }, i): Command => ({
+          group: 'Go to',
+          name: `Go to LOPA sheet ${i + 1}: ${sheet.text}`,
+          searchOnly: true,
+          run: () => { goView('lopa'); setSheetId(sheet.id); },
+          note: verdict.state === 'met' ? { text: 'Target met', tone: 'good' }
             : verdict.state === 'check' ? { text: 'Check independence', tone: 'bad' }
               : verdict.state === 'short' ? { text: `Gap ${formatNumber(verdict.factor)}×`, tone: 'bad' }
                 : { text: 'Not finished', tone: 'plain' },
-        )),
+        })),
         ...index.nodes.flatMap((n) => index.childrenOf(n.id).map((d): Command => ({
           group: 'Go to', name: `Go to deviation: ${n.text}, ${d.text}`, searchOnly: true, run: () => goDeviation(d.id, n.id),
         }))),
         ...worksheetCommands.map((c): Command => ({ ...c, group: 'Edit' })),
         ...(view !== 'hazop'
-          ? [
-              cmd(
-                'Go to',
-                'View all deviations (whole workbook)',
-                () => {
+          ? ([
+              {
+                group: 'Go to',
+                name: 'View all deviations (whole workbook)',
+                keywords: 'all deviations workbook sheet nodes combine',
+                searchOnly: true,
+                run: () => {
                   goView('hazop');
                   setSheetScope('study');
                 },
-                undefined,
-                'all deviations workbook sheet nodes combine',
-              ),
-              cmd('Edit', 'Merge rows with the same cause', openMergeDuplicates, undefined, 'dedupe duplicate combine subrows sub-rows'),
-            ]
+              },
+              { group: 'Edit', name: 'Merge rows with the same cause', keywords: 'dedupe duplicate combine subrows sub-rows', run: openMergeDuplicates },
+            ] satisfies Command[])
           : []),
-        cmd('Edit', 'Find in study', openPanel(() => setFindOpen('find')), 'Ctrl+F', 'search locate'),
-        cmd('Edit', 'Find and replace', openPanel(() => setFindOpen('replace')), 'Ctrl+H', 'search substitute reword'),
-        cmd('Edit', 'Undo', () => history('undo'), 'Ctrl+Z'),
-        cmd('Edit', 'Redo', () => history('redo'), 'Ctrl+Y'),
-        cmd('Edit', 'New node', () => newNode()),
-        cmd('Edit', 'New LOPA sheet', newLopa),
-        cmd('Workshop and projector', 'Open AI Assistant', openPanel(() => setAiOpen((o) => !o)), 'Ctrl+Shift+A', 'ai ollama claude openai gemini local llm suggest brainstorm'),
-        cmd('Workshop and projector', 'Quick parking lot', openPanel(() => setQuickParkingOpen(true)), 'Ctrl+Shift+N', 'note question follow up issue'),
-        cmd('Workshop and projector', 'Toggle Parking lot drawer', openPanel(() => setPsiDrawerOpen((o) => !o)), 'Ctrl+Shift+Q', 'psi gap parking lot assumption redline drawer'),
-        cmd('Workshop and projector', 'Daily summary', openPanel(() => setWrapUpOpen(true)), undefined, '4:30 pm wrap up daily summary brief plant manager email attendance'),
-        cmd('Workshop and projector', roomOpen ? 'Close Room view' : 'Open Room view', toggleRoom, undefined, 'projector'),
-        cmd('Workshop and projector', 'Freeze or unfreeze the Room view', () => room.toggleFreeze(), 'Ctrl+Shift+P'),
-        cmd('Workshop and projector', 'Switch row spacing: compact or comfortable', switchDensity, 'Ctrl+Shift+D', 'density'),
-        ...TABS.map((tab) => cmd('Study setup', `Study setup: ${tab.name}`, () => openSetup(tab.id))),
-        cmd('File', 'Export study file', saveCopy, 'Ctrl+Shift+S', 'save a copy clean send backup without undo history', { text: 'Leaves out undo history', tone: 'plain' }),
-        cmd('File', 'Export encrypted copy…', startEncryptCopy, undefined, 'sqlcipher encrypt passphrase itar security backup', { text: 'SQLCipher encrypted', tone: 'plain' }),
-        cmd('File', 'Open a study', openStudy),
-        cmd('File', 'New study', newStudy),
-        cmd('File', 'Import an existing PHA', runImportPha),
-        cmd('File', 'Go to start screen', closeStudy),
+        command('newLopa', newLopa, view),
+        command('newNode', () => newNode(), view),
+        command('find', openPanel(() => setFindOpen('find')), view),
+        command('replace', openPanel(() => setFindOpen('replace')), view),
+        command('undo', () => history('undo'), view),
+        command('redo', () => history('redo'), view),
+        activeSession
+          ? command('endSession', () => { flush(); handleSessionsChange(endActiveSession(sessionsData)); setNote(`Ended session: ${activeSession.label}`); }, view)
+          : command('startSession', openPanel(startSession), view),
+        command('parkingLot', openPanel(() => setQuickParkingOpen(true)), view),
+        command('parkingDrawer', openPanel(() => setPsiDrawerOpen((o) => !o)), view),
+        command('dailySummary', openPanel(() => setWrapUpOpen(true)), view),
+        { ...command('room', toggleRoom, view), name: roomOpen ? 'Close Room view' : 'Open Room view' },
+        command('freeze', () => room.toggleFreeze(), view),
+        command('ai', openPanel(() => setAiOpen((o) => !o)), view),
+        command('density', switchDensity, view),
+        ...TABS.map((tab) => setupCommand(tab, () => openSetup(tab.id))),
+        command('exportStudy', saveCopy, view),
+        command('exportEncrypted', startEncryptCopy, view),
+        command('openStudy', openStudy, view),
+        command('newStudy', newStudy, view),
+        command('importPha', importPha, view),
+        command('startScreen', closeStudy, view),
       ]
     : [];
-
-  function runImportPha() { importPha(); }
 
   useEffect(() => {
     const GLOBAL_KEYS: Record<string, string> = {
@@ -1411,7 +1401,8 @@ export function App() {
         onOpen: () => goView('quality'),
       }
     : undefined;
-  const activeTool = TOOL_ITEMS.find((t) => t.view === view);
+  // The registers screen is called Recommendations, which has its own button in the bar.
+  const toolOpen = view !== 'registers' && TOOL_PLACES.some((t) => t.view === view);
 
   const selectNodeWithFirstDev = (id: string) => {
     setNodeId(id);
@@ -1439,7 +1430,7 @@ export function App() {
     <div className="app">
       <header className="bar">
         <strong>Hazwright</strong>
-        <span title={study.path}>{study.title}</span>
+        <span title={`${study.title}\n${study.path}`}>{study.title}</span>
         <Menu
           label="File"
           items={[
@@ -1454,29 +1445,16 @@ export function App() {
           <Button kind="subtle" disabled={!study.redo} title={study.redo ?? ''} onClick={() => history('redo')}>Redo</Button>
         </span>
         <span className="group views">
-          {HEADER_MODULES.map((m) => (!m.key || modules[m.key]) && (
-            <Button key={m.view} kind="subtle" aria-current={view === m.view || undefined} onClick={() => goView(m.view)}>{m.label}</Button>
+          {BAR_PLACES.map((place) => (!place.module || modules[place.module]) && (
+            <Button key={place.view} kind="subtle" aria-current={view === place.view || undefined} onClick={() => goPlace(place)}>{place.name}</Button>
           ))}
           <Button kind="subtle" aria-current={view === 'setup' || undefined} onClick={() => openSetup(view === 'lopa' ? 'lopa' : undefined)}>Study setup</Button>
         </span>
-        <span className={activeTool ? 'tools-menu is-active' : 'tools-menu'}>
-          <Menu
-            label={activeTool ? `Tools: ${activeTool.shortLabel}` : 'Tools'}
-            name="Tools"
-            items={[
-              ...TOOL_ITEMS.map((item) => ({
-                name: item.label,
-                run: () => {
-                  if (item.registersTab) setRegistersTab(item.registersTab);
-                  goView(item.view);
-                },
-              })),
-            ]}
-          />
+        <span className={toolOpen ? 'tools-menu is-active' : 'tools-menu'}>
+          <Menu label="Tools" items={TOOL_PLACES.map((place) => ({ name: place.name, run: () => goPlace(place) }))} />
         </span>
         <Button kind="subtle" aria-pressed={aiOpen} title="AI Assistant (Ctrl+Shift+A)" onClick={() => setAiOpen((o) => !o)}>AI</Button>
-        <KeysPopover />
-        <Button title="Commands (Ctrl+K)" onClick={() => setCommandsOpen(true)}>Commands</Button>
+        <Button title="Commands (Ctrl+K)" onMouseDown={(e) => e.preventDefault()} onClick={() => setCommandsOpen(true)}>Commands</Button>
         <Button
           kind="primary"
           className="room-btn"
@@ -1499,17 +1477,8 @@ export function App() {
       {/* Over the drawing, not above it: a message that comes or goes must not move the page being marked up. */}
       <div className={view === 'pid' ? 'messages is-over' : 'messages'}>
         {damagedErrorBanner ?? (error && <Message kind="error" text={error} onClose={clearError} />)}
-        {note && (
-          noteUndo && study.undo ? (
-            <div className="message info" role="status">
-              <p>{note}</p>
-              <Button kind="primary" onClick={() => { setNote(''); setNoteUndo(false); history('undo'); }}>Undo</Button>
-              <Button kind="subtle" aria-label="Close message" onClick={() => { setNote(''); setNoteUndo(false); }}>✕</Button>
-            </div>
-          ) : (
-            <Message kind="info" text={note} onClose={() => { setNote(''); setNoteUndo(false); }} />
-          )
-        )}
+        {openNotice && <Message kind="info" text={openNotice} onClose={() => setOpenNotice('')} />}
+        {recovered && <Message kind="info" text={recovered} onClose={() => setRecovered('')} />}
         {unsaved.map((entry, i) => (
           <div className="unsaved" role="alert" key={i}>
             <p><strong>Not saved:</strong> “{entry.words}”<small>{entry.reason}</small></p>
@@ -1519,7 +1488,9 @@ export function App() {
         ))}
       </div>
       {view === 'setup' ? (
-        <Setup first={setupTab} entries={study.entries} send={send} change={change} files={files} onOpenPidStudio={() => goView('pid')} />
+        <Setup first={setupTab} entries={study.entries} send={send} change={change} files={files} />
+      ) : view === 'prep' ? (
+        <PrepScreen entries={study.entries} send={send} change={change} onOpenPidStudio={() => goView('pid')} />
       ) : view === 'report' ? (
         <ReportScreen entries={study.entries} title={study.title} send={send} onExportStudy={saveCopy} onOpenQuality={() => goView('quality')}
           qualityNote={audit && audit.counts.error + audit.counts.warning > 0 ? qualitySummaryText(audit.counts).replace(/^Quality:\s*/i, '') : undefined} />
@@ -1588,7 +1559,11 @@ export function App() {
               config={projectConfig} entries={study.entries} index={index}
               baseCounts={{ hazop: index.nodes.length, lopa: sheets.length, pid: pidData.documents.length, quality: audit ? audit.counts.error + audit.counts.warning : 0 }}
               currentStudyPath={study.path} onUpdate={(build) => updateSection('project', build)}
-              onOpenModule={(mod) => goView(mod === 'bowties' ? 'bowtie' : mod === 'governance' ? 'pid' : mod)}
+              onOpenModule={(mod) => {
+                const place = BAR_PLACES.find((p) => p.module === mod);
+                if (place) goPlace(place);
+                else goView(mod === 'bowties' ? 'bowtie' : mod === 'governance' ? 'pid' : mod);
+              }}
               onOpenStudy={openFile} onCreateStudy={newStudy} onPickLinkedFile={handlePickLinkedFile}
             />
           ) : view === 'pid' ? (
@@ -1638,9 +1613,9 @@ export function App() {
             <LazyMethodologyScreen entries={study.entries} onUpdate={(build) => updateSection('methodologies', build)} />
           ) : view === 'registers' ? (
             <LazyRegistersScreen
-              key={registersTab}
+              key={`${registers.tab} ${registers.asked}`}
               entries={study.entries}
-              initialTab={registersTab}
+              initialTab={registers.tab}
               index={index}
               pidState={pidData}
               studyTitle={study.title}
@@ -1681,6 +1656,12 @@ export function App() {
           )}
         </Suspense>
       )}
+      {note.text && (
+        <FloatingNote
+          key={note.n} text={note.text} rest={view === 'pid' ? 96 : 38} onClose={() => setNote('')}
+          onUndo={note.undoes === study.entries && study.undo ? () => { setNote(''); history('undo'); } : undefined}
+        />
+      )}
       {commandsOpen && <Commands commands={commands} onClose={() => setCommandsOpen(false)} />}
       <Suspense fallback={null}>
         {findOpen && (
@@ -1718,7 +1699,6 @@ export function App() {
               );
               setParkCellTarget(null);
               setNote(linked ? `Parked item linked to ${linked.label}.` : 'Added item to Parking lot.');
-              setNoteUndo(false);
             }}
             onClose={() => { setQuickParkingOpen(false); setParkCellTarget(null); }}
           />
@@ -1771,7 +1751,7 @@ export function App() {
         sessionCount={sessionsData.sessions.length}
         parkingCount={parkingCount}
         psiCount={psiCount}
-        onStartSession={() => setSessionStartReq((n) => n + 1)}
+        onStartSession={startSession}
         onOpenWrapUp={() => setWrapUpOpen(true)}
         onOpenPsi={() => setPsiDrawerOpen((o) => !o)}
       />

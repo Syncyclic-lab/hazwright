@@ -106,7 +106,31 @@
     text-align: center;
     color: var(--hw-ink-2);
   }
+  // The keys worth knowing, in place of the list.
+  .keys-popover {
+    max-height: min(440px, 55vh);
+    overflow: auto;
+    padding: $spacing-03 $spacing-05;
+
+    > div {
+      display: grid;
+      grid-template-columns: 160px minmax(0, 1fr);
+      gap: $spacing-04;
+      padding: $spacing-02 0;
+    }
+    dt {
+      font-weight: 600;
+    }
+    dd {
+      margin: 0;
+      color: var(--hw-ink-2);
+    }
+  }
   footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: $spacing-04;
     padding: $spacing-02 $spacing-05;
     border-top: 1px solid var(--hw-stroke);
     font-size: 12px;

@@ -84,7 +84,7 @@ export function MethodologyScreen({ entries, data: dataProp, onEdit }: Methodolo
       <main className="meth-main">
         {!a ? (
           <section className="meth-empty-state">
-            <h1>Non-HAZOP Risk Assessments</h1>
+            <h1>Methods</h1>
             <p>Run Task-Based Risk Assessments (TRA/JSA), What-If, FMEA, SWIFT, or build your own custom risk methodology — all using your study&apos;s Risk Matrix.</p>
             <div className="meth-starter-grid">
               {STANDARD_METHODOLOGIES.map((m) => (

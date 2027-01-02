@@ -1,4 +1,4 @@
-import { lazy, useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
+import { lazy, useMemo, type ComponentType } from 'react';
 import type { Action } from '../study/api';
 import type { BowtieDiagram } from '../worksheets/bowtie';
 import type { ChecklistQuestion } from '../checklists/checklists';
@@ -13,7 +13,6 @@ import {
   type ProjectConfig,
 } from '../prep/projects';
 import type { StudyRecord } from '../study/model';
-import { Button } from '../shared/ui';
 
 export type SectionName = Extract<Action, { do: 'setSection' }>['section'];
 
@@ -200,66 +199,3 @@ export const LazyProjectsScreen = lazy(async () => {
     },
   };
 });
-
-const KEY_HELP = [
-  ['Enter', 'Save and move on'],
-  ['Ctrl+Enter', 'New cause'],
-  ['Down, then Enter', 'Reuse wording'],
-  ['Ctrl+Z, Ctrl+Y', 'Undo, redo'],
-  ['Ctrl+D', 'Copy cause'],
-  ['Ctrl+E', 'Shared words: all rows or one'],
-  ['Ctrl+F, Ctrl+H', 'Find, replace'],
-  ['Ctrl+Shift+N', 'Quick parking lot'],
-  ['Ctrl+Shift+Q', 'PSI / Parking Lot drawer'],
-  ['Ctrl+Shift+A', 'AI Assistant'],
-  ['Ctrl+Shift+D', 'Row spacing'],
-  ['Ctrl+Shift+P', 'Freeze Room view'],
-  ['Ctrl+K', 'Any command'],
-];
-
-export function KeysPopover() {
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (e: globalThis.MouseEvent) => {
-      if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKeyDown = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('mousedown', onPointerDown, true);
-    document.addEventListener('keydown', onKeyDown, true);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown, true);
-      document.removeEventListener('keydown', onKeyDown, true);
-    };
-  }, [open]);
-
-  return (
-    <div ref={box} className="keys">
-      <Button
-        kind="subtle"
-        className="keys-trigger"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-      >
-        Keys
-      </Button>
-      {open && (
-        <div className="keys-popover" role="dialog" aria-label="Keyboard shortcuts">
-          <dl>
-            {KEY_HELP.map(([keys, does]) => (
-              <div key={keys}>
-                <dt>{keys}</dt>
-                <dd>{does}</dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-      )}
-    </div>
-  );
-}

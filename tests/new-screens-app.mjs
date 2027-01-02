@@ -174,7 +174,7 @@ try {
   await shot('b1-bowtie');
 
   // 3b. Methodologies / What-If screen (via Ctrl+K)
-  await openViaCommands('Go to Risk Assessments', '.meth-screen');
+  await openViaCommands('Go to Methods', '.meth-screen');
   await clickXpath('//button[contains(@class, "meth-starter-card") and .//*[contains(normalize-space(), "What-If")]]');
   await findCss('input.meth-group-name');
   if ((await driver.findElements(By.css('textarea.meth-cell-text'))).length === 0) {
@@ -209,7 +209,7 @@ try {
 
   // 3e. Revalidation screen (via Tools menu)
   await clickXpath('//header//button[starts-with(normalize-space(), "Tools")]');
-  await clickXpath('//button[@role="menuitem"][normalize-space()="Revalidation & MOC"]');
+  await clickXpath('//button[@role="menuitem"][normalize-space()="Revalidation"]');
   await findCss('.rev-screen #rev-facilitator');
   await rapidTypeAndVerify('#rev-facilitator', 'Priya Rao', 'Revalidation facilitator');
   await midWordInsertAndVerify('#rev-baseline-label', 'Revalidation baseline label');

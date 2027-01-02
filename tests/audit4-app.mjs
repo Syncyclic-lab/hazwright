@@ -228,11 +228,7 @@ try {
   await addSg.sendKeys('Vessel V-101 full-vacuum rating', Key.ENTER);
   await pause(400);
 
-  const toolsBtn = await driver.findElement(By.xpath('//header//button[contains(., "Tools")]'));
-  await toolsBtn.click();
-  await pause(200);
-  const regItem = await driver.findElement(By.xpath('//*[@role="menuitem"][contains(., "Registers")]'));
-  await regItem.click();
+  await clickBtn('Recommendations');
   await pause(300);
   const sceTab = await driver.wait(
     until.elementLocated(By.xpath('//button[contains(., "Safety-Critical Equipment")]')),
@@ -367,14 +363,14 @@ try {
   console.log('PASS Card 6');
 
   // -------------------------------------------------------------------------
-  // Card 8 (5/5): Undo displays "Undid: …" in the status banner
+  // Card 8 (5/5): Undo displays "Undid: …" in the floating note
   // -------------------------------------------------------------------------
   await clickBtn('HAZOP');
   await driver.wait(until.elementLocated(By.css('tbody.cause-group tr[data-scenario]')), 15000);
   await clickBtn('Undo');
   await pause(350);
   const undoNote = await js(() => document.querySelector('.message.info[role="status"]')?.textContent?.trim() ?? '');
-  assert.match(undoNote, /^Undid: /, `Card 8.5: expected "Undid: ..." banner after Undo, got "${undoNote}"`);
+  assert.match(undoNote, /^Undid: /, `Card 8.5: expected "Undid: ..." note after Undo, got "${undoNote}"`);
   await shot('card8-undo-notice');
   console.log(`PASS Card 8.5 (${undoNote})`);
 

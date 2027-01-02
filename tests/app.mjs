@@ -561,8 +561,17 @@ try {
   await chord(Key.CONTROL, 'k');
   const headings = () =>
     driver.executeScript(() => [...document.querySelectorAll('.commands h2')].map((h) => h.textContent));
-  assert.deepEqual(await headings(), ['Go to', 'Edit', 'Workshop and projector', 'Study setup', 'File']);
+  assert.deepEqual(await headings(), ['Suggested', 'Go to']);
   await shot('commands');
+  // Every other heading is there as soon as one of its commands is looked for.
+  for (const [words, heading] of [
+    ['undo', 'Edit'], ['room view', 'Workshop and projector'], ['risk matrix', 'Study setup'], ['import existing', 'File'],
+  ]) {
+    await chord(Key.CONTROL, 'a');
+    await type(words);
+    assert.ok((await headings()).includes(heading), `"${words}" is found under ${heading}`);
+  }
+  await chord(Key.CONTROL, 'a');
   await type('copy');
   await shot('commands-search');
   await type(Key.ESCAPE);

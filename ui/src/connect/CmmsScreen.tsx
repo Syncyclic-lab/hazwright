@@ -193,7 +193,7 @@ export function CmmsScreen(props: CmmsScreenProps) {
   return (
     <div className="cmms-screen" data-testid="cmms-screen">
       <header className="cmms-bar cmms-head">
-        <div><h1>CMMS &amp; Action Tracking Connectors</h1><p>Push PHA recommendations to SAP PM, IBM Maximo, Jira, or a REST webhook.</p></div>
+        <div><h1>CMMS</h1><p>Push PHA recommendations to SAP PM, IBM Maximo, Jira, or a REST webhook.</p></div>
         <div className="cmms-row">
           <span className="cmms-pill st">{rows.length} Recommendations</span>
           <span className="cmms-pill st warn">{nPend} Unsynced</span>

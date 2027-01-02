@@ -199,7 +199,7 @@ export function SceScreen({ entries, index: idxProp, pidState, studyTitle, onJum
                 <Fragment key={r.tag}>
                   <tr className={`sce-row${r.warningCount > 0 ? ' sce-warn-row' : ''}${open ? ' expanded' : ''}`} onClick={() => flip(r.tag)}>
                     <td className="sce-expand-cell"><button type="button" className="sce-expand-btn" aria-expanded={open} aria-label={open ? `Collapse ${r.tag}` : `Expand ${r.tag}`} onClick={(e) => { e.stopPropagation(); flip(r.tag); }}>{open ? '▾' : '▸'}</button></td>
-                    <td className="sce-tag-cell"><span className="sce-tag-code">{r.tag}</span>{r.inPid && <span className="sce-pid-dot" title="Tagged in P&ID Studio">P&amp;ID</span>}</td>
+                    <td className="sce-tag-cell"><span className="sce-tag-code">{r.tag}</span>{r.inPid && <span className="sce-pid-dot" title="Tagged on a P&ID">P&amp;ID</span>}</td>
                     <td><span className={`sce-category ${TONES[r.category] ?? ''}`}>{r.category}</span></td>
                     <td><span className="sce-loop">{r.loopFamily}</span></td>
                     <td>{r.nodes.length ? r.nodes.map((n) => `Node ${n.nodeNumber}: ${n.nodeName}`).join(', ') : <span className="sce-muted">—</span>}</td>

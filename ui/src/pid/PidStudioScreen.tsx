@@ -519,11 +519,11 @@ export function PidStudioScreen({
         : null;
 
   return (
-    <section className="pid-studio" aria-label="P&ID Studio">
+    <section className="pid-studio" aria-label="P&ID">
       <input ref={fileRef} type="file" accept="application/pdf" multiple hidden onChange={(e) => onFileInput('add', e)} />
       <input ref={relinkRef} type="file" accept="application/pdf" hidden onChange={(e) => onFileInput('relink', e)} />
 
-      <div className="pid-mode-tabs" role="tablist" aria-label="P&ID Studio views">
+      <div className="pid-mode-tabs" role="tablist" aria-label="P&ID views">
         <button type="button" role="tab" id={`${viewId}-tab-viewer`} aria-selected={studioView === 'viewer'} aria-controls={`${viewId}-panel-viewer`} className={studioView === 'viewer' ? 'is-active' : ''} onClick={() => setStudioView('viewer')}>P&amp;ID Viewer</button>
         <button type="button" role="tab" id={`${viewId}-tab-drawings`} aria-selected={studioView === 'drawings'} aria-controls={`${viewId}-panel-drawings`} className={studioView === 'drawings' ? 'is-active' : ''} onClick={() => setStudioView('drawings')}>Drawings</button>
       </div>
@@ -540,7 +540,7 @@ export function PidStudioScreen({
       ) : (
       <div id={`${viewId}-panel-viewer`} role="tabpanel" aria-labelledby={`${viewId}-tab-viewer`} className="pid-viewer-panel">
 
-      <div className="pid-toolbar" role="toolbar" aria-label="P&ID Studio controls">
+      <div className="pid-toolbar" role="toolbar" aria-label="P&ID controls">
         <div className="pid-toolbar-group">
           <Button kind="primary" onClick={() => void pickPdfs('add')}>+ Upload PDF</Button>
           <Button aria-label="Back in P&ID navigation history" disabled={!PS.canGoBack(history)} onClick={() => stepHist(PS.goBack)} title="Jump Back">←</Button>

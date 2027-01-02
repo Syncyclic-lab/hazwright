@@ -963,8 +963,8 @@ function SectionChoices({
             )}
             <p className="hint">
               {studio.documents.length
-                ? `Embeds highlighted P&IDs with visible node highlights, clouds, tags, and pins from P&ID Studio (${studio.markups.length} markups).`
-                : 'No P&ID PDFs attached yet. Upload and highlight P&IDs in P&ID Studio to embed them here.'}
+                ? `Embeds highlighted P&IDs with visible node highlights, clouds, tags, and pins from P&ID (${studio.markups.length} markups).`
+                : 'No P&ID PDFs attached yet. Upload and highlight them in P&ID to embed them here.'}
             </p>
           </>
         )}

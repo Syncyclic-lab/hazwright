@@ -255,7 +255,7 @@ export function QualityScreen({
       <div className="quality-inner">
         <header className="quality-head">
           <div>
-            <h1>Study quality</h1>
+            <h1>Quality</h1>
             <p>Checks Risk Matrix rules, rated rows, safeguards, recommendations, revalidation status, HAZOP↔LOPA / IPL rules, and custom checks.</p>
           </div>
           <div className="quality-head-right">

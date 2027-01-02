@@ -215,10 +215,9 @@ try {
   console.log('PASS Card 6: Set Review on several rows');
 
   // -------------------------------------------------------------------------
-  // Card 9: a change entered in Prep work is in the register on the Revalidation screen
+  // Card 9: a change entered on the Prep screen is in the register on the Revalidation screen
   // -------------------------------------------------------------------------
-  await button('Study setup');
-  await click('//nav[@aria-label="Study setup"]//button[normalize-space()="Prep work"]');
+  await button('Prep');
   await click('//summary[contains(., "Historical items to review")]');
   await pick('Prior item type', 'MOC since last PHA');
   await (await find('//input[@aria-label="Prior item reference code"]')).sendKeys('MOC-2024-07');

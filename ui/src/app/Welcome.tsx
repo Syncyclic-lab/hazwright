@@ -169,7 +169,7 @@ export function Welcome({ onNew, onUseTemplate, onOpen, onImport, onOpenFile, er
             </Button>
           </div>
           <p className="hint">
-            Start a full HAZOP + LOPA suite, P&amp;ID-based PHA, standalone LOPA, Checklists, Bowtie, or Risk Assessment
+            Start a full HAZOP + LOPA suite, P&amp;ID-based PHA, standalone LOPA, Checklists, Bowtie, or Methods
             (TRA / What-If / FMEA / SWIFT) — or import directly from Open-PHA, PHA-Pro, Excel, or Word.
           </p>
 

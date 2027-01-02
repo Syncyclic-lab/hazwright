@@ -25,7 +25,7 @@ export type ProjectSummary = Omit<ProjectConfig, 'projectId'> & { id: string; st
 export type ProjectRollup = { studyCount: number; totalNodes: number; totalSheets: number; totalMet: number; totalShort: number; totalCheck?: number; totalIncomplete: number; totalOpenActions: number; linkedFileCount: number; completionPct: number; status: 'empty' | 'gaps' | 'complete' | 'in-progress' };
 export type StorageLike = { getItem: (key: string) => string | null; setItem: (key: string, value: string) => void };
 export type StudyModeMeta = { id: StudyMode; label: string; description: string };
-export type ModuleMeta = { key: ModuleKey; label: string; shortLabel: string; description: string };
+export type ModuleMeta = { key: ModuleKey; label: string; description: string };
 
 export const STUDY_MODES: StudyModeMeta[] = ([
   ['hazop-lopa', 'Full PHA Suite (HAZOP + LOPA)', 'Complete HAZOP worksheets, LOPA calculations, P&ID markup, checklists, bowties, and reporting.'],
@@ -40,17 +40,17 @@ export const STUDY_MODES: StudyModeMeta[] = ([
 ] as const).map(([id, label, description]) => ({ id, label, description }));
 
 export const MODULE_CATALOG: ModuleMeta[] = ([
-  ['hazop', 'HAZOP Worksheet', 'HAZOP', 'Nodes, deviations, causes, consequences, safeguards, and recommendations.'],
-  ['lopa', 'LOPA Analysis', 'LOPA', 'Initiating events, IPL credit checks, PFD/RRF arithmetic, and SIL gap verdicts.'],
-  ['pid', 'P&ID Drawings', 'P&ID', 'PDF/image P&ID viewer with node highlighting and equipment callouts.'],
-  ['checklists', 'Safety Checklists', 'Checklists', 'Built-in and custom engineering checklists with compliance status.'],
-  ['bowties', 'Bowtie Diagrams', 'Bowties', 'Visual threat-to-consequence barrier analysis and degradation controls.'],
-  ['methodologies', 'PHA Methodologies', 'Methods', 'What-If, FMEA, HAZID, and SWIFT study templates.'],
-  ['registers', 'Action & IPL Registers', 'Registers', 'Centralized recommendation tracking, safeguard inventory, and owners.'],
-  ['quality', 'Quality & Audit', 'Quality', 'Automated completeness checks, weak safeguard flags, and consistency audits.'],
-  ['governance', 'Governance & Sign-Off', 'Governance', 'Team attendance, revision history, MOC links, and approval sign-offs.'],
-  ['report', 'Reports & Export', 'Report', 'Executive summaries, Word/PDF/Excel study deliverables.'],
-] as const).map(([key, label, shortLabel, description]) => ({ key, label, shortLabel, description }));
+  ['hazop', 'HAZOP', 'Nodes, deviations, causes, consequences, safeguards, and recommendations.'],
+  ['lopa', 'LOPA', 'Initiating events, IPL credit checks, PFD/RRF arithmetic, and SIL gap verdicts.'],
+  ['pid', 'P&ID', 'PDF/image P&ID viewer with node highlighting and equipment callouts.'],
+  ['checklists', 'Checklists', 'Built-in and custom engineering checklists with compliance status.'],
+  ['bowties', 'Bowtie', 'Visual threat-to-consequence barrier analysis and degradation controls.'],
+  ['methodologies', 'Methods', 'What-If, FMEA, HAZID, and SWIFT study templates.'],
+  ['registers', 'Recommendations', 'Centralized recommendation tracking, safeguard inventory, and owners.'],
+  ['quality', 'Quality', 'Automated completeness checks, weak safeguard flags, and consistency audits.'],
+  ['governance', 'Governance & Sign-Off', 'Team attendance, revision history, MOC links, and approval sign-offs.'],
+  ['report', 'Report', 'Executive summaries, Word/PDF/Excel study deliverables.'],
+] as const).map(([key, label, description]) => ({ key, label, description }));
 
 export const LINKED_FILE_KINDS: { id: LinkedFileKind; label: string }[] = ([
   ['study', 'Study (.hazw)'], ['pid-pdf', 'P&ID Drawing'], ['reference', 'Reference Doc'], ['checklist', 'Checklist'],

@@ -104,8 +104,8 @@ const recExtraHeaders=[{key:'__owner',label:'Owner',cls:'reg-fit'},{key:'__targe
 const activeDesc=TABS.find((t)=>t[0]===tab)![2];
 return (
 <div className="registers-screen">
-<header className="reg-header"><div><h1>Registers</h1><p>{activeDesc}{tab==='scenarios'&&reg.consequenceCount>0?` (${reg.highRiskScenarioCount} high-risk of ${causeCountLabel(reg.causeCount,reg.consequenceCount)})`:''}</p></div></header>
-<div className="reg-tabs" role="tablist" aria-label="Registers">{TABS.map(([id,lbl])=><button key={id} type="button" role="tab" aria-selected={tab===id} className={`reg-tab${tab===id?' active':''}`} onClick={()=>setTab(id)}><span>{lbl}</span><span className="reg-tab-count">{counts[id]}</span>{id==='safeguards'&&warns>0&&<span className="reg-tab-warn" title={`${warns} reuse warnings`}>{warns} !</span>}</button>)}</div>
+<header className="reg-header"><div><h1>Recommendations</h1><p>{activeDesc}{tab==='scenarios'&&reg.consequenceCount>0?` (${reg.highRiskScenarioCount} high-risk of ${causeCountLabel(reg.causeCount,reg.consequenceCount)})`:''}</p></div></header>
+<div className="reg-tabs" role="tablist" aria-label="Recommendations">{TABS.map(([id,lbl])=><button key={id} type="button" role="tab" aria-selected={tab===id} className={`reg-tab${tab===id?' active':''}`} onClick={()=>setTab(id)}><span>{lbl}</span><span className="reg-tab-count">{counts[id]}</span>{id==='safeguards'&&warns>0&&<span className="reg-tab-warn" title={`${warns} reuse warnings`}>{warns} !</span>}</button>)}</div>
 {tab==='sce'?(
 <SceScreen entries={entries} index={index} pidState={pidState} studyTitle={studyTitle} onJump={onJump} embedded />
 ):(

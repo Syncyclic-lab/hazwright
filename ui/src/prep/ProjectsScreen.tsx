@@ -125,8 +125,8 @@ export function ProjectsScreen(p: ProjectsScreenProps) {
 
   return (
     <div className="projects-screen" data-testid="projects-screen">
-      <aside className="projects-sidebar" aria-label="Projects Hub">
-        <div className="projects-sidebar-head"><h2>Projects Hub</h2><Button kind="primary" onClick={() => setCreating((v) => !v)}>{creating ? 'Cancel' : '+ New'}</Button></div>
+      <aside className="projects-sidebar" aria-label="Project list">
+        <div className="projects-sidebar-head"><h2>Project list</h2><Button kind="primary" onClick={() => setCreating((v) => !v)}>{creating ? 'Cancel' : '+ New'}</Button></div>
         {creating && (
           <div className="new-project-bar">
             <PF id="new-project-name" l="Project Name" v={nm} ph="e.g. Unit 400 Revamp PHA" af enter={createProject} set={setNm} />
@@ -149,10 +149,10 @@ export function ProjectsScreen(p: ProjectsScreenProps) {
       </aside>
       <main className="projects-main">
         <header className="projects-header">
-          <div><h1>{cfg.projectName || 'Current Study Project'}</h1><p className="projects-subtitle">{[cfg.projectCode, cfg.client, cfg.site, cfg.facility].filter(Boolean).join(' · ') || 'Configure project metadata, modules, and linked files.'}</p></div>
+          <div><h1>{cfg.projectName || 'Project'}</h1><p className="projects-subtitle">{[cfg.projectCode, cfg.client, cfg.site, cfg.facility].filter(Boolean).join(' · ') || 'Configure project metadata, modules, and linked files.'}</p></div>
           <div className="projects-header-actions">
             <Badge l={bLbl} t={bTone} />
-            {!sel && p.config && <Button kind="secondary" onClick={saveToHub}>Save to Projects Hub</Button>}
+            {!sel && p.config && <Button kind="secondary" onClick={saveToHub}>Save to project list</Button>}
             {sel && p.onCreateStudy && <Button kind="primary" onClick={() => p.onCreateStudy?.(sel)}>+ New Study in Project</Button>}
             {sel && <Button kind="danger" onClick={() => { const xs = P.deleteProjectSummary(sel.id); setProjects(xs); if (selId === sel.id) setSelId(xs[0]?.id ?? ''); }}>Delete Project</Button>}
             {p.onClose && <Button kind="subtle" onClick={p.onClose}>Close</Button>}
@@ -171,7 +171,7 @@ export function ProjectsScreen(p: ProjectsScreenProps) {
           <div className="study-mode-pills" role="radiogroup" aria-label="Study mode presets">{P.STUDY_MODES.map((m) => <button key={m.id} type="button" role="radio" aria-checked={cfg.studyMode === m.id} className={`study-mode-pill${cfg.studyMode === m.id ? ' active' : ''}`} onClick={() => commit({ change: 'studyMode', mode: m.id, resetModules: true })}><span className="mode-title">{m.label}</span><span className="mode-desc">{m.description}</span></button>)}</div>
           <div className="module-toggles-grid" aria-label="Individual module toggles">{P.MODULE_CATALOG.map((m) => <label key={m.key} className={`module-toggle-chip${cfg.enabledModules[m.key] ? ' enabled' : ''}`}><input type="checkbox" checked={cfg.enabledModules[m.key]} onChange={(e) => commit({ change: 'toggleModule', module: m.key, enabled: e.target.checked })} /><span>{m.label}</span></label>)}</div>
         </Section>
-        <Section t="Project Metadata" sub="Stored in setup:project and synced with Projects Hub.">
+        <Section t="Project Metadata" sub="Kept in this study and in the project list.">
           <div className="project-meta-grid">
             {META.map(([id, lbl, k, ph]) => <PF key={id} id={id} l={lbl} v={cfg[k]} ph={ph} buffered rk={selId || 'live'} set={(v) => commit({ change: 'metadata', [k]: v })} />)}
             <PF id="proj-notes" l="Scope & Notes" v={cfg.notes} area ph="Boundaries, standards, key assumptions..." buffered rk={selId || 'live'} set={(notes) => commit({ change: 'metadata', notes })} />

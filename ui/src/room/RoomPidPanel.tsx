@@ -216,7 +216,7 @@ export function RoomPidPanel({ context, compact }: Props) {
 
       {!activeDoc ? (
         <div className="room-pid-empty">
-          <p className="none">No P&amp;ID PDF uploaded yet. Open P&amp;ID Studio on the scribe screen to attach and highlight drawings.</p>
+          <p className="none">No P&amp;ID PDF uploaded yet. Open P&amp;ID on the scribe screen to attach and highlight drawings.</p>
           {context && context.drawings.length > 0 && (
             <div className="room-pid-register">
               <h3>Study Drawing Register</h3>

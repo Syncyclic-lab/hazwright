@@ -169,11 +169,6 @@ const rowAction = async (scenario, item) => {
   );
   await click(`//*[contains(@class,"menu")]//button[@role="menuitem"][starts-with(normalize-space(), "${item}")]`);
 };
-const toolsView = async (name) => {
-  await click('//header//button[starts-with(normalize-space(), "Tools")]');
-  await click(`//button[@role="menuitem"][normalize-space()="${name}"]`);
-  await pause(600);
-};
 
 // --- ratings (one set per sub-row)
 const ratingBox = (scenario, label) => `tr[data-scenario="${scenario}"] [aria-label="${label}"]`;
@@ -586,7 +581,8 @@ try {
   // =======================================================================
   const reg = sample('registers.hazw');
   await start(reg, { width: 1024, height: 768 });
-  await toolsView('Registers & SCE');
+  await click('//header//button[normalize-space()="Recommendations"]');
+  await pause(600);
   const rec = await driver.executeScript(() => {
     const cells = [...document.querySelectorAll('.rec-col')];
     return {

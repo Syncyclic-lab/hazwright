@@ -439,10 +439,8 @@ try {
   // GATE 4 — Connected PHA Logic (A28b, A25, A26, A27, A08)
   // ========================================================================
 
-  const openToolsItem = async (label) => {
-    await driver.findElement(By.xpath('//header//button[starts-with(normalize-space(),"Tools")]')).click();
-    await pause(200);
-    await driver.findElement(By.xpath(`//*[@role="menu"]//button[contains(normalize-space(),"${label}")]`)).click();
+  const openFromBar = async (label) => {
+    await driver.findElement(By.xpath(`//header//button[normalize-space()="${label}"]`)).click();
     await pause(400);
   };
 
@@ -581,7 +579,7 @@ try {
   }
 
   // Open Quality screen and verify matrix summary + Customize checks studio
-  await openToolsItem('Quality');
+  await openFromBar('Quality');
   await driver.wait(until.elementLocated(By.css('.quality-screen')), 15000);
   const customizeBtn = await driver.findElement(By.xpath('//main[contains(@class,"quality-screen")]//button[normalize-space()="Customize checks"]'));
   await customizeBtn.click();
@@ -624,7 +622,7 @@ try {
   console.log('PASS A25 + A26: Matrix-driven requirements, Simple Rule Builder, and safe Formula checks work live');
 
   // ---- A27: Smart Registers Logic ----
-  await openToolsItem('Registers');
+  await openFromBar('Recommendations');
   await driver.wait(until.elementLocated(By.css('.registers-screen')), 15000);
   await pause(300);
 
@@ -773,9 +771,7 @@ try {
   console.log('PASS A22: Study Setup Look & feel customizes typography, spacing, colors, zebra rows, and badges live on the worksheet');
 
   // ---- A23: Pre-PHA Preparation workspace ----
-  await driver.findElement(By.xpath('//header//button[normalize-space()="Study setup"]')).click();
-  await driver.wait(until.elementLocated(By.css('nav[aria-label="Study setup"] button')), 10000);
-  await driver.findElement(By.xpath('//nav[@aria-label="Study setup"]//button[normalize-space()="Prep work"]')).click();
+  await openFromBar('Prep');
   await driver.wait(until.elementLocated(By.css('.prep-kpi-bar')), 10000);
   await pause(250);
 

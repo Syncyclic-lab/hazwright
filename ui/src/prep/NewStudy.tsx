@@ -24,7 +24,7 @@ const MODE_OPTIONS: { id: StudyMode; name: string; about: string }[] = [
   { id: 'hazop-lopa', name: 'HAZOP + LOPA', about: 'Full PHA suite with HAZOP worksheets, LOPA, P&ID, checklists, bowties, and reports.' },
   { id: 'hazop-only', name: 'HAZOP only', about: 'Focused HAZOP facilitation without LOPA sheets or number style setup.' },
   { id: 'lopa-only', name: 'LOPA only', about: 'Standalone LOPA sheets, IPL credits, and SIL gap checks.' },
-  { id: 'pid-pha', name: 'P&ID-based PHA', about: 'Start in P&ID Studio with drawing markups linked to HAZOP and LOPA.' },
+  { id: 'pid-pha', name: 'P&ID-based PHA', about: 'Start in P&ID with drawing markups linked to HAZOP and LOPA.' },
   { id: 'checklists-only', name: 'Checklists only', about: 'OSHA / CCPS compliance and custom checklists with action tracking.' },
   { id: 'bowtie-only', name: 'Bowtie', about: 'Barrier-based bowtie diagrams mapping threats, top events, and consequences.' },
   {

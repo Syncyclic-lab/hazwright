@@ -149,8 +149,12 @@ try {
   assert.ok(recVisible, 'A29: Recommendations column header must fit completely inside 1366x768 viewport');
   console.log('PASS A09 & A29: Top bar uniform in compact & comfortable, 1366px sheet legible');
 
-  // ---- A10: Keys popover has zero overflow and closes on click-away & Escape ----
-  await driver.findElement(By.css('header.bar .keys-trigger')).click();
+  // ---- A10: The key list, in the Commands box, has zero overflow and closes on click-away & Escape ----
+  const openKeys = async () => {
+    await driver.findElement(By.xpath('//header//button[normalize-space()="Commands"]')).click();
+    await driver.wait(until.elementLocated(By.css('.commands .keys-trigger')), 5000).click();
+  };
+  await openKeys();
   await driver.wait(until.elementLocated(By.css('.keys-popover')), 5000);
   await pause(200);
   await shot('04-keys-popover');
@@ -169,13 +173,13 @@ try {
   });
   assert.deepEqual(keysOverflow, [], `A10: Keys popover must not overflow: ${JSON.stringify(keysOverflow)}`);
 
-  // Click away closes Keys popover
-  await driver.findElement(By.css('header.bar > strong')).click();
+  // Click away closes the key list
+  await driver.actions().move({ x: 5, y: 300 }).click().perform();
   await pause(250);
   assert.equal((await driver.findElements(By.css('.keys-popover'))).length, 0, 'A10: clicking outside must close Keys popover');
 
   // Re-open and Escape closes Keys popover
-  await driver.findElement(By.css('header.bar .keys-trigger')).click();
+  await openKeys();
   await driver.wait(until.elementLocated(By.css('.keys-popover')), 5000);
   await driver.actions().sendKeys(Key.ESCAPE).perform();
   await pause(250);

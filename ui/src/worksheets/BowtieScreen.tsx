@@ -153,7 +153,7 @@ export function BowtieScreen({ entries, index, data: dataProp, onSave, onExportS
           </>
         ) : (
           <div className="bowtie-empty-stage">
-            <h2>Bowtie Risk Visualizer</h2>
+            <h2>Bowtie</h2>
             <p>Map Hazards, Top Events, Threats, Preventive &amp; Mitigative Barriers, Degradation Factors, and Consequences. Start from a blank canvas or generate one from any HAZOP cause or LOPA sheet.</p>
             <Button kind="primary" onClick={newBlank}>+ New blank Bowtie</Button>
           </div>

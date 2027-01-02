@@ -1,4 +1,4 @@
-// Study setup -> Prep work tab: Pre-PHA Preparation workspace (Gate 5 A23).
+// The Prep screen's work: Pre-PHA Preparation workspace (Gate 5 A23).
 // Covers study scope/boundaries, bulk node setup (name, type, design intent, conditions, P&IDs),
 // PSI readiness checklist (with one-click gap -> Parking Lot), prior PHA actions/incidents/MOCs,
 // PHA team roster, and a "Ready to meet" gate checklist.
@@ -49,7 +49,9 @@ const leaveBox = (e: KeyboardEvent<HTMLInputElement>) => {
   if (!e.nativeEvent.isComposing && (e.key === 'Enter' || e.key === 'Escape')) e.currentTarget.blur();
 };
 
-export function PrepWorkTab({ entries, send, change, onOpenPidStudio }: SetupProps) {
+export type PrepWorkProps = Omit<SetupProps, 'files'> & { onOpenPidStudio?: () => void };
+
+export function PrepWorkTab({ entries, send, change, onOpenPidStudio }: PrepWorkProps) {
   const prep = useMemo(() => prepOf(entries), [entries]);
   const sessions = sessionsOf(entries);
   const priors = useMemo(() => priorRows(entries), [entries]);
@@ -258,7 +260,7 @@ export function PrepWorkTab({ entries, send, change, onOpenPidStudio }: SetupPro
             </span>
             {onOpenPidStudio && (
               <Button kind="subtle" onClick={onOpenPidStudio}>
-                Upload / markup P&amp;IDs in P&amp;ID Studio →
+                Upload and mark up P&amp;IDs
               </Button>
             )}
           </div>
@@ -512,7 +514,7 @@ export function PrepWorkTab({ entries, send, change, onOpenPidStudio }: SetupPro
             </Button>
             <span className="prep-muted">
               {!hasLastStudy
-                ? 'Load the last study on the Revalidation & MOC screen first.'
+                ? 'Load the last study on the Revalidation screen first.'
                 : toFill
                   ? `Adds ${toFill} ${toFill === 1 ? 'recommendation' : 'recommendations'} with the status each had.`
                   : 'Every recommendation of the last study is on the list.'}

@@ -189,7 +189,7 @@ export function RevalidationScreen({
   return (
     <section className="rev-screen" aria-label="Revalidation and Management of Change">
       <header className="rev-header">
-        <div className="rev-header-title"><h1>5-Year Revalidation &amp; MOC</h1><p>Compare against prior PHA baselines and track Management of Change (MOC) reviews.</p></div>
+        <div className="rev-header-title"><h1>Revalidation</h1><p>Compare against prior PHA baselines and track Management of Change (MOC) reviews.</p></div>
         <div className="rev-tabs" role="tablist" aria-label="Revalidation sections">
           {([
             ['diff', '5-Year Diff & Change Log', diff && diff.summary.recommendationsOverdue > 0 ? <span className="rev-tab-badge is-danger">{diff.summary.recommendationsOverdue} overdue</span> : null],
@@ -327,7 +327,7 @@ export function RevalidationScreen({
         {tab === 'moc' && (
           <Panel
             title="Management of Change (MOC) Register"
-            desc="Import standard MOC exports (CSV, TSV, or .xlsx) or add records manually, and link each MOC to affected HAZOP nodes. Prep work in Study setup shows this same list."
+            desc="Import standard MOC exports (CSV, TSV, or .xlsx) or add records manually, and link each MOC to affected HAZOP nodes. Prep shows this same list."
             actions={<>
               <Button onClick={() => mocRef.current?.click()}>Import CSV / TSV / XLSX</Button>
               <Button kind="primary" onClick={() => setMocDraft({ mocNumber: '', title: '', date: new Date().toISOString().slice(0, 10), affectedNodes: '', status: 'Open', summary: '', reviewer: '', linkedNodeIds: [] })}>+ Add MOC</Button>
@@ -378,9 +378,9 @@ export function RevalidationScreen({
         )}
 
         {tab === 'moc' && (
-          <Panel title="Prior recommendations and incidents" desc="The same list as in Study setup, Prep work, where items are added, edited and filled from the last study.">
+          <Panel title="Prior recommendations and incidents" desc="The same list as in Prep, where items are added, edited and filled from the last study.">
             {priors.length === 0 ? (
-              <Empty title="None yet" text="Open Study setup, Prep work, to add them or fill them from the last study." />
+              <Empty title="None yet" text="Open Prep to add them or fill them from the last study." />
             ) : (
               <div className="rev-table-wrap"><table className="rev-table">
                 <thead><tr><th>Kind</th><th>No.</th><th>Item</th><th>Node</th><th>In the last study</th><th>Status</th></tr></thead>

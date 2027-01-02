@@ -7,7 +7,6 @@ import { HazopTab } from './HazopTab';
 import { lopaTab } from './LopaSetup';
 import { MatrixEditor } from './MatrixEditor';
 import type { Entries, Patch } from '../study/model';
-import { PrepWorkTab } from './PrepWorkTab';
 import { SetupFileTab } from './SetupFileTab';
 import './setup.scss';
 
@@ -18,7 +17,6 @@ export type SetupProps = {
   /** For a part saved as one record: builds the action from the study as it is when its turn comes. */
   change: (build: (latest: Entries) => Action | null) => void;
   files: { saveMatrix: () => void; loadMatrix: () => void };
-  onOpenPidStudio?: () => void;
 };
 
 type Tab = { id: string; name: string; about: string; Tab: (props: SetupProps) => React.ReactNode };
@@ -37,12 +35,6 @@ export const TABS: Tab[] = [
     name: 'Look & feel',
     about: 'Customize worksheet typography, row spacing, colors, grid lines, and badge styling live.',
     Tab: AppearanceTab,
-  },
-  {
-    id: 'prep',
-    name: 'Prep work',
-    about: 'Pre-PHA preparation: scope, bulk nodes & design intent, P&IDs, PSI checklist, prior PHA items, and team readiness.',
-    Tab: PrepWorkTab,
   },
   { id: 'file', name: 'Save or load', about: 'Set up once, then use it in every new study.', Tab: SetupFileTab },
 ];
