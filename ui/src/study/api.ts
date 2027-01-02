@@ -34,7 +34,7 @@ export type ConsequenceInput = {
 export type PastedConsequenceInput = ConsequenceInput & { id?: string };
 
 export type Action =
-  | { do: 'addNode'; name: string; intent: string; deviations: string[] }
+  | { do: 'addNode'; name: string; intent: string; deviations: string[]; values?: Record<string, string> }
   | { do: 'addDeviation'; node: string; name: string }
   | {
       /** A new cause (after the cause `after`, or after the cause of scenario `after`) and its first consequence. */

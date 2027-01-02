@@ -688,30 +688,7 @@ table.sheet tbody tr.is-selected td {
   > main {
     flex: 1;
     min-height: 0;
-    overflow: auto;
-    padding-bottom: $spacing-09;
     background: var(--hw-surface);
-  }
-}
-
-.pid-split-sheet-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: $spacing-02;
-  padding: $spacing-02 $spacing-03;
-  border-bottom: 1px solid var(--hw-stroke);
-  background: var(--hw-shell);
-
-  select {
-    min-width: 140px;
-    max-width: 240px;
-    padding: 4px 8px;
-    border: 1px solid var(--hw-stroke);
-    border-radius: var(--hw-radius);
-    background: var(--hw-surface);
-    color: var(--hw-ink);
-    font-size: 13px;
   }
 }
 

@@ -17,6 +17,7 @@ impl Bench {
             name: "Drum".into(),
             intent: "Hold liquid".into(),
             deviations: vec!["High level".into()],
+            values: Default::default(),
         });
         for cause in causes {
             let deviation = bench.id("High level");
@@ -280,7 +281,12 @@ fn one_hundred_mixed_actions_undo_and_redo_exactly() {
             (3, _) => Action::SetText { id, field: Field::Detail, value: format!("Effect {turn}") },
             (4, Some(link)) => Action::EditItem { link, text: format!("Guard {}", turn % 6), everywhere: true },
             (5, Some(link)) => Action::EditItem { link, text: format!("Guard {}", turn % 4), everywhere: false },
-            (6, _) => Action::AddNode { name: format!("N{turn}"), intent: "".into(), deviations: vec!["x".into()] },
+            (6, _) => Action::AddNode {
+                name: format!("N{turn}"),
+                intent: "".into(),
+                deviations: vec!["x".into()],
+                values: Default::default(),
+            },
             (n, _) => Action::AddItem {
                 scenario: id,
                 kind: if n == 7 { Kind::Safeguard } else { Kind::Recommendation },

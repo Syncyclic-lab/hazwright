@@ -18,7 +18,12 @@ fn edit(study: &mut Study, edit: MatrixEdit) -> Result<Matrix, Error> {
 
 fn a_cause(study: &mut Study) -> Record {
     study
-        .apply(Action::AddNode { name: "V-101".into(), intent: "".into(), deviations: vec!["High level".into()] })
+        .apply(Action::AddNode {
+            name: "V-101".into(),
+            intent: "".into(),
+            deviations: vec!["High level".into()],
+            values: Default::default(),
+        })
         .unwrap();
     let deviation = study.load().unwrap().records.into_iter().find(|r| r.kind == Kind::Deviation).unwrap().id;
     let added = study

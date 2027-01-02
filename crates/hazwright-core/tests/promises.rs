@@ -18,7 +18,14 @@ fn disk_to_myself() -> MutexGuard<'static, ()> {
 
 fn new_study(path: &Path) -> (Study, String) {
     let mut study = Study::create(path, "Test").unwrap();
-    study.apply(Action::AddNode { name: "Drum".into(), intent: "".into(), deviations: vec!["High".into()] }).unwrap();
+    study
+        .apply(Action::AddNode {
+            name: "Drum".into(),
+            intent: "".into(),
+            deviations: vec!["High".into()],
+            values: Default::default(),
+        })
+        .unwrap();
     let deviation = study.load().unwrap().records.into_iter().find(|r| r.kind == Kind::Deviation).unwrap().id;
     (study, deviation)
 }

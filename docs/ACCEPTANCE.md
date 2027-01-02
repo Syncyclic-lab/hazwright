@@ -34,7 +34,7 @@ Every item below is written as a concrete **pass / fail** behaviour in the runni
 - [x] **A04 — Copy consequence to target cause/deviation**: Copying a consequence allows pasting or targeting it into another cause or deviation rather than only duplicating in place.
 - [x] **A05 — Drag consequences within a cause or to another cause**: Consequences have drag handles to reorder within the same cause or drag across to a different cause (with full undo/redo).
 - [x] **A06 — Copy cell & all proceeding scenario data**: Selecting any cell allows copying that cell and all proceeding columns (downstream in that scenario) and pasting into any scenario in any deviation.
-- [x] **A07 — View all deviations at once**: The main HAZOP sheet offers an "All deviations" view toggle displaying every deviation for the node in one continuous scrollable worksheet with clear deviation dividers.
+- [x] **A07 — View all deviations at once**: The HAZOP sheet header has one switch, "Show: This deviation | This node | Whole study". The two wider views put every deviation in one scrolling worksheet with clear dividers, and choosing a deviation in the study tree scrolls to it.
 
 ---
 

@@ -23,7 +23,12 @@ fn values(list: &[(&str, &str)]) -> Values {
 
 /// One node with one cause, rated at two severities, relying on two safeguards.
 fn cause(study: &mut Study) -> String {
-    let add = Action::AddNode { name: "Drum".into(), intent: "".into(), deviations: vec!["High level".into()] };
+    let add = Action::AddNode {
+        name: "Drum".into(),
+        intent: "".into(),
+        deviations: vec!["High level".into()],
+        values: Default::default(),
+    };
     study.apply(add).unwrap();
     let deviation = all(study, Kind::Deviation)[0].id.clone();
     study

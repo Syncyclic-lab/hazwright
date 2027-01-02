@@ -12,13 +12,13 @@ import { FloatingNote } from './FloatingNote';
 import { useDensity } from '../shared/density';
 import { DropHint, useFileDrop } from '../shared/drop';
 import { fit } from '../shared/fit';
-import { setupOf } from '../study/hazop';
+import { newNodeAction, setupOf } from '../study/hazop';
 import { formatNumber, KEY as LOPA_KEY, summarize } from '../study/lopa';
 import { Lopa } from '../worksheets/LopaScreen';
 import { Menu } from '../shared/Menu';
 import type { StudyMode } from '../study/study-mode';
 import {
-  applyPatch, buildIndex, causeCountLabel, created, DEFAULT_DEVIATIONS, scenariosOf, toEntries,
+  applyPatch, buildIndex, causeCountLabel, created, scenariosOf, toEntries,
   type Draft, type Entries, type Index, type Opened, type Patch,
 } from '../study/model';
 import { NewStudy, type NewStudyChoice } from '../prep/NewStudy';
@@ -44,8 +44,8 @@ import { SessionStampBar } from './SessionStampBar';
 import { PrepScreen } from '../prep/PrepScreen';
 import { Setup, TABS } from '../prep/Setup';
 import { pasteCauseNote, type CellClipboard, type CopiedCause, type ProceedingSlice } from '../worksheets/scenario-copy';
-import { Sheet, type CopiedConsequence, type Edits, type ParkCellTarget, type SheetScope } from '../worksheets/Sheet';
-import { computeDeleteImpact, cutCauseNote, planDuplicateCauseMerges, resolveActiveRowTarget } from '../worksheets/sheet-model';
+import { SCOPES, Sheet, type CopiedConsequence, type Edits, type ParkCellTarget, type SheetScope } from '../worksheets/Sheet';
+import { computeDeleteImpact, cutCauseNote, planDuplicateCauseMerges, resolveActiveRowTarget, scopeShowing } from '../worksheets/sheet-model';
 import { withNumbers } from '../prep/standard';
 import { StatusBar } from './StatusBar';
 import { causeGroups, deviationCounts } from '../study/study-walk';
@@ -142,7 +142,8 @@ export function App() {
   const [activeScenarioId, setActiveScenarioId] = useState<string | null>(null);
   const [selectedFieldId, setSelectedFieldId] = useState<string | null>(null);
   const [sheetScope, setSheetScope] = useState<SheetScope>('deviation');
-  const toggleWholeStudy = () => setSheetScope((cur) => (cur === 'study' ? 'deviation' : 'study'));
+  /** Counts each time a deviation is asked for, so that a sheet showing several scrolls to it again. */
+  const [lookAt, setLookAt] = useState(0);
   const [copiedConsequence, setCopiedConsequence] = useState<CopiedConsequence | null>(null);
   const [copiedSlice, setCopiedSlice] = useState<ProceedingSlice | null>(null);
   const [copiedCell, setCopiedCell] = useState<CellClipboard | null>(null);
@@ -497,30 +498,23 @@ export function App() {
     if (!stayOpen.current) fn();
   };
 
-  const goDeviation = (id: string, inNode?: string, wholeNode = false) => {
+  const goDeviation = (id: string, inNode?: string) => {
     flush();
     setView('hazop');
     if (inNode) setNodeId(inNode);
     setDeviationId(id);
-    setSheetScope((cur) => (wholeNode && cur === 'node' ? cur : 'deviation'));
+    setLookAt((n) => n + 1);
     setActiveScenarioId(null);
     setSelectedFieldId(null);
     setRestored(null);
     typing.current = { scenario: null, cell: null, text: '' };
     const hasCauses = id ? causeGroups(index, id).length > 0 : false;
-    if (!hasCauses && id) {
-      focusNext.current = `add:cause:${id}`;
-      selectNext.current = false;
-    } else {
-      focusNext.current = null;
-      selectNext.current = false;
-      requestAnimationFrame(() => {
-        document.querySelector('.sheet-scroll')?.scrollTo({ top: 0 });
-        document.querySelector('.body > main')?.scrollTo({ top: 0 });
-      });
-    }
+    focusNext.current = !hasCauses && id ? `add:cause:${id}` : null;
+    selectNext.current = false;
   };
-  const goNode = (id: string) => goDeviation(index.childrenOf(id)[0]?.id ?? '', id, true);
+  const goNode = (id: string) => goDeviation(index.childrenOf(id)[0]?.id ?? '', id);
+  /** A box in the header is not there in every view of the sheet, so shows one that has it. */
+  const showBox = (cell: string) => setSheetScope((cur) => scopeShowing(cur, cell, entriesRef.current));
   const goView = (next: View) => {
     flush();
     setRestored(null);
@@ -567,9 +561,11 @@ export function App() {
     if (target.nodeId) setNodeId(target.nodeId);
     if (target.deviationId) setDeviationId(target.deviationId);
     typing.current = { scenario: target.scenarioId ?? null, cell: null, text: '' };
-    focusNext.current =
+    const cell =
       target.cell ??
       (target.scenarioId ? `${target.scenarioId}:text` : target.deviationId ? `add:cause:${target.deviationId}` : target.nodeId ? `${target.nodeId}:text` : null);
+    if (cell) showBox(cell);
+    focusNext.current = cell;
   };
 
   const promoteTextToNode = (
@@ -630,13 +626,14 @@ export function App() {
     flush();
     setView('hazop');
     const name = `Node ${index.nodes.length + 1}`;
-    const type = setup.nodeTypes.find((t) => t.id === typeId) ?? setup.nodeTypes[0];
-    send({ do: 'addNode', name, intent: '', deviations: type?.deviations ?? DEFAULT_DEVIATIONS }, (patch) => {
+    send(newNodeAction(setup, name, typeId), (patch) => {
       const added = created(patch, 'node');
       if (added) {
         setNodeId(added.id);
         setDeviationId('');
         focusNext.current = `${added.id}:text`;
+        showBox(focusNext.current);
+        setLookAt((n) => n + 1);
         selectNext.current = true;
       }
     });
@@ -845,7 +842,7 @@ export function App() {
       const initial = toEntries(opened.records), base = projectOf(initial);
       const nextProject: ProjectConfig = { ...base, projectName: base.projectName || title, studyMode: mode, enabledModules: defaultModulesForMode(mode) };
       if (mode !== 'hazop-lopa') await apply({ do: 'setSection', section: 'project', json: serializeProjectConfig(nextProject) });
-      if (nextProject.enabledModules.hazop) await apply({ do: 'addNode', name: 'Node 1', intent: '', deviations: setupOf(initial).nodeTypes[0]?.deviations ?? DEFAULT_DEVIATIONS });
+      if (nextProject.enabledModules.hazop) await apply(newNodeAction(setupOf(initial), 'Node 1'));
       const clean = await api.clearHistory();
       show(clean);
       setView(primaryViewForMode(mode));
@@ -1194,22 +1191,12 @@ export function App() {
         { name: 'Move cause down', keys: 'Alt+Down', run: () => onActiveCause((id) => ({ do: 'move', id, by: 1 })) },
         { name: 'Move consequence up', keys: 'Alt+Shift+Up', run: () => onActiveScenario((id) => ({ do: 'move', id, by: -1 })) },
         { name: 'Move consequence down', keys: 'Alt+Shift+Down', run: () => onActiveScenario((id) => ({ do: 'move', id, by: 1 })) },
-        {
-          name: sheetScope === 'study' ? 'Exit view all deviations' : 'View all deviations (whole workbook)',
-          keywords: 'all deviations workbook sheet nodes combine',
-          run: toggleWholeStudy,
-        },
-        {
-          name: sheetScope === 'node' ? 'Exit this node only' : 'View this node only (all its deviations)',
-          keywords: 'node deviations one sheet combine',
-          run: () => setSheetScope((cur) => (cur === 'node' ? 'deviation' : 'node')),
-        },
         { name: 'Merge rows with the same cause', keywords: 'dedupe duplicate combine subrows sub-rows', run: openMergeDuplicates },
         {
           name: 'New deviation',
           run: openPanel(() => node && send({ do: 'addDeviation', node: node.id, name: 'New deviation' }, (p) => {
             const added = created(p, 'deviation');
-            if (added) { setDeviationId(added.id); focusNext.current = `${added.id}:text`; }
+            if (added) { setDeviationId(added.id); focusNext.current = `${added.id}:text`; showBox(focusNext.current); }
           })),
         },
         { ...DELETE_ITEM, run: deleteItemAtCursor },
@@ -1237,19 +1224,13 @@ export function App() {
         ...index.nodes.flatMap((n) => index.childrenOf(n.id).map((d): Command => ({
           group: 'Go to', name: `Go to deviation: ${n.text}, ${d.text}`, searchOnly: true, run: () => goDeviation(d.id, n.id),
         }))),
+        ...SCOPES.map(({ id, name, about }): Command => ({
+          group: 'Go to', name: `Show: ${name}`, keywords: `${about} view all deviations workbook combine`, searchOnly: true,
+          run: () => { if (view !== 'hazop') goView('hazop'); setSheetScope(id); },
+        })),
         ...worksheetCommands.map((c): Command => ({ ...c, group: 'Edit' })),
         ...(view !== 'hazop'
           ? ([
-              {
-                group: 'Go to',
-                name: 'View all deviations (whole workbook)',
-                keywords: 'all deviations workbook sheet nodes combine',
-                searchOnly: true,
-                run: () => {
-                  goView('hazop');
-                  setSheetScope('study');
-                },
-              },
               { group: 'Edit', name: 'Merge rows with the same cause', keywords: 'dedupe duplicate combine subrows sub-rows', run: openMergeDuplicates },
             ] satisfies Command[])
           : []),
@@ -1408,6 +1389,7 @@ export function App() {
     setNodeId(id);
     const firstDev = index.childrenOf(id)[0];
     if (firstDev) setDeviationId(firstDev.id);
+    setLookAt((n) => n + 1);
   };
 
   // The worksheet is the same on its own and beside a P&ID.
@@ -1424,6 +1406,7 @@ export function App() {
     onOpenBowtieFromScenario: handleOpenBowtieFromScenario,
     onSetDeviationStatus: handleSetDeviationStatus,
     onOpenMergeDuplicates: openMergeDuplicates,
+    scope: sheetScope, onScope: setSheetScope, lookAt,
   };
 
   return (
@@ -1530,14 +1513,9 @@ export function App() {
                 onAddNode={newNode} onAddDeviation={newDeviation}
                 onSetDeviationStatus={handleSetDeviationStatus}
                 onProgressRule={(rule) => send({ do: 'hazop', edit: { change: 'progress', rule } })}
-                viewAllDeviations={sheetScope === 'study'}
-                onToggleViewAllDeviations={toggleWholeStudy}
               />
               {deviation ? (
-                <Sheet
-                  {...sheetProps} node={node} deviation={deviation}
-                  scope={sheetScope} onScope={setSheetScope}
-                />
+                <Sheet {...sheetProps} node={node} deviation={deviation} />
               ) : (
                 <main className="welcome">
                   <p>This node has no deviations.</p>
@@ -1572,12 +1550,10 @@ export function App() {
               pdfBytes={pidPdfBytes} onPdfLoaded={handlePdfLoaded} initialViewport={pidInitialViewport}
               activeNodeId={node?.id} onSelectNode={selectNodeWithFirstDev}
               onOpenFullWorksheet={handleOpenFullWorksheetFromPid} onCreatePhaFromPin={handleCreatePhaFromPin}
-              onSelectPin={(pin) => { setNodeId(pin.nodeId); setDeviationId(pin.deviationId); }}
-              renderWorksheetSlot={({ selectedPin, activeNodeId }) => {
-                const slotNode = index.nodes.find((n) => n.id === (selectedPin?.nodeId || activeNodeId || node?.id)) ?? index.nodes[0];
-                const slotDevs = slotNode ? index.childrenOf(slotNode.id) : [];
-                const slotDev = slotDevs.find((d) => d.id === (selectedPin?.deviationId || deviation?.id)) ?? slotDevs[0];
-                if (!slotNode || !slotDev) {
+              onSelectPin={(pin) => { setNodeId(pin.nodeId); setDeviationId(pin.deviationId); setLookAt((n) => n + 1); }}
+              renderWorksheetSlot={() => {
+                // Choosing a pin or a node on the drawing chooses it here too.
+                if (!node || !deviation) {
                   return (
                     <div className="pid-worksheet-empty">
                       <h4>No HAZOP worksheet yet</h4>
@@ -1588,15 +1564,10 @@ export function App() {
                 }
                 return (
                   <div className="pid-split-sheet">
-                    <div className="pid-split-sheet-bar">
-                      <select aria-label="Split view node" value={slotNode.id} onChange={(e) => selectNodeWithFirstDev(e.target.value)}>
-                        {index.nodes.map((n) => <option key={n.id} value={n.id}>{n.text || 'Unnamed node'}</option>)}
-                      </select>
-                      <select aria-label="Split view deviation" value={slotDev.id} onChange={(e) => setDeviationId(e.target.value)}>
-                        {slotDevs.map((d) => <option key={d.id} value={d.id}>{d.text || 'Unnamed deviation'}</option>)}
-                      </select>
-                    </div>
-                    <Sheet {...sheetProps} node={slotNode} deviation={slotDev} />
+                    <Sheet
+                      {...sheetProps} node={node} deviation={deviation}
+                      onPick={(n, d) => { if (d) { setDeviationId(d); setLookAt((x) => x + 1); } else selectNodeWithFirstDev(n); }}
+                    />
                   </div>
                 );
               }}

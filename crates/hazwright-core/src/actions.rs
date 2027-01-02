@@ -57,11 +57,13 @@ pub struct ConsequenceSpec {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "camelCase")]
 pub enum Action {
-    /// Adds a node with a deviation for each name given.
+    /// Adds a node with a deviation for each name given. `values` go on the node, such as its type.
     AddNode {
         name: String,
         intent: String,
         deviations: Vec<String>,
+        #[serde(default)]
+        values: Values,
     },
     AddDeviation {
         node: String,
@@ -316,9 +318,10 @@ impl Study {
 
 fn apply_in_step(step: &mut Step, action: Action) -> Result<()> {
     match action {
-        Action::AddNode { name, intent, deviations } => {
+        Action::AddNode { name, intent, deviations, values } => {
             let mut node = Record::new(Kind::Node, None, &clean(&name));
             node.detail = clean(&intent);
+            node.values = cleaned_values(values);
             node.position = step.next_position("kind", "node")?;
             let id = node.id.clone();
             step.insert_new(node)?;

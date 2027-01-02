@@ -1,8 +1,8 @@
 // A pin dropped on a P&ID becomes a row on the worksheet, with a node and
 // deviation made for it when there are none yet.
 import type { Action } from '../study/api';
-import { setupOf } from '../study/hazop';
-import { buildIndex, created, DEFAULT_DEVIATIONS, type Entries, type Patch } from '../study/model';
+import { newNodeAction, setupOf } from '../study/hazop';
+import { buildIndex, created, type Entries, type Patch } from '../study/model';
 import { nextPinLabel, pidStudioOf } from '../pid/pid-studio';
 import type { CreatePhaFromPinRequest, CreatePhaFromPinResult } from '../pid/PidStudioScreen';
 import { withSessionStamp } from './study-actions';
@@ -19,7 +19,7 @@ export async function createPhaFromPin(
   if (!targetNodeId) {
     if (req.newNodeName?.trim() || curIndex.nodes.length === 0) {
       const name = req.newNodeName?.trim() || `Node ${curIndex.nodes.length + 1}`;
-      const nPatch = await apply({ do: 'addNode', name, intent: '', deviations: setupOf(curEntries).nodeTypes[0]?.deviations ?? DEFAULT_DEVIATIONS });
+      const nPatch = await apply(newNodeAction(setupOf(curEntries), name));
       const addedNode = created(nPatch, 'node');
       if (!addedNode) return null;
       targetNodeId = addedNode.id;

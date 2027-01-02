@@ -11,6 +11,11 @@ export type Stage = Matrix['stages'][number];
 
 /** What is on the sheet: one deviation, every deviation of one node, or the whole study. */
 export type SheetScope = 'deviation' | 'node' | 'study';
+export const SCOPES: { id: SheetScope; name: string; about: string }[] = [
+  { id: 'deviation', name: 'This deviation', about: 'Only the rows of one deviation' },
+  { id: 'node', name: 'This node', about: 'Every deviation of this node on one sheet' },
+  { id: 'study', name: 'Whole study', about: 'Every deviation of every node on one sheet' },
+];
 
 export type CopiedConsequence = { id: string; label: string; causeId: string };
 
