@@ -120,6 +120,14 @@ export function resolveRiskStage(matrix: Matrix, column: MethodColumn): Named {
   return f ? { id: f.id, name: column.name || f.name } : { id: column.id, name: column.name };
 }
 
+/** The narrowest a column may get, in pixels. Every standard method then fits beside the list in a 1366 px window. */
+export function minWidthOf(c: Pick<MethodColumn, 'type' | 'width'>): number {
+  return c.type === 'risk' ? 108 : c.type === 'number' ? 80 : c.type === 'rpn' ? 60 : { narrow: 84, normal: 96, wide: 120 }[c.width];
+}
+/** The row number and the row buttons, at either side of the columns. */
+export const INDEX_WIDTH = 32, ROW_BUTTONS_WIDTH = 80;
+export const sheetMinWidth = (s: MethodologySchema): number => s.columns.reduce((sum, c) => sum + minWidthOf(c), INDEX_WIDTH + ROW_BUTTONS_WIDTH);
+
 export function cellDisplayText(schema: MethodologySchema, column: MethodColumn, row: AssessmentRow, matrix: Matrix): string {
   if (column.type === 'rpn') { const r = computeRpn(schema, row); return r === null ? '' : String(r); }
   if (column.type === 'risk') return ratingText(ratingOf(matrix, { values: row.riskValues }, resolveRiskStage(matrix, column).id));

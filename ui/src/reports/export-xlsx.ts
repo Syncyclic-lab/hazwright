@@ -307,8 +307,8 @@ function buildBowtiesSheet(name: string, diagrams: BowtieDiagram[], study: Study
   let idx = 0;
   for (const d of diagrams) {
     const btName = d.name || 'Untitled Bowtie';
-    const haz = d.hazard.title || 'Process Hazard';
-    const top = d.topEvent.title || 'Top Event';
+    const haz = d.hazard.title || 'Not filled in';
+    const top = d.topEvent.title || 'Not filled in';
     const addSide = (side: 'Threat' | 'Consequence', items: { title: string; meta: string; riskColor?: string; barriers: BowtieDiagram['threats'][number]['barriers'] }[]) => {
       for (const it of items) {
         if (!it.barriers.length) {

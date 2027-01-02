@@ -438,7 +438,7 @@ function bowtieBlocks(entries: Entries): Block[] {
     const def = (el: { title: string; description: string }, fb: string): Run[] => [{ text: el.title || fb, bold: true }, ...(el.description.trim() ? [{ text: el.description.trim(), muted: true }] : [])];
     out.push(
       hdg(2, d.name || 'Untitled Bowtie'),
-      tbl([0.22, 0.78], ['Bowtie Element', 'Definition'], [{ cells: [pill('#fef3c7', '#92400e', 'Hazard'), { runs: def(d.hazard, 'Process Hazard') }] }, { cells: [pill('#fee2e2', '#991b1b', 'Top Event'), { runs: def(d.topEvent, 'Top Event') }] }]),
+      tbl([0.22, 0.78], ['Bowtie Element', 'Definition'], [{ cells: [pill('#fef3c7', '#92400e', 'Hazard'), { runs: def(d.hazard, 'Not filled in') }] }, { cells: [pill('#fee2e2', '#991b1b', 'Top Event'), { runs: def(d.topEvent, 'Not filled in') }] }]),
       sideTable(d.threats, 'No threats recorded for this Bowtie diagram.', 'No preventive barriers', ['Threat', 'Frequency', 'Preventive Barrier', 'Type', 'Effectiveness', 'Degradation Factors & Controls'], (t) => cell(t.frequency ?? '')),
       sideTable(d.consequences, 'No consequences recorded for this Bowtie diagram.', 'No mitigative barriers', ['Consequence', 'Severity', 'Mitigative Barrier', 'Type', 'Effectiveness', 'Degradation Factors & Controls'], (c) => (c.severity && c.riskColor ? filled(c.riskColor, c.severity, true) : cell(c.severity ?? ''))),
     );
