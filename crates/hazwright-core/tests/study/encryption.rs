@@ -14,7 +14,14 @@ fn place(name: &str) -> (TempDir, PathBuf) {
 }
 
 fn add_node(study: &mut Study, name: &str) {
-    study.apply(Action::AddNode { name: name.into(), intent: String::new(), deviations: vec![] }).unwrap();
+    study
+        .apply(Action::AddNode {
+            name: name.into(),
+            intent: String::new(),
+            deviations: vec![],
+            values: Default::default(),
+        })
+        .unwrap();
 }
 
 #[test]

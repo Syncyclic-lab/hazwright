@@ -82,7 +82,12 @@ fn later_edits_do_not_write_the_last_study_again() {
 
     for n in 0..20 {
         let patch = study
-            .apply(Action::AddNode { name: format!("Node {n}"), intent: String::new(), deviations: vec![] })
+            .apply(Action::AddNode {
+                name: format!("Node {n}"),
+                intent: String::new(),
+                deviations: vec![],
+                values: Default::default(),
+            })
             .unwrap();
         assert!(patch.changes.iter().all(|change| change.id != "setup:baseline"));
     }

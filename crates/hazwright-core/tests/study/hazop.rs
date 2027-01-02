@@ -31,7 +31,14 @@ fn choice(id: &str, name: &str) -> Choice {
 /// A study with one cause, and an "Owner" and a "Status" column both filled in.
 fn filled() -> (tempfile::TempDir, Study, String) {
     let (folder, mut study) = study();
-    study.apply(Action::AddNode { name: "N".into(), intent: "".into(), deviations: vec!["No flow".into()] }).unwrap();
+    study
+        .apply(Action::AddNode {
+            name: "N".into(),
+            intent: "".into(),
+            deviations: vec!["No flow".into()],
+            values: Default::default(),
+        })
+        .unwrap();
     let deviation = records(&study, Kind::Deviation)[0].id.clone();
     study
         .apply(Action::AddScenario {
@@ -205,4 +212,35 @@ fn a_study_saved_before_the_progress_rule_still_opens() {
     let sent = r#"{"change":"progress","rule":{"by":"column","column":"review","done":["valid"]}}"#;
     let edit: HazopEdit = serde_json::from_str(sent).unwrap();
     assert_eq!(serde_json::to_string(&edit).unwrap(), sent);
+}
+
+#[test]
+fn a_node_keeps_the_type_it_was_made_with() {
+    let (_folder, mut study) = study();
+    // The screen's words, and an older caller that says nothing about a type.
+    for json in [
+        r#"{"do":"addNode","name":"P-1","intent":"","deviations":["No flow"],"values":{"node.type":"pump","x":" "}}"#,
+        r#"{"do":"addNode","name":"Old","intent":"","deviations":[]}"#,
+    ] {
+        study.apply(serde_json::from_str(json).unwrap()).unwrap();
+    }
+    let nodes = records(&study, Kind::Node);
+    assert_eq!(nodes[0].values.get("node.type").map(String::as_str), Some("pump"));
+    assert_eq!(nodes[0].values.len(), 1, "an empty value is not kept");
+    assert!(nodes[1].values.is_empty());
+
+    // Changing the type and adding its deviations is one step to undo.
+    let id = nodes[0].id.clone();
+    let change = Action::Batch {
+        label: "change node type".into(),
+        actions: vec![
+            Action::SetValues { id: id.clone(), values: [("node.type".to_string(), "line".to_string())].into() },
+            Action::AddDeviation { node: id, name: "Leak".into() },
+        ],
+    };
+    study.apply(change).unwrap();
+    assert_eq!(records(&study, Kind::Deviation).len(), 2);
+    study.undo().unwrap();
+    assert_eq!(records(&study, Kind::Deviation).len(), 1);
+    assert_eq!(records(&study, Kind::Node)[0].values.get("node.type").map(String::as_str), Some("pump"));
 }

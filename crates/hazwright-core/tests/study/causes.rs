@@ -41,6 +41,7 @@ impl Bench {
             name: "Drum".into(),
             intent: "Hold liquid".into(),
             deviations: vec!["High level".into(), "Low level".into()],
+            values: Default::default(),
         });
         bench
     }
