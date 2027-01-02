@@ -23,7 +23,8 @@ import {
 } from '../study/model';
 import { NewStudy, type NewStudyChoice } from '../prep/NewStudy';
 import type { CausePastePlan } from '../worksheets/paste';
-import { applyPidEdit, pidStudioOf, sanitizePidStudioForSave, type PidEdit, type PidPhaPin, type PidViewport } from '../pid/pid-studio';
+import { pidEditAction } from '../pid/drawing-links';
+import { pidStudioOf, type PidEdit, type PidPhaPin, type PidViewport } from '../pid/pid-studio';
 import type { CreatePhaFromPinRequest, CreatePhaFromPinResult } from '../pid/PidStudioScreen';
 import { defaultModulesForMode, projectOf, serializeProjectConfig, type LinkedFileKind, type ProjectConfig } from '../prep/projects';
 import { auditStudy, qualitySummaryText, type JumpTarget } from '../quality/quality';
@@ -839,11 +840,8 @@ export function App() {
 
   // ---- v2 module handlers ----
   const handlePidEdit = useCallback(
-    (edit: PidEdit) =>
-      updateSection('pid', (curEntries) =>
-        curEntries.size ? JSON.stringify(sanitizePidStudioForSave(applyPidEdit(pidStudioOf(curEntries), edit))) : null,
-      ),
-    [updateSection],
+    (edit: PidEdit) => change((curEntries) => (curEntries.size ? pidEditAction(curEntries, edit) : null)),
+    [change],
   );
   const handlePdfLoaded = useCallback((docId: string, bytes: Uint8Array) => setPidPdfBytes((prev) => new Map(prev).set(docId, bytes)), []);
 

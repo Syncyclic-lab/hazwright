@@ -32,7 +32,7 @@ export type PinMode = 'cause' | 'consequence';
 export type PidLayoutMode = 'full-pid' | 'split' | 'full-worksheet';
 
 export const MARKUP_LAYERS: readonly MarkupLayer[] = ['nodes', 'flow', 'tags', 'notes'] as const;
-export const LAYER_LABELS: Record<MarkupLayer, string> = { nodes: 'Nodes', flow: 'Flow', tags: 'Tags', notes: 'Notes & Clouds' };
+export const LAYER_LABELS: Record<MarkupLayer, string> = { nodes: 'Nodes', flow: 'Flow', tags: 'Tags', notes: 'Notes and clouds' };
 export const defaultLayerForKind = (k: MarkupKind): MarkupLayer =>
   k === 'node-highlight' ? 'nodes' : k === 'flow-arrow' ? 'flow' : k === 'tag' ? 'tags' : 'notes';
 
@@ -41,6 +41,10 @@ export type PidDocument = {
   id: string; name: string; filePath?: string; assetId?: string; pageCount: number; dataBase64?: string; sizeBytes?: number;
   /** Page -> the drawing number on it, read from its title block or typed. */
   drawingNumbers?: Record<number, string>;
+  /** What the register calls the pages without a number of their own, when the user changed it from the file name. */
+  number?: string;
+  /** Its drawings are in the saved register. Until then `drawingRegister` adds them. */
+  listed?: true;
 };
 export type PidMarkup = {
   id: string; docId: string; page: number; kind: MarkupKind; nodeId?: string; color: string;
@@ -55,7 +59,7 @@ export type PidPhaPin = {
 export type PidStudioData = {
   version: 1; documents: PidDocument[]; markups: PidMarkup[]; bookmarks: PidBookmark[];
   quickLinks: PidQuickLink[]; pins: PidPhaPin[]; defaultPinMode: PinMode; layers: Record<MarkupLayer, boolean>;
-  /** The drawing register (Drawings tab). Absent until first edited: until then it is read from `setup:governance`. */
+  /** The drawing register (Drawings tab). Absent until first edited: read it with `drawingRegister`. */
   drawings?: Drawing[];
 };
 export type PidViewport = { docId: string; page: number; x: number; y: number; zoom: number };
@@ -86,8 +90,7 @@ export type PidEdit =
   | { change: 'setLayerVisible'; layer: MarkupLayer; visible: boolean }
   | { change: 'toggleLayer'; layer: MarkupLayer }
   | { change: 'replaceAll'; data: PidStudioData }
-  /** A drawing-register edit; `legacy` seeds the register from `setup:governance` the first time. */
-  | { change: 'drawing'; edit: DrawingEdit; legacy?: Drawing[] };
+  | { change: 'drawing'; edit: DrawingEdit };
 
 export const DEFAULT_LAYERS: Record<MarkupLayer, boolean> = { nodes: true, flow: true, tags: true, notes: true };
 export const emptyPidStudio = (): PidStudioData => ({
@@ -222,7 +225,7 @@ export function applyPidEdit(d: PidStudioData, e: PidEdit): PidStudioData {
     case 'replaceAll':
       return e.data;
     case 'drawing':
-      return { ...d, drawings: applyDrawingEdit(d.drawings ?? e.legacy ?? [], e.edit) };
+      return { ...d, drawings: applyDrawingEdit(d.drawings ?? [], e.edit) };
   }
 }
 
@@ -266,6 +269,9 @@ export type PinTarget = {
   scenarioId: string; nodeId: string; deviationId: string; deviation: string;
   /** 1.1.1 or 1.1.1a. */
   ref: string; cause: string; consequence: string;
+  causeId: string;
+  /** 1.1.1: the cause's own number. */
+  causeRef: string;
   /** "1.1.1a Level transmitter reads low → Drum overfills". */
   label: string;
 };
@@ -276,13 +282,20 @@ export const pinTargetLabel = (ref: string, cause: string, consequence: string):
 
 const targetOf = (s: ScenarioSlot): PinTarget => ({
   scenarioId: s.scenario.id, nodeId: s.node.id, deviationId: s.deviation.id, deviation: s.deviation.text,
-  ref: s.ref, cause: s.causeText, consequence: s.consequence, label: pinTargetLabel(s.ref, s.causeText, s.consequence),
+  ref: s.ref, cause: s.causeText, consequence: s.consequence, causeId: s.cause.id, causeRef: s.causeRef, label: pinTargetLabel(s.ref, s.causeText, s.consequence),
 });
 
 /** Every consequence of the study (or of one node) in worksheet order, one entry per scenario. */
 export function pinTargets(entries: Entries, index: Index, nodeId?: string): PinTarget[] {
   const nodes = nodeId ? index.nodes.filter((n) => n.id === nodeId) : index.nodes;
   return walkScenarios(entries, index, nodes).map(targetOf);
+}
+
+/** What a new pin of one type can link to. A cause is listed once, and its pin goes on its first consequence. */
+export function pinChoices(targets: readonly PinTarget[], mode: PinMode): { scenarioId: string; label: string }[] {
+  if (mode === 'consequence') return targets.filter((t) => t.consequence.trim()).map((t) => ({ scenarioId: t.scenarioId, label: `${t.ref} ${t.consequence.trim()}` }));
+  const seen = new Set<string>();
+  return targets.filter((t) => !seen.has(t.causeId) && seen.add(t.causeId)).map((t) => ({ scenarioId: t.scenarioId, label: `${t.causeRef} ${t.cause.trim()}` }));
 }
 
 /** scenario id -> pin target, for labelling many pins at once. */
