@@ -237,7 +237,7 @@ pub(crate) fn merge_hazop_extras(
     let taken: HashSet<String> = hazop.columns.iter().map(|c| c.id.clone()).collect();
     hazop.columns.extend(extra_cols.into_iter().filter(|c| !taken.contains(&c.id)));
     if review_column {
-        hazop.columns.push(review(&hazop.columns));
+        hazop.columns.insert(0, review(&hazop.columns));
     }
     distinct_names(&mut hazop.columns);
     for field in extra_node_fields {

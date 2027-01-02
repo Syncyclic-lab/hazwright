@@ -21,6 +21,10 @@ pub enum Role {
     Consequence,
     Safeguards,
     Recommendations,
+    /// Who carries out the recommendations on this row, by when, and how far they are.
+    RecommendationOwner,
+    RecommendationDue,
+    RecommendationStatus,
     /// Which consequence category the severity on this row is for.
     Category,
     SeverityBefore,
@@ -93,6 +97,39 @@ const HEADINGS: &[(Base, &[&str])] = &[
             "actions required",
         ],
     ),
+    (
+        Base::Plain(Role::RecommendationOwner),
+        &[
+            "owner",
+            "recommendation owner",
+            "action owner",
+            "resp",
+            "responsible",
+            "responsibility",
+            "responsible party",
+            "responsible person",
+            "person responsible",
+            "action by",
+            "action party",
+            "assigned to",
+            "by whom",
+        ],
+    ),
+    (
+        Base::Plain(Role::RecommendationDue),
+        &[
+            "due",
+            "due date",
+            "date due",
+            "due by",
+            "target date",
+            "action due",
+            "action due date",
+            "recommendation due",
+            "recommendation due date",
+        ],
+    ),
+    (Base::Plain(Role::RecommendationStatus), &["status", "action status", "recommendation status", "rec status"]),
     (Base::Plain(Role::Category), &["cat", "consequence category", "consequencecategory"]),
     (Base::Severity, &["s", "sev", "severity", "consequence severity"]),
     (Base::Likelihood, &["l", "lh", "likelihood", "frequency", "freq", "f"]),
@@ -201,6 +238,11 @@ fn base(heading: &str) -> Option<Base> {
     })
 }
 
+/// Columns that say something about the recommendations beside them.
+pub fn is_tracking(role: Role) -> bool {
+    matches!(role, Role::RecommendationOwner | Role::RecommendationDue | Role::RecommendationStatus)
+}
+
 /// How many different things a row of headings names, and whether it could be a
 /// worksheet at all. The best such row in a table is its heading row.
 pub fn score(row: &[String]) -> (usize, bool) {
@@ -222,11 +264,14 @@ pub fn guess(headings: &[String], above: &[String]) -> Vec<Role> {
     let hints: Vec<Option<When>> =
         headings.iter().enumerate().map(|(i, h)| when(h).or_else(|| above.get(i).and_then(|a| when(a)))).collect();
     let safeguards = bases.iter().position(|b| *b == Some(Base::Plain(Role::Safeguards)));
+    let has_recommendations = bases.contains(&Some(Base::Plain(Role::Recommendations)));
     let mut roles = vec![Role::Keep; headings.len()];
     let mut taken = Vec::new();
     for (i, found) in bases.iter().enumerate() {
         let Some(found) = *found else { continue };
         let role = match found {
+            // "Status" or "Owner" on a sheet without recommendations is about something else.
+            Base::Plain(role) if is_tracking(role) && !has_recommendations => continue,
             Base::Plain(role) => role,
             rating => {
                 let same: Vec<usize> =
@@ -270,6 +315,23 @@ mod tests {
         let headings = row(&["Deviation", "Possible Causes", "Consequences:", "Existing Safeguards", "Actions", "By"]);
         use Role::*;
         assert_eq!(guess(&headings, &[]), [Deviation, Cause, Consequence, Safeguards, Recommendations, Keep]);
+    }
+
+    #[test]
+    fn owner_due_date_and_status_belong_to_the_recommendations() {
+        use Role::*;
+        for (owner, due, status) in [
+            ("Resp.", "Due", "Status"),
+            ("Responsible", "Due date", "Action Status"),
+            ("Action by", "Target date", "Recommendation status"),
+            ("Owner", "Due Date:", "STATUS"),
+        ] {
+            let headings = row(&["Cause", "Recommendations", owner, due, status]);
+            let track = [Cause, Recommendations, RecommendationOwner, RecommendationDue, RecommendationStatus];
+            assert_eq!(guess(&headings, &[]), track, "{owner}, {due}, {status}");
+        }
+        // With no recommendations, they are about something else.
+        assert_eq!(guess(&row(&["Cause", "Safeguards", "Status"]), &[]), [Cause, Safeguards, Keep]);
     }
 
     #[test]

@@ -63,6 +63,10 @@ pub struct Column {
     /// Built-in columns can be renamed, moved and hidden, but never removed.
     #[serde(default)]
     pub builtin: bool,
+    /// Answered for each consequence wherever the column stands. Without it, a column
+    /// placed before Consequence is answered once for the cause.
+    #[serde(rename = "perRow", default, skip_serializing_if = "std::ops::Not::not")]
+    pub per_row: bool,
 }
 
 impl Column {
