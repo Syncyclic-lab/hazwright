@@ -318,7 +318,7 @@ pub fn check_setup(setup: &mut HazopSetup) -> Result<()> {
         node_type.id = clean(&node_type.id);
         node_type.name = clean(&node_type.name);
         if node_type.id.is_empty() || !ids.insert(node_type.id.clone()) {
-            return Err(Error::Rule("Give every node type its own id."));
+            return Err(Error::Rule("Two node types are the same. Remove one."));
         }
         if node_type.name.is_empty() || !names.insert(match_key(&node_type.name)) {
             return Err(Error::Rule("Give every node type its own name."));

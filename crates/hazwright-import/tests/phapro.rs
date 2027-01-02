@@ -1584,7 +1584,7 @@ fn sqlite_backed_phapro_converts_and_hazwright_study_still_rejected() {
     drop(conn);
 
     let prev = preview(&pha_path, None, None).unwrap();
-    assert_eq!(prev.format, "PHA-Pro (SQLite database)");
+    assert_eq!(prev.format, "PHA-Pro file");
     assert_eq!(prev.rows.len(), 1);
     assert_eq!(prev.rows[0].node, "Tank T-300");
     assert_eq!(prev.rows[0].deviation, "High level");

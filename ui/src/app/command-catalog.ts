@@ -26,7 +26,7 @@ export const CATALOG = {
     group: 'Workshop and projector', name: 'Quick parking lot', keys: 'Ctrl+Shift+N', keywords: 'note question follow up issue', usualOn: ['hazop', 'lopa', 'pid', 'checklists'],
   }),
   parkingDrawer: entry({
-    group: 'Workshop and projector', name: 'Toggle Parking lot drawer', keys: 'Ctrl+Shift+Q', keywords: 'psi gap assumption redline open list',
+    group: 'Workshop and projector', name: 'Show or hide the Parking lot', keys: 'Ctrl+Shift+Q', keywords: 'psi gap assumption redline open list',
   }),
   dailySummary: entry({
     group: 'Workshop and projector', name: 'Daily summary', keywords: '4:30 pm wrap up brief plant manager email attendance',
@@ -44,8 +44,8 @@ export const CATALOG = {
     note: { text: 'Leaves out undo history', tone: 'plain' }, usualOn: ['projects', 'report', 'setup'],
   }),
   exportEncrypted: entry({
-    group: 'File', name: 'Export encrypted copy…', keywords: 'password protect passphrase lock itar security backup sqlcipher',
-    note: { text: 'SQLCipher encrypted', tone: 'plain' },
+    group: 'File', name: 'Save a password protected copy…', keywords: 'export encrypt encrypted copy passphrase lock itar security backup',
+    note: { text: 'Asks for a password', tone: 'plain' },
   }),
   openStudy: entry({ group: 'File', name: 'Open a study', keywords: 'file load' }),
   newStudy: entry({ group: 'File', name: 'New study', keywords: 'file create start' }),

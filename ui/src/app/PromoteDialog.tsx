@@ -35,7 +35,7 @@ export function PromoteDialog({ promote, entries, index, onChange, onConfirm, on
   const causes = where?.deviationId ? scenariosOf(index, where.deviationId) : [];
   return (
     <Dialog
-      title={now ? 'Update recommendation' : 'Promote to recommendation'} primaryText={now ? 'Update' : 'Promote'} secondaryText="Cancel"
+      title={now ? 'Update recommendation' : 'Make a recommendation'} primaryText={now ? 'Update' : 'Make recommendation'} secondaryText="Cancel"
       primaryDisabled={!canPromote(promote.text, where)}
       onPrimary={onConfirm} onSecondary={onCancel} onClose={onCancel}
     >

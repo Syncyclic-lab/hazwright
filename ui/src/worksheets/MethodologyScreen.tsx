@@ -122,14 +122,14 @@ export function MethodologyScreen({ entries, data: dataProp, initialAssessmentId
         </div>
 
         {menuOpen && (
-          <div className="meth-new-menu" role="menu" aria-label="Choose methodology">
+          <div className="meth-new-menu" role="menu" aria-label="Choose a method">
             {STANDARD_METHODOLOGIES.map((m) => (
               <button key={m.code} type="button" role="menuitem" className="meth-new-item" onClick={() => pickNew(newAssessmentFromStandard(m.code as Exclude<MethodCode, 'custom'>))}>
                 <strong>{METHOD_CODE_LABELS[m.code]}</strong><span>{m.name}</span>
               </button>
             ))}
             <button type="button" role="menuitem" className="meth-new-item is-custom" onClick={() => { setMenuOpen(false); setBuilder('create'); }}>
-              <strong>Custom Builder…</strong><span>Define columns, labels, or import .hazmethod</span>
+              <strong>Build your own…</strong><span>Choose the columns and names, or load a method file</span>
             </button>
           </div>
         )}
@@ -141,7 +141,7 @@ export function MethodologyScreen({ entries, data: dataProp, initialAssessmentId
               <span className="meth-list-meta"><span className="meth-code-pill">{METHOD_CODE_LABELS[it.schema.code]}</span><span>{it.groups.reduce((s, g) => s + g.rows.length, 0)}</span></span>
             </button>
           ))}
-          {!data.assessments.length && <p className="meth-sidebar-empty">No assessments yet. Pick a methodology to begin.</p>}
+          {!data.assessments.length && <p className="meth-sidebar-empty">No assessments yet. Pick a method to begin.</p>}
         </div>
       </aside>
 
@@ -149,7 +149,7 @@ export function MethodologyScreen({ entries, data: dataProp, initialAssessmentId
         {!a ? (
           <section className="meth-empty-state">
             <h1>Methods</h1>
-            <p>Run Task-Based Risk Assessments (TRA/JSA), What-If, FMEA, SWIFT, or build your own custom risk methodology — all using your study&apos;s Risk Matrix.</p>
+            <p>Run Task-Based Risk Assessments (TRA/JSA), What-If, FMEA, SWIFT, or build your own. They all use this study&apos;s risk matrix.</p>
             <div className="meth-starter-grid">
               {STANDARD_METHODOLOGIES.map((m) => (
                 <button key={m.code} type="button" className="meth-starter-card" onClick={() => pickNew(newAssessmentFromStandard(m.code as Exclude<MethodCode, 'custom'>))}>
@@ -158,9 +158,9 @@ export function MethodologyScreen({ entries, data: dataProp, initialAssessmentId
                 </button>
               ))}
               <button type="button" className="meth-starter-card is-custom" onClick={() => setBuilder('create')}>
-                <span className="meth-code-pill">Custom</span><h3>Custom Methodology Builder</h3>
-                <p>Design your own columns, pick lists, RPN scores, and risk stages, or import a .hazmethod template.</p>
-                <span className="meth-starter-cols">Start from scratch or clone a standard method</span>
+                <span className="meth-code-pill">Custom</span><h3>Build your own method</h3>
+                <p>Design your own columns, pick lists, RPN scores, and risk stages, or load a method file.</p>
+                <span className="meth-starter-cols">Start empty or copy a standard method</span>
               </button>
             </div>
           </section>
@@ -173,7 +173,7 @@ export function MethodologyScreen({ entries, data: dataProp, initialAssessmentId
               </div>
               <div className="meth-header-actions">
                 <input type="search" className="meth-search" aria-label="Filter rows" placeholder={`Filter ${a.schema.itemLabel.toLowerCase()}s…`} value={query} onChange={(e) => setQuery(e.target.value)} />
-                <Button kind="secondary" onClick={() => setBuilder('edit')}>Customize columns</Button>
+                <Button kind="secondary" onClick={() => setBuilder('edit')}>Change columns</Button>
                 <Button kind="secondary" onClick={() => void exportCsv(a)}>Export CSV</Button>
                 <Button kind="danger" onClick={() => onEdit({ change: 'removeAssessment', id: a.id })} title="Delete this assessment">Delete</Button>
               </div>

@@ -749,8 +749,8 @@ function Equation({ input, setup, verdict, event, severity }: EquationProps) {
           : verdict.mitigated === input.target
             ? 'exactly on target'
             : `${times(input.target! / verdict.mitigated)} better than target`;
-  const term = (label: string, value: string, note: string, className = '') => (
-    <div className={`term ${className}`}>
+  const term = (label: string, value: string, note: string, className = '', hint?: string) => (
+    <div className={`term ${className}`} title={hint}>
       <span>{label}</span>
       <b>{value}</b>
       <small>{note}</small>
@@ -781,7 +781,7 @@ function Equation({ input, setup, verdict, event, severity }: EquationProps) {
           `result ${verdict.state}`,
         )}
         {sign('vs')}
-        {term('Target (TMEL)', often(input.target), severity ?? 'choose a severity', 'target')}
+        {term('Target (TMEL)', often(input.target), severity ?? 'choose a severity', 'target', 'Target mitigated event likelihood: how often, at most, this harm may happen')}
       </div>
       {verdict.state === 'incomplete' && <p className="needs">{verdict.reason}.</p>}
       {verdict.state === 'short' && <p className="needs">Needs: {verdict.needs}.</p>}

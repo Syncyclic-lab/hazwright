@@ -32,17 +32,17 @@ export function MethodologyBuilder({ initialSchema, matrix, title, confirmLabel,
     const json = exportMethodTemplate(schema), fn = `${slug(schema.name)}.hazmethod`;
     if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
       try {
-        const p = await api.pickExportFile(fn, 'Hazwright methodology', 'hazmethod');
+        const p = await api.pickExportFile(fn, 'Hazwright method', 'hazmethod');
         if (!p) return;
         await api.saveBytes(p, new TextEncoder().encode(json));
-        setNotice({ kind: 'info', text: `Exported ${fn}` });
-      } catch (err) { setNotice({ kind: 'error', text: `Export failed: ${err instanceof Error ? err.message : String(err)}` }); }
+        setNotice({ kind: 'info', text: `Saved ${fn}` });
+      } catch (err) { setNotice({ kind: 'error', text: `The method could not be saved: ${err instanceof Error ? err.message : String(err)}` }); }
       return;
     }
     const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
     const a = Object.assign(document.createElement('a'), { href: url, download: fn });
     document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
-    setNotice({ kind: 'info', text: `Exported ${fn}` });
+    setNotice({ kind: 'info', text: `Saved ${fn}` });
   }
 
   async function onImport(e: ChangeEvent<HTMLInputElement>) {
@@ -52,14 +52,14 @@ export function MethodologyBuilder({ initialSchema, matrix, title, confirmLabel,
       const r = parseMethodTemplate(await f.text());
       if (!r.ok) return setNotice({ kind: 'error', text: r.error });
       setSchema(r.schema); setExpId(null);
-      setNotice({ kind: 'info', text: `Imported "${r.schema.name}" (${r.schema.columns.length} columns).` });
-    } catch { setNotice({ kind: 'error', text: 'Could not read the selected .hazmethod file.' }); }
+      setNotice({ kind: 'info', text: `Loaded "${r.schema.name}" (${r.schema.columns.length} columns).` });
+    } catch { setNotice({ kind: 'error', text: 'That method file could not be read.' }); }
   }
 
   return (
     <Dialog
-      title={title ?? (initialSchema ? 'Customize methodology schema' : 'Custom methodology builder')}
-      primaryText={confirmLabel ?? (initialSchema ? 'Save schema' : 'Create assessment')}
+      title={title ?? (initialSchema ? 'Change columns' : 'Build your own method')}
+      primaryText={confirmLabel ?? (initialSchema ? 'Save columns' : 'Create assessment')}
       secondaryText="Cancel" primaryDisabled={!canSave}
       onPrimary={() => { if (canSave) onSave(schema); }} onSecondary={onClose} onClose={onClose}
     >
@@ -73,26 +73,26 @@ export function MethodologyBuilder({ initialSchema, matrix, title, confirmLabel,
         <div className="mb-toolbar">
           <label className="mb-clone-picker">
             <span>Start from standard</span>
-            <select aria-label="Clone from standard methodology" defaultValue="" onChange={(e) => {
+            <select aria-label="Start from a standard method" defaultValue="" onChange={(e) => {
               const found = STANDARD_METHODOLOGIES.find((m) => m.code === e.target.value);
               e.target.value = '';
               if (!found) return;
               setSchema(cloneSchema(found, `${found.name} (Custom)`)); setExpId(null);
-              setNotice({ kind: 'info', text: `Loaded template from ${METHOD_CODE_LABELS[found.code]}. Customize any field or column below.` });
+              setNotice({ kind: 'info', text: `Started from ${METHOD_CODE_LABELS[found.code]}. Change any box or column below.` });
             }}>
-              <option value="">Choose a template to clone…</option>
+              <option value="">Choose a method to copy…</option>
               {STANDARD_METHODOLOGIES.map((m) => <option key={m.code} value={m.code}>{m.name}</option>)}
             </select>
           </label>
           <div className="mb-io-actions">
             <input ref={fileRef} type="file" accept=".hazmethod,.json,application/json" hidden onChange={onImport} />
-            <Button kind="secondary" onClick={() => fileRef.current?.click()}>Import .hazmethod</Button>
-            <Button kind="secondary" onClick={() => void onExport()}>Export .hazmethod</Button>
+            <Button kind="secondary" onClick={() => fileRef.current?.click()}>Load method file</Button>
+            <Button kind="secondary" onClick={() => void onExport()}>Save method file</Button>
           </div>
         </div>
 
         <fieldset className="mb-section">
-          <legend>Methodology details</legend>
+          <legend>Method details</legend>
           <div className="mb-grid-2">
             {([
               ['Name', 'name', 'e.g. Confined Space Risk Assessment', true, true],
@@ -126,7 +126,7 @@ export function MethodologyBuilder({ initialSchema, matrix, title, confirmLabel,
                 onRemove={() => setSchema((s) => removeSchemaColumn(s, col.id))}
               />
             ))}
-            {!schema.columns.length && <p className="mb-empty">Add at least one column to define this methodology.</p>}
+            {!schema.columns.length && <p className="mb-empty">Add at least one column to this method.</p>}
           </div>
         </fieldset>
       </div>

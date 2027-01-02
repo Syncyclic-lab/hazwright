@@ -317,7 +317,7 @@ const mdTbl = (h: string[], rs: string[][]): string[] => [`| ${h.join(' | ')} |`
 export function formatAttendanceMatrixMarkdown(m: AttendanceMatrix): string {
   const out = [
     `## Team Attendance & Qualification Matrix (${m.standard})`, '',
-    `- **Nodes with Required Disciplines Present:** ${m.compliantNodes} of ${m.totalNodes}`, `- **Nodes with Missing Disciplines:** ${m.nonCompliantNodes}`, `- **Unreviewed Nodes:** ${m.unreviewedNodes}`, `- **Required Disciplines:** ${m.requiredDisciplines.length ? m.requiredDisciplines.join(', ') : 'None configured'}`, '',
+    `- **Nodes with Required Disciplines Present:** ${m.compliantNodes} of ${m.totalNodes}`, `- **Nodes with Missing Disciplines:** ${m.nonCompliantNodes}`, `- **Unreviewed Nodes:** ${m.unreviewedNodes}`, `- **Required Disciplines:** ${m.requiredDisciplines.length ? m.requiredDisciplines.join(', ') : 'None set'}`, '',
     ...(m.rows.length ? mdTbl(['Node', 'Sessions Reviewed', 'Disciplines Covered', 'Qualified Attendees', 'Discipline Status'], m.rows.map((r) => [
       `Node ${r.nodeNumber}: ${r.nodeName}`, r.sessions.length ? r.sessions.map((s) => `${s.label} (${s.date})`).join('; ') : 'No session',
       r.disciplinesCovered.length ? r.disciplinesCovered.join(', ') : 'None',

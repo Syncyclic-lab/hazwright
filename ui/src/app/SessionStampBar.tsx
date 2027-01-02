@@ -94,7 +94,7 @@ export function SessionStampBar({ data, entries, activeNodeId, onChange, onAddTo
     <div className={active ? 'session-stamp-bar' : 'session-start-box'} ref={barRef} role="region" aria-label="Workshop session">
       {active && (
           <div className="session-stamp-left">
-            <button type="button" className="session-pill active" onClick={() => { setCreating(false); setPop((v) => !v); }} aria-expanded={pop} title="Manage active session attendance and qualifications">
+            <button type="button" className="session-pill active" onClick={() => { setCreating(false); setPop((v) => !v); }} aria-expanded={pop} title="Change who is here and their qualifications">
               <span className="session-dot" aria-hidden="true" />
               <span className="session-pill-text"><strong>{active.label}</strong> · {active.attendees.length} present · Recording attendance for {active.touchedNodeIds.length} {active.touchedNodeIds.length === 1 ? 'node' : 'nodes'}</span>
             </button>
@@ -110,7 +110,7 @@ export function SessionStampBar({ data, entries, activeNodeId, onChange, onAddTo
         <div className="session-popover" role="dialog" aria-label="Session attendance and qualifications">
           <header className="session-popover-head">
             <div><h3>{creating ? 'Start a session' : 'Session attendance and qualifications'}</h3><p className="session-popover-sub">Keeps a record of who was present for each node (29 CFR 1910.119(e)(4))</p></div>
-            <Button kind="subtle" aria-label="Close session popover" onClick={() => setPop(false)}>✕</Button>
+            <Button kind="subtle" aria-label="Close session box" onClick={() => setPop(false)}>✕</Button>
           </header>
 
           {creating ? (
@@ -166,7 +166,7 @@ export function SessionStampBar({ data, entries, activeNodeId, onChange, onAddTo
                 <>
                   <div className="session-osha-strip">
                     <span className="session-osha-label">Required disciplines:</span>
-                    {covered.length ? covered.map(([d, ok]) => <span key={d} className={`osha-chip ${ok ? 'ok' : 'missing'}`} title={`${d} ${ok ? 'present' : 'missing'} in ${active.label}`}>{ok ? '✓' : '!'} {d}</span>) : <span className="session-hint">None configured</span>}
+                    {covered.length ? covered.map(([d, ok]) => <span key={d} className={`osha-chip ${ok ? 'ok' : 'missing'}`} title={`${d} ${ok ? 'present' : 'missing'} in ${active.label}`}>{ok ? '✓' : '!'} {d}</span>) : <span className="session-hint">None set</span>}
                     <Button kind="subtle" onClick={() => setEditingReq((v) => !v)} aria-expanded={editingReq} style={{ marginLeft: 'auto', fontSize: 11.5, padding: '2px 6px' }}>{editingReq ? 'Done' : 'Edit'}</Button>
                   </div>
                   {editingReq && (

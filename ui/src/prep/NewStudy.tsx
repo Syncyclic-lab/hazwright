@@ -46,7 +46,7 @@ const MODE_OPTIONS: { id: StudyMode; name: string; about: string }[] = [
   {
     id: 'risk-assessment',
     name: 'Risk assessment (TRA / FMEA / SWIFT / Custom)',
-    about: 'Non-HAZOP risk assessment methodologies and custom worksheets.',
+    about: 'Other risk assessment methods, and worksheets of your own.',
   },
 ];
 
@@ -339,35 +339,35 @@ export function NewStudy({
                   }
                 }}
               />
-              <span>Encrypt study at rest (SQLCipher — for sensitive / ITAR studies)</span>
+              <span>Protect this study with a password (for sensitive or ITAR work)</span>
             </label>
             {encrypt && (
               <div className="passphrase-fields">
                 <label>
-                  <span>Passphrase</span>
+                  <span>Password</span>
                   <input
                     type="password"
                     className="field"
                     value={passphrase}
                     autoComplete="new-password"
-                    placeholder="Enter a strong passphrase"
+                    placeholder="Choose a strong password"
                     onChange={(e) => setPassphrase(e.target.value)}
                   />
                 </label>
                 <label>
-                  <span>Confirm passphrase</span>
+                  <span>Type the password again</span>
                   <input
                     type="password"
                     className="field"
                     value={confirmPassphrase}
                     autoComplete="new-password"
-                    placeholder="Re-enter passphrase"
+                    placeholder="The same password"
                     onChange={(e) => setConfirmPassphrase(e.target.value)}
                   />
                 </label>
-                {passphraseMismatch && <p className="passphrase-error">Passphrases do not match.</p>}
+                {passphraseMismatch && <p className="passphrase-error">The two passwords are not the same.</p>}
                 <p className="note">
-                  Keep this passphrase safe. Encrypted studies cannot be recovered if the passphrase is lost.
+                  Keep this password safe. Without it, nobody can open the study.
                 </p>
               </div>
             )}

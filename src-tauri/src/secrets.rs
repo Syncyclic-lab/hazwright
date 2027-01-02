@@ -72,8 +72,10 @@ fn validate_key(key: &str) -> Result<&str, String> {
 }
 
 fn vault_path(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir =
-        app.path().app_local_data_dir().map_err(|error| format!("Could not locate the app data directory: {error}"))?;
+    let dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|error| format!("Hazwright could not find its own folder on this computer: {error}"))?;
     Ok(dir.join(VAULT_FILE))
 }
 
@@ -81,28 +83,28 @@ fn read_map(path: &Path) -> Result<BTreeMap<String, String>, String> {
     let raw = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
-        Err(error) => return Err(format!("Could not read the credential store: {error}")),
+        Err(error) => return Err(format!("The saved keys could not be read: {error}")),
     };
     if raw.is_empty() {
         return Ok(BTreeMap::new());
     }
     let plain = platform::unprotect(&raw)?;
-    serde_json::from_slice(&plain).map_err(|error| format!("The credential store could not be decoded: {error}"))
+    serde_json::from_slice(&plain).map_err(|error| format!("The saved keys could not be read: {error}"))
 }
 
 fn write_map(path: &Path, map: &BTreeMap<String, String>) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
-            .map_err(|error| format!("Could not create the credential store directory: {error}"))?;
+            .map_err(|error| format!("The folder for the saved keys could not be made: {error}"))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
         }
     }
-    let plain = serde_json::to_vec(map).map_err(|error| format!("Could not encode credentials: {error}"))?;
+    let plain = serde_json::to_vec(map).map_err(|error| format!("The keys could not be saved: {error}"))?;
     let protected = platform::protect(&plain)?;
-    write_restricted_atomic(path, &protected).map_err(|error| format!("Could not write the credential store: {error}"))
+    write_restricted_atomic(path, &protected).map_err(|error| format!("The keys could not be saved: {error}"))
 }
 
 fn write_restricted_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -177,7 +179,7 @@ mod platform {
     }
 
     pub fn protect(plaintext: &[u8]) -> Result<Vec<u8>, String> {
-        let len = u32::try_from(plaintext.len()).map_err(|_| "Credential payload is too large.".to_string())?;
+        let len = u32::try_from(plaintext.len()).map_err(|_| "The keys are too long to save.".to_string())?;
         let input = CryptIntegerBlob { cb_data: len, pb_data: plaintext.as_ptr().cast_mut() };
         let entropy = CryptIntegerBlob { cb_data: ENTROPY.len() as u32, pb_data: ENTROPY.as_ptr().cast_mut() };
         let mut output = CryptIntegerBlob { cb_data: 0, pb_data: ptr::null_mut() };
@@ -195,7 +197,7 @@ mod platform {
             )
         };
         if ok == 0 {
-            return Err(format!("Windows DPAPI encryption failed: {}", std::io::Error::last_os_error()));
+            return Err(format!("Windows could not protect the keys: {}", std::io::Error::last_os_error()));
         }
         let bytes = if output.cb_data > 0 && !output.pb_data.is_null() {
             // SAFETY: DPAPI allocated `output.pb_data` with `output.cb_data` bytes.
@@ -213,7 +215,7 @@ mod platform {
     }
 
     pub fn unprotect(ciphertext: &[u8]) -> Result<Vec<u8>, String> {
-        let len = u32::try_from(ciphertext.len()).map_err(|_| "Credential payload is too large.".to_string())?;
+        let len = u32::try_from(ciphertext.len()).map_err(|_| "The keys are too long to save.".to_string())?;
         let input = CryptIntegerBlob { cb_data: len, pb_data: ciphertext.as_ptr().cast_mut() };
         let entropy = CryptIntegerBlob { cb_data: ENTROPY.len() as u32, pb_data: ENTROPY.as_ptr().cast_mut() };
         let mut output = CryptIntegerBlob { cb_data: 0, pb_data: ptr::null_mut() };
@@ -231,7 +233,7 @@ mod platform {
             )
         };
         if ok == 0 {
-            return Err(format!("Windows DPAPI decryption failed: {}", std::io::Error::last_os_error()));
+            return Err(format!("Windows could not unlock the saved keys: {}", std::io::Error::last_os_error()));
         }
         let bytes = if output.cb_data > 0 && !output.pb_data.is_null() {
             // SAFETY: DPAPI allocated `output.pb_data` with `output.cb_data` bytes.

@@ -74,10 +74,10 @@ pub fn is_encrypted(path: &Path) -> Result<bool> {
 
 fn validate_passphrase(passphrase: &str) -> Result<()> {
     if passphrase.is_empty() {
-        return Err(Error::Rule("Enter a passphrase to encrypt this study."));
+        return Err(Error::Rule("Enter a password to protect this study."));
     }
     if passphrase.contains('\0') {
-        return Err(Error::Rule("Passphrases cannot contain NUL characters."));
+        return Err(Error::Rule("That password has a character that cannot be used."));
     }
     Ok(())
 }
@@ -782,7 +782,7 @@ impl Study {
     /// Stores a P&ID PDF (or drawing binary) inside the study file outside undo history.
     pub fn save_pid_asset(&mut self, id: &str, name: &str, bytes: &[u8]) -> Result<()> {
         if id.trim().is_empty() {
-            return Err(Error::Rule("P&ID asset id cannot be empty."));
+            return Err(Error::Rule("That drawing could not be kept in the study."));
         }
         self.write(|| {
             self.db

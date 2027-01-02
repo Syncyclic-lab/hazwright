@@ -605,9 +605,9 @@ const countPart = (consequences: number, causeRecords: number | undefined) =>
 /** "+1 cause, 3 consequences", "2 modified consequences", "-1 consequence" for a node delta. */
 export function nodeCauseParts(n: NodeDelta): string[] {
   return [
-    n.addedCauses ? `+${countPart(n.addedCauses, n.addedCauseRecords)}` : '',
-    n.modifiedCauses ? `${n.modifiedCauses} modified ${n.modifiedCauses === 1 ? 'consequence' : 'consequences'}` : '',
-    n.removedCauses ? `-${countPart(n.removedCauses, n.removedCauseRecords)}` : '',
+    n.addedCauses ? `${countPart(n.addedCauses, n.addedCauseRecords)} added` : '',
+    n.modifiedCauses ? `${n.modifiedCauses} ${n.modifiedCauses === 1 ? 'consequence' : 'consequences'} changed` : '',
+    n.removedCauses ? `${countPart(n.removedCauses, n.removedCauseRecords)} removed` : '',
   ].filter(Boolean);
 }
 

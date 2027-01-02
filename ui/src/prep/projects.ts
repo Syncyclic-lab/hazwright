@@ -39,7 +39,7 @@ export const STUDY_MODES: StudyModeMeta[] = ([
   ['bowtie-only', 'Bowtie Only', 'Barrier-based bowtie diagrams mapping threats, top events, consequences, and degradation factors.'],
   ['whatif-checklist', 'What-If / Checklist', 'Combined What-If brainstorming and structured safety checklist analysis with risk ranking.'],
   ['dha', 'Dust Hazard Analysis (DHA — NFPA 652/660)', 'NFPA 652 / 660 combustible dust hazard analysis: explosion pentagon, venting, isolation, and housekeeping.'],
-  ['risk-assessment', 'Risk Assessment (What-If / FMEA)', 'Flexible methodology templates (What-If, FMEA, SWIFT, HAZID) with registers and reporting.'],
+  ['risk-assessment', 'Risk Assessment (What-If / FMEA)', 'Flexible method templates (What-If, FMEA, SWIFT, HAZID) with registers and reporting.'],
 ] as const).map(([id, label, description]) => ({ id, label, description }));
 
 export const MODULE_CATALOG: ModuleMeta[] = ([
@@ -49,8 +49,8 @@ export const MODULE_CATALOG: ModuleMeta[] = ([
   ['checklists', 'Checklists', 'Built-in and custom engineering checklists with compliance status.'],
   ['bowties', 'Bowtie', 'Visual threat-to-consequence barrier analysis and degradation controls.'],
   ['methodologies', 'Methods', 'What-If, FMEA, HAZID, and SWIFT study templates.'],
-  ['registers', 'Recommendations', 'Centralized recommendation tracking, safeguard inventory, and owners.'],
-  ['quality', 'Quality', 'Automated completeness checks, weak safeguard flags, and consistency audits.'],
+  ['registers', 'Recommendations', 'Every recommendation and safeguard in one list, with owners.'],
+  ['quality', 'Quality', 'Checks for missing entries, weak safeguards and things that do not agree.'],
   ['governance', 'Sign-off', 'Who approved the study, when, and what was still unfinished.'],
   ['report', 'Report', 'Executive summaries, Word/PDF/Excel study deliverables.'],
 ] as const).map(([key, label, description]) => ({ key, label, description }));

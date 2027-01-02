@@ -98,7 +98,7 @@ describe('everyday words', () => {
     ['save', 'Study setup: Save or load'],
     ['backup', 'Export study file'],
     ['back up', 'Export study file'],
-    ['password', 'Export encrypted copy…'],
+    ['password', 'Save a password protected copy…'],
     ['print', 'Go to Report'],
     ['logo', 'Go to Report'],
     ['node type', 'Study setup: HAZOP'],

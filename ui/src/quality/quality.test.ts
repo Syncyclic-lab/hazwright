@@ -535,9 +535,9 @@ describe('HAZOP, risk, and revalidation rules', () => {
     expect(orphanFindings.find((f) => f.id === 'orphan-recommendation:rec-orphan')?.detail).toContain(
       'Review relief valve sizing',
     );
-    expect(orphanFindings.find((f) => f.id === 'orphan-recommendation:rec-orphan-empty')?.title).toContain('Empty');
+    expect(orphanFindings.find((f) => f.id === 'orphan-recommendation:rec-orphan-empty')?.title).toContain('no words');
     expect(orphanFindings.find((f) => f.id === 'orphan-recommendation:dangling:rec-dangling')?.detail).toContain(
-      'deleted or missing cause',
+      'deleted cause',
     );
     expect(orphanFindings.find((f) => f.id === 'orphan-recommendation:empty:rec-empty-linked')).toMatchObject({
       location: 'Reactor · High temperature',

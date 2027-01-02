@@ -67,7 +67,7 @@ export const api: (typeof windows)['api'] = {
   saveDraft: async (draft) => changed(engine.save_draft(draft)),
   saveCopy: async () => {},
   encryptCopy: async () => {
-    throw 'Encrypted study files work only in the Windows program.';
+    throw 'Password protected studies work only in the Windows program.';
   },
   openRoom: async () => setState({ roomOpen: true }),
   toggleRoom: async () => {
@@ -150,7 +150,7 @@ export const api: (typeof windows)['api'] = {
   },
   pickNewFile: async (suggested) => {
     // Every other name offered is for a copy. A new study can have any name.
-    if (/ (export|encrypted|recovered|update)\.hazw$/.test(suggested)) {
+    if (/ (export|password protected|recovered|update)\.hazw$/.test(suggested)) {
       throw 'Saving a copy to a file works only in the Windows program.';
     }
     const name = await ask('Name the new study. It replaces the one kept on this phone.', suggested.replace(/\.hazw$/, ''));

@@ -33,9 +33,9 @@ onUndo?:()=>void;
 type Editing={id:string;link:string;text:string;all:boolean;n:number};
 const TABS:[RegisterTab,string,string][]=[
 ['recommendations','Recommendations','Every recommendation once, from the HAZOP, the checklists and the Methods sheets, with its owner, due date and status.'],
-['safeguards','Safeguards / IPLs','Every safeguard once, showing credited LOPA sheets and cross-cause / multi-LOPA reuse warnings (same-cause consequences are not flagged).'],
+['safeguards','Safeguards / IPLs','Every safeguard once, with the LOPA sheets that count it. A warning shows when several causes or LOPA sheets rely on the same one.'],
 ['scenarios','High-Risk Scenarios','HAZOP scenarios landing in Risk Matrix ranks that require action (uncheck “High-risk ranks only” to view every scenario).'],
-['sce','Safety critical equipment','Deduplicated equipment & instrument tags credited in HAZOP safeguards or LOPA IPLs, with ISA-5.1 loop independence checks.'],
+['sce','Safety critical equipment','Each equipment and instrument tag once, as credited in HAZOP safeguards or LOPA IPLs, with ISA-5.1 loop independence checks.'],
 ];
 const TRACKING_HIDDEN_KEYS=new Set(['owner','rec.owner','col.owner','status','rec.status','col.status','dueDate','due_date','due','rec.due','rec.dueDate','col.dueDate']);
 const DASH=<span className="reg-muted">—</span>,NONE=<span className="reg-muted">None</span>;

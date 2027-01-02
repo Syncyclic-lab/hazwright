@@ -358,7 +358,7 @@ function attendanceBlocks(entries: Entries): Block[] {
   const log = sessionsOf(entries);
   if (!log.sessions.length) return [];
   const m = buildAttendanceMatrix(log, entries);
-  const out: Block[] = [txt(`${m.standard}  |  Required Disciplines Present: ${m.compliantNodes} of ${m.totalNodes}  |  Missing Disciplines: ${m.nonCompliantNodes}  |  Unreviewed: ${m.unreviewedNodes}  |  Required Disciplines: ${m.requiredDisciplines.length ? m.requiredDisciplines.join(', ') : 'None configured'}`, { muted: true })];
+  const out: Block[] = [txt(`${m.standard}  |  Required Disciplines Present: ${m.compliantNodes} of ${m.totalNodes}  |  Missing Disciplines: ${m.nonCompliantNodes}  |  Unreviewed: ${m.unreviewedNodes}  |  Required Disciplines: ${m.requiredDisciplines.length ? m.requiredDisciplines.join(', ') : 'None set'}`, { muted: true })];
   if (m.rows.length) {
     out.push(tbl([0.2, 0.2, 0.16, 0.28, 0.16], ['Node', 'Sessions Reviewed', 'Disciplines Covered', 'Qualified Attendees', 'Discipline Status'], m.rows.map((r) => ({
       cells: [
@@ -390,7 +390,7 @@ function parkingBlocks(study: Study): Block[] {
 function mocBlocks(study: Study): Block[] {
   const reval = revalidationOf(study.entries), mocs = mocsOf(study.entries);
   if (!mocs.length) return [];
-  const nm = nodeLabels(study), meta = [reval.meta.methodology && `Methodology: ${reval.meta.methodology}`, reval.meta.regulatoryBasis && `Basis: ${reval.meta.regulatoryBasis}`, reval.meta.baselineLabel && `Baseline: ${reval.meta.baselineLabel}`, reval.meta.revalidationDate && `Revalidation Date: ${reval.meta.revalidationDate}`].filter(Boolean).join('  |  ');
+  const nm = nodeLabels(study), meta = [reval.meta.methodology && `Method: ${reval.meta.methodology}`, reval.meta.regulatoryBasis && `Basis: ${reval.meta.regulatoryBasis}`, reval.meta.baselineLabel && `Last study: ${reval.meta.baselineLabel}`, reval.meta.revalidationDate && `Revalidation Date: ${reval.meta.revalidationDate}`].filter(Boolean).join('  |  ');
   return [
     ...(meta ? [txt(meta, { muted: true })] : []),
     tbl([0.12, 0.2, 0.1, 0.16, 0.1, 0.1, 0.22], ['MOC #', 'Title', 'Date', 'Affected Nodes', 'Status', 'Reviewer', 'Summary'], mocs.map((m) => {

@@ -587,7 +587,7 @@ try {
   };
   await openQuality();
   const customizeBtn = await driver.wait(
-    until.elementLocated(By.xpath('//button[normalize-space()="Customize checks"]')),
+    until.elementLocated(By.xpath('//button[normalize-space()="Change checks"]')),
     10000,
   );
   await customizeBtn.click();
@@ -596,7 +596,7 @@ try {
     10000,
   );
   await advTab.click();
-  const fExprInput = await driver.wait(until.elementLocated(By.css('textarea[aria-label="Formula expression"]')), 10000);
+  const fExprInput = await driver.wait(until.elementLocated(By.css('textarea[aria-label="Formula"]')), 10000);
   const fNameInput = await driver.wait(until.elementLocated(By.css('input[placeholder*="High severity needs LOPA"]')), 10000);
   await fNameInput.click();
   await fNameInput.sendKeys('Audit3 Formula Check');

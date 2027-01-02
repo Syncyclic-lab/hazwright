@@ -105,7 +105,7 @@ try {
   await findCss('.session-popover .session-popover-body');
   const popoverText = await driver.executeScript(() => document.querySelector('.session-popover')?.innerText ?? '');
   assert.doesNotMatch(popoverText, /\bcompliant\b/i, 'L1: session attendance popover must not claim OSHA "Compliant"');
-  await (await findCss('button[aria-label="Close session popover"]')).click();
+  await (await findCss('button[aria-label="Close session box"]')).click();
   await pause(200);
 
   // L1: Verify SessionStampBar itself does NOT label nodes "Compliant"
@@ -158,7 +158,7 @@ try {
   assert.ok(drawerText.includes(parkingTitle), `B5: PSI Drawer must show item added via Ctrl+Shift+N ("${parkingTitle}")`);
   assert.ok(drawerText.includes('Priya Rao'), 'B5: PSI Drawer must show owner from Quick Parking Lot');
   await shot('b5-passed');
-  await (await findCss('button[aria-label="Close Parking Lot Drawer"]')).click();
+  await (await findCss('button[aria-label="Close parking lot"]')).click();
   await pause(250);
 
   // =========================================================================

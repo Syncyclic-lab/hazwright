@@ -292,7 +292,7 @@ export function AppearanceTab({ entries, send }: SetupProps) {
             )}
           </div>
         </SettingsCard>
-        <SettingsCard title="Grid borders & accent color" about="Customize table dividers and active cell highlight accent.">
+        <SettingsCard title="Grid borders & accent color" about="Change the lines of the table and the colour of the cell you are in.">
           <div className="appearance-color-row">
             <label>
               <span>Grid border</span>
@@ -326,7 +326,7 @@ export function AppearanceTab({ entries, send }: SetupProps) {
             </label>
           </div>
         </SettingsCard>
-        <SettingsCard title="Risk & status badge style" about="Choose how risk ranks and LOPA pills render on the sheet.">
+        <SettingsCard title="Risk & status badge style" about="Choose how risk ranks and LOPA results look on the sheet.">
           <select
             aria-label="Badge style"
             value={cfg.badgeStyle}

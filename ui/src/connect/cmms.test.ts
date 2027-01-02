@@ -202,7 +202,7 @@ describe('cmms: secure storage & HTTPS validation (R3)', () => {
   });
 
   test('validates required endpoint, HTTPS-only for remote hosts, provider fields, and auth credentials', () => {
-    expect(validateCmmsConfig({ ...defaultCmmsConfig('jira'), endpoint: '' })).toContain('endpoint URL');
+    expect(validateCmmsConfig({ ...defaultCmmsConfig('jira'), endpoint: '' })).toContain('web address');
     expect(validateCmmsConfig({ ...defaultCmmsConfig('jira'), endpoint: 'ftp://bad' })).toContain('https://');
     expect(validateCmmsEndpointUrl('http://sap.example.com/odata')).toContain('https://');
     expect(validateCmmsEndpointUrl('http://192.168.1.10/api')).toContain('https://');

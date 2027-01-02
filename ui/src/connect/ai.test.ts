@@ -239,8 +239,8 @@ describe('ai: request builders & response parsers (Ollama, OpenAI, Anthropic, Ge
 
   test('parseAiResponse throws descriptive errors on provider errors or empty responses', () => {
     expect(() => parseAiResponse('openai', { error: { message: 'Invalid API key' } })).toThrow('Invalid API key');
-    expect(() => parseAiResponse('anthropic', { content: [] })).toThrow('no text content');
-    expect(() => parseAiResponse('ollama', {})).toThrow('empty response');
+    expect(() => parseAiResponse('anthropic', { content: [] })).toThrow('empty answer');
+    expect(() => parseAiResponse('ollama', {})).toThrow('empty answer');
   });
 });
 
@@ -426,7 +426,7 @@ describe('ai: structured PHA tasks, context extraction & mocked transport', () =
         { nodeName: 'Node 1' },
         failingTransport,
       ),
-    ).rejects.toThrow('HTTP 401: Provider error: Unauthorized key');
+    ).rejects.toThrow('HTTP 401: The AI service reported a problem: Unauthorized key');
   });
 
   test('pha-prep builds P&ID prompts, extracts node drawing/tag values, and parses categorized prep cards', async () => {

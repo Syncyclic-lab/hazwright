@@ -138,20 +138,20 @@ pub(crate) fn write<T: Serialize>(step: &mut Step, name: &str, settings: &T) -> 
 /// Validates and writes a v2 setup section JSON object as part of a step.
 pub(crate) fn write_section(step: &mut Step, section: &str, json: &str) -> Result<()> {
     if !is_v2_section(section) {
-        return Err(Error::Rule("Unknown setup section."));
+        return Err(Error::Rule("Hazwright does not know that part of the setup."));
     }
     let (limit, too_large) = match section {
-        "pid" => (MAX_PID_SECTION_BYTES, "That P&ID section is too large (over 16 MB)."),
+        "pid" => (MAX_PID_SECTION_BYTES, "The P&ID marks are too large to save (over 16 MB)."),
         BASELINE => (MAX_BASELINE_BYTES, "That last study is too large to keep in this one (over 16 MB)."),
-        _ => (MAX_SECTION_BYTES, "That setup section is too large (over 4 MB)."),
+        _ => (MAX_SECTION_BYTES, "That part of the study is too large to save (over 4 MB)."),
     };
     if json.len() > limit {
         return Err(Error::Rule(too_large));
     }
     let value: serde_json::Value =
-        serde_json::from_str(json).map_err(|_| Error::Rule("Setup section must be valid JSON."))?;
+        serde_json::from_str(json).map_err(|_| Error::Rule("That part of the setup could not be read."))?;
     if !value.is_object() {
-        return Err(Error::Rule("Setup section must be a JSON object."));
+        return Err(Error::Rule("That part of the setup could not be read."));
     }
     write(step, section, &value)
 }

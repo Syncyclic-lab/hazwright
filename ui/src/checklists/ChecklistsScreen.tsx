@@ -17,7 +17,7 @@ export type ChecklistsMode = 'answer' | 'builder';
 export type StatusFilter = 'all' | QuestionStatus;
 export type ChecklistsScreenProps = {
   entries: Entries; data?: ChecklistsData; onEdit: (edit: ChecklistEdit) => void;
-  /** Opens the app's Promote box for this question. */
+  /** Opens the app's Make a recommendation box for this question. */
   onPromoteToRecommendation?: (from: CustomChecklist, question: ChecklistQuestion) => void;
   onJumpToNode?: (nodeId: string) => void; initialChecklistId?: string; initialMode?: ChecklistsMode;
 };
@@ -83,14 +83,14 @@ export function ChecklistsScreen({ entries, data: dataProp, onEdit, onPromoteToR
         const p = await api.pickExportFile(fn, 'Hazwright checklist', 'hazcheck');
         if (!p) return;
         await api.saveBytes(p, new TextEncoder().encode(json));
-        setMsg({ kind: 'info', text: `Exported "${active.title}" ${withAnswers ? 'with its answers' : 'without answers'}.` });
-      } catch (e) { setMsg({ kind: 'error', text: `Export failed: ${e instanceof Error ? e.message : String(e)}` }); }
+        setMsg({ kind: 'info', text: `Saved "${active.title}" ${withAnswers ? 'with its answers' : 'without answers'}.` });
+      } catch (e) { setMsg({ kind: 'error', text: `The checklist could not be saved: ${e instanceof Error ? e.message : String(e)}` }); }
       return;
     }
     const u = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
     const a = Object.assign(document.createElement('a'), { href: u, download: fn });
     document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(u);
-    setMsg({ kind: 'info', text: `Exported "${active.title}" ${withAnswers ? 'with its answers' : 'without answers'}.` });
+    setMsg({ kind: 'info', text: `Saved "${active.title}" ${withAnswers ? 'with its answers' : 'without answers'}.` });
   }
 
   async function onImport(e: ChangeEvent<HTMLInputElement>) {
@@ -98,10 +98,10 @@ export function ChecklistsScreen({ entries, data: dataProp, onEdit, onPromoteToR
     if (!f) return;
     try {
       const r = parseChecklistTemplate(await f.text());
-      if (!r.ok) return setMsg({ kind: 'error', text: `Import failed: ${r.error}` });
+      if (!r.ok) return setMsg({ kind: 'error', text: `The checklist could not be loaded. ${r.error}` });
       onEdit({ change: 'addChecklist', checklist: r.checklist }); pick(r.checklist.id);
-      setMsg({ kind: 'info', text: `Imported "${r.checklist.title}" (${r.checklist.questions.length} questions).` });
-    } catch { setMsg({ kind: 'error', text: 'Could not read the selected .hazcheck file.' }); }
+      setMsg({ kind: 'info', text: `Loaded "${r.checklist.title}" (${r.checklist.questions.length} questions).` });
+    } catch { setMsg({ kind: 'error', text: 'That checklist file could not be read.' }); }
   }
 
   /** Not when its recommendation has been deleted since. */
@@ -149,9 +149,9 @@ export function ChecklistsScreen({ entries, data: dataProp, onEdit, onPromoteToR
             )}
           </div>
           <div className="chk-io-row">
-            <Button onClick={() => fileRef.current?.click()}>Import .hazcheck</Button>
-            <Button disabled={!active} onClick={() => void onExport(false)}>Export questions</Button>
-            <Button disabled={!active} onClick={() => void onExport(true)}>Export with answers</Button>
+            <Button onClick={() => fileRef.current?.click()}>Load checklist file</Button>
+            <Button disabled={!active} onClick={() => void onExport(false)}>Save questions to a file</Button>
+            <Button disabled={!active} onClick={() => void onExport(true)}>Save with answers</Button>
             <input ref={fileRef} type="file" accept=".hazcheck,.json,application/json" className="chk-sr-only" onChange={onImport} />
           </div>
         </div>
@@ -160,7 +160,7 @@ export function ChecklistsScreen({ entries, data: dataProp, onEdit, onPromoteToR
       <main className="chk-main">
         {msg && <Message kind={msg.kind} text={msg.text} onClose={() => setMsg(null)} />}
         {!active || !st ? (
-          <div className="chk-inner"><div className="chk-empty"><h2>No checklist selected</h2><p>Create a checklist from an OSHA / API / CCPS template or import a .hazcheck file.</p><Button kind="primary" onClick={() => addTpl('human-factors')}>+ New Human Factors Checklist</Button></div></div>
+          <div className="chk-inner"><div className="chk-empty"><h2>No checklist selected</h2><p>Create a checklist from an OSHA / API / CCPS template or load a checklist file.</p><Button kind="primary" onClick={() => addTpl('human-factors')}>+ New Human Factors Checklist</Button></div></div>
         ) : (
           <div className="chk-inner">
             <header className="chk-header">
@@ -174,7 +174,7 @@ export function ChecklistsScreen({ entries, data: dataProp, onEdit, onPromoteToR
             </header>
 
             <section className="chk-stats-strip" aria-label="Checklist progress">
-              {([['Completion', `${st.percentComplete}% (${st.answered}/${st.total})`, ''], ['Compliant', st.compliant, ' is-compliant'], ['Gaps', st.gaps, ' is-gap'], ['N/A', st.na, ''], ['Promoted', active.questions.filter(isPromoted).length, ' is-promoted']] as const).map(([l, v, cls]) => (
+              {([['Completion', `${st.percentComplete}% (${st.answered}/${st.total})`, ''], ['Compliant', st.compliant, ' is-compliant'], ['Gaps', st.gaps, ' is-gap'], ['N/A', st.na, ''], ['Recommendations', active.questions.filter(isPromoted).length, ' is-promoted']] as const).map(([l, v, cls]) => (
                 <div key={l} className={`chk-stat-card${cls}`}><span className="chk-stat-label">{l}</span><span className="chk-stat-value">{v}</span></div>
               ))}
             </section>
@@ -228,27 +228,27 @@ function AnswerCard({ cid, q, nodes, promoted, onEdit, onPromote, onJump }: { ci
         <div className="chk-question-badges">
           {q.priority && <span className={`chk-priority-pill priority-${q.priority}`}>{QUESTION_PRIORITY_LABELS[q.priority]} priority</span>}
           <span className={`chk-status-pill status-${q.status}`}>{QUESTION_STATUS_LABELS[q.status]}</span>
-          {promoted && <span className="chk-promoted-pill">Promoted ✓</span>}
+          {promoted && <span className="chk-promoted-pill">Recommendation made ✓</span>}
         </div>
       </div>
       {last !== null && <p className="chk-last-time"><strong>Last time</strong> <span>{last}</span></p>}
       <div className="chk-answer-row">
         {seg && <div className="chk-segmented" role="group" aria-label={seg[0]}>{seg[1].map(([v, l, t]) => <button key={v} type="button" className={t} aria-pressed={q.answer === v} onClick={() => ans(q.answer === v ? '' : v)}>{l}</button>)}</div>}
         {q.type === 'select' && <select aria-label="Select answer" value={q.answer} onChange={(e) => ans(e.target.value)}><option value="">Choose an option...</option>{(q.choices ?? []).map((ch) => <option key={ch} value={ch}>{ch}</option>)}</select>}
-        {q.type === 'text' && <BufferedTextarea className="chk-answer-text" aria-label="Response" placeholder="Record assessment response..." rows={2} resetKey={q.id} value={q.answer} onCommit={ans} />}
+        {q.type === 'text' && <BufferedTextarea className="chk-answer-text" aria-label="Response" placeholder="Write the answer..." rows={2} resetKey={q.id} value={q.answer} onCommit={ans} />}
         {(q.type === 'text' || q.type === 'select' || q.type === 'rating') && <select aria-label="Compliance status" value={q.status} onChange={(e) => patch({ status: e.target.value as QuestionStatus })}>{QUESTION_STATUSES.map((s) => <option key={s} value={s}>Status: {QUESTION_STATUS_LABELS[s]}</option>)}</select>}
       </div>
       <div className="chk-details-grid">
-        <Inp id={`ev-${q.id}`} l="Evidence / Reference" ph="Drawing, procedure ID, field verification..." rk={q.id} v={q.evidence} fn={(evidence) => patch({ evidence })} />
+        <Inp id={`ev-${q.id}`} l="Evidence / Reference" ph="Drawing, procedure number, field check..." rk={q.id} v={q.evidence} fn={(evidence) => patch({ evidence })} />
         <Inp id={`notes-${q.id}`} l="Notes" ph="Team discussion or follow-up notes..." rk={q.id} v={q.notes} fn={(notes) => patch({ notes })} />
       </div>
       <div className="chk-card-footer">
         <div className="chk-footer-left">
           <select aria-label="Priority" value={q.priority} onChange={(e) => patch({ priority: e.target.value as QuestionPriority })}>{QUESTION_PRIORITIES.map((p) => <option key={p || 'none'} value={p}>Priority: {QUESTION_PRIORITY_LABELS[p]}</option>)}</select>
           {nodes.length > 0 && <select aria-label="Linked study node" value={q.linkedNodeId ?? ''} onChange={(e) => patch({ linkedNodeId: e.target.value || null })}><option value="">No linked node</option>{nodes.map((n) => <option key={n.id} value={n.id}>Node: {lbl(n, 'Untitled node')}</option>)}</select>}
-          {q.linkedNodeId && onJump && <Button kind="subtle" onClick={() => onJump(q.linkedNodeId!)}>Jump to node →</Button>}
+          {q.linkedNodeId && onJump && <Button kind="subtle" onClick={() => onJump(q.linkedNodeId!)}>Go to node</Button>}
         </div>
-        <Button kind={q.status === 'gap' && !promoted ? 'primary' : 'secondary'} onClick={onPromote}>{promoted ? 'Update recommendation' : 'Promote to Recommendation'}</Button>
+        <Button kind={q.status === 'gap' && !promoted ? 'primary' : 'secondary'} onClick={onPromote}>{promoted ? 'Update recommendation' : 'Make a recommendation'}</Button>
       </div>
     </article>
   );

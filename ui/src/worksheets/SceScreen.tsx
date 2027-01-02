@@ -81,8 +81,8 @@ export function SceScreen({ entries, index: idxProp, pidState, studyTitle, onJum
     try {
       const csv = fmt === 'csv', bytes = csv ? new TextEncoder().encode(exportSceCsv(rows, looks)) : exportSceXlsx(rows, title, looks);
       const out = await save(`${base(title)} - SCE Register.${fmt}`, csv ? 'CSV file' : 'Excel workbook', fmt, bytes, csv ? 'text/csv;charset=utf-8' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-      if (out) setStatus({ kind: 'info', text: `Exported ${rows.length} SCE tags to ${out}.` });
-    } catch (e) { setStatus({ kind: 'error', text: e instanceof Error ? e.message : `Failed to export ${fmt.toUpperCase()}.` }); }
+      if (out) setStatus({ kind: 'info', text: `Saved ${rows.length} SCE tags to ${out}.` });
+    } catch (e) { setStatus({ kind: 'error', text: e instanceof Error ? e.message : `The ${fmt.toUpperCase()} file could not be saved.` }); }
     finally { setBusy(false); }
   };
 
@@ -155,7 +155,7 @@ export function SceScreen({ entries, index: idxProp, pidState, studyTitle, onJum
   return (
     <div className={`sce-screen${embedded ? ' embedded' : ''}`}>
       <header className="sce-header">
-        {!embedded && <div><h1>Safety-Critical Equipment (SCE) Register</h1><p>Deduplicated equipment &amp; instrument tags credited in HAZOP safeguards or LOPA IPLs, with ISA-5.1 loop independence checks.</p></div>}
+        {!embedded && <div><h1>Safety-Critical Equipment (SCE) Register</h1><p>Each equipment and instrument tag once, as credited in HAZOP safeguards or LOPA IPLs, with ISA-5.1 loop independence checks.</p></div>}
         <div className="sce-actions">
           <Button disabled={busy || !rows.length} onClick={() => void doExport('csv')}>Export CSV</Button>
           <Button kind="primary" disabled={busy || !rows.length} onClick={() => void doExport('xlsx')}>Export XLSX</Button>

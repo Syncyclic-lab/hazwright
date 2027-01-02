@@ -78,12 +78,12 @@ export function exportActionTrackerXlsx(entries: Entries, studyTitle: string, to
   const rules: [string, string][] = [
     ['Editable columns', 'Update ONLY the blue-headed tracking columns on the "Action Tracker" sheet: Owner, Status, Due Date, Closure Date, and Closure Notes.'],
     ['Do NOT change Hazwright ID', 'Column A ("Hazwright ID") uniquely links each row back to the Hazwright study record. Do not edit, clear, or duplicate these IDs.'],
-    ['Locked HAZOP columns', 'Node, Deviation, Cause, Recommendation, and Priority are read-only context. Any edits to these columns are ignored during re-import to preserve the approved PHA record.'],
+    ['Locked HAZOP columns', 'Node, Deviation, Cause, Recommendation, and Priority are there to read. Changes to these columns are ignored, so the approved PHA record stays as it is.'],
     ['Recommended Status values', 'Open, In Progress, Closed, Deferred, Cancelled.'],
-    ['Date format', 'Use ISO dates (YYYY-MM-DD, e.g. 2026-06-30) for Due Date and Closure Date.'],
-    ['Re-importing into Hazwright', 'Save this workbook as .xlsx and return it to the study facilitator. Hazwright will preview every field change before applying updates atomically.'],
+    ['Date format', 'Write dates as year-month-day (2026-06-30) for Due Date and Closure Date.'],
+    ['Loading it into Hazwright', 'Save this workbook as .xlsx and return it to the study facilitator. Hazwright will preview every field change before anything is changed.'],
   ];
-  const instructionRows: XlsxCell[][] = [[{ v: `${title} — Action Tracker Sync Instructions`, s: 5 }, { v: '', s: 0 }], [{ v: '', s: 0 }, { v: '', s: 0 }], [{ v: 'Rule', s: 4 }, { v: 'Details', s: 4 }], ...rules.map(([k, v]) => [{ v: k, s: 6 }, { v, s: 7 }])];
+  const instructionRows: XlsxCell[][] = [[{ v: `${title} — Action Tracker Instructions`, s: 5 }, { v: '', s: 0 }], [{ v: '', s: 0 }, { v: '', s: 0 }], [{ v: 'Rule', s: 4 }, { v: 'Details', s: 4 }], ...rules.map(([k, v]) => [{ v: k, s: 6 }, { v, s: 7 }])];
   return buildXlsx(
     [
       { name: 'Action Tracker', rows: trackerRows, colWidths: [22, 8, 22, 20, 28, 40, 14, 18, 14, 14, 14, 34], freezeHeader: true, autoFilter: true, selected: true, defaultRowHeight: 18, autoRowHeight: false },
@@ -167,5 +167,5 @@ export function buildActionSyncActions(entries: Entries, selectedDiffs: readonly
 export function buildActionSyncBatch(entries: Entries, selectedDiffs: readonly ActionRowDiff[]): Action | null {
   // One action can hold several rows, when they are on Methods sheets.
   const actions = buildActionSyncActions(entries, selectedDiffs), rows = selectedDiffs.length;
-  return actions.length ? { do: 'batch', label: rows === 1 ? 'sync 1 action tracker row' : `sync ${rows} action tracker rows`, actions } : null;
+  return actions.length ? { do: 'batch', label: rows === 1 ? 'update 1 row from the action tracker' : `update ${rows} rows from the action tracker`, actions } : null;
 }

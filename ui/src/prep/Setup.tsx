@@ -35,7 +35,7 @@ export const TABS: Tab[] = [
   {
     id: 'appearance',
     name: 'Look & feel',
-    about: 'Customize worksheet typography, row spacing, colors, grid lines, and badge styling live.',
+    about: 'Change the worksheet’s text, row spacing, colours, lines and badges.',
     Tab: AppearanceTab,
   },
   { id: 'file', name: 'Save or load', about: 'Set up once, then use it in every new study.', Tab: SetupFileTab },
