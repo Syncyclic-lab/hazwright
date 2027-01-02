@@ -53,6 +53,8 @@ export type Section = {
   title: string;
   text: string;
   on: boolean;
+  /** True until someone ticks or unticks it: see `reports/section-state.ts`. Left out by older layouts. */
+  auto?: boolean;
   newPage: boolean;
   orientation?: Orientation;
   align?: TextAlign;
@@ -170,6 +172,7 @@ export const DETAIL_FIELDS: { key: string; label: string; long?: boolean }[] = [
   { key: 'subtitle', label: 'Subtitle' },
   { key: 'client', label: 'Client' },
   { key: 'site', label: 'Site or unit' },
+  { key: 'facility', label: 'Facility' },
   { key: 'project', label: 'Project number' },
   { key: 'revision', label: 'Revision' },
   { key: 'date', label: 'Date' },

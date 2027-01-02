@@ -1,12 +1,15 @@
 // Pre-PHA Preparation workspace data model, OSHA 1910.119 PSI checklist, and readiness summary (Gate 5 A23).
-import { newId, type Column } from '../study/columns';
+import { newId } from '../study/columns';
 import type { HazopSetup } from '../study/hazop';
 import type { Entries, Entry } from '../study/model';
 import { isPriorClosed, parsePriorItems, PREP_ID, priorRows, type PriorPhaItem } from '../study/prior';
+import { nodesWithDrawing } from '../pid/drawing-links';
 import type { PidStudioData } from '../pid/pid-studio';
 import { addParkingLotItem, sessionsOf, setSessionsAction, type AttendeeDiscipline, type SessionLogData } from '../study/session-log';
+import { parseMembers, teamOf, type StudyMember } from '../study/study-details';
 
 export { PREP_ID };
+export { PREP_NODE_CONDITIONS_KEY, PREP_NODE_PID_KEY, prepNodeField, readPrepNodeValue } from '../study/node-fields';
 export const PREP_SECTION = 'prep' as const;
 
 export type PsiStatus = 'pending' | 'ready' | 'gap' | 'na';
@@ -20,18 +23,10 @@ export type PrepPsiItem = {
   notes: string;
 };
 
-export type PrepTeamMember = {
-  id: string;
-  name: string;
-  role: string;
-  discipline: AttendeeDiscipline;
-  company: string;
-  confirmed: boolean;
-};
-
 export type ReadyCheckItem = {
   id: string;
   label: string;
+  /** Ticked by hand. What the study itself shows is worked out in `readyRows`. */
   done: boolean;
   notes: string;
 };
@@ -44,7 +39,9 @@ export type PrepData = {
   psiChecklist: PrepPsiItem[];
   /** Read and change these through study/prior.ts. They are here so that saving the rest keeps them. */
   priorItems: PriorPhaItem[];
-  teamRoster: PrepTeamMember[];
+  /** Read and change these through study/study-details.ts, as with the prior items. */
+  teamRoster: StudyMember[];
+  teamTaken?: boolean;
   readyChecklist: ReadyCheckItem[];
 };
 
@@ -61,12 +58,12 @@ export const DEFAULT_PSI_CHECKLIST: readonly Omit<PrepPsiItem, 'status' | 'refDo
 ];
 
 export const DEFAULT_READY_CHECKLIST: readonly { id: string; label: string }[] = [
-  { id: 'rdy-scope', label: 'Study scope, battery limits, and objectives agreed' },
-  { id: 'rdy-nodes', label: 'Nodes defined with design intent, operating conditions, and P&IDs' },
-  { id: 'rdy-pids', label: 'P&IDs uploaded and marked up by node' },
-  { id: 'rdy-matrix', label: 'Risk Matrix, LOPA targets, and worksheet columns finalized' },
-  { id: 'rdy-team', label: 'Multidisciplinary PHA team confirmed (Ops, Eng, Safety, Scribe)' },
-  { id: 'rdy-prior', label: 'Prior PHA actions, incidents, and MOCs compiled for review' },
+  { id: 'rdy-scope', label: 'Study scope written' },
+  { id: 'rdy-nodes', label: 'Every node has a design intent and a P&ID' },
+  { id: 'rdy-pids', label: 'P&ID drawings uploaded' },
+  { id: 'rdy-matrix', label: 'Risk matrix, LOPA targets and worksheet columns agreed' },
+  { id: 'rdy-team', label: 'Team confirmed, with Operations, Engineering and Safety' },
+  { id: 'rdy-prior', label: 'Prior actions, incidents and MOCs collected for review' },
 ];
 
 export function defaultPrepData(): PrepData {
@@ -115,20 +112,6 @@ export function parsePrepData(raw: string | undefined): PrepData {
             }))
         : base.psiChecklist;
 
-    const teamRoster: PrepTeamMember[] = Array.isArray(p.teamRoster)
-      ? p.teamRoster
-          .filter((x): x is Record<string, unknown> => isRec(x) && typeof x.name === 'string')
-          .map((x): PrepTeamMember => ({
-            id: str(x.id) || newId(),
-            name: str(x.name).trim(),
-            role: str(x.role),
-            discipline: (str(x.discipline) as AttendeeDiscipline) || 'Engineering',
-            company: str(x.company),
-            confirmed: Boolean(x.confirmed),
-          }))
-          .filter((x) => x.name.length > 0)
-      : [];
-
     const readyChecklist: ReadyCheckItem[] =
       Array.isArray(p.readyChecklist) && p.readyChecklist.length > 0
         ? p.readyChecklist
@@ -148,7 +131,8 @@ export function parsePrepData(raw: string | undefined): PrepData {
       objectives: str(p.objectives),
       psiChecklist,
       priorItems: parsePriorItems(p.priorItems),
-      teamRoster,
+      teamRoster: parseMembers(p.teamRoster),
+      ...(p.teamTaken ? { teamTaken: true } : {}),
       readyChecklist,
     };
   } catch {
@@ -202,34 +186,51 @@ export function logPsiGapAction(latest: Entries, id: string) {
   );
 }
 
-export const PREP_NODE_PID_KEY = 'prep.pids';
-export const PREP_NODE_CONDITIONS_KEY = 'prep.conditions';
+/** One line of the ready checklist. Only a check the study can answer has words for what is missing. */
+export type ReadyRow = {
+  id: string;
+  label: string;
+  /** `study`: the study shows it is ready. `hand`: someone ticked it. */
+  ready: 'study' | 'hand' | null;
+  /** What the study still lacks, '' when nothing, null when the study cannot tell. */
+  missing: string | null;
+};
 
-/**
- * Finds the study's real node field corresponding to Prep Work's P&ID Drawings or Design Conditions column (H5).
- * Matches id `drawing` or a name containing "drawing" / "P&ID" for drawings, and a name containing "condition" for conditions.
- */
-export function prepNodeField(setup: HazopSetup, kind: 'drawing' | 'conditions'): Column | undefined {
-  const fields = setup.nodeFields ?? [];
-  if (kind === 'drawing') {
-    return (
-      fields.find((f) => f.id === 'drawing') ??
-      fields.find((f) => /drawing|p&id|\bpid\b/i.test(f.name))
-    );
-  }
-  return (
-    fields.find((f) => f.id === 'conditions') ??
-    fields.find((f) => /condition/i.test(f.name))
-  );
+const NEEDED: readonly [AttendeeDiscipline, string][] = [['Operations', 'Operations'], ['Engineering', 'Engineering'], ['EHS/Safety', 'Safety']];
+const listed = (words: string[]) => (words.length > 1 ? `${words.slice(0, -1).join(', ')} or ${words.at(-1)}` : words[0] ?? '');
+
+type Counted = Pick<PrepReadiness, 'nodeCount' | 'nodesWithIntent' | 'nodesWithPidRef' | 'pidDocCount'>;
+
+/** The checks that the study can answer, each with what is missing. */
+function missingIn(prep: PrepData, team: StudyMember[], n: Counted): Record<string, string> {
+  const without = (count: number, what: string) => (count ? [`${count} of ${n.nodeCount} ${n.nodeCount === 1 ? 'node has' : 'nodes have'} no ${what}`] : []);
+  const absent = NEEDED.filter(([d]) => !team.some((m) => m.confirmed && m.discipline === d)).map(([, name]) => name);
+  return {
+    'rdy-scope': prep.scope.trim() ? '' : 'No scope written yet',
+    'rdy-nodes': n.nodeCount
+      ? [...without(n.nodeCount - n.nodesWithIntent, 'design intent'), ...without(n.nodeCount - n.nodesWithPidRef, 'P&ID')].join('; ')
+      : 'No nodes yet',
+    'rdy-pids': n.pidDocCount ? '' : 'No drawings uploaded yet',
+    'rdy-team': !team.length ? 'No one on the team list yet' : absent.length ? `No confirmed person from ${listed(absent)}` : '',
+  };
 }
 
-/** Reads a node's drawing or conditions value from the real `col.<id>` field, falling back to legacy `prep.*` when empty. */
-export function readPrepNodeValue(node: Entry, setup: HazopSetup, kind: 'drawing' | 'conditions'): string {
-  const field = prepNodeField(setup, kind);
-  const realVal = field ? (node.values[`col.${field.id}`] ?? '') : '';
-  if (realVal.trim().length > 0) return realVal;
-  return node.values[kind === 'drawing' ? PREP_NODE_PID_KEY : PREP_NODE_CONDITIONS_KEY] ?? '';
+function readyRows(prep: PrepData, missing: Record<string, string>): ReadyRow[] {
+  return prep.readyChecklist.map(({ id, label, done }) => {
+    const lacks = missing[id] ?? null;
+    return {
+      id,
+      // Studies keep the words of the day they were made. A check that is worked out says what it checks now.
+      label: lacks === null ? label : DEFAULT_READY_CHECKLIST.find((x) => x.id === id)!.label,
+      ready: lacks === '' ? 'study' : done ? 'hand' : null,
+      missing: lacks,
+    };
+  });
 }
+
+/** Ticks one line of the ready checklist by hand, or takes that tick away. */
+export const markReadyAction = (latest: Entries, id: string, done: boolean) =>
+  editPrepAction(latest, (p) => ({ readyChecklist: p.readyChecklist.map((x) => (x.id === id ? { ...x, done } : x)) }));
 
 export type PrepReadiness = {
   nodeCount: number;
@@ -242,6 +243,7 @@ export type PrepReadiness = {
   teamConfirmed: number;
   teamTotal: number;
   priorOpen: number;
+  ready: ReadyRow[];
   readyDone: number;
   readyTotal: number;
   percent: number;
@@ -257,44 +259,34 @@ export function computePrepReadiness(
   for (const e of entries.values()) {
     if (e.kind === 'node') nodes.push(e);
   }
-  const markedNodeIds = new Set<string>();
-  if (pidData) {
-    for (const m of pidData.markups) if (m.nodeId) markedNodeIds.add(m.nodeId);
-    for (const p of pidData.pins) if (p.nodeId) markedNodeIds.add(p.nodeId);
-  }
-
-  const drawingField = hazop ? prepNodeField(hazop, 'drawing') : undefined;
   let nodesWithIntent = 0;
-  let nodesWithPidRef = 0;
-  for (const n of nodes) {
-    if (n.detail.trim().length > 0) nodesWithIntent++;
-    const hasPidVal =
-      Boolean(drawingField && n.values[`col.${drawingField.id}`]?.trim()) ||
-      Boolean(n.values[PREP_NODE_PID_KEY]?.trim()) ||
-      Object.entries(n.values).some(([k, v]) => /pid|drawing|dwg/i.test(k) && v.trim().length > 0);
-    if (hasPidVal || markedNodeIds.has(n.id)) nodesWithPidRef++;
-  }
+  for (const n of nodes) if (n.detail.trim().length > 0) nodesWithIntent++;
+  const nodesWithPidRef = nodesWithDrawing(entries, nodes, pidData, hazop).size;
 
   const psiApplicable = prep.psiChecklist.filter((i) => i.status !== 'na');
   const psiReady = psiApplicable.filter((i) => i.status === 'ready').length;
   const psiGaps = psiApplicable.filter((i) => i.status === 'gap').length;
-  const teamConfirmed = prep.teamRoster.filter((m) => m.confirmed).length;
+  const team = teamOf(entries);
+  const teamConfirmed = team.filter((m) => m.confirmed).length;
   const priorOpen = priorRows(entries).filter((row) => !isPriorClosed(row)).length;
-  const readyDone = prep.readyChecklist.filter((i) => i.done).length;
-  const readyTotal = prep.readyChecklist.length;
+  const pidDocCount = pidData?.documents.length ?? 0;
+  const ready = readyRows(prep, missingIn(prep, team, { nodeCount: nodes.length, nodesWithIntent, nodesWithPidRef, pidDocCount }));
+  const readyDone = ready.filter((r) => r.ready).length;
+  const readyTotal = ready.length;
   const percent = readyTotal > 0 ? Math.round((readyDone / readyTotal) * 100) : 0;
 
   return {
     nodeCount: nodes.length,
     nodesWithIntent,
     nodesWithPidRef,
-    pidDocCount: pidData?.documents.length ?? 0,
+    pidDocCount,
     psiReady,
     psiGaps,
     psiTotal: psiApplicable.length,
     teamConfirmed,
-    teamTotal: prep.teamRoster.length,
+    teamTotal: team.length,
     priorOpen,
+    ready,
     readyDone,
     readyTotal,
     percent,

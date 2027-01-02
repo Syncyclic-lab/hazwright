@@ -85,6 +85,12 @@ describe('appearance (Gate 5 A22)', () => {
     expect(r1).toEqual(preset);
   });
 
+  it('shows the owner line under recommendations unless it was turned off', () => {
+    expect(parseAppearance('{}').hideRecTracking).toBeUndefined();
+    expect(parseAppearance('{"hideRecTracking":false}').hideRecTracking).toBeUndefined();
+    expect(parseAppearance('{"hideRecTracking":true}').hideRecTracking).toBe(true);
+  });
+
   it('derives distinct miniature worksheet thumbnail metrics per preset density and font', () => {
     const classic = presetThumbMetrics(APPEARANCE_PRESETS.find((p) => p.id === 'classic')!.values);
     const highContrast = presetThumbMetrics(APPEARANCE_PRESETS.find((p) => p.id === 'high-contrast')!.values);

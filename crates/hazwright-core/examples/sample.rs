@@ -13,6 +13,7 @@ fn main() -> hazwright_core::Result<()> {
         name: "Suction drum V-101".into(),
         intent: "Remove liquid from gas before compressor K-101".into(),
         deviations: vec!["High level".into(), "Low level".into(), "High pressure".into()],
+        values: Default::default(),
     })?;
     let deviation = study.load()?.records.into_iter().find(|r| r.text == "High level").unwrap().id;
     let alarm = "LAH-102 alarm on a separate transmitter, operator closes inlet";

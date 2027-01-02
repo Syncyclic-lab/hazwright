@@ -34,7 +34,7 @@ export type ConsequenceInput = {
 export type PastedConsequenceInput = ConsequenceInput & { id?: string };
 
 export type Action =
-  | { do: 'addNode'; name: string; intent: string; deviations: string[] }
+  | { do: 'addNode'; name: string; intent: string; deviations: string[]; values?: Record<string, string> }
   | { do: 'addDeviation'; node: string; name: string }
   | {
       /** A new cause (after the cause `after`, or after the cause of scenario `after`) and its first consequence. */
@@ -83,6 +83,7 @@ export type Action =
         | 'quality'
         | 'appearance'
         | 'prep'
+        | 'signoff'
         | 'baseline';
       json: string;
     }
@@ -90,6 +91,9 @@ export type Action =
   | { do: 'useSetup'; json: string }
   /** `values` go on a newly created item only; one that already exists keeps its own. */
   | { do: 'addItem'; scenario: string; kind: ItemKind; text: string; values?: Record<string, string> }
+  /** One that hangs on no cause: on the study, or on a node when `values` say so. See study/recommendations.ts. */
+  | { do: 'addRecommendation'; text: string; values?: Record<string, string>; id?: string }
+  /** `link` may also be the id of a recommendation itself, to reword one that has no link. */
   | { do: 'editItem'; link: string; text: string; everywhere: boolean }
   | { do: 'delete'; id: string }
   | { do: 'move'; id: string; by: number }
@@ -261,7 +265,7 @@ export const api = {
     if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) {
       return Promise.reject(
         new Error(
-          'Reading .hazw files directly is only available in the Hazwright desktop app. Use "Upload JSON Snapshot" in the browser.',
+          'A .hazw study can be read only in the Windows program. Here, use "Load from a .json copy".',
         ),
       );
     }

@@ -169,5 +169,10 @@
     td {
       min-width: 120px;
     }
+    small {
+      display: block;
+      color: var(--hw-ink-2);
+      font-size: 12px;
+    }
   }
 }

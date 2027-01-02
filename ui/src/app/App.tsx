@@ -1,62 +1,70 @@
 // Holds the screen's copy of the study, sends each action to Rust,
 // and applies the small patch that comes back.
-import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, room, type Action } from '../study/api';
-import { APPEARANCE_ID, appearanceOf, applyAppearanceToDocument } from '../shared/appearance';
+import { APPEARANCE_ID, appearanceOf, applyAppearanceToDocument, setAppearanceAction } from '../shared/appearance';
 import { autoLopaValues, evaluateAutoLopa, scenariosWithChangedValues } from '../worksheets/auto-lopa';
 import type { AiSuggestion, AiTaskId } from '../connect/ai';
 import type { BowtieDiagram } from '../worksheets/bowtie';
+import type { BowtieFrom } from '../worksheets/bowtie-row';
+import { METHODOLOGIES_ID } from '../worksheets/methodologies';
 import { Commands, type Command } from './Commands';
+import { command, DELETE_ITEM, PLACES, placeCommand, setupCommand } from './command-catalog';
+import { FloatingNote } from './FloatingNote';
 import { useDensity } from '../shared/density';
 import { DropHint, useFileDrop } from '../shared/drop';
 import { fit } from '../shared/fit';
-import { setupOf } from '../study/hazop';
-import { formatNumber, KEY as LOPA_KEY, summarize } from '../study/lopa';
+import { newNodeAction, setupOf } from '../study/hazop';
+import { asFrequency, frequencyWords, KEY as LOPA_KEY, setupOf as lopaSetupOf, summarize, times } from '../study/lopa';
 import { Lopa } from '../worksheets/LopaScreen';
 import { Menu } from '../shared/Menu';
 import type { StudyMode } from '../study/study-mode';
 import {
-  applyPatch, buildIndex, causeCountLabel, created, DEFAULT_DEVIATIONS, scenariosOf, toEntries,
-  type Draft, type Entries, type Index, type Opened, type Patch,
+  applyPatch, buildIndex, causeCountLabel, created, toEntries,
+  type Draft, type Entries, type Opened, type Patch,
 } from '../study/model';
 import { NewStudy, type NewStudyChoice } from '../prep/NewStudy';
 import type { CausePastePlan } from '../worksheets/paste';
-import { applyPidEdit, pidStudioOf, sanitizePidStudioForSave, type PidEdit, type PidPhaPin, type PidViewport } from '../pid/pid-studio';
+import { pidEditAction } from '../pid/drawing-links';
+import { pidStudioOf, type PidEdit, type PidPhaPin, type PidViewport } from '../pid/pid-studio';
 import type { CreatePhaFromPinRequest, CreatePhaFromPinResult } from '../pid/PidStudioScreen';
 import { defaultModulesForMode, projectOf, serializeProjectConfig, type LinkedFileKind, type ProjectConfig } from '../prep/projects';
-import { auditStudy, qualitySummaryText, type JumpTarget } from '../quality/quality';
+import { auditStudy, nothingToCheck, qualitySummaryText, qualityTone, type JumpTarget } from '../quality/quality';
 import { DEVIATION_STATUS_KEY, type DeviationStatus } from '../study/deviation-status';
 import { setQualityConfigAction } from '../quality/quality-rules';
 import { addTemplate, remember, sortDropped, tally } from '../study/recent';
 import type { RegisterTab } from '../worksheets/registers';
-import { ReportScreen } from '../reports/ReportScreen';
+import { ReportScreen, type JumpPane } from '../reports/ReportScreen';
 import type { StudyRecord } from '../study/model';
 import { matrixOf } from '../study/risk';
 import { lopaPills } from '../worksheets/row';
 import { latestEvery, replaces, typedText } from './saving';
 import {
-  addParkingLotItem, getActiveSession, promoteParkingLotItem, serializeSessionLog, sessionsOf,
+  addParkingLotItem, endActiveSession, getActiveSession, promoteParkingLotItem, serializeSessionLog, sessionsOf, setSessionsAction,
   type ParkingLotItem, type SessionLogData,
 } from '../study/session-log';
+import { addToTeamAction } from '../study/study-details';
 import { SessionStampBar } from './SessionStampBar';
+import { PrepScreen } from '../prep/PrepScreen';
 import { Setup, TABS } from '../prep/Setup';
 import { pasteCauseNote, type CellClipboard, type CopiedCause, type ProceedingSlice } from '../worksheets/scenario-copy';
-import { Sheet, type CopiedConsequence, type Edits, type ParkCellTarget, type SheetScope } from '../worksheets/Sheet';
-import { computeDeleteImpact, cutCauseNote, planDuplicateCauseMerges, resolveActiveRowTarget } from '../worksheets/sheet-model';
-import { withNumbers } from '../prep/standard';
+import { SCOPES, Sheet, type CopiedConsequence, type Edits, type ParkCellTarget, type SheetScope } from '../worksheets/Sheet';
+import { computeDeleteImpact, cutCauseNote, planDuplicateCauseMerges, resolveActiveRowTarget, scopeShowing } from '../worksheets/sheet-model';
+import { studyFileName, withNumbers } from '../prep/standard';
 import { StatusBar } from './StatusBar';
-import { causeGroups, deviationCounts } from '../study/study-walk';
+import { causeGroups, deviationCounts, locate } from '../study/study-walk';
 import { measureOf, progressOf, progressSentence } from '../study/progress';
 import { StudyTree } from '../worksheets/StudyTree';
 import { buildTagCatalog } from '../worksheets/tag-catalog';
 import { type TagCatalogEntry } from '../study/tags';
 import { Button, Message } from '../shared/ui';
+import { WritingContext } from '../shared/writing';
 import { Welcome } from './Welcome';
 import {
-  KeysPopover, LazyAiAssistant, LazyBowtieScreen, LazyChecklistsScreen, LazyCmmsScreen,
-  LazyDailyWrapUp, LazyFindReplace, LazyImport, LazyMethodologyScreen, LazyPidStudioScreen,
+  LazyAiAssistant, LazyBowtieScreen, LazyChecklistsScreen, LazyCmmsScreen,
+  LazyDailyWrapUp, LazyFindReplace, LazyImport, LazyMethodologyScreen, LazyNewBowtieDialog, LazyPidStudioScreen,
   LazyProjectsScreen, LazyPsiDrawer, LazyQualityScreen, LazyQuickParkingLot, LazyRegistersScreen,
-  LazyRevalidationScreen, type SectionName,
+  LazyRevalidationScreen, LazySignOffScreen, type SectionName,
 } from './lazy-screens';
 import {
   baseFileName, buildLegacyGovernanceMigration, mapGovParkingCategory, withSessionStamp,
@@ -64,9 +72,12 @@ import {
 import { useFormulaTrust } from '../quality/useFormulaTrust';
 import { useRoomSync } from '../room/useRoomSync';
 import { applyAiSuggestion } from './apply-ai-suggestion';
-import { EncryptCopyDialog, PromoteDialog, UnlockDialog, type PromoteTarget, type UnlockState } from './dialogs';
+import { EncryptCopyDialog, UnlockDialog, type UnlockState } from './dialogs';
+import { PromoteDialog, type PromoteTarget } from './PromoteDialog';
+import { ON_STUDY, promoteActions, promotedNow, REC_KEY } from '../study/recommendations';
+import { trackingAction } from '../worksheets/method-actions';
 import { createPhaFromPin } from './pha-from-pin';
-import { GO_TO_SPECS, HEADER_MODULES, primaryViewForMode, TOOL_ITEMS, type View } from './places';
+import { BAR_PLACES, primaryViewForMode, TOOL_PLACES, type Place, type View } from './places';
 import { DeleteDialog } from '../worksheets/DeleteDialog';
 import { planBulkDeletion, planDelete, type DeletePlan } from '../worksheets/delete-plan';
 import { MergeDuplicatesDialog, type MergeScope } from '../worksheets/MergeDuplicatesDialog';
@@ -88,7 +99,7 @@ function sameTagCatalog(a: TagCatalogEntry[], b: TagCatalogEntry[]) {
 }
 
 const isPassphraseError = (reason: unknown) =>
-  /This study is encrypted|That passphrase did not unlock|PassphraseRequired/.test(String(reason));
+  /This study is password protected|That password did not unlock|PassphraseRequired/.test(String(reason));
 
 const isDamagedError = (reason: unknown) => /damaged/i.test(String(reason));
 
@@ -106,6 +117,8 @@ export function App() {
   const [wrapUpOpen, setWrapUpOpen] = useState(false);
   const [psiDrawerOpen, setPsiDrawerOpen] = useState(false);
   const [activeBowtieId, setActiveBowtieId] = useState('');
+  const [bowtieFrom, setBowtieFrom] = useState<BowtieFrom | null>(null);
+  const beforeBowtie = useRef<HTMLElement | null>(null);
   const [aiOpen, setAiOpen] = useState(false);
   const [aiEverOpened, setAiEverOpened] = useState(false);
   const [pidPdfBytes, setPidPdfBytes] = useState<Map<string, Uint8Array>>(() => new Map());
@@ -118,22 +131,33 @@ export function App() {
   const [promote, setPromote] = useState<PromoteTarget | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<(DeletePlan & { onDone?: () => void }) | null>(null);
   const [mergeDialog, setMergeDialog] = useState<MergeScope | null>(null);
-  const [registersTab, setRegistersTab] = useState<RegisterTab>('recommendations');
+  /** Which register to open, and a count, so that asking again goes back to it. */
+  const [registers, setRegisters] = useState<{ tab: RegisterTab; asked: number }>({ tab: 'recommendations', asked: 0 });
+  const [reportAt, setReportAt] = useState<JumpPane>();
+  const [registerFocus, setRegisterFocus] = useState<{ itemId: string; field?: 'owner' | 'dueDate' } | null>(null);
+  /** The checklist or Methods sheet a recommendation came from, to open its screen on. */
+  const [openSource, setOpenSource] = useState<JumpTarget | null>(null);
   const [sessionStartReq, setSessionStartReq] = useState(0);
   const [setupTab, setSetupTab] = useState<string>();
   const [error, setError] = useState('');
   const [damagedStudy, setDamagedStudy] = useState<{ path: string; passphrase?: string } | null>(null);
   const [recovering, setRecovering] = useState(false);
-  const [note, setNote] = useState('');
-  const [noteUndo, setNoteUndo] = useState(false);
-  const recoveryNoteRef = useRef('');
-  const historyNoteRef = useRef('');
+  /** The note that floats at the bottom and goes by itself. `undoes` is the study its Undo button belongs to. */
+  const [note, setFloating] = useState<{ text: string; n: number; undoes: Entries | null }>({ text: '', n: 0, undoes: null });
+  const setNote = useCallback((text: string) => setFloating((cur) => ({ text, n: cur.n + 1, undoes: null })), []);
+  const setNoteUndo = useCallback(
+    (offered: boolean) => setFloating((cur) => ({ ...cur, undoes: offered ? studyRef.current?.entries ?? null : null })), [],
+  );
+  /** What was found on opening the study, and the words brought back after a crash. These stay until closed. */
+  const [openNotice, setOpenNotice] = useState('');
+  const [recovered, setRecovered] = useState('');
   const [unsaved, setUnsaved] = useState<Unsaved[]>([]);
   const [density, switchDensity] = useDensity();
   const [activeScenarioId, setActiveScenarioId] = useState<string | null>(null);
   const [selectedFieldId, setSelectedFieldId] = useState<string | null>(null);
   const [sheetScope, setSheetScope] = useState<SheetScope>('deviation');
-  const toggleWholeStudy = () => setSheetScope((cur) => (cur === 'study' ? 'deviation' : 'study'));
+  /** Counts each time a deviation is asked for, so that a sheet showing several scrolls to it again. */
+  const [lookAt, setLookAt] = useState(0);
   const [copiedConsequence, setCopiedConsequence] = useState<CopiedConsequence | null>(null);
   const [copiedSlice, setCopiedSlice] = useState<ProceedingSlice | null>(null);
   const [copiedCell, setCopiedCell] = useState<CellClipboard | null>(null);
@@ -285,29 +309,15 @@ export function App() {
     [receive],
   );
 
-  const clearTransientNotice = useCallback(() => {
-    const rec = recoveryNoteRef.current;
-    const hist = historyNoteRef.current;
-    if (!rec && !hist) return;
-    recoveryNoteRef.current = '';
-    historyNoteRef.current = '';
-    setNote((cur) => {
-      let next = cur;
-      if (rec) next = next === rec ? '' : next.replace(rec, '').trim();
-      if (hist && next === hist) next = '';
-      return next;
-    });
-  }, []);
-
   const send = useCallback(
     (action: Action, after?: (patch: Patch) => void) => {
       setRestored(null);
-      clearTransientNotice();
+      setRecovered('');
       draftCopy.cancel();
       typing.current = { scenario: typing.current.scenario, cell: null, text: '' };
       run(() => applyInQueue(action, after));
     },
-    [applyInQueue, clearTransientNotice, draftCopy, run],
+    [applyInQueue, draftCopy, run],
   );
 
   /** Builds the action when its turn comes, from the study as it is then, so two quick changes both stay. */
@@ -318,11 +328,11 @@ export function App() {
       run(async () => {
         const action = build(studyRef.current?.entries ?? entriesRef.current);
         if (!action) return;
-        clearTransientNotice();
+        setRecovered('');
         await applyInQueue(action, after);
       });
     },
-    [applyInQueue, clearTransientNotice, draftCopy, run],
+    [applyInQueue, draftCopy, run],
   );
 
   const updateSection = useCallback(
@@ -334,14 +344,6 @@ export function App() {
     [change],
   );
 
-  // Before the new screen is painted, so that it does not jump up as the message goes.
-  useLayoutEffect(() => {
-    const hist = historyNoteRef.current;
-    if (!hist) return;
-    historyNoteRef.current = '';
-    setNote((cur) => (cur === hist ? '' : cur));
-  }, [view]);
-
   const saveSection = useCallback((section: SectionName, json: string) => send({ do: 'setSection', section, json }), [send]);
 
   const resetTransient = useCallback(() => {
@@ -351,6 +353,7 @@ export function App() {
     setWrapUpOpen(false);
     setPsiDrawerOpen(false);
     setActiveBowtieId('');
+    setBowtieFrom(null);
     setAiOpen(false);
     setAiEverOpened(false);
     setPidPdfBytes(new Map());
@@ -365,8 +368,10 @@ export function App() {
     setCopiedSlice(null);
     setCopiedCell(null);
     setCopiedCause(null);
-    setNoteUndo(false);
-  }, []);
+    setNote('');
+    setOpenNotice('');
+    setRecovered('');
+  }, [setNote]);
 
   const show = useCallback(
     (opened: Opened) => {
@@ -391,19 +396,18 @@ export function App() {
       setTagCatalog(EMPTY_TAGS);
       setIdleAudit(null);
       setStudy(nextStudy);
+      const inMethods = where?.id === METHODOLOGIES_ID;
       setNodeId(where?.parent ?? '');
-      setDeviationId(where?.id ?? '');
+      setDeviationId(inMethods ? '' : where?.id ?? '');
       setRestored(where ? draft : null);
-      setView(where?.kind === 'lopa' ? 'lopa' : where ? 'hazop' : primaryViewForMode(projectOf(map).studyMode));
+      setView(inMethods ? 'methodologies' : where?.kind === 'lopa' ? 'lopa' : where ? 'hazop' : primaryViewForMode(projectOf(map).studyMode));
       setSheetId(where?.kind === 'lopa' ? where.id : '');
       resetTransient();
-      const recovered = where && draft?.text ? `Recovered what you were typing: “${draft.text}”. Press Enter to keep it.` : '';
-      recoveryNoteRef.current = recovered;
-      setNote([opened.notice, recovered].filter(Boolean).join(' '));
-      setNoteUndo(false);
+      setOpenNotice(opened.notice ?? '');
+      setRecovered(where && draft?.text ? `Recovered what you were typing: “${draft.text}”. Press Enter to keep it.` : '');
       const firstDev = idx.nodes[0] ? idx.childrenOf(idx.nodes[0].id)[0] : undefined;
       const firstDevHasCauses = firstDev ? causeGroups(idx, firstDev.id).length > 0 : false;
-      focusNext.current = where && draft ? draft.cell : firstDev && !firstDevHasCauses ? `add:cause:${firstDev.id}` : null;
+      focusNext.current = inMethods ? null : where && draft ? draft.cell : firstDev && !firstDevHasCauses ? `add:cause:${firstDev.id}` : null;
       selectNext.current = false;
 
       if (map.has('setup:governance')) {
@@ -510,33 +514,29 @@ export function App() {
     if (!stayOpen.current) fn();
   };
 
-  const goDeviation = (id: string, inNode?: string, wholeNode = false) => {
+  const goDeviation = (id: string, inNode?: string) => {
     flush();
     setView('hazop');
     if (inNode) setNodeId(inNode);
     setDeviationId(id);
-    setSheetScope((cur) => (wholeNode && cur === 'node' ? cur : 'deviation'));
+    setLookAt((n) => n + 1);
     setActiveScenarioId(null);
     setSelectedFieldId(null);
     setRestored(null);
     typing.current = { scenario: null, cell: null, text: '' };
     const hasCauses = id ? causeGroups(index, id).length > 0 : false;
-    if (!hasCauses && id) {
-      focusNext.current = `add:cause:${id}`;
-      selectNext.current = false;
-    } else {
-      focusNext.current = null;
-      selectNext.current = false;
-      requestAnimationFrame(() => {
-        document.querySelector('.sheet-scroll')?.scrollTo({ top: 0 });
-        document.querySelector('.body > main')?.scrollTo({ top: 0 });
-      });
-    }
+    focusNext.current = !hasCauses && id ? `add:cause:${id}` : null;
+    selectNext.current = false;
   };
-  const goNode = (id: string) => goDeviation(index.childrenOf(id)[0]?.id ?? '', id, true);
+  const goNode = (id: string) => goDeviation(index.childrenOf(id)[0]?.id ?? '', id);
+  /** A box in the header is not there in every view of the sheet, so shows one that has it. */
+  const showBox = (cell: string) => setSheetScope((cur) => scopeShowing(cur, cell, entriesRef.current));
   const goView = (next: View) => {
     flush();
+    setRegisterFocus(null);
+    setOpenSource(null);
     setRestored(null);
+    setReportAt(undefined);
     setView(next);
   };
 
@@ -570,6 +570,15 @@ export function App() {
   const handleJump = (target: JumpTarget) => {
     flush();
     setRestored(null);
+    if (target.view === 'registers') {
+      setRegisters((cur) => ({ tab: 'recommendations', asked: cur.asked + 1 }));
+      setRegisterFocus(target.itemId ? { itemId: target.itemId, field: target.field } : null);
+      return setView('registers');
+    }
+    if (target.view === 'checklists' || target.view === 'methodologies') {
+      setOpenSource(target);
+      return setView(target.view);
+    }
     if (target.view === 'lopa') {
       setView('lopa');
       if (target.sheetId) setSheetId(target.sheetId);
@@ -580,61 +589,34 @@ export function App() {
     if (target.nodeId) setNodeId(target.nodeId);
     if (target.deviationId) setDeviationId(target.deviationId);
     typing.current = { scenario: target.scenarioId ?? null, cell: null, text: '' };
-    focusNext.current =
+    const cell =
       target.cell ??
       (target.scenarioId ? `${target.scenarioId}:text` : target.deviationId ? `add:cause:${target.deviationId}` : target.nodeId ? `${target.nodeId}:text` : null);
+    if (cell) showBox(cell);
+    focusNext.current = cell;
   };
 
-  const promoteTextToNode = (
-    recText: string, fallbackCause: string, label: string, targetNodeId: string | undefined, preferredDevId: string | undefined, markPromoted: (id: string) => void,
-  ) => {
-    const trimmed = recText.trim();
-    if (!trimmed) return;
-    const targetNode = index.nodes.find((n) => n.id === targetNodeId) ?? node ?? index.nodes[0];
-    if (!targetNode) return setNote(`Add a node and deviation before promoting a ${label}.`);
-    const targetDevs = index.childrenOf(targetNode.id);
-    if (!targetDevs.length) return setNote(`Node “${targetNode.text || 'Unnamed node'}” has no deviations yet.`);
-    const dev =
-      (preferredDevId ? targetDevs.find((d) => d.id === preferredDevId) : undefined) ??
-      (targetNode.id === node?.id && deviation ? deviation : undefined) ??
-      targetDevs[0]!;
-    const devScenarios = scenariosOf(index, dev.id);
-    setPromote({
-      recText: trimmed,
-      fallbackCause,
-      label,
-      nodeId: targetNode.id,
-      deviationId: dev.id,
-      causeId: devScenarios[0]?.id ?? '__new__',
-      markPromoted,
-    });
+  /** Opens the one Promote box. Something promoted before opens on the recommendation it became. */
+  const openPromote = (target: PromoteTarget) => {
+    const was = promotedNow(entriesRef.current, target.itemId);
+    setPromote(was ? { ...target, text: was.text, where: null } : target);
   };
 
   const confirmPromote = () => {
     if (!promote) return;
-    const target = promote;
+    const { text, where, itemId: before, values, mark } = promote;
     setPromote(null);
-    const curEntries = studyRef.current?.entries ?? entriesRef.current;
-    const targetNode = curEntries.get(target.nodeId);
-    const doneNote = `Promoted to recommendation on “${targetNode?.text || 'Unnamed node'}”.`;
-    if (target.causeId && target.causeId !== '__new__' && curEntries.has(target.causeId)) {
-      send({ do: 'addItem', scenario: target.causeId, kind: 'recommendation', text: target.recText }, (patch) => {
-        target.markPromoted(created(patch, 'recommendation')?.id ?? '');
-        setNote(doneNote);
-      });
-      return;
-    }
-    send(
-      {
-        do: 'addScenario',
-        deviation: target.deviationId,
-        after: null,
-        cause: target.fallbackCause,
-        items: [{ kind: 'recommendation', text: target.recText }],
+    const updated = Boolean(promotedNow(entriesRef.current, before));
+    const node = where?.nodeId ? entriesRef.current.get(where.nodeId)?.text || 'Unnamed node' : '';
+    change(
+      (cur) => {
+        const { itemId, actions } = promoteActions(cur, { text, where, itemId: before, values });
+        const marked = mark(cur, itemId, text.trim(), where);
+        return { do: 'batch', label: updated ? 'update recommendation' : 'make a recommendation', actions: marked ? [...actions, marked] : actions };
       },
-      (patch) => {
-        target.markPromoted(created(patch, 'recommendation')?.id ?? '');
-        setNote(doneNote);
+      () => {
+        setNote(updated ? 'Recommendation updated.' : node ? `Recommendation made on “${node}”.` : 'Recommendation made for the whole study.');
+        setNoteUndo(true);
       },
     );
   };
@@ -643,13 +625,14 @@ export function App() {
     flush();
     setView('hazop');
     const name = `Node ${index.nodes.length + 1}`;
-    const type = setup.nodeTypes.find((t) => t.id === typeId) ?? setup.nodeTypes[0];
-    send({ do: 'addNode', name, intent: '', deviations: type?.deviations ?? DEFAULT_DEVIATIONS }, (patch) => {
+    send(newNodeAction(setup, name, typeId), (patch) => {
       const added = created(patch, 'node');
       if (added) {
         setNodeId(added.id);
         setDeviationId('');
         focusNext.current = `${added.id}:text`;
+        showBox(focusNext.current);
+        setLookAt((n) => n + 1);
         selectNext.current = true;
       }
     });
@@ -743,13 +726,9 @@ export function App() {
       const label = way === 'undo' ? studyRef.current?.undo : studyRef.current?.redo;
       const patch = await (way === 'undo' ? api.undo() : api.redo());
       receive(patch);
-      if (way === 'undo') setNoteUndo(false);
       if (patch.changes.length > 0 && label) {
-        const msg = way === 'undo' ? `Undid: ${label}` : `Redid: ${label}`;
-        recoveryNoteRef.current = '';
-        historyNoteRef.current = msg;
-        setNote(msg);
-        setNoteUndo(false);
+        setRecovered('');
+        setNote(`${way === 'undo' ? 'Undid' : 'Redid'}: ${label}`);
       }
       focusNext.current = cell;
     });
@@ -843,7 +822,7 @@ export function App() {
     if (cur) remember(cur.path, tally(cur.entries, buildIndex(cur.entries)));
     studyRef.current = null;
     entriesRef.current = EMPTY_MAP;
-    setNote(''); setError(''); setDamagedStudy(null); resetTransient(); setStudy(null);
+    setError(''); setDamagedStudy(null); resetTransient(); setStudy(null);
   }));
   const importPha = () => whenClean(() => setImporting(true));
   const newStudy = () => whenClean(() => setChoosing(true));
@@ -853,29 +832,29 @@ export function App() {
     setChoosing(false);
     whenClean(() => run(async () => {
       const setupText = 'file' in from ? await api.readSetup(from.file) : await api.standardSetup(from.hazop, from.lopa);
-      const path = await api.pickNewFile('New study.hazw');
+      const path = await api.pickNewFile(studyFileName(from.name ?? ''));
       if (!path) return;
-      const title = baseFileName(path).replace(/\.hazw$/i, '');
+      const title = from.name || baseFileName(path).replace(/\.hazw$/i, '');
       const opened = await api.create(path, title, withNumbers(setupText, from.numbers), from.passphrase ?? null);
       show(opened);
       const mode: StudyMode = from.studyMode ?? 'hazop-lopa';
       const initial = toEntries(opened.records), base = projectOf(initial);
       const nextProject: ProjectConfig = { ...base, projectName: base.projectName || title, studyMode: mode, enabledModules: defaultModulesForMode(mode) };
       if (mode !== 'hazop-lopa') await apply({ do: 'setSection', section: 'project', json: serializeProjectConfig(nextProject) });
-      if (nextProject.enabledModules.hazop) await apply({ do: 'addNode', name: 'Node 1', intent: '', deviations: setupOf(initial).nodeTypes[0]?.deviations ?? DEFAULT_DEVIATIONS });
+      if (nextProject.enabledModules.hazop) await apply(newNodeAction(setupOf(initial), 'Node 1'));
+      const first = (await import('./first-sheet')).firstSheet(mode, from.method);
+      if (first) await apply(first.action);
       const clean = await api.clearHistory();
       show(clean);
+      setOpenSource(first?.open ?? null);
       setView(primaryViewForMode(mode));
     }));
   };
 
   // ---- v2 module handlers ----
   const handlePidEdit = useCallback(
-    (edit: PidEdit) =>
-      updateSection('pid', (curEntries) =>
-        curEntries.size ? JSON.stringify(sanitizePidStudioForSave(applyPidEdit(pidStudioOf(curEntries), edit))) : null,
-      ),
-    [updateSection],
+    (edit: PidEdit) => change((curEntries) => (curEntries.size ? pidEditAction(curEntries, edit) : null)),
+    [change],
   );
   const handlePdfLoaded = useCallback((docId: string, bytes: Uint8Array) => setPidPdfBytes((prev) => new Map(prev).set(docId, bytes)), []);
 
@@ -929,29 +908,36 @@ export function App() {
   };
 
   const openLinkedBowtie = useCallback(
-    (match: (d: BowtieDiagram) => boolean, build: (bt: typeof import('../worksheets/bowtie'), curEntries: Entries, curIndex: Index) => BowtieDiagram | null) => {
+    (match: (d: BowtieDiagram) => boolean, from: BowtieFrom) => {
+      beforeBowtie.current = document.activeElement as HTMLElement | null;
       flush();
       setRestored(null);
       run(async () => {
-        const bt = await import('../worksheets/bowtie'), curEntries = studyRef.current?.entries ?? entriesRef.current, curBowties = bt.bowtiesOf(curEntries);
-        const existing = curBowties.diagrams.find(match);
-        if (existing) { setActiveBowtieId(existing.id); return setView('bowtie'); }
-        const diagram = build(bt, curEntries, buildIndex(curEntries));
-        if (!diagram) return;
-        await apply({ do: 'setSection', section: 'bowties', json: JSON.stringify({ diagrams: [diagram, ...curBowties.diagrams] }) });
-        setActiveBowtieId(diagram.id);
+        const bt = await import('../worksheets/bowtie');
+        const existing = bt.bowtiesOf(studyRef.current?.entries ?? entriesRef.current).diagrams.find(match);
+        if (!existing) return setBowtieFrom(from);
+        setActiveBowtieId(existing.id);
         setView('bowtie');
       });
     },
-    [apply, run],
+    [run],
   );
+  const createLinkedBowtie = (diagram: BowtieDiagram) => {
+    setBowtieFrom(null);
+    run(async () => {
+      const bt = await import('../worksheets/bowtie'), { diagrams } = bt.bowtiesOf(studyRef.current?.entries ?? entriesRef.current);
+      await apply({ do: 'setSection', section: 'bowties', json: JSON.stringify({ diagrams: [diagram, ...diagrams] }) });
+      setActiveBowtieId(diagram.id);
+      setView('bowtie');
+    });
+  };
 
   const handleOpenBowtieFromScenario = useCallback(
-    (causeId: string) => openLinkedBowtie((d) => d.linkedScenarioId === causeId, (bt, e, idx) => bt.bowtieFromScenario(e, idx, causeId)),
+    (causeId: string) => openLinkedBowtie((d) => d.linkedScenarioId === causeId, { kind: 'scenario', id: causeId }),
     [openLinkedBowtie],
   );
   const handleOpenBowtieFromLopa = useCallback(
-    (lopaSheetId: string) => openLinkedBowtie((d) => d.linkedLopaId === lopaSheetId, (bt, e, idx) => bt.bowtieFromLopa(e, idx, lopaSheetId)),
+    (lopaSheetId: string) => openLinkedBowtie((d) => d.linkedLopaId === lopaSheetId, { kind: 'lopa', id: lopaSheetId }),
     [openLinkedBowtie],
   );
   const handleSessionsChange = useCallback((next: SessionLogData) => saveSection('sessions', serializeSessionLog(next)), [saveSection]);
@@ -979,7 +965,7 @@ export function App() {
       await api.saveCopy(path);
       setNote(
         curStudy?.encrypted
-          ? `Encrypted study copy exported to ${path} — opens with the same passphrase.`
+          ? `Study exported to ${path}. It opens with the same password.`
           : `Study exported to ${path}. It opens in Hazwright on any PC, and leaves out the edit history.`,
       );
     });
@@ -993,10 +979,10 @@ export function App() {
   const confirmEncryptCopy = (pass: string) => {
     setEncrypting(false);
     run(async () => {
-      const path = await api.pickNewFile(`${studyRef.current?.title ?? study?.title} encrypted.hazw`);
+      const path = await api.pickNewFile(`${studyRef.current?.title ?? study?.title} password protected.hazw`);
       if (!path) return;
       await api.encryptCopy(path, pass);
-      setNote(`Encrypted study copy saved to ${path} (SQLCipher). Keep the passphrase safe — it cannot be recovered.`);
+      setNote(`Password protected copy saved to ${path}. Keep the password safe: it cannot be recovered.`);
     });
   };
 
@@ -1036,10 +1022,10 @@ export function App() {
           if (!added) return;
           const values = autoLopaValues(added.values[LOPA_KEY.event] ?? '', match);
           if (Object.keys(values).length) send({ do: 'setValues', id: added.id, values });
+          const often = asFrequency(match.frequency);
           setNote(
-            `Auto-brought to LOPA: ${match.eventName}${match.frequency ? ` (${match.frequency}/yr)` : ''}`,
+            `Sent to LOPA: ${match.eventName}${often === null ? '' : ` (${frequencyWords(often, lopaSetupOf(curEntries))})`}`,
           );
-          setNoteUndo(false);
         });
       }
     },
@@ -1125,7 +1111,15 @@ export function App() {
     },
     remove: (id) => requestDelete(id),
     bulkDelete: requestBulkDelete,
-    batch: (label, actions) => { if (actions.length) { flush(); send({ do: 'batch', label, actions }, maybeAutoBringToLopa); } },
+    batch: (label, actions, note) => {
+      if (!actions.length) return;
+      flush();
+      send({ do: 'batch', label, actions }, (patch) => {
+        if (note) { setNote(note); setNoteUndo(true); }
+        maybeAutoBringToLopa(patch);
+      });
+    },
+    track: (itemId, key, value) => change((cur) => trackingAction(cur, itemId, { [key]: value })),
     pasteCauses: (plan: CausePastePlan) => {
       flush();
       const actions = plan.buildBatch();
@@ -1161,18 +1155,53 @@ export function App() {
       if (scenario) setActiveScenarioId((prev) => (prev === scenario ? prev : scenario));
       publishRoom();
     },
-  }), [draftCopy, handleAddConsequence, lopaFrom, maybeAutoBringToLopa, newCause, publishRoom, requestBulkDelete, requestDelete, run, send]);
+  }), [change, draftCopy, handleAddConsequence, lopaFrom, maybeAutoBringToLopa, newCause, publishRoom, requestBulkDelete, requestDelete, run, send]);
 
   const openPanel = (fn: () => void) => () => { flush(); fn(); };
-  const cmd = (group: Command['group'], name: string, run: () => void, keys?: string, keywords?: string, note?: Command['note']): Command => ({
-    group, name, keys, keywords, note, run,
-  });
+  const goPlace = ({ view: next, registersTab: tab }: Place) => {
+    if (tab) setRegisters((cur) => ({ tab, asked: cur.asked + 1 }));
+    goView(next);
+  };
+  const startSession = () => setSessionStartReq((n) => n + 1);
+  const endSession = () => {
+    if (!activeSession) return;
+    flush();
+    change((latest) => setSessionsAction(endActiveSession(sessionsOf(latest))));
+    setNote(`Ended session: ${activeSession.label}`);
+  };
+
+  /** Takes the safeguard or recommendation the cursor is in off its row. */
+  const deleteItemAtCursor = () => {
+    const at = (document.activeElement as HTMLElement | null)?.dataset;
+    const link = entriesRef.current.get((at?.cell ?? at?.cellBox ?? '').split(':')[0]!);
+    if (link?.kind !== 'link') return setNote('Click the safeguard or recommendation to remove first.');
+    const what = entriesRef.current.get(link.item ?? '')?.kind === 'recommendation' ? 'recommendation' : 'safeguard';
+    flush();
+    send({ do: 'delete', id: link.id }, () => {
+      setNote(`Removed the ${what} from this row.`);
+      setNoteUndo(true);
+    });
+  };
 
   const worksheetCommands: Command[] = view === 'hazop'
     ? [
-        { name: 'New cause', keys: 'Ctrl+Enter', run: () => deviation && newCause(deviation.id, null, '') },
+        {
+          name: 'Add cause below',
+          usual: true,
+          keys: 'Ctrl+Enter',
+          keywords: 'new',
+          run: () => {
+            const active = document.activeElement as HTMLElement | null;
+            const typedNewCause = active?.dataset.dirty && active.dataset.cell?.startsWith('add:cause:');
+            const { scenario, cause } = flush();
+            const cur = entriesRef.current;
+            const { causeId, scenarioId } = resolveActiveRowTarget(cur, buildIndex(cur), scenario, cause);
+            if (deviation && !typedNewCause) newCause(deviation.id, causeId ?? scenarioId, '');
+          },
+        },
         {
           name: 'Add consequence',
+          usual: true,
           keys: 'Ctrl+Shift+Enter',
           run: () => {
             const { scenario, cause } = flush();
@@ -1181,7 +1210,8 @@ export function App() {
             if (causeId) handleAddConsequence(causeId, scenarioId);
           },
         },
-        { name: 'Copy cause', keys: 'Ctrl+D', run: () => onActiveCause((id) => ({ do: 'copyCause', id })) },
+        { name: 'Duplicate cause', keys: 'Ctrl+D', keywords: 'copy', run: () => onActiveCause((id) => ({ do: 'copyCause', id })) },
+        { name: 'Duplicate consequence', keywords: 'copy', run: () => onActiveScenario((id) => ({ do: 'copyScenario', id })) },
         {
           name: 'Delete cause',
           keys: 'Ctrl+Shift+Delete',
@@ -1192,27 +1222,32 @@ export function App() {
             if (causeId) requestDelete(causeId);
           },
         },
+        {
+          name: 'Delete consequence',
+          run: () => {
+            const { scenario, cause } = flush();
+            const cur = entriesRef.current;
+            const { scenarioId } = resolveActiveRowTarget(cur, buildIndex(cur), scenario, cause);
+            if (scenarioId) requestDelete(scenarioId);
+          },
+        },
         { name: 'Move cause up', keys: 'Alt+Up', run: () => onActiveCause((id) => ({ do: 'move', id, by: -1 })) },
         { name: 'Move cause down', keys: 'Alt+Down', run: () => onActiveCause((id) => ({ do: 'move', id, by: 1 })) },
         { name: 'Move consequence up', keys: 'Alt+Shift+Up', run: () => onActiveScenario((id) => ({ do: 'move', id, by: -1 })) },
         { name: 'Move consequence down', keys: 'Alt+Shift+Down', run: () => onActiveScenario((id) => ({ do: 'move', id, by: 1 })) },
-        {
-          name: sheetScope === 'study' ? 'Exit view all deviations' : 'View all deviations (whole workbook)',
-          keywords: 'all deviations workbook sheet nodes combine',
-          run: toggleWholeStudy,
-        },
-        {
-          name: sheetScope === 'node' ? 'Exit this node only' : 'View this node only (all its deviations)',
-          keywords: 'node deviations one sheet combine',
-          run: () => setSheetScope((cur) => (cur === 'node' ? 'deviation' : 'node')),
-        },
         { name: 'Merge rows with the same cause', keywords: 'dedupe duplicate combine subrows sub-rows', run: openMergeDuplicates },
         {
           name: 'New deviation',
           run: openPanel(() => node && send({ do: 'addDeviation', node: node.id, name: 'New deviation' }, (p) => {
             const added = created(p, 'deviation');
-            if (added) { setDeviationId(added.id); focusNext.current = `${added.id}:text`; }
+            if (added) { setDeviationId(added.id); focusNext.current = `${added.id}:text`; showBox(focusNext.current); }
           })),
+        },
+        { ...DELETE_ITEM, run: deleteItemAtCursor },
+        {
+          name: 'Show or hide owner and due date on the sheet',
+          keywords: 'recommendation status tracking line',
+          run: () => send(setAppearanceAction({ ...appearance, hideRecTracking: !appearance.hideRecTracking })),
         },
         { name: 'Delete this deviation', run: () => deviation && requestDelete(deviation.id) },
         { name: 'Delete this node', run: () => node && requestDelete(node.id) },
@@ -1221,82 +1256,69 @@ export function App() {
 
   const commands: Command[] = study
     ? [
-        ...GO_TO_SPECS.map((s) =>
-          cmd(
-            'Go to',
-            s.name,
-            () => {
-              if (s.registersTab) setRegistersTab(s.registersTab);
-              goView(s.view);
-            },
-            s.keys,
-            s.keywords,
-          ),
-        ),
-        ...index.nodes.map((n) => cmd('Go to', `Go to node: ${n.text}`, () => goNode(n.id))),
-        ...sheets.map(({ sheet, verdict }, i): Command => cmd(
-          'Go to',
-          `Go to LOPA sheet ${i + 1}: ${sheet.text}`,
-          () => { goView('lopa'); setSheetId(sheet.id); },
-          undefined,
-          undefined,
-          verdict.state === 'met' ? { text: 'Target met', tone: 'good' }
+        ...PLACES.map((place) => placeCommand(place, () => goPlace(place))),
+        ...index.nodes.map((n): Command => ({
+          group: 'Go to', name: `Go to node: ${n.text}`, searchOnly: true, run: () => goNode(n.id),
+        })),
+        ...sheets.map(({ sheet, verdict }, i): Command => ({
+          group: 'Go to',
+          name: `Go to LOPA sheet ${i + 1}: ${sheet.text}`,
+          searchOnly: true,
+          run: () => { goView('lopa'); setSheetId(sheet.id); },
+          note: verdict.state === 'met' ? { text: 'Target met', tone: 'good' }
             : verdict.state === 'check' ? { text: 'Check independence', tone: 'bad' }
-              : verdict.state === 'short' ? { text: `Gap ${formatNumber(verdict.factor)}×`, tone: 'bad' }
+              : verdict.state === 'short' ? { text: `Gap ${times(verdict.factor)}`, tone: 'bad' }
                 : { text: 'Not finished', tone: 'plain' },
-        )),
+        })),
         ...index.nodes.flatMap((n) => index.childrenOf(n.id).map((d): Command => ({
           group: 'Go to', name: `Go to deviation: ${n.text}, ${d.text}`, searchOnly: true, run: () => goDeviation(d.id, n.id),
         }))),
+        ...SCOPES.map(({ id, name, about }): Command => ({
+          group: 'Go to', name: `Show: ${name}`, keywords: `${about} view all deviations workbook combine`, searchOnly: true,
+          run: () => { if (view !== 'hazop') goView('hazop'); setSheetScope(id); },
+        })),
         ...worksheetCommands.map((c): Command => ({ ...c, group: 'Edit' })),
         ...(view !== 'hazop'
-          ? [
-              cmd(
-                'Go to',
-                'View all deviations (whole workbook)',
-                () => {
-                  goView('hazop');
-                  setSheetScope('study');
-                },
-                undefined,
-                'all deviations workbook sheet nodes combine',
-              ),
-              cmd('Edit', 'Merge rows with the same cause', openMergeDuplicates, undefined, 'dedupe duplicate combine subrows sub-rows'),
-            ]
+          ? ([
+              { group: 'Edit', name: 'Merge rows with the same cause', keywords: 'dedupe duplicate combine subrows sub-rows', run: openMergeDuplicates },
+            ] satisfies Command[])
           : []),
-        cmd('Edit', 'Find in study', openPanel(() => setFindOpen('find')), 'Ctrl+F', 'search locate'),
-        cmd('Edit', 'Find and replace', openPanel(() => setFindOpen('replace')), 'Ctrl+H', 'search substitute reword'),
-        cmd('Edit', 'Undo', () => history('undo'), 'Ctrl+Z'),
-        cmd('Edit', 'Redo', () => history('redo'), 'Ctrl+Y'),
-        cmd('Edit', 'New node', () => newNode()),
-        cmd('Edit', 'New LOPA sheet', newLopa),
-        cmd('Workshop and projector', 'Open AI Assistant', openPanel(() => setAiOpen((o) => !o)), 'Ctrl+Shift+A', 'ai ollama claude openai gemini local llm suggest brainstorm'),
-        cmd('Workshop and projector', 'Quick parking lot', openPanel(() => setQuickParkingOpen(true)), 'Ctrl+Shift+N', 'note question follow up issue'),
-        cmd('Workshop and projector', 'Toggle Parking lot drawer', openPanel(() => setPsiDrawerOpen((o) => !o)), 'Ctrl+Shift+Q', 'psi gap parking lot assumption redline drawer'),
-        cmd('Workshop and projector', 'Daily summary', openPanel(() => setWrapUpOpen(true)), undefined, '4:30 pm wrap up daily summary brief plant manager email attendance'),
-        cmd('Workshop and projector', roomOpen ? 'Close Room view' : 'Open Room view', toggleRoom, undefined, 'projector'),
-        cmd('Workshop and projector', 'Freeze or unfreeze the Room view', () => room.toggleFreeze(), 'Ctrl+Shift+P'),
-        cmd('Workshop and projector', 'Switch row spacing: compact or comfortable', switchDensity, 'Ctrl+Shift+D', 'density'),
-        ...TABS.map((tab) => cmd('Study setup', `Study setup: ${tab.name}`, () => openSetup(tab.id))),
-        cmd('File', 'Export study file', saveCopy, 'Ctrl+Shift+S', 'save a copy clean send backup without undo history', { text: 'Leaves out undo history', tone: 'plain' }),
-        cmd('File', 'Export encrypted copy…', startEncryptCopy, undefined, 'sqlcipher encrypt passphrase itar security backup', { text: 'SQLCipher encrypted', tone: 'plain' }),
-        cmd('File', 'Open a study', openStudy),
-        cmd('File', 'New study', newStudy),
-        cmd('File', 'Import an existing PHA', runImportPha),
-        cmd('File', 'Go to start screen', closeStudy),
+        command('newLopa', newLopa, view),
+        command('newNode', () => newNode(), view),
+        command('find', openPanel(() => setFindOpen('find')), view),
+        command('replace', openPanel(() => setFindOpen('replace')), view),
+        command('undo', () => history('undo'), view),
+        command('redo', () => history('redo'), view),
+        activeSession
+          ? command('endSession', endSession, view)
+          : command('startSession', openPanel(startSession), view),
+        command('parkingLot', openPanel(() => setQuickParkingOpen(true)), view),
+        command('parkingDrawer', openPanel(() => setPsiDrawerOpen((o) => !o)), view),
+        command('dailySummary', openPanel(() => setWrapUpOpen(true)), view),
+        { ...command('room', toggleRoom, view), name: roomOpen ? 'Close Room view' : 'Open Room view' },
+        command('freeze', () => room.toggleFreeze(), view),
+        command('ai', openPanel(() => setAiOpen((o) => !o)), view),
+        command('density', switchDensity, view),
+        ...TABS.map((tab) => setupCommand(tab, () => openSetup(tab.id))),
+        command('exportStudy', saveCopy, view),
+        command('exportEncrypted', startEncryptCopy, view),
+        command('openStudy', openStudy, view),
+        command('newStudy', newStudy, view),
+        command('importPha', importPha, view),
+        command('startScreen', closeStudy, view),
       ]
     : [];
-
-  function runImportPha() { importPha(); }
 
   useEffect(() => {
     const GLOBAL_KEYS: Record<string, string> = {
       'ctrl+shift+a': 'Open AI Assistant', 'ctrl+f': 'Find in study', 'ctrl+h': 'Find and replace',
-      'ctrl+shift+n': 'Quick parking lot', 'ctrl+shift+q': 'Toggle Parking lot drawer',
+      'ctrl+shift+n': 'Quick parking lot', 'ctrl+shift+q': 'Show or hide the Parking lot',
       'ctrl+shift+s': 'Export study file', 'ctrl+l': 'Go to LOPA',
     };
     const HAZOP_KEYS: Record<string, string> = {
-      'ctrl+d': 'Copy cause',
+      'ctrl+enter': 'Add cause below',
+      'ctrl+shift+enter': 'Add consequence',
+      'ctrl+d': 'Duplicate cause',
       'ctrl+shift+delete': 'Delete cause',
       'alt+arrowup': 'Move cause up',
       'alt+arrowdown': 'Move cause down',
@@ -1321,20 +1343,7 @@ export function App() {
         return run_(key === 'y' || event.shiftKey ? 'Redo' : 'Undo');
       }
       if (view !== 'hazop') return;
-      if (event.ctrlKey && event.shiftKey && key === 'enter') {
-        event.preventDefault();
-        const { scenario, cause } = flush();
-        const cur = entriesRef.current;
-        const { causeId, scenarioId } = resolveActiveRowTarget(cur, buildIndex(cur), scenario, cause);
-        if (causeId) handleAddConsequence(causeId, scenarioId);
-      } else if (event.ctrlKey && key === 'enter') {
-        event.preventDefault();
-        const typedNewCause = active?.dataset.dirty && active.dataset.cell?.startsWith('add:cause:');
-        const { scenario, cause } = flush();
-        const cur = entriesRef.current;
-        const { causeId, scenarioId } = resolveActiveRowTarget(cur, buildIndex(cur), scenario, cause);
-        if (deviation && !typedNewCause) newCause(deviation.id, causeId ?? scenarioId, '');
-      } else if (HAZOP_KEYS[chord]) run_(HAZOP_KEYS[chord]!);
+      if (HAZOP_KEYS[chord]) run_(HAZOP_KEYS[chord]!);
       else if (event.altKey && (key === 'pagedown' || key === 'pageup')) {
         event.preventDefault();
         const next = deviations[deviations.indexOf(deviation!) + (key === 'pagedown' ? 1 : -1)];
@@ -1403,20 +1412,22 @@ export function App() {
       ? `${node.text || 'Unnamed node'}: ${howFar}${causeCountLabel(causeTotal, consequenceTotal)}`
       : '';
   const met = sheets.filter((s) => s.verdict.state === 'met').length;
-  const lopaTally = sheets.length ? `LOPA: ${met} of ${sheets.length} meet target` : '';
+  const lopaTally = sheets.length ? `LOPA: target met on ${met} of ${sheets.length}` : '';
   const qualityBadge = audit
     ? {
-        label: qualitySummaryText(audit.counts),
-        tone: (audit.counts.error > 0 ? 'error' : audit.counts.warning > 0 ? 'warn' : 'ok') as 'error' | 'warn' | 'ok',
+        label: qualitySummaryText(audit),
+        tone: qualityTone(audit),
         onOpen: () => goView('quality'),
       }
     : undefined;
-  const activeTool = TOOL_ITEMS.find((t) => t.view === view);
+  // The registers screen is called Recommendations, which has its own button in the bar.
+  const toolOpen = view !== 'registers' && TOOL_PLACES.some((t) => t.view === view);
 
   const selectNodeWithFirstDev = (id: string) => {
     setNodeId(id);
     const firstDev = index.childrenOf(id)[0];
     if (firstDev) setDeviationId(firstDev.id);
+    setLookAt((n) => n + 1);
   };
 
   // The worksheet is the same on its own and beside a P&ID.
@@ -1433,19 +1444,21 @@ export function App() {
     onOpenBowtieFromScenario: handleOpenBowtieFromScenario,
     onSetDeviationStatus: handleSetDeviationStatus,
     onOpenMergeDuplicates: openMergeDuplicates,
+    scope: sheetScope, onScope: setSheetScope, lookAt,
   };
 
   return (
+    <WritingContext value={lopaSetupOf(study.entries)}>
     <div className="app">
       <header className="bar">
         <strong>Hazwright</strong>
-        <span title={study.path}>{study.title}</span>
+        <span title={`${study.title}\n${study.path}`}>{study.title}</span>
         <Menu
           label="File"
           items={[
             { name: 'New study', run: newStudy }, { name: 'Open a study', run: openStudy },
             { name: 'Import an existing PHA', run: importPha }, { name: 'Export study file', run: saveCopy },
-            { name: 'Export encrypted copy…', run: startEncryptCopy }, { name: 'Report…', run: () => goView('report') },
+            { name: 'Save a password protected copy…', run: startEncryptCopy }, { name: 'Report…', run: () => goView('report') },
             { name: 'Start screen', run: closeStudy },
           ]}
         />
@@ -1454,29 +1467,16 @@ export function App() {
           <Button kind="subtle" disabled={!study.redo} title={study.redo ?? ''} onClick={() => history('redo')}>Redo</Button>
         </span>
         <span className="group views">
-          {HEADER_MODULES.map((m) => (!m.key || modules[m.key]) && (
-            <Button key={m.view} kind="subtle" aria-current={view === m.view || undefined} onClick={() => goView(m.view)}>{m.label}</Button>
+          {BAR_PLACES.map((place) => (!place.module || modules[place.module]) && (
+            <Button key={place.view} kind="subtle" aria-current={view === place.view || undefined} onClick={() => goPlace(place)}>{place.name}</Button>
           ))}
           <Button kind="subtle" aria-current={view === 'setup' || undefined} onClick={() => openSetup(view === 'lopa' ? 'lopa' : undefined)}>Study setup</Button>
         </span>
-        <span className={activeTool ? 'tools-menu is-active' : 'tools-menu'}>
-          <Menu
-            label={activeTool ? `Tools: ${activeTool.shortLabel}` : 'Tools'}
-            name="Tools"
-            items={[
-              ...TOOL_ITEMS.map((item) => ({
-                name: item.label,
-                run: () => {
-                  if (item.registersTab) setRegistersTab(item.registersTab);
-                  goView(item.view);
-                },
-              })),
-            ]}
-          />
+        <span className={toolOpen ? 'tools-menu is-active' : 'tools-menu'}>
+          <Menu label="Tools" items={TOOL_PLACES.map((place) => ({ name: place.name, run: () => goPlace(place) }))} />
         </span>
         <Button kind="subtle" aria-pressed={aiOpen} title="AI Assistant (Ctrl+Shift+A)" onClick={() => setAiOpen((o) => !o)}>AI</Button>
-        <KeysPopover />
-        <Button title="Commands (Ctrl+K)" onClick={() => setCommandsOpen(true)}>Commands</Button>
+        <Button title="Commands (Ctrl+K)" onMouseDown={(e) => e.preventDefault()} onClick={() => setCommandsOpen(true)}>Commands</Button>
         <Button
           kind="primary"
           className="room-btn"
@@ -1493,23 +1493,14 @@ export function App() {
         activeNodeId={node?.id ?? null}
         startRequest={sessionStartReq}
         onChange={handleSessionsChange}
-        onOpenWrapUp={() => setWrapUpOpen(true)}
-        onOpenPsiDrawer={() => setPsiDrawerOpen((o) => !o)}
+        onAddToTeam={(who) => change((latest) => addToTeamAction(latest, who))}
+        onOpenPrep={() => goView('prep')}
       />
       {/* Over the drawing, not above it: a message that comes or goes must not move the page being marked up. */}
       <div className={view === 'pid' ? 'messages is-over' : 'messages'}>
         {damagedErrorBanner ?? (error && <Message kind="error" text={error} onClose={clearError} />)}
-        {note && (
-          noteUndo && study.undo ? (
-            <div className="message info" role="status">
-              <p>{note}</p>
-              <Button kind="primary" onClick={() => { setNote(''); setNoteUndo(false); history('undo'); }}>Undo</Button>
-              <Button kind="subtle" aria-label="Close message" onClick={() => { setNote(''); setNoteUndo(false); }}>✕</Button>
-            </div>
-          ) : (
-            <Message kind="info" text={note} onClose={() => { setNote(''); setNoteUndo(false); }} />
-          )
-        )}
+        {openNotice && <Message kind="info" text={openNotice} onClose={() => setOpenNotice('')} />}
+        {recovered && <Message kind="info" text={recovered} onClose={() => setRecovered('')} />}
         {unsaved.map((entry, i) => (
           <div className="unsaved" role="alert" key={i}>
             <p><strong>Not saved:</strong> “{entry.words}”<small>{entry.reason}</small></p>
@@ -1519,10 +1510,12 @@ export function App() {
         ))}
       </div>
       {view === 'setup' ? (
-        <Setup first={setupTab} entries={study.entries} send={send} change={change} files={files} onOpenPidStudio={() => goView('pid')} />
+        <Setup first={setupTab} entries={study.entries} send={send} change={change} files={files} />
+      ) : view === 'prep' ? (
+        <PrepScreen entries={study.entries} send={send} change={change} onOpenPidStudio={() => goView('pid')} />
       ) : view === 'report' ? (
-        <ReportScreen entries={study.entries} title={study.title} send={send} onExportStudy={saveCopy} onOpenQuality={() => goView('quality')}
-          qualityNote={audit && audit.counts.error + audit.counts.warning > 0 ? qualitySummaryText(audit.counts).replace(/^Quality:\s*/i, '') : undefined} />
+        <ReportScreen entries={study.entries} title={study.title} send={send} change={change} startAt={reportAt} onOpenQuality={() => goView('quality')}
+          qualityNote={audit && audit.counts.error + audit.counts.warning > 0 ? qualitySummaryText(audit).replace(/^Quality:\s*/i, '') : undefined} />
       ) : view === 'lopa' ? (
         <Lopa
           entries={study.entries} index={index} sheetId={sheetId} restored={restored} send={send}
@@ -1534,6 +1527,7 @@ export function App() {
           focus={(cell) => (focusNext.current = cell)}
           onCause={(nId, dId) => goDeviation(dId, nId)}
           onSetup={() => openSetup('lopa')}
+          hazopOn={modules.hazop}
           tagCatalog={tagCatalog}
           onOpenBowtieFromLopa={handleOpenBowtieFromLopa}
         />
@@ -1559,14 +1553,9 @@ export function App() {
                 onAddNode={newNode} onAddDeviation={newDeviation}
                 onSetDeviationStatus={handleSetDeviationStatus}
                 onProgressRule={(rule) => send({ do: 'hazop', edit: { change: 'progress', rule } })}
-                viewAllDeviations={sheetScope === 'study'}
-                onToggleViewAllDeviations={toggleWholeStudy}
               />
               {deviation ? (
-                <Sheet
-                  {...sheetProps} node={node} deviation={deviation}
-                  scope={sheetScope} onScope={setSheetScope}
-                />
+                <Sheet {...sheetProps} node={node} deviation={deviation} />
               ) : (
                 <main className="welcome">
                   <p>This node has no deviations.</p>
@@ -1586,9 +1575,13 @@ export function App() {
           {view === 'projects' ? (
             <LazyProjectsScreen
               config={projectConfig} entries={study.entries} index={index}
-              baseCounts={{ hazop: index.nodes.length, lopa: sheets.length, pid: pidData.documents.length, quality: audit ? audit.counts.error + audit.counts.warning : 0 }}
-              currentStudyPath={study.path} onUpdate={(build) => updateSection('project', build)}
-              onOpenModule={(mod) => goView(mod === 'bowties' ? 'bowtie' : mod === 'governance' ? 'pid' : mod)}
+              baseCounts={{ hazop: index.nodes.length, lopa: sheets.length, pid: pidData.documents.length, quality: audit && !nothingToCheck(audit) ? audit.counts.total : 0 }}
+              currentStudyPath={study.path} onChange={change}
+              onOpenModule={(mod) => {
+                const place = BAR_PLACES.find((p) => p.module === mod);
+                if (place) goPlace(place);
+                else goView(mod === 'bowties' ? 'bowtie' : mod === 'governance' ? 'signoff' : mod);
+              }}
               onOpenStudy={openFile} onCreateStudy={newStudy} onPickLinkedFile={handlePickLinkedFile}
             />
           ) : view === 'pid' ? (
@@ -1597,12 +1590,10 @@ export function App() {
               pdfBytes={pidPdfBytes} onPdfLoaded={handlePdfLoaded} initialViewport={pidInitialViewport}
               activeNodeId={node?.id} onSelectNode={selectNodeWithFirstDev}
               onOpenFullWorksheet={handleOpenFullWorksheetFromPid} onCreatePhaFromPin={handleCreatePhaFromPin}
-              onSelectPin={(pin) => { setNodeId(pin.nodeId); setDeviationId(pin.deviationId); }}
-              renderWorksheetSlot={({ selectedPin, activeNodeId }) => {
-                const slotNode = index.nodes.find((n) => n.id === (selectedPin?.nodeId || activeNodeId || node?.id)) ?? index.nodes[0];
-                const slotDevs = slotNode ? index.childrenOf(slotNode.id) : [];
-                const slotDev = slotDevs.find((d) => d.id === (selectedPin?.deviationId || deviation?.id)) ?? slotDevs[0];
-                if (!slotNode || !slotDev) {
+              onSelectPin={(pin) => { setNodeId(pin.nodeId); setDeviationId(pin.deviationId); setLookAt((n) => n + 1); }}
+              renderWorksheetSlot={() => {
+                // Choosing a pin or a node on the drawing chooses it here too.
+                if (!node || !deviation) {
                   return (
                     <div className="pid-worksheet-empty">
                       <h4>No HAZOP worksheet yet</h4>
@@ -1613,15 +1604,10 @@ export function App() {
                 }
                 return (
                   <div className="pid-split-sheet">
-                    <div className="pid-split-sheet-bar">
-                      <select aria-label="Split view node" value={slotNode.id} onChange={(e) => selectNodeWithFirstDev(e.target.value)}>
-                        {index.nodes.map((n) => <option key={n.id} value={n.id}>{n.text || 'Unnamed node'}</option>)}
-                      </select>
-                      <select aria-label="Split view deviation" value={slotDev.id} onChange={(e) => setDeviationId(e.target.value)}>
-                        {slotDevs.map((d) => <option key={d.id} value={d.id}>{d.text || 'Unnamed deviation'}</option>)}
-                      </select>
-                    </div>
-                    <Sheet {...sheetProps} node={slotNode} deviation={slotDev} />
+                    <Sheet
+                      {...sheetProps} node={node} deviation={deviation}
+                      onPick={(n, d) => { if (d) { setDeviationId(d); setLookAt((x) => x + 1); } else selectNodeWithFirstDev(n); }}
+                    />
                   </div>
                 );
               }}
@@ -1629,31 +1615,51 @@ export function App() {
           ) : view === 'checklists' ? (
             <LazyChecklistsScreen
               entries={study.entries} onUpdate={(build) => updateSection('checklists', build)}
-              onPromote={(q, targetNodeId, mark) => promoteTextToNode((q.recommendationText || q.prompt).trim(), 'Checklist follow-up', 'checklist item to a recommendation', targetNodeId || q.linkedNodeId, undefined, mark)}
-              onJumpToNode={goNode} undo={study.undo} onUndo={() => history('undo')}
+              onPromote={({ id, title }, q, mark) => openPromote({
+                about: ['Checklist question', q.prompt || '(Untitled question)'], text: q.recommendationText?.trim() ?? '', itemId: q.promotedItemId,
+                where: { ...ON_STUDY, nodeId: index.nodes.some((n) => n.id === q.linkedNodeId) ? q.linkedNodeId! : '' },
+                values: { [REC_KEY.source]: `Checklist: ${title}`, [REC_KEY.sourceId]: id },
+                mark: (cur, itemId, text, where) => ({ do: 'setSection', section: 'checklists', json: mark(cur, itemId, text, where?.nodeId) }),
+              })}
+              checklistId={openSource?.checklistId} onJumpToNode={goNode}
             />
           ) : view === 'bowtie' ? (
             <LazyBowtieScreen activeId={activeBowtieId} entries={study.entries} index={index} onSave={(json) => saveSection('bowties', json)} onExportSvg={handleExportBowtieSvg} />
           ) : view === 'methodologies' ? (
-            <LazyMethodologyScreen entries={study.entries} onUpdate={(build) => updateSection('methodologies', build)} />
+            <LazyMethodologyScreen
+              entries={study.entries} open={openSource} onUpdate={(build) => updateSection('methodologies', build)} restored={restored}
+              onDraft={(cell, text) => {
+                if (text === null) { draftCopy.cancel(); return run(() => api.saveDraft(null)); }
+                draftCopy.push({ deviation: METHODOLOGIES_ID, cell, text });
+              }}
+            />
           ) : view === 'registers' ? (
             <LazyRegistersScreen
-              key={registersTab}
+              key={`${registers.tab} ${registers.asked}`}
               entries={study.entries}
-              initialTab={registersTab}
+              initialTab={registers.tab}
               index={index}
               pidState={pidData}
               studyTitle={study.title}
               onJump={handleJump}
               onEditItem={(link, text, everywhere) => send({ do: 'editItem', link, text, everywhere })}
-              onUpdateTracking={(itemId, key, value) => send({ do: 'setValues', id: itemId, values: { [key]: value } })}
+              onUpdateTracking={(itemId, key, value) => change((cur) => trackingAction(cur, itemId, { [key]: value }))}
+              onDelete={(id) => send({ do: 'delete', id }, () => { setNote('Recommendation deleted.'); setNoteUndo(true); })}
+              focusItem={registerFocus} onFocused={() => setRegisterFocus(null)}
               onSend={(action) => send(action)}
               onOpenBowtieFromScenario={handleOpenBowtieFromScenario}
             />
           ) : view === 'revalidation' ? (
-            <LazyRevalidationScreen entries={study.entries} encrypted={study.encrypted} studyTitle={study.title} onSaveSection={saveSection} onSend={(action) => send(action)} onChange={change} onLoadBaseline={handleLoadBaseline} onJumpToNode={goNode} />
+            <LazyRevalidationScreen entries={study.entries} encrypted={study.encrypted} studyTitle={study.title} onOpenAppendices={() => { goView('report'); setReportAt('appendices'); }} onSend={(action) => send(action)} onChange={change} onLoadBaseline={handleLoadBaseline} onJumpToNode={goNode} />
+          ) : view === 'signoff' ? (
+            <LazySignOffScreen
+              entries={study.entries} index={index} hasHazop={modules.hazop}
+              qualityCount={audit ? audit.counts.error + audit.counts.warning : null}
+              onChange={(build, said) => change(build, said ? () => { setNote(said); setNoteUndo(true); } : undefined)}
+              onOpen={(place) => (place === 'registers' ? goPlace(BAR_PLACES.find((p) => p.view === place)!) : goView(place))}
+            />
           ) : view === 'cmms' ? (
-            <LazyCmmsScreen entries={study.entries} studyTitle={study.title} transport={(req) => api.aiRequest(req)} onMarkSynced={(id, values) => send({ do: 'setValues', id, values })} onJump={handleJump} />
+            <LazyCmmsScreen entries={study.entries} studyTitle={study.title} transport={(req) => api.aiRequest(req)} onMarkSynced={(id, values) => change((cur) => trackingAction(cur, id, values))} onJump={handleJump} />
           ) : (
             <LazyQualityScreen
               entries={study.entries}
@@ -1681,8 +1687,20 @@ export function App() {
           )}
         </Suspense>
       )}
+      {note.text && (
+        <FloatingNote
+          key={note.n} text={note.text} rest={view === 'pid' ? 96 : 38} onClose={() => setNote('')}
+          onUndo={note.undoes === study.entries && study.undo ? () => { setNote(''); history('undo'); } : undefined}
+        />
+      )}
       {commandsOpen && <Commands commands={commands} onClose={() => setCommandsOpen(false)} />}
       <Suspense fallback={null}>
+        {bowtieFrom && (
+          <LazyNewBowtieDialog
+            entries={study.entries} from={bowtieFrom} onCreate={createLinkedBowtie}
+            onClose={() => { setBowtieFrom(null); requestAnimationFrame(() => beforeBowtie.current?.focus()); }}
+          />
+        )}
         {findOpen && (
           <LazyFindReplace
             entries={study.entries} initialMode={findOpen}
@@ -1718,7 +1736,6 @@ export function App() {
               );
               setParkCellTarget(null);
               setNote(linked ? `Parked item linked to ${linked.label}.` : 'Added item to Parking lot.');
-              setNoteUndo(false);
             }}
             onClose={() => { setQuickParkingOpen(false); setParkCellTarget(null); }}
           />
@@ -1740,17 +1757,16 @@ export function App() {
               setPsiDrawerOpen(false);
             }}
             onConvertToRecommendation={(item: ParkingLotItem) => {
-              if (!item.scenarioId) return;
-              const recText = item.detail.trim() ? `${item.title} — ${item.detail.trim()}` : item.title;
-              send({ do: 'addItem', scenario: item.scenarioId, kind: 'recommendation', text: recText }, (patch) => {
-                const addedRec = created(patch, 'recommendation');
-                const addedLink = created(patch, 'link');
-                const promotedId = addedRec?.id ?? addedLink?.item ?? item.id;
-                updateSection('sessions', (curEntries) =>
-                  serializeSessionLog(promoteParkingLotItem(sessionsOf(curEntries), item.id, promotedId)),
-                );
-                setNote('Converted parking lot item to a scenario recommendation.');
-                setNoteUndo(true);
+              const at = item.scenarioId ? locate(entriesRef.current, item.scenarioId) : null;
+              const nodeId = at?.node.id ?? index.nodes.find((n) => n.id === item.nodeId)?.id ?? '';
+              openPromote({
+                about: ['Parked note', item.title], text: item.detail.trim() ? `${item.title}: ${item.detail.trim()}` : item.title, itemId: item.promotedItemId,
+                where: {
+                  ...ON_STUDY, nodeId, causeId: at?.scenario.id ?? '',
+                  deviationId: at?.deviation.id ?? (index.childrenOf(nodeId).some((d) => d.id === item.deviationId) ? item.deviationId! : ''),
+                },
+                values: { [REC_KEY.source]: 'Parking lot' },
+                mark: (cur, itemId) => ({ do: 'setSection', section: 'sessions', json: serializeSessionLog(promoteParkingLotItem(sessionsOf(cur), item.id, itemId)) }),
               });
             }}
           />
@@ -1768,10 +1784,10 @@ export function App() {
         progress={progress} lopa={lopaTally} quality={qualityBadge} density={density} onDensity={switchDensity}
         roomOpen={roomOpen} frozen={roomFrozen} onFreeze={() => room.toggleFreeze()}
         sessionActive={Boolean(activeSession)}
-        sessionCount={sessionsData.sessions.length}
         parkingCount={parkingCount}
         psiCount={psiCount}
-        onStartSession={() => setSessionStartReq((n) => n + 1)}
+        onStartSession={startSession}
+        onEndSession={endSession}
         onOpenWrapUp={() => setWrapUpOpen(true)}
         onOpenPsi={() => setPsiDrawerOpen((o) => !o)}
       />
@@ -1794,5 +1810,6 @@ export function App() {
       )}
       {dragging && <DropHint />}
     </div>
+    </WritingContext>
   );
 }

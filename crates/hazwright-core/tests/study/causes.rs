@@ -41,6 +41,7 @@ impl Bench {
             name: "Drum".into(),
             intent: "Hold liquid".into(),
             deviations: vec!["High level".into(), "Low level".into()],
+            values: Default::default(),
         });
         bench
     }
@@ -648,6 +649,25 @@ fn a_column_moved_across_consequence_takes_its_values_along() {
     }
     b.undo_redo(&before);
     assert_eq!(value_key("ref"), "col.ref");
+}
+
+#[test]
+fn a_column_answered_for_each_consequence_keeps_its_answers_left_of_cause() {
+    let mut b = Bench::new();
+    let d = b.deviation("High level");
+    let mut setup = HazopSetup::default();
+    setup.columns.push(Column { id: "review".into(), name: "Review".into(), ..Column::default() });
+    b.run(Action::Hazop { edit: HazopEdit::Replace { setup: Box::new(setup.clone()) } });
+    let (cause, ids) = b.cause(&d, "A", &["a1", "a2"]);
+    b.run(Action::SetValues { id: ids[0].clone(), values: values(&[("col.review", "valid")]) });
+    b.run(Action::SetValues { id: ids[1].clone(), values: values(&[("col.review", "gone")]) });
+    let mut columns = setup.columns.clone();
+    let review = Column { per_row: true, ..columns.pop().unwrap() };
+    columns.insert(0, review);
+    b.run(Action::Hazop { edit: HazopEdit::Columns { columns } });
+    assert!(b.get(&cause).values.is_empty());
+    assert_eq!(b.get(&ids[0]).values, values(&[("col.review", "valid")]));
+    assert_eq!(b.get(&ids[1]).values, values(&[("col.review", "gone")]));
 }
 
 /// Random mixes of every cause and consequence action, each undone and redone,

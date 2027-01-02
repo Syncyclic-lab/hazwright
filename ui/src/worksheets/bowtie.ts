@@ -1,8 +1,5 @@
 import { moved, newId } from '../study/columns';
-import { causeOf, KEY, layerInput, notCounted, rowsOf, setupOf as lopaSetupOf } from '../study/lopa';
-import { linkedItems, type Entries, type Entry, type Index } from '../study/model';
-import { levelLabel, matrixOf, ratingOf, type Matrix } from '../study/risk';
-import { causeWording, locate } from '../study/study-walk';
+import type { Entries } from '../study/model';
 
 export const BOWTIES_ID = 'setup:bowties';
 export type BarrierType = 'engineered' | 'sis' | 'procedural' | 'alarm' | 'passive' | 'mitigation';
@@ -13,7 +10,13 @@ export type BowtieBarrier = { id: string; title: string; barrierType: BarrierTyp
 export type BowtieThreat = { id: string; title: string; frequency?: string; barriers: BowtieBarrier[] };
 export type BowtieConsequence = { id: string; title: string; severity?: string; riskColor?: string; barriers: BowtieBarrier[] };
 export type BowtieNodeText = { title: string; description: string };
-export type BowtieDiagram = { id: string; name: string; hazard: BowtieNodeText; topEvent: BowtieNodeText; linkedNodeId?: string; linkedScenarioId?: string; linkedLopaId?: string; threats: BowtieThreat[]; consequences: BowtieConsequence[] };
+/** One safeguard or protection layer of the row a diagram was made from. `key` is its link or layer id. */
+export type BowtieRowBarrier = { key: string; title: string; effectiveness?: BarrierEffectiveness; pfd?: string; linkedSafeguardId?: string };
+/** What a HAZOP row or LOPA sheet gives to a diagram. */
+export type BowtieRow = { threat: { title: string; frequency?: string }; consequence: { title: string; severity?: string; riskColor?: string }; barriers: BowtieRowBarrier[] };
+/** The row as it read when the diagram last took it, and which parts of the diagram hold it. See bowtie-row.ts. */
+export type BowtieSource = BowtieRow & { threatId: string; consequenceId: string; barrierIds: Record<string, string>; kept?: string };
+export type BowtieDiagram = { id: string; name: string; hazard: BowtieNodeText; topEvent: BowtieNodeText; linkedNodeId?: string; linkedScenarioId?: string; linkedLopaId?: string; source?: BowtieSource; threats: BowtieThreat[]; consequences: BowtieConsequence[] };
 export type BowtieData = { diagrams: BowtieDiagram[] };
 
 export const EMPTY_BOWTIES: BowtieData = { diagrams: [] };
@@ -60,6 +63,7 @@ type BarRef = BRef & { barrierId: string };
 export type BowtieEdit =
   | { change: 'createDiagram'; diagram?: BowtieDiagram; id?: string; name?: string }
   | { change: 'deleteDiagram'; diagramId: string }
+  | { change: 'replaceDiagram'; diagram: BowtieDiagram }
   | { change: 'renameDiagram'; diagramId: string; name: string }
   | { change: 'setHazard'; diagramId: string; title?: string; description?: string }
   | { change: 'setTopEvent'; diagramId: string; title?: string; description?: string }
@@ -99,6 +103,7 @@ export function applyBowtieEdit(data: BowtieData, e: BowtieEdit): BowtieData {
   switch (e.change) {
     case 'createDiagram': return { diagrams: [...data.diagrams, e.diagram ?? createBlankDiagram(e.name ?? 'Untitled Bowtie', e.id ?? newId())] };
     case 'deleteDiagram': return { diagrams: data.diagrams.filter((d) => d.id !== e.diagramId) };
+    case 'replaceDiagram': return mD(data, e.diagram.id, () => e.diagram);
     case 'renameDiagram': return mD(data, e.diagramId, (d) => ({ ...d, name: e.name }));
     case 'setHazard': return mD(data, e.diagramId, (d) => ({ ...d, hazard: { title: e.title ?? d.hazard.title, description: e.description ?? d.hazard.description } }));
     case 'setTopEvent': return mD(data, e.diagramId, (d) => ({ ...d, topEvent: { title: e.title ?? d.topEvent.title, description: e.description ?? d.topEvent.description } }));
@@ -131,61 +136,6 @@ export function inferBarrierType(text: string): BarrierType {
     : /\b(dike|bund|berm|containment|rupture\s*dis[ck]|psv|prv|relief|blast\s*wall|passive)\b/.test(s) ? 'passive'
     : /\b(deluge|firewater|sprinkler|scrubber|flare|mitigat|emergency\s*response|ppe)\b/.test(s) ? 'mitigation'
     : 'engineered';
-}
-
-function stageRate(m: Matrix, c: Entry): { severity?: string; riskColor?: string } {
-  let severity: string | undefined;
-  for (let i = m.stages.length - 1; i >= 0; i--) {
-    const r = ratingOf(m, c, m.stages[i].id);
-    if (r.worst) return { severity: levelLabel(r.worst.severity), riskColor: r.worst.risk.color };
-    const f = Object.values(r.severities)[0];
-    if (f && !severity) severity = levelLabel(f);
-  }
-  return { severity };
-}
-
-export function bowtieFromScenario(entries: Entries, index: Index, scenarioId: string): BowtieDiagram | null {
-  const sc = entries.get(scenarioId);
-  if (!sc || sc.kind !== 'scenario') return null;
-  const loc = locate(entries, scenarioId);
-  const dev = loc?.deviation, node = loc?.node;
-  const { severity, riskColor } = stageRate(matrixOf(entries), sc);
-  const barriers = linkedItems(entries, index, sc.id, 'safeguard').map(({ item }) => createBlankBarrier({ title: item.text || 'Safeguard', barrierType: inferBarrierType(item.text), linkedSafeguardId: item.id }));
-  const nt = node?.text?.trim() || 'Process Hazard', dt = dev?.text?.trim() || 'Loss of Control';
-  return {
-    id: newId(), name: node?.text?.trim() ? `${nt} — ${dt}` : dt,
-    hazard: { title: nt, description: node?.detail?.trim() ?? '' }, topEvent: { title: dt, description: dev?.detail?.trim() ?? '' },
-    ...(node ? { linkedNodeId: node.id } : {}), linkedScenarioId: sc.id,
-    threats: [createBlankThreat({ title: causeWording(entries, sc).trim() || 'Initiating cause', barriers })],
-    consequences: [createBlankConsequence({ title: sc.detail.trim() || 'Consequence', ...(severity ? { severity } : {}), ...(riskColor ? { riskColor } : {}) })],
-  };
-}
-
-export function bowtieFromLopa(entries: Entries, index: Index, lopaId: string): BowtieDiagram | null {
-  const sh = entries.get(lopaId);
-  if (!sh || sh.kind !== 'lopa') return null;
-  const from = causeOf(entries, sh), setup = lopaSetupOf(entries), m = matrixOf(entries);
-  const barriers = rowsOf(index, sh.id, 'layer').map((l) => {
-    const inp = layerInput(l, setup), pfd = inp.pfd.trim(), sg = l.values[KEY.from] || undefined;
-    return createBlankBarrier({ title: l.text.trim() || 'Protection layer', barrierType: inferBarrierType(l.text), effectiveness: notCounted(inp, setup) === null ? 'effective' : !pfd ? 'unassessed' : 'degraded', ...(pfd ? { pfd } : {}), ...(sg ? { linkedSafeguardId: sg } : {}) });
-  });
-  const sid = sh.values[KEY.severity] ?? '', sl = m.severities.find((s) => s.id === sid);
-  const severity = sl ? levelLabel(sl) : sid.trim() || undefined;
-  let riskColor = from?.cause ? stageRate(m, from.cause).riskColor : undefined;
-  if (!riskColor && sl && m.risks.length) {
-    const col = m.severities.indexOf(sl);
-    let best = -1;
-    for (const row of m.cells) { const idx = m.risks.findIndex((r) => r.id === row?.[col]); if (idx > best) best = idx; }
-    if (best >= 0) riskColor = m.risks[best].color;
-  }
-  const ht = from?.node.text.trim() || sh.text.trim() || 'Process Hazard', tt = from?.deviation.text.trim() || sh.text.trim() || 'Loss of Control', fq = sh.values[KEY.frequency]?.trim() || undefined;
-  return {
-    id: newId(), name: sh.text.trim() || `${ht} — ${tt}`,
-    hazard: { title: ht, description: from?.node.detail.trim() ?? '' }, topEvent: { title: tt, description: sh.detail.trim() || from?.deviation.detail.trim() || '' },
-    ...(from?.node ? { linkedNodeId: from.node.id } : {}), ...(from?.cause ? { linkedScenarioId: from.cause.id } : {}), linkedLopaId: sh.id,
-    threats: [createBlankThreat({ title: sh.values[KEY.event]?.trim() || from?.text.trim() || 'Initiating event', ...(fq ? { frequency: fq } : {}), barriers })],
-    consequences: [createBlankConsequence({ title: sh.detail.trim() || from?.consequence.trim() || sh.text.trim() || 'Consequence', ...(severity ? { severity } : {}), ...(riskColor ? { riskColor } : {}) })],
-  };
 }
 
 export type Box = { x: number; y: number; width: number; height: number };
@@ -244,6 +194,12 @@ export function layoutBowtie(d: BowtieDiagram): BowtieLayout {
     addThreatPos: { x: tx + 102, y: threats.length ? threats[threats.length - 1].y + 110 : centerY },
     addConsequencePos: { x: cx + 102, y: consequences.length ? consequences[consequences.length - 1].y + 110 : centerY },
   };
+}
+
+/** The view that shows the whole diagram in the middle of a window of this size. */
+export function fitView(size: { width: number; height: number }, width: number, height: number): { x: number; y: number; scale: number } {
+  const scale = Math.max(0.05, Math.min((width - 56) / size.width, (height - 56) / size.height, 1.15));
+  return { x: (width - size.width * scale) / 2, y: (height - size.height * scale) / 2, scale };
 }
 
 export const escapeXml = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');

@@ -13,6 +13,9 @@ export const ROLES = [
   ['consequence', 'Consequence'],
   ['safeguards', 'Safeguards'],
   ['recommendations', 'Recommendations'],
+  ['recommendationOwner', 'Recommendation owner'],
+  ['recommendationDue', 'Recommendation due date'],
+  ['recommendationStatus', 'Recommendation status'],
   ['category', 'Consequence category'],
   ['severityBefore', 'Severity, before safeguards'],
   ['likelihoodBefore', 'Frequency, before safeguards'],
@@ -44,6 +47,8 @@ export type PreviewRow = {
   consequence: string;
   safeguards: string[];
   recommendations: string[];
+  /** Owner, due date and status of each recommendation, in words; "" when it has none. */
+  recommendationTracking?: string[];
   other: string[];
   /** True when this row is another consequence of the cause on the previous preview row. */
   sameCause?: boolean;

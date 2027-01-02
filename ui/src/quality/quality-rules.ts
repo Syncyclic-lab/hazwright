@@ -54,52 +54,9 @@ export type CustomQualityRule = {
 export type QualityConfig = {
   disabledBuiltins: string[];
   rules: CustomQualityRule[];
-  /** The team's own list of `NO_CAUSE_PHRASES`. Absent: the list below. */
+  /** The team's own list of `NO_CAUSE_PHRASES` in study/no-cause.ts. Absent: that list. */
   noCausePhrases?: string[];
 };
-
-/**
- * How a team writes in the Cause box that it looked and found nothing. Such a row has
- * nothing to rate or protect against, so the checks pass over it. Shown, and changed,
- * under Customize checks.
- */
-export const NO_CAUSE_PHRASES: readonly string[] = [
-  'No causes',
-  'No new causes',
-  'No credible causes',
-  'No significant causes',
-  'No additional causes',
-  'No further causes',
-  'No other causes',
-  'No new significant consequences',
-  'No incidents',
-  'No near misses',
-  'There were no causes',
-  'There were no incidents',
-  'There were no MOCs',
-  'There were no previous recommendations',
-  'None identified',
-  'None',
-  'Not applicable',
-  'N/A',
-];
-
-const plainWords = (text: string) =>
-  text.toLowerCase().replace(/['’]/g, '').replace(/\s+/g, ' ').replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, '');
-
-/**
- * Whether a Cause box says that no cause was found: it starts with one of the phrases.
- * A phrase of one word must be the whole box, so "None of the pumps start" is a cause.
- */
-export function statesNoCause(text: string, phrases: readonly string[] = NO_CAUSE_PHRASES): boolean {
-  const said = plainWords(text);
-  return phrases.some((phrase) => {
-    const start = plainWords(phrase);
-    if (!start) return false;
-    if (said === start) return true;
-    return start.includes(' ') && said.startsWith(start) && !/[a-z0-9]/.test(said[start.length]!);
-  });
-}
 
 export const EMPTY_QUALITY_CONFIG: QualityConfig = {
   disabledBuiltins: [],
@@ -373,7 +330,7 @@ function tokenize(src: string): Tok[] {
         }
         i++;
       }
-      if (i >= src.length) throw new Error('Unterminated string literal');
+      if (i >= src.length) throw new Error('A quotation mark is not closed');
       i++;
       out.push({ k: 'str', v: s });
       continue;
@@ -398,7 +355,7 @@ function tokenize(src: string): Tok[] {
       let j = i;
       while (j < src.length && /[0-9.]/.test(src[j]!)) j++;
       const num = Number(src.slice(i, j));
-      if (!Number.isFinite(num)) throw new Error(`Invalid number "${src.slice(i, j)}"`);
+      if (!Number.isFinite(num)) throw new Error(`Not a number: "${src.slice(i, j)}"`);
       out.push({ k: 'num', v: num });
       i = j;
       continue;
@@ -410,7 +367,7 @@ function tokenize(src: string): Tok[] {
       i = j;
       continue;
     }
-    throw new Error(`Unexpected character "${ch}"`);
+    throw new Error(`The character "${ch}" cannot be used here`);
   }
   return out;
 }
@@ -534,7 +491,7 @@ export function parseAndEvalFormula(expr: string, ctx: ScenarioRuleContext): boo
     while (peek()?.k === 'punc' && peek()!.v === '.') {
       take();
       const prop = take();
-      if (!prop || prop.k !== 'id') throw new Error('Expected property or method name after "."');
+      if (!prop || prop.k !== 'id') throw new Error('Something is missing after the "."');
       if (prop.v === 'length') {
         val = String(val).length;
         continue;
@@ -550,16 +507,16 @@ export function parseAndEvalFormula(expr: string, ctx: ScenarioRuleContext): boo
           }
         }
         const close = take();
-        if (!close || close.k !== 'punc' || close.v !== ')') throw new Error('Expected ")"');
+        if (!close || close.k !== 'punc' || close.v !== ')') throw new Error('A closing ")" is missing');
         const s = String(val);
         if (prop.v === 'includes') val = s.toLowerCase().includes(String(args[0] ?? '').toLowerCase());
         else if (prop.v === 'startsWith') val = s.toLowerCase().startsWith(String(args[0] ?? '').toLowerCase());
         else if (prop.v === 'endsWith') val = s.toLowerCase().endsWith(String(args[0] ?? '').toLowerCase());
         else if (prop.v === 'toLowerCase') val = s.toLowerCase();
         else if (prop.v === 'trim') val = s.trim();
-        else throw new Error(`Unsupported method "${prop.v}"`);
+        else throw new Error(`Hazwright does not know the check "${prop.v}"`);
       } else {
-        throw new Error(`Unsupported property "${prop.v}"`);
+        throw new Error(`Hazwright does not know "${prop.v}"`);
       }
     }
     return val;
@@ -567,12 +524,12 @@ export function parseAndEvalFormula(expr: string, ctx: ScenarioRuleContext): boo
 
   function parsePrimary(): Val {
     const t = take();
-    if (!t) throw new Error('Unexpected end of expression');
+    if (!t) throw new Error('The formula stops too early');
     if (t.k === 'num' || t.k === 'str') return t.v;
     if (t.k === 'punc' && t.v === '(') {
       const inner = parseOr();
       const close = take();
-      if (!close || close.k !== 'punc' || close.v !== ')') throw new Error('Missing closing ")"');
+      if (!close || close.k !== 'punc' || close.v !== ')') throw new Error('A closing ")" is missing');
       return inner;
     }
     if (t.k === 'id') {
@@ -580,22 +537,22 @@ export function parseAndEvalFormula(expr: string, ctx: ScenarioRuleContext): boo
         take();
         const arg = parseOr();
         const close = take();
-        if (!close || close.k !== 'punc' || close.v !== ')') throw new Error('Expected ")" after col(...)');
+        if (!close || close.k !== 'punc' || close.v !== ')') throw new Error('A closing ")" is missing after col(...)');
         return ctx.columns[String(arg)] ?? '';
       }
       return lookup(t.v);
     }
-    throw new Error('Unexpected token in expression');
+    throw new Error('Something in the formula is out of place');
   }
 
   const res = parseOr();
-  if (pos < tokens.length) throw new Error('Unexpected trailing tokens in expression');
+  if (pos < tokens.length) throw new Error('There is something extra at the end of the formula');
   return Boolean(res);
 }
 
 /** Validates a formula expression without needing real study rows. Returns error message or null if valid. */
 export function validateFormula(expr: string): string | null {
-  if (!expr.trim()) return 'Enter a formula expression.';
+  if (!expr.trim()) return 'Enter a formula.';
   const sample: ScenarioRuleContext = {
     node: '',
     deviation: '',

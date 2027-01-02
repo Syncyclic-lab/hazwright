@@ -20,6 +20,9 @@ pub type Values = BTreeMap<String, String>;
 /// A safeguard is stored once. Each scenario that relies on it holds a link,
 /// which is why correcting its wording corrects it everywhere.
 ///
+/// A recommendation can also belong to the whole study or to a node, with no link at all.
+/// Its value `rec.level` says so. See `Action::AddRecommendation`.
+///
 /// A setup record is different: it holds the choices a team has made for one
 /// part of the program, such as its risk matrix. See `setup.rs`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

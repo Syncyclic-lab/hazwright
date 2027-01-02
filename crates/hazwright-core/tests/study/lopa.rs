@@ -1,6 +1,6 @@
 //! LOPA sheets: what carries over from HAZOP, what the settings refuse, and that it all undoes.
 
-use hazwright_core::{Action, Kind, Library, LopaEdit, LopaSetup, Numbers, Record, RowField, Study, Values};
+use hazwright_core::{Action, Kind, Library, Looks, LopaEdit, LopaSetup, Numbers, Record, RowField, Study, Values};
 
 fn study() -> (tempfile::TempDir, Study) {
     let folder = tempfile::tempdir().unwrap();
@@ -23,7 +23,12 @@ fn values(list: &[(&str, &str)]) -> Values {
 
 /// One node with one cause, rated at two severities, relying on two safeguards.
 fn cause(study: &mut Study) -> String {
-    let add = Action::AddNode { name: "Drum".into(), intent: "".into(), deviations: vec!["High level".into()] };
+    let add = Action::AddNode {
+        name: "Drum".into(),
+        intent: "".into(),
+        deviations: vec!["High level".into()],
+        values: Default::default(),
+    };
     study.apply(add).unwrap();
     let deviation = all(study, Kind::Deviation)[0].id.clone();
     study
@@ -161,6 +166,9 @@ fn the_screen_and_the_program_agree_on_the_wording_of_a_change() {
     let json = r#"{"do":"lopa","edit":{"change":"setNumbers","numbers":"factor"}}"#;
     let action: Action = serde_json::from_str(json).unwrap();
     assert_eq!(action, Action::Lopa { edit: LopaEdit::SetNumbers { numbers: Numbers::Factor } });
+    let json = r#"{"do":"lopa","edit":{"change":"setLooks","looks":"exponent"}}"#;
+    let action: Action = serde_json::from_str(json).unwrap();
+    assert_eq!(action, Action::Lopa { edit: LopaEdit::SetLooks { looks: Looks::Exponent } });
     let json = r#"{"do":"addLopaRow","lopa":"x","kind":"layer","name":"Trip","values":{}}"#;
     serde_json::from_str::<Action>(json).unwrap();
 }

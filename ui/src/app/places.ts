@@ -1,44 +1,57 @@
-// Every screen the app can show, and where each one is listed.
+// Every screen the app can show, the one name it goes by, and where it is listed.
 import type { ModuleKey } from '../prep/projects';
 import type { StudyMode } from '../study/study-mode';
 import type { RegisterTab } from '../worksheets/registers';
 
 export type View =
-  | 'projects' | 'hazop' | 'lopa' | 'pid' | 'checklists' | 'bowtie' | 'methodologies'
-  | 'registers' | 'revalidation' | 'cmms' | 'quality' | 'report' | 'setup';
+  | 'prep' | 'projects' | 'hazop' | 'lopa' | 'pid' | 'checklists' | 'bowtie' | 'methodologies'
+  | 'registers' | 'revalidation' | 'cmms' | 'quality' | 'signoff' | 'report' | 'setup';
 
-export const GO_TO_SPECS: { view: View; name: string; keys?: string; keywords?: string; registersTab?: RegisterTab }[] = [
-  { view: 'projects', name: 'Go to Project', keywords: 'hub modules study mode files' },
-  { view: 'hazop', name: 'Go to HAZOP' },
-  { view: 'lopa', name: 'Go to LOPA', keys: 'Ctrl+L' },
-  { view: 'pid', name: 'Go to P&ID Studio', keywords: 'pid drawings pdf markup nodes pins bookmarks' },
-  { view: 'checklists', name: 'Go to Checklists', keywords: 'osha human factors facility siting compliance builder' },
-  { view: 'bowtie', name: 'Go to Bowtie', keywords: 'barriers threats top event consequences degradation svg' },
-  { view: 'methodologies', name: 'Go to Risk Assessments', keywords: 'tra jsa what-if fmea rpn swift custom methodology' },
-  { view: 'registers', name: 'Go to Registers', keywords: 'recommendations safeguards ipl high risk scenarios', registersTab: 'recommendations' },
-  { view: 'registers', name: 'Go to SCE Register', keywords: 'safety critical equipment tags ipl independence pfd rrf', registersTab: 'sce' },
-  { view: 'revalidation', name: 'Go to Revalidation & MOC', keywords: '5-year diff baseline change log moc attachments appendices' },
-  { view: 'cmms', name: 'Go to CMMS / Action Sync', keywords: 'sap pm maximo jira webhook work order notification actions sync' },
-  { view: 'quality', name: 'Go to Quality', keywords: 'audit completeness issues checks review' },
-  { view: 'report', name: 'Go to Report', keywords: 'pdf export print word excel template' },
+export type Place = {
+  view: View;
+  /** The name on its button, in the Tools menu and in the Ctrl+K box. */
+  name: string;
+  /** Switched off in Project, its button in the bar goes too. */
+  module?: ModuleKey;
+  registersTab?: RegisterTab;
+  keys?: string;
+  /** Other words people type for it in the Ctrl+K box. */
+  words?: string;
+};
+
+/** The buttons across the top, in the order of the work. Study setup comes after them. */
+export const BAR_PLACES: Place[] = [
+  { view: 'prep', name: 'Prep', words: 'preparation prep work team list people roster facilitator scribe scope psi readiness prior incidents' },
+  { view: 'hazop', name: 'HAZOP', module: 'hazop', words: 'worksheet nodes deviations causes' },
+  { view: 'lopa', name: 'LOPA', module: 'lopa', keys: 'Ctrl+L', words: 'sheets layers of protection ipl sil pfd' },
+  { view: 'pid', name: 'P&ID', module: 'pid', words: 'drawings pdf markup highlight nodes pins bookmarks studio' },
+  { view: 'checklists', name: 'Checklists', module: 'checklists', words: 'osha human factors facility siting compliance builder' },
+  {
+    view: 'registers', name: 'Recommendations', module: 'registers', registersTab: 'recommendations',
+    words: 'registers actions owner due date target status safeguards ipl high risk scenarios',
+  },
+  { view: 'quality', name: 'Quality', module: 'quality', words: 'audit completeness missing gaps issues checks review' },
+  {
+    view: 'report', name: 'Report',
+    words: 'print printing pdf export word excel html template logo letterhead cover signature appendix appendices attachments',
+  },
 ];
 
-export const HEADER_MODULES: { key?: ModuleKey; view: View; label: string }[] = [
-  { key: 'hazop', view: 'hazop', label: 'HAZOP' },
-  { key: 'lopa', view: 'lopa', label: 'LOPA' },
-  { key: 'pid', view: 'pid', label: 'P&ID' },
-  { key: 'checklists', view: 'checklists', label: 'Checklists' },
-  { view: 'report', label: 'Report' },
-];
-
-export const TOOL_ITEMS: { view: View; label: string; shortLabel: string; registersTab?: RegisterTab }[] = [
-  { view: 'bowtie', label: 'Bowtie', shortLabel: 'Bowtie' },
-  { view: 'methodologies', label: 'Methods', shortLabel: 'Methods' },
-  { view: 'registers', label: 'Registers & SCE', shortLabel: 'Registers', registersTab: 'recommendations' },
-  { view: 'revalidation', label: 'Revalidation & MOC', shortLabel: 'Revalidation' },
-  { view: 'cmms', label: 'CMMS / Action Sync', shortLabel: 'CMMS' },
-  { view: 'quality', label: 'Quality', shortLabel: 'Quality' },
-  { view: 'projects', label: 'Project', shortLabel: 'Project' },
+/** The screens used now and then, under the Tools button. */
+export const TOOL_PLACES: Place[] = [
+  { view: 'bowtie', name: 'Bowtie', words: 'barriers threats top event consequences degradation svg' },
+  {
+    view: 'methodologies', name: 'Methods',
+    words: 'risk assessments tra jsa what-if fmea failure mode rpn swift dust hazard analysis dha custom methodology',
+  },
+  { view: 'signoff', name: 'Sign-off', words: 'approve approval approver signature decision governance' },
+  { view: 'revalidation', name: 'Revalidation', words: '5-year diff compare last study baseline change log moc management of change' },
+  { view: 'cmms', name: 'CMMS', words: 'sap pm maximo jira webhook work order notification action sync' },
+  { view: 'projects', name: 'Project', words: 'projects hub modules study mode linked files client site facility' },
+  {
+    view: 'registers', name: 'Safety critical equipment', registersTab: 'sce',
+    words: 'sce register tags ipl independence pfd rrf',
+  },
 ];
 
 export function primaryViewForMode(mode: StudyMode): View {

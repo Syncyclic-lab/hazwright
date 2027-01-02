@@ -45,7 +45,7 @@ export function DailyWrapUp({ open, data, entries, studyTitle, initialDate, onCl
   };
 
   const printOrExport = () => {
-    const fn = `daily-wrapup-${s.date}.html`;
+    const fn = `daily-summary-${s.date}.html`;
     if (onExportHtml) return onExportHtml(s.printableHtml, fn);
     const win = window.open('', '_blank', 'noopener,noreferrer');
     if (win) { win.document.open(); win.document.write(s.printableHtml); win.document.close(); win.focus(); win.print(); return; }
@@ -56,17 +56,17 @@ export function DailyWrapUp({ open, data, entries, studyTitle, initialDate, onCl
 
   return (
     <dialog
-      ref={dlgRef} className="dialog daily-wrapup-dialog" aria-label="4:30 PM Daily Wrap-Up"
+      ref={dlgRef} className="dialog daily-wrapup-dialog" aria-label="Daily summary"
       onCancel={(e) => { e.preventDefault(); onClose(); }}
       onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(); } }}
     >
       <header className="wrapup-head">
-        <div><h2>4:30 PM Daily Wrap-Up</h2><p className="wrapup-subtitle">{s.studyTitle} · Plant Manager Brief</p></div>
+        <div><h2>Daily summary</h2><p className="wrapup-subtitle">{s.studyTitle} · Plant Manager Brief</p></div>
         <div className="wrapup-head-controls">
           <select aria-label="Workshop date" value={date} onChange={(e) => setDate(e.target.value)}>
             {dates.map((d) => <option key={d} value={d}>{d}</option>)}
           </select>
-          <Button kind="subtle" aria-label="Close Daily Wrap-Up" onClick={onClose}>✕</Button>
+          <Button kind="subtle" aria-label="Close daily summary" onClick={onClose}>✕</Button>
         </div>
       </header>
 
@@ -88,7 +88,7 @@ export function DailyWrapUp({ open, data, entries, studyTitle, initialDate, onCl
           <>
             <div className="wrapup-kpis">
               {([
-                [s.touchedNodes.length, 'Nodes Reviewed', ''],
+                [s.touchedNodes.length, 'Nodes worked on', ''],
                 [s.highRiskFindings.length, 'High-Risk Findings', s.highRiskFindings.length ? ' danger' : ''],
                 [s.openRecommendations.length, 'Open Recommendations', ''],
                 [s.openPsiGaps.length, 'Open PSI Gaps', s.openPsiGaps.length ? ' warn' : ''],
@@ -105,17 +105,17 @@ export function DailyWrapUp({ open, data, entries, studyTitle, initialDate, onCl
             )}
 
             <section className="wrapup-section">
-              <h3>Nodes Reviewed ({s.touchedNodes.length})</h3>
+              <h3>Nodes worked on ({s.touchedNodes.length})</h3>
               {!s.touchedNodes.length ? (
-                <p className="wrapup-empty">No nodes were stamped in sessions on {s.date}. Start a session to track reviewed nodes.</p>
+                <p className="wrapup-empty">No nodes were worked on in a session on {s.date}. Start a session to record who was present for each node.</p>
               ) : (
                 <table className="wrapup-table">
-                  <thead><tr><th>Node</th><th>Design Intent</th><th>Deviations</th><th>Causes &amp; Consequences</th></tr></thead>
+                  <thead><tr><th>Node</th><th>Design Intent</th><th>Progress</th><th>Causes &amp; Consequences</th></tr></thead>
                   <tbody>
                     {s.touchedNodes.map((n) => (
                       <tr key={n.id}>
                         <td>{onSelectNode ? <button type="button" className="wrapup-link-btn" onClick={() => { onSelectNode(n.id); onClose(); }}>Node {n.number}: {n.name}</button> : <strong>Node {n.number}: {n.name}</strong>}</td>
-                        <td>{n.intent || '—'}</td><td>{n.deviationCount}</td><td>{causeCountLabel(n.causeCount, n.scenarioCount)}</td>
+                        <td>{n.intent || '—'}</td><td>{n.progress}</td><td>{causeCountLabel(n.causeCount, n.scenarioCount)}</td>
                       </tr>
                     ))}
                   </tbody>

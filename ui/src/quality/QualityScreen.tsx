@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { newId } from '../study/columns';
 import { layout, setupOf as hazopOf } from '../study/hazop';
 import { causeCountLabel, type Entries, type Index } from '../study/model';
-import { auditStudy, BULK_NOISE_RULES, BUILTIN_RULES, CATEGORY_LABELS, CATEGORY_ORDER, deviationOverviews, filterFindings, groupFindings, ruleSummaryCounts, SEVERITY_LABELS, SEVERITY_ORDER, type FindingCategory, type FindingRule, type FindingSeverity, type JumpTarget, type QualityAudit } from './quality';
+import { auditStudy, BULK_NOISE_RULES, BUILTIN_RULES, CATEGORY_LABELS, CATEGORY_ORDER, deviationOverviews, filterFindings, groupFindings, nothingToCheck, qualitySentences, qualityTone, ruleSummaryCounts, SEVERITY_LABELS, SEVERITY_ORDER, type FindingCategory, type FindingRule, type FindingSeverity, type JumpTarget, type QualityAudit } from './quality';
 import type { DeviationStatus } from '../study/deviation-status';
 import { FindingGroups, StatusSel } from './FindingGroups';
 import { NoCausePhrases } from './NoCausePhrases';
@@ -168,8 +168,9 @@ export function QualityScreen({
     setHideBulkNoise(false);
   };
   const { counts: c, health: h } = audit;
-  const tone = c.error > 0 ? 'is-error' : c.warning > 0 ? 'is-warn' : 'is-healthy';
-  const done = h.deviationsWithCauses + h.deviationsResolved;
+  const tone = { error: 'is-error', warn: 'is-warn', ok: 'is-healthy', none: '' }[qualityTone(audit)];
+  const nothing = nothingToCheck(audit);
+  const sentences = qualitySentences(h);
   const empty = devs.filter((d) => !d.causeCount);
 
   const formulaError = useMemo(() => validateFormula(fExpr), [fExpr]);
@@ -241,12 +242,6 @@ export function QualityScreen({
   const matrixLopaRanks = matrix.risks.filter((r) => rankRequiresLopa(r)).map((r) => r.name);
   const matrixOwnerRanks = matrix.risks.filter((r) => rankRequiresOwnerDueDate(matrix, r)).map((r) => r.name);
 
-  const stats: [string, string, string, boolean][] = [
-    ['Deviations', `${done}/${h.deviations}`, h.deviationsResolved > 0 ? `${h.deviationsResolved} marked` : `${h.deviationsEmpty} empty`, h.deviations > 0 && !h.deviationsEmpty],
-    ['Consequences rated', `${h.consequencesFullyRated}/${h.consequences}`, causeCountLabel(h.causes, h.consequences), h.consequences > 0 && h.consequencesFullyRated === h.consequences],
-    ['LOPA met', `${h.lopaMet}/${h.lopaSheets}`, `${h.lopaShort} short · ${h.lopaCheck} to check · ${h.lopaIncomplete} incomplete`, h.lopaSheets > 0 && h.lopaMet === h.lopaSheets],
-  ];
-
   const simpleRules = config.rules.filter((r) => r.mode === 'simple');
   const formulaRules = config.rules.filter((r) => r.mode === 'formula');
 
@@ -255,8 +250,8 @@ export function QualityScreen({
       <div className="quality-inner">
         <header className="quality-head">
           <div>
-            <h1>Study quality</h1>
-            <p>Checks Risk Matrix rules, rated rows, safeguards, recommendations, revalidation status, HAZOP↔LOPA / IPL rules, and custom checks.</p>
+            <h1>Quality</h1>
+            <p>Checks Risk Matrix rules, rated rows, safeguards, recommendations, revalidation status, how HAZOP and LOPA agree, and your own checks.</p>
           </div>
           <div className="quality-head-right">
             {onChangeConfig && (
@@ -265,11 +260,11 @@ export function QualityScreen({
                 aria-expanded={studioOpen}
                 onClick={() => setStudioOpen((o) => !o)}
               >
-                {studioOpen ? 'Hide check builder' : 'Customize checks'}
+                {studioOpen ? 'Hide check builder' : 'Change checks'}
               </Button>
             )}
             <div className={`quality-health ${tone}`} role="status" aria-live="polite">
-              <span>{c.total === 0 ? 'No issues found' : `${c.total} open ${c.total === 1 ? 'check' : 'checks'}`}</span>
+              <span>{nothing ? 'Nothing to check yet' : c.total === 0 ? 'No issues found' : `${c.total} open ${c.total === 1 ? 'check' : 'checks'}`}</span>
             </div>
           </div>
         </header>
@@ -277,7 +272,7 @@ export function QualityScreen({
         {!allowFormulas && pendingFormulaCount > 0 && onApproveFormulas && (
           <div className="quality-trust-banner" role="alert">
             <span>
-              This study contains <strong>{pendingFormulaCount}</strong> custom formula {pendingFormulaCount === 1 ? 'check' : 'checks'}. Formula evaluation is paused until approved.
+              This study contains <strong>{pendingFormulaCount}</strong> {pendingFormulaCount === 1 ? 'check' : 'checks'} written as a formula. Formulas do not run until you approve them.
             </span>
             <Button kind="primary" onClick={onApproveFormulas}>
               Approve formula checks
@@ -296,7 +291,7 @@ export function QualityScreen({
                 <strong>Tell Hazwright which ranks need a recommendation</strong>
                 <p>
                   This matrix does not say which risk ranks require a recommendation yet. Until you save your choices,
-                  Hazwright uses its default rule (the highest rank or ranks named High/Critical).
+                  Hazwright uses its own rule (the highest rank or ranks named High/Critical).
                 </p>
               </div>
               <Button
@@ -332,7 +327,7 @@ export function QualityScreen({
         )}
 
         {studioOpen && onChangeConfig && (
-          <section className="quality-studio" aria-label="Customize quality checks">
+          <section className="quality-studio" aria-label="Change quality checks">
             <div className="quality-matrix-strip">
               <span>
                 <strong>Risk Matrix rules:</strong>{' '}
@@ -340,7 +335,7 @@ export function QualityScreen({
                 Needs LOPA: <em>{matrixLopaRanks.length ? matrixLopaRanks.join(', ') : 'None'}</em> ·{' '}
                 Owner/Due: <em>{matrixOwnerRanks.length ? matrixOwnerRanks.join(', ') : 'None'}</em>
               </span>
-              <span className="quality-matrix-note">Configure per-rank requirements in Study Setup → Risk Matrix.</span>
+              <span className="quality-matrix-note">Set what each rank requires in Study setup, Risk matrix.</span>
             </div>
 
             <div className="quality-studio-tabs" role="tablist" aria-label="Check builder tabs">
@@ -454,7 +449,7 @@ export function QualityScreen({
                   <div className="quality-rule-row">
                     <label className="quality-grow">
                       <span>Finding message</span>
-                      <input type="text" placeholder="Shown when a scenario violates this check" value={sMsg} onChange={(e) => setSMsg(e.target.value)} />
+                      <input type="text" placeholder="Shown when a scenario does not meet this check" value={sMsg} onChange={(e) => setSMsg(e.target.value)} />
                     </label>
                     <Button kind="primary" disabled={!sName.trim()} onClick={addSimpleRule}>
                       Add simple rule
@@ -472,7 +467,7 @@ export function QualityScreen({
                         </label>
                         <span className={`quality-badge sev-${r.severity}`}>{SEVERITY_LABELS[r.severity]}</span>
                         <span className="quality-rule-meta">
-                          When <code>{r.whenField}</code> {r.whenOp} {r.whenValue ? <code>{r.whenValue}</code> : ''} → require <code>{r.requireTarget}</code>
+                          When <code>{r.whenField}</code> {r.whenOp} {r.whenValue ? <code>{r.whenValue}</code> : ''} needs <code>{r.requireTarget}</code>
                           {(r.requireTarget === 'safeguard' || r.requireTarget === 'recommendation') && (r.requireMinCount ?? 1) > 1 ? ` ≥ ${r.requireMinCount}` : ''}
                         </span>
                         <Button kind="subtle" onClick={() => deleteCustom(r.id)}>Delete</Button>
@@ -510,26 +505,26 @@ export function QualityScreen({
                   </div>
 
                   <label className="quality-formula-field">
-                    <span>Flag scenario when expression is true (safe sandboxed formula)</span>
+                    <span>Flag a row when this formula is true</span>
                     <textarea
                       rows={2}
                       className="quality-formula-input"
-                      aria-label="Formula expression"
+                      aria-label="Formula"
                       value={fExpr}
                       onChange={(e) => setFExpr(e.target.value)}
                     />
                     <span className={formulaError ? 'quality-formula-status err' : 'quality-formula-status ok'}>
-                      {formulaError ? `Syntax error: ${formulaError}` : 'Valid expression'}
+                      {formulaError ? `Check the formula: ${formulaError}` : 'The formula can be read'}
                     </span>
                   </label>
                   <p className="quality-formula-help">
-                    Variables: <code>severityCode</code>, <code>severityName</code>, <code>beforeRisk</code>, <code>afterRisk</code>, <code>effectiveRisk</code>, <code>safeguardCount</code>, <code>recommendationCount</code>, <code>hasLopa</code>, <code>hasOwner</code>, <code>hasDueDate</code>, <code>cause</code>, <code>consequence</code>, <code>col("column-id")</code> · Methods: <code>.includes("text")</code>, <code>.startsWith("text")</code>, <code>.length</code>
+                    Words you can use: <code>severityCode</code>, <code>severityName</code>, <code>beforeRisk</code>, <code>afterRisk</code>, <code>effectiveRisk</code>, <code>safeguardCount</code>, <code>recommendationCount</code>, <code>hasLopa</code>, <code>hasOwner</code>, <code>hasDueDate</code>, <code>cause</code>, <code>consequence</code>, <code>col("column-id")</code> · Text checks: <code>.includes("text")</code>, <code>.startsWith("text")</code>, <code>.length</code>
                   </p>
 
                   <div className="quality-rule-row">
                     <label className="quality-grow">
                       <span>Finding message</span>
-                      <input type="text" placeholder="Shown when the formula evaluates to true" value={fMsg} onChange={(e) => setFMsg(e.target.value)} />
+                      <input type="text" placeholder="Shown when the formula is true" value={fMsg} onChange={(e) => setFMsg(e.target.value)} />
                     </label>
                     <Button kind="primary" disabled={!fName.trim() || Boolean(formulaError)} onClick={addFormulaRule}>
                       Add formula rule
@@ -586,9 +581,10 @@ export function QualityScreen({
               {card(l, c[s], m)}
             </button>
           ))}
-          {stats.map(([l, v, m, ok]) => (
-            <div key={l} className={`quality-stat${ok ? ' is-healthy' : ''}`}>
-              {card(l, v, m)}
+          {sentences.map((s) => (
+            <div key={s.total} className={`quality-stat is-sentence${s.complete ? ' is-healthy' : ''}`}>
+              <span className="value">{s.total}:</span>
+              <span className="meta">{s.parts}</span>
             </div>
           ))}
         </section>
@@ -654,7 +650,7 @@ export function QualityScreen({
           </div>
           {!vis.length ? (
             <div className="quality-empty" role="status">
-              <h3>{!c.total ? 'No quality issues found' : 'No findings match these filters'}</h3>
+              <h3>{nothing ? 'Nothing to check yet' : !c.total ? 'No quality issues found' : 'No findings match these filters'}</h3>
               <p>
                 {!c.total
                   ? !h.deviations && !h.lopaSheets
@@ -673,7 +669,7 @@ export function QualityScreen({
             <summary>
               <strong>Deviation status</strong>
               <span>
-                {done}/{devs.length} addressed ({empty.length} empty)
+                {sentences[0]!.total}: {sentences[0]!.parts}
               </span>
             </summary>
             <div className="quality-deviations-body">
@@ -703,7 +699,7 @@ export function QualityScreen({
                       <td className="quality-dev-count">{d.causeCount > 0 ? causeCountLabel(d.causeCount, d.consequenceCount) : '0'}</td>
                       <td>
                         {d.causeCount > 0 ? (
-                          <span className="quality-badge cat">Has causes</span>
+                          <span className="quality-badge cat">{d.state === 'done' ? 'Done' : 'Started'}</span>
                         ) : (
                           <StatusSel
                             label={`Status for ${d.nodeName} · ${d.deviationName}`}

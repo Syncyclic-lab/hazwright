@@ -24,15 +24,13 @@ type Props = {
   alwaysShown?: string;
   /** How many rows hold a value, so removing a column can warn first. */
   used?: (column: string) => number;
-  /** Optional default type for newly added columns (defaults to first allowed type, typically 'text'). */
-  defaultType?: ColumnType;
   /** Optional LOPA initiating events so pick-list choices can link to IE tags for auto-bring to LOPA. */
   lopaEvents?: LibraryRow[];
 };
 
-export function ColumnEditor({ columns, onChange, types = ['text', 'list'], defaultType, alwaysShown, used, lopaEvents }: Props) {
+export function ColumnEditor({ columns, onChange, types = ['text', 'list'], alwaysShown, used, lopaEvents }: Props) {
   const [name, setName] = useState('');
-  const [type, setType] = useState<ColumnType>(defaultType ?? types[0] ?? 'text');
+  const [type, setType] = useState<ColumnType>(types[0] ?? 'text');
   const [removing, setRemoving] = useState('');
 
   const change = (id: string, part: Partial<Column>) =>
@@ -102,7 +100,7 @@ export function ColumnEditor({ columns, onChange, types = ['text', 'list'], defa
             {column.type === 'list' && (
               <div className="column-list-config">
                 <label className="choices">
-                  Dropdown choices, one on each line
+                  Pick list choices, one on each line
                   <textarea
                     aria-label={`Choices for ${column.name}`}
                     key={column.choices.map((c) => c.name).join('\n')}
@@ -122,7 +120,7 @@ export function ColumnEditor({ columns, onChange, types = ['text', 'list'], defa
                     <table className="list">
                       <thead>
                         <tr>
-                          <th>Dropdown choice</th>
+                          <th>Pick list choice</th>
                           <th>Linked LOPA Initiating Event</th>
                         </tr>
                       </thead>

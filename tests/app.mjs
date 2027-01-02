@@ -72,7 +72,7 @@ try {
   await type(Key.BACK_SPACE, Key.ENTER);
   await pause();
   assert.equal((await values()).filter((v) => v.startsWith('LSHH-103')).length, 2);
-  assert.equal((await driver.findElements(By.css('.message'))).length, 0, 'no error');
+  assert.equal((await driver.findElements(By.css('.message.error'))).length, 0, 'no error');
   await chord(Key.CONTROL, 'z');
   await pause();
 
@@ -194,21 +194,22 @@ try {
   assert.ok(top.moved > 0, 'the rows scrolled');
   assert.equal(top.after, top.before);
 
-  // The row being worked on shows its actions. No column is given up to them.
+  // Each row shows only what is used all the time. The rest is behind its two ⋯ buttons.
   // (This runs before the Room view opens: with no window manager, the main window
   // would not get the keyboard back, and a window without it has no active row.)
   const rowCount = () => driver.executeScript(() => document.querySelectorAll('tbody tr[data-scenario]').length);
   const rowsBefore = await rowCount();
-  const barShown = (at) =>
-    driver.executeScript(
-      (n) => getComputedStyle(document.querySelectorAll('.row-bar')[n]).display !== 'none',
-      at,
+  const onRow = () =>
+    driver.executeScript(() =>
+      [...document.querySelectorAll('tbody tr[data-scenario]:first-child :is(.row-head, .cause-bar, .row-strip) button')].map((b) => b.textContent),
     );
-  await driver.executeScript(() => document.querySelector('[aria-label="Deviation"]').focus());
-  await driver.actions().move({ x: 5, y: 5 }).perform();
-  assert.equal(await barShown(0), false);
+  /** Opens the ⋯ menu of a cause and picks `item`. */
+  const causeMenu = async (number, item) => {
+    await click(`//button[@aria-label="Actions for cause ${number}"]`);
+    await click(`//button[@role="menuitem"][starts-with(normalize-space(), "${item}")]`);
+  };
   await driver.executeScript(() => document.querySelector('tbody tr[data-scenario] textarea[aria-label="Consequence"]').focus());
-  assert.equal(await barShown(0), true);
+  assert.deepEqual((await onRow()).slice(0, 5), ['⋯', '+ Consequence', '+ LOPA', 'Bowtie', '⋯']);
   assert.ok(await driver.executeScript(() => document.querySelector('td.row-head').offsetWidth < 70));
   // Nothing the strip covers is a word box.
   const covered = () =>
@@ -224,7 +225,7 @@ try {
   assert.equal(await covered(), 0);
   await shot('row-actions');
   await driver.executeScript(() => document.querySelector('tbody tr[data-scenario] textarea[aria-label="Cause"]').focus());
-  await click('//button[@aria-label="Add cause below"]');
+  await causeMenu('1.1.1', 'Add cause below');
   await pause();
   assert.equal(await rowCount(), rowsBefore + 1);
   assert.equal(await focused(), 'Cause');
@@ -241,7 +242,7 @@ try {
     el.scrollIntoView({ block: 'center' });
     el.focus();
   });
-  await driver.findElement(By.xpath('(//button[@aria-label="Move cause up"])[2]')).click();
+  await causeMenu('1.1.2', 'Move cause up');
   await pause();
   assert.equal((await causes())[0], 'Moved cause');
   await driver.executeScript(() => {
@@ -249,7 +250,7 @@ try {
     el.scrollIntoView({ block: 'center' });
     el.focus();
   });
-  await driver.findElement(By.xpath('(//button[@aria-label="Delete cause"])[1]')).click();
+  await causeMenu('1.1.1', 'Delete cause');
   await pause();
   assert.equal(await rowCount(), rowsBefore);
   // A right click on the row opens the same menu.
@@ -476,7 +477,7 @@ try {
   const rows = () => driver.executeScript(() => document.querySelectorAll('tbody tr[data-scenario]').length);
   const before = await rows();
   await click('//button[@aria-label="Actions for cause 1.1.1"]');
-  await click('//button[@role="menuitem"][starts-with(normalize-space(), "Copy cause")]');
+  await click('//button[@role="menuitem"][starts-with(normalize-space(), "Duplicate cause")]');
   await pause();
   assert.equal(await rows(), before + 2);
   assert.equal((await values()).filter((v) => v === 'Sam').length, 2);
@@ -495,23 +496,19 @@ try {
   assert.equal(await sheets(), 1);
   await click('//header//button[normalize-space()="HAZOP"]');
   await pause();
-  assert.match(await pill(), /^LOPA: (Met|Gap|Not finished)/);
+  assert.match(await pill(), /^LOPA: (Target met|Gap|Not finished)/);
   await shot('lopa-pill');
   await driver.findElement(By.css('.lopa-pill')).click();
   await pause();
   assert.equal(await sheets(), 1, 'no second sheet');
   await click('//header//button[normalize-space()="HAZOP"]');
   await pause();
-  // Pill and actions together stay inside the column that leaves room for them,
-  // so they never lie over a rating.
+  // The pill and the buttons beside it stay inside their own column, so they never lie over a rating.
   const overhang = () =>
     driver.executeScript(() => {
-      const row = document.querySelector('tbody tr[data-scenario]');
-      const bar = row.querySelector('.row-bar');
-      bar.style.display = 'flex';
-      const by = row.querySelector('.row-strip').getBoundingClientRect().right;
-      bar.style.display = '';
-      return Math.round(by - [...row.querySelectorAll('td.under-strip')].at(-1).getBoundingClientRect().right);
+      const strip = document.querySelector('tbody tr[data-scenario] .row-strip');
+      const edge = strip.closest('td').getBoundingClientRect().right;
+      return Math.round(Math.max(...[...strip.children].map((b) => b.getBoundingClientRect().right)) - edge);
     });
   assert.ok((await overhang()) <= 0, `the strip hangs over by ${await overhang()} px`);
 
@@ -561,8 +558,17 @@ try {
   await chord(Key.CONTROL, 'k');
   const headings = () =>
     driver.executeScript(() => [...document.querySelectorAll('.commands h2')].map((h) => h.textContent));
-  assert.deepEqual(await headings(), ['Go to', 'Edit', 'Workshop and projector', 'Study setup', 'File']);
+  assert.deepEqual(await headings(), ['Suggested', 'Go to']);
   await shot('commands');
+  // Every other heading is there as soon as one of its commands is looked for.
+  for (const [words, heading] of [
+    ['undo', 'Edit'], ['room view', 'Workshop and projector'], ['risk matrix', 'Study setup'], ['import existing', 'File'],
+  ]) {
+    await chord(Key.CONTROL, 'a');
+    await type(words);
+    assert.ok((await headings()).includes(heading), `"${words}" is found under ${heading}`);
+  }
+  await chord(Key.CONTROL, 'a');
   await type('copy');
   await shot('commands-search');
   await type(Key.ESCAPE);
@@ -648,6 +654,11 @@ try {
   await click2('//button[normalize-space()="New study"]');
   await driver.wait(until.elementLocated(By.css('dialog[open] .new-study')), 5000);
   assert.equal(await create().isEnabled(), true, 'defaults are preselected so Create study is enabled on open');
+  assert.equal(
+    await driver.executeScript(() => document.activeElement?.closest('label')?.querySelector('span')?.textContent),
+    'Study name',
+    'the cursor starts in the name',
+  );
   await driver.findElement(By.css('dialog[open] details.template-fold summary')).click();
   await choose('hazop', 'guideword');
   await choose('lopa', 'blank');

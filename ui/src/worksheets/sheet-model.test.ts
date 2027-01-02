@@ -11,6 +11,7 @@ import {
   planDuplicateCauseMerges,
   resolveActiveRowTarget,
   sameSafeguardsActions,
+  scopeShowing,
   suggestConsequences,
 } from './sheet-model';
 
@@ -262,5 +263,23 @@ describe('resolveActiveRowTarget (keyboard flow helper)', () => {
       causeId: null,
       scenarioId: null,
     });
+  });
+});
+
+describe('scopeShowing', () => {
+  const entries = toEntries([
+    entry('n1', 'node', null, 0),
+    entry('d1', 'deviation', 'n1', 0),
+    entry('s1', 'scenario', 'd1', 0),
+  ]);
+  it('leaves the whole study only for a box that is not there', () => {
+    expect(scopeShowing('study', 'n1:text', entries)).toBe('node');
+    expect(scopeShowing('study', 'd1:text', entries)).toBe('deviation');
+    expect(scopeShowing('node', 'd1:text', entries)).toBe('deviation');
+    for (const cell of ['s1:detail', 'add:cause:d1']) expect(scopeShowing('study', cell, entries)).toBe('study');
+  });
+  it('keeps a view that has the box', () => {
+    expect(scopeShowing('node', 'n1:detail', entries)).toBe('node');
+    expect(scopeShowing('deviation', 'n1:detail', entries)).toBe('deviation');
   });
 });

@@ -3,12 +3,15 @@ import type {Column} from '../study/columns';
 import {causeSideColumns,ownText,setupOf as hazopOf,valueKey} from '../study/hazop';
 import {causeOf,KEY,setupOf as lopaOf,sheetsOf} from '../study/lopa';
 import {buildIndex,consequenceLetter,type Entries,type Entry,type Index,type ItemKind} from '../study/model';
-import {buildRegisters} from './registers';
+import {buildRegisters,type RecommendationRow} from './registers';
 import {filledCauseGroups,walkScenarios} from '../study/study-walk';
 export type SearchArea='hazop'|'lopa';
 export type SearchKind='node'|'deviation'|'cause'|'consequence'|'safeguard'|'recommendation'|'column'|'lopa'|'layer'|'modifier';
 export const SEARCH_KIND_LABELS:Record<SearchKind,string>={node:'Node',deviation:'Deviation',cause:'Cause',consequence:'Consequence',safeguard:'Safeguard',recommendation:'Recommendation',column:'Custom column',lopa:'LOPA sheet',layer:'Protection layer',modifier:'Modifier'};
-export type JumpTarget={view:'hazop'|'lopa';nodeId?:string;deviationId?:string;scenarioId?:string;sheetId?:string;cell?:string};
+export type JumpTarget={view:'hazop'|'lopa'|'registers'|'checklists'|'methodologies';nodeId?:string;deviationId?:string;scenarioId?:string;sheetId?:string;cell?:string;
+/** In the register: the recommendation to show, and the box to put the cursor in. */
+itemId?:string;field?:'owner'|'dueDate';
+checklistId?:string;assessmentId?:string;groupId?:string};
 export type TextSnippet={text:string;start:number;end:number};
 export type SearchMatch={id:string;area:SearchArea;kind:SearchKind;entryId:string;slot:{type:'field';field:'text'|'detail'}|{type:'value';key:string}|{type:'item';linkId:string;allLinkIds:string[]};context:string;fieldLabel:string;ref?:string;nodeId?:string;fullText:string;matchStart:number;matchEnd:number;snippet:TextSnippet;target:JumpTarget;replaceable:boolean;readOnlyReason?:string;shared:boolean;affectedCauses:number;causeRefs:string[]};
 export type SearchOptions={matchCase?:boolean;wholeWord?:boolean;areas?:SearchArea[];kinds?:SearchKind[];nodeId?:string;snippetContext?:number};
@@ -140,7 +143,12 @@ const reg=buildRegisters(entries);
 for(const row of [...reg.safeguards,...reg.recommendations]){
 const sp=hits.get(row.itemId);
 if(!sp||(nodeId&&!row.nodeIds.includes(nodeId)))continue;
-const f=row.causes[0]!,k:ItemKind=row.ref[0]==='S'?'safeguard':'recommendation',cr=row.causes.map((c)=>c.ref),sh=row.causes.length>1;
+const f=row.causes[0],k:ItemKind=row.ref[0]==='S'?'safeguard':'recommendation',cr=row.causes.map((c)=>c.ref),sh=row.causes.length>1;
+if(!f){
+// On the study or a node: it has no link, so it is named by its own id and is opened in the register.
+push(sp,'hazop',k,row.itemId,{type:'item',linkId:row.itemId,allLinkIds:[row.itemId]},`${row.ref} · ${(row as RecommendationRow).place}`,'Recommendation',row.text,{view:'registers',itemId:row.itemId},row.ref,row.nodeIds[0],0,[],true,undefined,false);
+continue;
+}
 const ctx=sh?`${row.ref} · Used on ${row.causes.length} causes (${cr.slice(0,3).join(', ')}${cr.length>3?', …':''})`:`${row.ref} · Cause ${f.ref}`;
 push(sp,'hazop',k,row.itemId,{type:'item',linkId:f.linkId!,allLinkIds:row.causes.map((c)=>c.linkId!)},ctx,k==='safeguard'?'Safeguard':'Recommendation',row.text,hzT(f.nodeId,f.deviationId,f.causeId,`add:${k}:${f.causeId}`),row.ref,f.nodeId,row.causes.length,cr,true,undefined,sh);
 }

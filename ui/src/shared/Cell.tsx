@@ -1,7 +1,9 @@
 // One editable cell of the worksheet:
 // Enter and Tab save what was typed & step on; Down first picks earlier wording or a tag;
 // Escape keeps the words and leaves the box; Ctrl+E toggles shared scope.
+// Typing on a selected cell takes the place of its words, and then Escape brings them back.
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { fitSoon } from './fit';
 import { useSyncedText } from './useSyncedText';
 import { breakAtSlashes, withoutBreaks } from './wrap';
@@ -16,6 +18,8 @@ type Props = {
   restored?: string;
   isAdd?: boolean;
   placeholder?: string;
+  /** How the value reads while nobody is typing in it, such as a number in the team's own style. */
+  display?: string;
   suggestions?: (typed: string) => Entry[];
   usage?: Pick<Map<string, number>, 'get'>;
   usageLabel?: (count: number) => string;
@@ -23,6 +27,10 @@ type Props = {
   preferredNodeId?: string;
   shared?: { count: number; causes: () => string[] };
   managedSelection?: boolean;
+  /** For a list with one thing on each line: Shift+Enter starts a line, and lines are kept. */
+  keepLines?: boolean;
+  /** Escape puts the old words back instead of keeping what was typed. */
+  escapeCancels?: boolean;
   selected?: boolean;
   editing?: boolean;
   onSelectCell?: () => void;
@@ -34,9 +42,18 @@ type Props = {
   onFocusText: (text: string) => void;
 };
 
-export function step(from: HTMLElement, by: number) {
+/** Moves the cursor to the next or previous box. False when there is none. */
+export function step(from: HTMLElement, by: number): boolean {
   const cells = [...document.querySelectorAll<HTMLElement>('[data-cell]')];
-  cells[cells.indexOf(from) + by]?.focus();
+  const next = cells[cells.indexOf(from) + by];
+  next?.focus();
+  return Boolean(next);
+}
+
+/** Stray spaces out. With `keepLines`, each line stays a line. */
+export function tidyText(typed: string, keepLines = false): string {
+  const tidy = (text: string) => text.trim().replace(/\s+/g, ' ');
+  return keepLines ? typed.split('\n').map(tidy).join('\n').trim() : tidy(typed);
 }
 
 export const Cell = memo(
@@ -52,11 +69,13 @@ export const Cell = memo(
     const wrap = useRef<HTMLDivElement>(null);
     const box = useRef<HTMLTextAreaElement>(null);
     const skipBlur = useRef(false);
+    /** The words being typed took the place of the old ones, so Escape brings those back. */
+    const replacing = useRef(false);
     const isEditing = !props.managedSelection || Boolean(props.editing);
     const dirty = text !== props.value;
     // Only while it cannot be typed in, so the break points never reach the study.
     const readOnly = Boolean(props.managedSelection && !isEditing);
-    const shown = readOnly ? breakAtSlashes(text) : text;
+    const shown = props.display !== undefined && !focused && !dirty ? props.display : readOnly ? breakAtSlashes(text) : text;
     const list = focused && isEditing && dirty && props.suggestions ? props.suggestions(text) : [];
 
     const activeTagToken = useMemo(
@@ -106,10 +125,12 @@ export const Cell = memo(
     };
 
     const commit = (typed: string) => {
-      const chosen = typed.trim().replace(/\s+/g, ' ');
+      const chosen = tidyText(typed, props.keepLines);
+      replacing.current = false;
       setChoice(-1);
       setTagChoice(-1);
-      if (chosen === props.value) {
+      // Words nobody touched are left exactly as they are stored.
+      if (chosen === props.value || typed === props.value) {
         if (text !== props.value) setText(props.value);
         return;
       }
@@ -118,32 +139,38 @@ export const Cell = memo(
       setEverywhere(false);
     };
 
-    const enterEdit = (selectEnd = true): boolean => {
-      if (isEditing || (box.current && !box.current.readOnly && document.activeElement === box.current)) {
-        return true;
+    /**
+     * Opens the words for typing, with the cursor at the end. `typed` is the letter that opened them, and
+     * takes their place. All before the next key, or a quick Enter would go to the cell and be lost.
+     */
+    const enterEdit = (typed?: string): void => {
+      const el = box.current;
+      if (!el || (isEditing && document.activeElement === el)) return;
+      if (!isEditing) {
+        let refused = false;
+        flushSync(() => {
+          props.onSelectCell?.();
+          refused = props.onStartEdit?.() === false;
+        });
+        if (refused) return wrap.current?.focus();
       }
-      props.onSelectCell?.();
-      if (props.onStartEdit?.() === false) {
-        wrap.current?.focus();
-        return false;
-      }
-      requestAnimationFrame(() => {
-        const el = box.current;
-        if (!el) return;
-        el.focus();
-        if (selectEnd) {
-          const end = el.value.length;
-          el.setSelectionRange(end, end);
-        }
-      });
-      return true;
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+      if (typed === undefined) return;
+      replacing.current = true;
+      setText(typed);
+      setChoice(-1);
+      setTagChoice(-1);
+      setCursorPos(typed.length);
+      props.onDraft(props.cell, typed);
+      props.onFocusText(typed);
     };
 
     const onWrapperKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
       if (e.target !== wrap.current) return;
       if (e.key === 'Enter' || e.key === 'F2') {
         e.preventDefault();
-        enterEdit(true);
+        enterEdit();
       } else if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) {
         e.preventDefault();
         if (box.current) step(box.current, e.shiftKey ? -1 : 1);
@@ -160,18 +187,22 @@ export const Cell = memo(
         e.preventDefault();
         props.onNavigateGrid?.('right');
       } else if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
-        // Typing a character directly on a selected cell opens edit mode without losing that keystroke.
         e.preventDefault();
-        if (!enterEdit(true)) return;
-        const nextText = `${text}${e.key}`;
-        setText(nextText);
-        setChoice(-1);
-        setTagChoice(-1);
-        setTagDismissed(false);
-        setCursorPos(nextText.length);
-        props.onDraft(props.cell, nextText);
-        props.onFocusText(nextText);
+        enterEdit(e.key);
       }
+    };
+
+    /** Out of the words and onto the cell. What was typed is already saved, or put back. */
+    const leave = (el: HTMLTextAreaElement) => {
+      skipBlur.current = true;
+      setChoice(-1);
+      setTagChoice(-1);
+      setTagDismissed(true);
+      setEverywhere(false);
+      props.onSelectCell?.();
+      props.onExitEdit?.();
+      if (wrap.current) wrap.current.focus();
+      else el.blur();
     };
 
     const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -198,7 +229,7 @@ export const Cell = memo(
         const picked = choice >= 0 ? list[choice]?.text : undefined;
         commit(picked ?? text);
         skipBlur.current = true;
-        step(e.currentTarget, e.shiftKey ? -1 : 1);
+        if (!step(e.currentTarget, e.shiftKey ? -1 : 1) && props.managedSelection) leave(e.currentTarget);
       } else if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey) {
         e.preventDefault();
         const tag = tagToInsert(e.key, false, tagList, tagChoice);
@@ -211,7 +242,10 @@ export const Cell = memo(
             commit(picked);
             skipBlur.current = true;
           }
-          step(e.currentTarget, 1);
+          if (!step(e.currentTarget, 1) && props.managedSelection) {
+            if (picked === undefined) commit(text);
+            leave(e.currentTarget);
+          }
         }
       } else if (e.key === 'Escape') {
         e.preventDefault();
@@ -233,17 +267,13 @@ export const Cell = memo(
           return;
         }
         // A02: Escape exits text editing while maintaining all typed text and highlighting the cell.
-        commit(text);
-        skipBlur.current = true;
-        setChoice(-1);
-        setTagChoice(-1);
-        setTagDismissed(true);
-        setEverywhere(false);
+        if (props.escapeCancels || replacing.current) {
+          replacing.current = false;
+          setText(props.value);
+          props.onFocusText(props.value);
+        } else commit(text);
         props.onDraft(props.cell, null);
-        props.onSelectCell?.();
-        props.onExitEdit?.();
-        if (wrap.current) wrap.current.focus();
-        else e.currentTarget.blur();
+        leave(e.currentTarget);
       }
     };
 
@@ -266,18 +296,19 @@ export const Cell = memo(
         tabIndex={-1}
         onKeyDown={onWrapperKeyDown}
         onMouseDown={(e) => {
-          if (!props.managedSelection || isEditing || e.button !== 0) return;
+          // A right click selects too, or the web view would start editing and show its own menu.
+          if (!props.managedSelection || isEditing || e.button === 1) return;
           if ((e.target as HTMLElement).closest('button, .scope, .suggestions')) return;
           e.preventDefault();
-          if (e.detail >= 2) {
-            enterEdit(true);
+          if (e.button === 0 && e.detail >= 2) {
+            enterEdit();
             return;
           }
           props.onSelectCell?.();
           wrap.current?.focus();
         }}
         onDoubleClick={() => {
-          if (props.managedSelection) enterEdit(true);
+          if (props.managedSelection) enterEdit();
         }}
       >
         {focused && isEditing && props.shared && (
@@ -328,7 +359,9 @@ export const Cell = memo(
               wrap.current?.focus();
               return;
             }
-            setFocused(true);
+            // Shown at once, so that selecting the words on the way in selects what will be edited.
+            if (props.display !== undefined) flushSync(() => setFocused(true));
+            else setFocused(true);
             setTagDismissed(false);
             setCursorPos(e.currentTarget.selectionStart ?? text.length);
             props.onSelectCell?.();
@@ -391,6 +424,7 @@ export const Cell = memo(
     a.restored === b.restored &&
     a.isAdd === b.isAdd &&
     a.placeholder === b.placeholder &&
+    a.display === b.display &&
     a.preferredNodeId === b.preferredNodeId &&
     a.managedSelection === b.managedSelection &&
     a.selected === b.selected &&

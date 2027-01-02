@@ -1,10 +1,11 @@
-// How far a study has got, by the measure its team chose: deviations that have a cause, or
+// How far a study has got, by the measure its team chose: deviations that are done, or
 // rows with an answer in one pick-list column. The tree, the status bar, the sheet's filter
-// and the Room view all count here, so they always agree.
-import { isCauseSide, ownText, valueKey, AUTO_PROGRESS, type HazopSetup, type ProgressRule } from './hazop';
+// and the Room view, the start screen, Project and Quality all count here, so they always agree.
+import { isCauseSide, ownText, setupOf, valueKey, AUTO_PROGRESS, type HazopSetup, type ProgressRule } from './hazop';
 import type { Column } from './columns';
 import { isDeviationResolved } from './deviation-status';
-import type { Entry, Index } from './model';
+import type { Entries, Entry, Index } from './model';
+import { statesNoCause } from './no-cause';
 import { filledCauseGroups, type CauseGroup } from './study-walk';
 
 export type ColumnMeasure = {
@@ -54,15 +55,33 @@ export const isAnswered = (measure: ColumnMeasure, entry: Pick<Entry, 'values'>)
 export const answerRows = (measure: ColumnMeasure, group: Pick<CauseGroup, 'cause' | 'scenarios'>): Entry[] =>
   measure.causeSide ? [group.cause] : group.scenarios;
 
+export type DeviationState = 'done' | 'started' | 'not-started';
+
+/** A cause and at least one consequence are written, or the row says that no cause was found. */
+const isWritten = (group: CauseGroup): boolean =>
+  group.text.trim() !== '' && (group.scenarios.some((s) => s.detail.trim() !== '') || statesNoCause(group.text));
+
+/** Done when every cause in it is written, or when it is marked No causes or Not applicable. */
+export function deviationState(index: Index, deviation: Entry): DeviationState {
+  if (isDeviationResolved(deviation)) return 'done';
+  const groups = filledCauseGroups(index, deviation.id);
+  if (!groups.length) return 'not-started';
+  return groups.every(isWritten) ? 'done' : 'started';
+}
+
 /** The count over some deviations. Blank rows, which no report shows, are left out. */
 export function progressOf(index: Index, deviations: Entry[], measure: Measure): Count {
   if (measure.by !== 'column') {
-    const done = deviations.filter((d) => isDeviationResolved(d) || filledCauseGroups(index, d.id).length > 0).length;
+    const done = deviations.filter((d) => deviationState(index, d) === 'done').length;
     return { done, total: deviations.length };
   }
   const rows = deviations.flatMap((d) => filledCauseGroups(index, d.id).flatMap((g) => answerRows(measure, g)));
   return { done: rows.filter((row) => isAnswered(measure, row)).length, total: rows.length };
 }
+
+/** The same over the whole study. */
+export const studyProgress = (index: Index, measure: Measure = BY_CAUSES): Count =>
+  progressOf(index, index.nodes.flatMap((node) => index.childrenOf(node.id)), measure);
 
 /** Finished only when there was something to do and the last of it is done. */
 export const isComplete = ({ done, total }: Count): boolean => total > 0 && done === total;
@@ -80,9 +99,21 @@ const endingOf = (measure: Measure): string =>
 /** "0 of 839 reviewed", or "3 of 12 done". */
 export const progressText = ({ done, total }: Count, measure: Measure): string => `${done} of ${total} ${endingOf(measure)}`;
 
+/** A count that can be kept without the study: `unit` is "deviations done" or "rows reviewed", or '' where progress is hidden. */
+export type KeptCount = Count & { unit: string };
+
+const unitOf = (measure: Measure): string => `${measure.by === 'column' ? 'rows' : 'deviations'} ${endingOf(measure)}`;
+
+export const keptSentence = ({ done, total, unit }: KeptCount): string => `${done} of ${total} ${unit}`;
+
 /** The same with what is being counted: "0 of 839 rows reviewed", "3 of 12 deviations done". */
-export const progressSentence = ({ done, total }: Count, measure: Measure): string =>
-  `${done} of ${total} ${measure.by === 'column' ? 'rows' : 'deviations'} ${endingOf(measure)}`;
+export const progressSentence = (count: Count, measure: Measure): string => keptSentence({ ...count, unit: unitOf(measure) });
+
+/** The count of the whole study, for the lists that show it while it is closed. */
+export function keptProgress(entries: Entries, index: Index): KeptCount {
+  const measure = measureOf(setupOf(entries));
+  return { ...studyProgress(index, measure), unit: measure.by === 'hidden' ? '' : unitOf(measure) };
+}
 
 /** What to call the rows that are not done yet: "Not yet reviewed", or "No Status yet". */
 export function notDoneLabel(measure: ColumnMeasure): string {

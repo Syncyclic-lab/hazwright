@@ -211,7 +211,7 @@ function lay(row: Row, widths: number[], total: number, measure: Measure): Laid 
   const own = row.band ? [total] : widths;
   const cells = row.cells.map((cell, i) => cellLines(cell, own[i] ?? total, measure));
   const fills = row.cells.map((cell) => (row.band ? BAND : cell.fill));
-  return { cells, widths: own, fills, lines: Math.max(1, ...cells.map((c) => c.length)) };
+  return { cells, widths: own, fills, lines: Math.max(row.minLines ?? 1, ...cells.map((c) => c.length)) };
 }
 
 /** Draws `count` lines of a row, starting at line `from`, and moves down past it. */

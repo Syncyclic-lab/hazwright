@@ -60,9 +60,14 @@ fn a_workbook_keeps_its_layout_and_every_row() {
     deviations.sort();
     assert_eq!(deviations, ["High pressure", "More flow", "No flow"]);
     let setup = &records.iter().find(|r| r.id == "setup:hazop").unwrap().detail;
-    for heading in ["Possible Causes", "Existing Safeguards", "Responsibility", "Review"] {
+    for heading in ["Possible Causes", "Existing Safeguards", "Review"] {
         assert!(setup.contains(heading), "{heading} is a column");
     }
+    // Who is responsible goes with the recommendation, not in a column beside it.
+    assert!(!setup.contains("Responsibility"));
+    let pump = records.iter().find(|r| r.text == "Add standby pump").unwrap();
+    assert_eq!(pump.values["owner"], "A. Example");
+    assert_eq!(p.rows[0].recommendation_tracking, ["Owner: A. Example"]);
     let node = records.iter().find(|r| r.kind == Kind::Node).unwrap();
     assert_eq!(node.detail, "Move 20 m3/h of solvent to the reactor");
     let first = records.iter().find(|r| r.kind == Kind::Scenario).unwrap();
@@ -70,6 +75,104 @@ fn a_workbook_keeps_its_layout_and_every_row() {
     assert_eq!(first.values["risk.before.s.people"], "s3");
     assert_eq!(first.values["risk.after.l"], "l2");
     assert!(report.contains("In the file but NOT in the study"));
+}
+
+/// Reads a made-up sheet with one row for each list of cells.
+fn read_csv(rows: &[&[&str]]) -> Preview {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sheet.csv");
+    let quoted = |cell: &&str| format!("\"{cell}\"");
+    let lines: Vec<String> = rows.iter().map(|row| row.iter().map(quoted).collect::<Vec<_>>().join(",")).collect();
+    std::fs::write(&path, lines.join("\r\n")).unwrap();
+    preview(&path, None, None).unwrap()
+}
+
+#[test]
+fn the_numbers_of_a_list_come_off_and_figures_stay() {
+    let p = read_csv(&[
+        &["Deviation", "Cause", "Consequence", "Safeguards", "Recommendations"],
+        &[
+            "No flow",
+            "Pump stops",
+            "Starves",
+            "1. Flow alarm\n2. Operator round",
+            "3) Add a trip\n4) 2 operators on shift",
+        ],
+        &[
+            "More flow",
+            "Valve opens",
+            "Overfills",
+            "2 operators\n1.5 bar relief valve",
+            "1. Add a trip\nFit 2. stage seal",
+        ],
+        &["Less flow", "Strainer", "Starves", "1. Flow alarm\n3. Drain", "P-101 standby"],
+    ]);
+    assert_eq!(p.rows[0].safeguards, ["Flow alarm", "Operator round"]);
+    assert_eq!(p.rows[0].recommendations, ["Add a trip", "2 operators on shift"]);
+    assert_eq!(p.rows[1].safeguards, ["2 operators", "1.5 bar relief valve"]);
+    assert_eq!(p.rows[1].recommendations, ["1. Add a trip", "Fit 2. stage seal"]);
+    assert_eq!(p.rows[2].safeguards, ["1. Flow alarm", "3. Drain"]);
+    assert_eq!(p.rows[2].recommendations, ["P-101 standby"]);
+    assert!(p.report.notes.iter().any(|n| n.contains("taken off the words")));
+}
+
+#[test]
+fn owner_due_date_and_status_go_to_each_recommendation() {
+    let p = read_csv(&[
+        &["Deviation", "Cause", "Consequence", "Recommendations", "Resp.", "Due", "Status"],
+        &["No flow", "Pump stops", "Starves", "Add a trip\nTest it", "Operations", "15/03/2027", "open"],
+        &[
+            "More flow",
+            "Valve opens",
+            "Overfills",
+            "Fit a seal\nDrain it",
+            "1. Maintenance\n2. Site lead",
+            "4/5/2027\n1 Jun 2027",
+            "in-progress",
+        ],
+        &["Less flow", "Strainer", "Starves", "Clean it", "", "next turnaround", "Closed"],
+        &["High level", "Trip fails", "Overfills", "Clean it", "Operations", "", "Open"],
+        &["Low level", "Leak", "Spill", "", "Nobody", "", ""],
+    ]);
+    use Role::*;
+    let track = [RecommendationOwner, RecommendationDue, RecommendationStatus];
+    assert_eq!(p.plan.tables[0].roles[4..], track);
+    let both = "Owner: Operations, Due: 2027-03-15, Status: Open";
+    assert_eq!(p.rows[0].recommendation_tracking, [both, both]);
+    assert_eq!(
+        p.rows[1].recommendation_tracking,
+        [
+            "Owner: Maintenance, Due: 2027-05-04, Status: In Progress",
+            "Owner: Site lead, Due: 2027-06-01, Status: In Progress"
+        ]
+    );
+    // Words that are not a day stay in view, and a second answer never goes unsaid.
+    assert!(p.rows[2].other.contains(&"Due, as written: next turnaround".to_owned()));
+    assert!(p.report.warnings.iter().any(|w| w.starts_with("1 due date could not be read")));
+    assert_eq!(p.rows[3].recommendation_tracking, ["Owner: Operations, Status: Closed"]);
+    assert!(left_out(&p).contains("Status: Open (kept: Closed)"));
+    assert!(left_out(&p).contains("Resp.: Nobody"));
+}
+
+#[test]
+fn a_date_that_could_be_two_days_is_kept_as_written() {
+    let p = read_csv(&[
+        &["Deviation", "Cause", "Consequence", "Recommendations", "Due date"],
+        &["No flow", "Pump stops", "Starves", "Add a trip", "04/05/2027"],
+    ]);
+    assert_eq!(p.rows[0].recommendation_tracking, [""]);
+    assert!(p.rows[0].other.contains(&"Due date, as written: 04/05/2027".to_owned()));
+}
+
+#[test]
+fn the_review_column_stands_first_with_an_answer_for_each_consequence() {
+    for name in ["worksheet.xlsx", "made-up.opha"] {
+        let (records, _, _dir) = made(name);
+        let setup = &records.iter().find(|r| r.id == "setup:hazop").unwrap().detail;
+        let setup: hazwright_core::HazopSetup = serde_json::from_str(setup).unwrap();
+        assert_eq!((setup.columns[0].id.as_str(), setup.columns[0].per_row), ("review", true), "{name}");
+        assert!(!setup.is_cause_value("col.review"));
+    }
 }
 
 #[test]

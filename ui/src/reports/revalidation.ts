@@ -24,7 +24,7 @@ export function formatRevalidationChangeLog(diff: RevalidationDiff, meta: Revali
   const title = meta.studyTitle ? `PHA 5-Year Revalidation Change Log — ${meta.studyTitle}` : 'PHA 5-Year Revalidation Change Log';
   const generatedAt = meta.revalidationDate || diff.asOfDate;
   const bullets = [
-    meta.baselineLabel ? `Baseline Study: ${meta.baselineLabel}${meta.baselineDate ? ` (${meta.baselineDate})` : ''}` : meta.baselineDate ? `Baseline Date: ${meta.baselineDate}` : '',
+    meta.baselineLabel ? `Last study: ${meta.baselineLabel}${meta.baselineDate ? ` (${meta.baselineDate})` : ''}` : meta.baselineDate ? `Last study date: ${meta.baselineDate}` : '',
     `Revalidation Date: ${generatedAt}`,
     meta.nextDueDate ? `Next Revalidation Due: ${meta.nextDueDate}` : '',
     meta.facilitator ? `Facilitator / Lead: ${meta.facilitator}` : '',
@@ -50,15 +50,15 @@ export function formatRevalidationChangeLog(diff: RevalidationDiff, meta: Revali
         ],
       },
     },
-    sec('nodes', 'Node Changes', cn.length ? `${cn.length} node(s) changed since the baseline study.` : 'No nodes were added, removed, or modified relative to the baseline study.', ['Status', 'Node', 'Details'],
-      cn.map((n) => [n.status.toUpperCase(), n.displayName, [...n.fieldChanges.map((f) => `${f.field}: "${f.before || '—'}" -> "${f.after || '—'}"`), n.addedDeviations.length && `+${n.addedDeviations.length} deviation(s)`, n.removedDeviations.length && `-${n.removedDeviations.length} deviation(s)`, ...nodeCauseParts(n)].filter(Boolean).join('; ') || 'Structure updated'])),
+    sec('nodes', 'Node Changes', cn.length ? `${cn.length} node(s) changed since the last study.` : 'No nodes were added, removed, or modified since the last study.', ['Status', 'Node', 'Details'],
+      cn.map((n) => [n.status.toUpperCase(), n.displayName, [...n.fieldChanges.map((f) => `${f.field}: "${f.before || '—'}" -> "${f.after || '—'}"`), n.addedDeviations.length && `${n.addedDeviations.length} deviation(s) added`, n.removedDeviations.length && `${n.removedDeviations.length} deviation(s) removed`, ...nodeCauseParts(n)].filter(Boolean).join('; ') || 'Structure updated'])),
     sec('causes', 'Cause & Consequence Changes', listed.length ? `${listed.length} consequence(s) changed or marked by the team.` : 'No causes or consequences were added, removed, or modified.', ['Status', 'Node', 'Deviation', 'Cause / Change', ...(diff.review ? [diff.review.column] : [])],
       listed.map((c) => [c.status.toUpperCase(), c.nodeName, c.deviationName, c.changes.length ? `${consequenceLabel(c.currentRef, c.currentCause, c.currentConsequence)}; ${c.changes.map((ch) => `${ch.field}: "${ch.before}" -> "${ch.after}"`).join('; ')}` : c.status === 'removed' ? consequenceLabel(c.baselineRef, c.baselineCause, c.baselineConsequence) : consequenceLabel(c.currentRef, c.currentCause, c.currentConsequence), ...(diff.review ? [reviewed(c)] : [])])),
     sec('safeguards', 'Safeguard Changes', diff.safeguards.length ? `${s.safeguardsAdded} safeguard(s) added, ${s.safeguardsRemoved} removed, ${s.safeguardsModified} reworded.` : 'No safeguards were added or removed.', ['Change', 'Node', 'Deviation', 'Cause', 'Safeguard'],
       diff.safeguards.map((sg) => [sg.status.toUpperCase(), sg.nodeName, sg.deviationName, consequenceLabel(sg.ref, sg.causeText, sg.consequence), sg.before !== undefined ? `"${sg.before}" -> "${sg.text}"` : sg.text])),
-    sec('risk', 'Risk Rating Changes', diff.riskChanges.length ? `${diff.riskChanges.length} risk rating change(s) (${s.riskIncreased} increased, ${s.riskDecreased} decreased).` : 'No scenario risk ratings changed.', ['Node', 'Deviation', 'Cause', 'Stage', 'Baseline', 'Current', 'Direction'],
+    sec('risk', 'Risk Rating Changes', diff.riskChanges.length ? `${diff.riskChanges.length} risk rating change(s) (${s.riskIncreased} increased, ${s.riskDecreased} decreased).` : 'No scenario risk ratings changed.', ['Node', 'Deviation', 'Cause', 'Stage', 'Last study', 'Now', 'Direction'],
       diff.riskChanges.map((r) => [r.nodeName, r.deviationName, consequenceLabel(r.ref, r.causeText, r.consequence), r.stageName, r.beforeRating, r.afterRating, r.direction.toUpperCase()])),
-    sec('recommendations', 'Recommendation Lifecycle Status', diff.recommendations.length ? `${s.recommendationsAdded} newly added, ${s.recommendationsClosed} closed, ${s.recommendationsStillOpen} still open (${s.recommendationsOverdue} overdue as of ${diff.asOfDate}).` : 'No recommendations present in either baseline or current study.', ['Lifecycle', 'Recommendation', 'Owner', 'Due Date', 'Status', 'Nodes'],
+    sec('recommendations', 'Recommendation Status', diff.recommendations.length ? `${s.recommendationsAdded} newly added, ${s.recommendationsClosed} closed, ${s.recommendationsStillOpen} still open (${s.recommendationsOverdue} overdue as of ${diff.asOfDate}).` : 'There are no recommendations in this study or the last one.', ['Change', 'Recommendation', 'Owner', 'Due Date', 'Status', 'Nodes'],
       diff.recommendations.map((r) => [r.lifecycle === 'overdue' ? `OVERDUE (${r.daysOverdue}d)` : r.lifecycle === 'added' && r.isOverdue ? `ADDED (OVERDUE ${r.daysOverdue}d)` : r.wasClosed ? 'ALREADY CLOSED' : r.lifecycle.toUpperCase(), r.text, r.owner || '—', r.dueDate || '—', r.currentStatus || '—', r.nodeNames.join(', ') || '—'])),
   ];
   if (diff.review) sections.splice(1, 0, sec('review', 'Review Status', `What the team recorded in the ${diff.review.column} column.`, ['Node', ...diff.review.choices.map((c) => c.name), 'Not marked'], byNode.map((n) => [n.name, ...n.counts.map(String), String(n.blank)])));

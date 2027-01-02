@@ -3,22 +3,24 @@ import { api, type Action } from '../study/api';
 import { buildIndex, type Entries } from '../study/model';
 import { baselineOf, baselineTitle, changesSince, loadBaselineAction, removeBaselineAction, type LoadedStudy } from './baseline';
 import { consequenceLabel, isWorthListing, nodeCauseParts, reviewCounts, type ReviewKind, type RowDelta } from './revalidation-diff';
-import { addMoc, attachmentsOf, formatRevalidationChangeLog, mergeImportedMocs, parseMocList, removeMoc, revalidationOf, saveChangeLog, serializeRevalidationData, updateMoc, updateRevalidationMeta, type AttachmentsData, type RevalidationData, type RevalidationMetadata } from './revalidation';
+import { addMoc, attachmentsOf, formatRevalidationChangeLog, mergeImportedMocs, parseMocList, removeMoc, revalidationOf, saveChangeLog, serializeRevalidationData, updateMoc, updateRevalidationMeta, type RevalidationData, type RevalidationMetadata } from './revalidation';
 import { type StudyRecord } from '../study/model';
 import { MOC_STATUS_OPTIONS, PRIOR_KIND_NAMES, editPriorAction, mocsOf, newMocItem, priorItemsOf, saveMocsAction, statusChoices, type MocItem } from '../study/prior';
+import { revalidationFacilitator, setRevalidationFacilitatorAction, takeSharedOnRevalidation } from '../study/study-details';
 import { BufferedInput } from '../shared/BufferedInput';
-import { ReportAppendicesManager } from './ReportAppendicesManager';
+import { ReviewFirst } from '../shared/ReviewFirst';
 import { Button, Dialog, Message } from '../shared/ui';
 import './revalidation.scss';
 
-export type RevalidationTab = 'diff' | 'moc' | 'attachments';
+type RevalidationTab = 'diff' | 'moc';
 type DeltaFilter = 'all' | 'nodes' | 'causes' | 'safeguards' | 'risk' | 'recommendations';
 
 export type RevalidationScreenProps = {
-  entries: Entries; attachmentsData?: AttachmentsData;
+  entries: Entries;
   /** Builds a change from the study as it is when its turn comes to be saved. */
   onChange: (build: (latest: Entries) => Action | null) => void;
-  onSaveAttachments: (data: AttachmentsData) => void;
+  /** Opens the appendices of the report, which are kept there. */
+  onOpenAppendices: () => void;
   /** Keeps or removes the last study, as one step that Undo can take back. */
   onSend: (action: Action) => void;
   onLoadBaseline?: () => Promise<LoadedStudy | null>;
@@ -62,14 +64,14 @@ function parseBaselineJson(raw: string, filename: string): LoadedStudy {
     const o = p as { label?: string; title?: string; records: StudyRecord[] };
     return { label: o.label?.trim() || o.title?.trim() || fb, records: o.records };
   }
-  throw new Error('JSON snapshot must be an array of study records or an object with a `records` array.');
+  throw new Error('That file does not hold a Hazwright study.');
 }
 
 const Field = ({ id, label, children }: { id?: string; label: string; children: ReactNode }) => <div className="rev-field"><label htmlFor={id}>{label}</label>{children}</div>;
-const InputField = ({ id, label, value, onChange, type, placeholder, autofocus, buffered, rk }: { id: string; label: string; value: string; onChange: (v: string) => void; type?: string; placeholder?: string; autofocus?: boolean; buffered?: boolean; rk?: string }) => (
+const InputField = ({ id, label, value, onChange, type, placeholder, autofocus, buffered, whole, rk }: { id: string; label: string; value: string; onChange: (v: string) => void; type?: string; placeholder?: string; autofocus?: boolean; buffered?: boolean; /** Saved on leaving the box only, never half typed. */ whole?: boolean; rk?: string }) => (
   <Field id={id} label={label}>
     {buffered
-      ? <BufferedInput id={id} data-autofocus={autofocus || undefined} type={type} resetKey={rk} value={value} placeholder={placeholder} onCommit={onChange} />
+      ? <BufferedInput id={id} data-autofocus={autofocus || undefined} type={type} resetKey={rk} debounceMs={whole ? 0 : undefined} value={value} placeholder={placeholder} onCommit={onChange} />
       : <input id={id} data-autofocus={autofocus || undefined} type={type} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />}
   </Field>
 );
@@ -91,10 +93,9 @@ const REVIEW_BADGE: Record<ReviewKind, string> = { valid: 'unchanged', changed: 
 const isListed = (r: RowDelta) => isWorthListing(r) && (r.status !== 'modified' || r.changes.length > 0 || (r.review !== undefined && r.review.kind !== 'valid'));
 
 export function RevalidationScreen({
-  entries, attachmentsData: attProp,
-  onChange, onSaveAttachments: saveAtt, onSend, onLoadBaseline, onJumpToNode, initialTab = 'diff', studyTitle, encrypted = false,
+  entries, onChange, onOpenAppendices, onSend, onLoadBaseline, onJumpToNode, initialTab = 'diff', studyTitle, encrypted = false,
 }: RevalidationScreenProps) {
-  const rev = revalidationOf(entries), allMocs = mocsOf(entries), att = attProp ?? attachmentsOf(entries);
+  const rev = revalidationOf(entries), allMocs = mocsOf(entries);
   const index = useMemo(() => buildIndex(entries), [entries]);
   const base = baselineOf(entries);
   const nodeName = useMemo(() => new Map(index.nodes.map((n) => [n.id, n.text.trim() || '(Untitled node)'])), [index.nodes]);
@@ -116,12 +117,13 @@ export function RevalidationScreen({
 
   const diff = changesSince(entries);
   const last = base && baselineTitle(entries, base);
+  const lead = revalidationFacilitator(entries);
   const log = useMemo(() => diff ? formatRevalidationChangeLog(diff, {
     studyTitle, baselineLabel: last?.label, baselineDate: last?.date,
     revalidationDate: rev.meta.revalidationDate, nextDueDate: rev.meta.nextDueDate,
-    facilitator: rev.meta.facilitator, regulatoryBasis: rev.meta.regulatoryBasis, mocs: allMocs,
-  }) : null, [diff, studyTitle, rev.meta, allMocs, last?.label, last?.date]);
-  const incCount = useMemo(() => att.attachments.filter((a) => a.includeInReport).length, [att.attachments]);
+    facilitator: lead.value, regulatoryBasis: rev.meta.regulatoryBasis, mocs: allMocs,
+  }) : null, [diff, studyTitle, rev.meta, lead.value, allMocs, last?.label, last?.date]);
+  const incCount = useMemo(() => attachmentsOf(entries).attachments.filter((a) => a.includeInReport).length, [entries]);
 
   /** Every MOC edit: made to the one list as it is when the edit is saved. */
   const changeMocs = (edit: (data: RevalidationData) => RevalidationData) => onChange((latest) => saveMocsAction(latest, edit({ ...revalidationOf(latest), mocs: mocsOf(latest) }).mocs));
@@ -143,8 +145,8 @@ export function RevalidationScreen({
     try { const said = await saveChangeLog(api, name, markdown); if (said) info(said); } catch (e) { fail(e, String(e)); }
   };
   const copyTxt = async (text: string, label: string) => {
-    try { await navigator.clipboard.writeText(text); info(`Copied ${label} to clipboard.`); }
-    catch { setNotice({ kind: 'error', text: `Could not copy ${label} to clipboard.` }); }
+    try { await navigator.clipboard.writeText(text); info(`Copied ${label}.`); }
+    catch { setNotice({ kind: 'error', text: `Could not copy ${label}.` }); }
   };
 
   const mocs = useMemo(() => {
@@ -168,6 +170,7 @@ export function RevalidationScreen({
   const totalVis = vis.nodes.length + vis.causes.length + vis.sgs.length + vis.risks.length + vis.recs.length;
 
   const handleMetaChange = (key: keyof RevalidationMetadata, value: string) => {
+    if (key === 'facilitator') return onChange((latest) => setRevalidationFacilitatorAction(latest, value));
     if (key === 'revalidationDate') {
       const suggested = addFiveYears(value);
       const prevSuggested = addFiveYears(rev.meta.revalidationDate);
@@ -189,16 +192,16 @@ export function RevalidationScreen({
   return (
     <section className="rev-screen" aria-label="Revalidation and Management of Change">
       <header className="rev-header">
-        <div className="rev-header-title"><h1>5-Year Revalidation &amp; MOC</h1><p>Compare against prior PHA baselines and track Management of Change (MOC) reviews.</p></div>
+        <div className="rev-header-title"><h1>Revalidation</h1><p>See what changed since the last study, and track Management of Change (MOC) reviews.</p></div>
         <div className="rev-tabs" role="tablist" aria-label="Revalidation sections">
           {([
-            ['diff', '5-Year Diff & Change Log', diff && diff.summary.recommendationsOverdue > 0 ? <span className="rev-tab-badge is-danger">{diff.summary.recommendationsOverdue} overdue</span> : null],
+            ['diff', 'Changes since last study', diff && diff.summary.recommendationsOverdue > 0 ? <span className="rev-tab-badge is-danger">{diff.summary.recommendationsOverdue} overdue</span> : null],
             ['moc', 'MOCs & Prior Items', <span className="rev-tab-badge">{allMocs.length + priors.length}</span>],
-            ['attachments', 'Report Appendices', <span className="rev-tab-badge">{incCount}</span>],
           ] as [RevalidationTab, string, ReactNode][]).map(([id, lbl, b]) => (
             <button key={id} type="button" role="tab" className="rev-tab" aria-selected={tab === id} onClick={() => setTab(id)}>{lbl}{b}</button>
           ))}
         </div>
+        <Button onClick={onOpenAppendices}>Report appendices ({incCount})</Button>
       </header>
 
       {notice && <Message kind={notice.kind} text={notice.text} onClose={() => setNotice(null)} />}
@@ -206,6 +209,7 @@ export function RevalidationScreen({
       <div className="rev-body">
         {tab === 'diff' && (
           <>
+            <ReviewFirst entries={entries} send={onSend} />
             <Panel
               title="Last study"
               desc={base && last
@@ -213,30 +217,31 @@ export function RevalidationScreen({
                 : 'Load the study being revalidated. It is kept inside this one, and the report then includes what changed since.'}
               actions={<>
                 {onLoadBaseline && <Button kind={base ? 'secondary' : 'primary'} disabled={loading} onClick={async () => { setLoading(true); try { const l = await onLoadBaseline(); if (l) applyBase(l); } catch (e) { fail(e, String(e)); } finally { setLoading(false); } }}>{loading ? 'Loading…' : base ? 'Replace last study' : 'Load last study'}</Button>}
-                <Button kind={onLoadBaseline ? 'secondary' : 'primary'} onClick={() => snapRef.current?.click()}>Upload JSON Snapshot</Button>
+                <Button kind={onLoadBaseline ? 'secondary' : 'primary'} onClick={() => snapRef.current?.click()}>Load from a .json copy</Button>
                 {base && <Button kind="subtle" onClick={removeBase}>Remove last study</Button>}
-                <input ref={snapRef} type="file" accept=".json,application/json" className="rev-hidden-input" onChange={(e) => takeFile(e, async (f) => { try { applyBase(parseBaselineJson(await f.text(), f.name)); } catch (err) { fail(err, 'Failed to parse JSON snapshot.'); } })} />
+                <input ref={snapRef} type="file" accept=".json,application/json" className="rev-hidden-input" onChange={(e) => takeFile(e, async (f) => { try { applyBase(parseBaselineJson(await f.text(), f.name)); } catch (err) { fail(err, 'That file could not be read as an earlier study.'); } })} />
               </>}
             >
               {!encrypted && <p className="rev-delta-context">This study has no password, so the last study’s text kept inside it is not protected either.</p>}
               <div className="rev-meta-grid">
                 {META_FIELDS.map(([id, lbl, key, type, ph]) => (
-                  <InputField key={id} id={id} label={lbl} type={type === 'date' ? 'date' : undefined} buffered={type !== 'date'} rk="rev-meta" value={rev.meta[key]} placeholder={ph} onChange={(v) => handleMetaChange(key, v)} />
+                  <InputField key={id} id={id} label={lbl} type={type === 'date' ? 'date' : undefined} buffered={type !== 'date'} whole={key === 'facilitator'} rk="rev-meta" value={key === 'facilitator' ? lead.value : rev.meta[key]} placeholder={ph} onChange={(v) => handleMetaChange(key, v)} />
                 ))}
               </div>
+              {lead.shared !== undefined && <Button kind="subtle" onClick={() => onChange((latest) => takeSharedOnRevalidation(latest))}>Use “{lead.shared}” from Prep as facilitator</Button>}
             </Panel>
 
             {!diff ? (
-              <Empty title="No last study loaded yet" text={<>Load the previous <code>.hazw</code> study, or a JSON snapshot of it, to see what changed since and to put the changes in the report.</>} />
+              <Empty title="No last study loaded yet" text={<>Load the previous <code>.hazw</code> study to see what changed since and to put the changes in the report.</>} />
             ) : (
               <>
                 <div className="rev-kpi-grid">
                   {[
-                    ['Nodes', `+${diff.summary.nodesAdded} / ~${diff.summary.nodesModified} / -${diff.summary.nodesRemoved}`, `${diff.summary.nodesUnchanged} unchanged`, ''],
-                    ['Causes & Consequences', `+${diff.summary.rowsAdded} / ~${diff.summary.rowsModified} / -${diff.summary.rowsRemoved}`, `${diff.summary.rowsUnchanged} unchanged`, ''],
-                    ['Safeguards', `+${diff.summary.safeguardsAdded} / ~${diff.summary.safeguardsModified} / -${diff.summary.safeguardsRemoved}`, `${diff.summary.safeguardsUnchanged} unchanged`, ''],
+                    ['Nodes', `${diff.summary.nodesAdded} added, ${diff.summary.nodesModified} changed, ${diff.summary.nodesRemoved} removed`, `${diff.summary.nodesUnchanged} unchanged`, ''],
+                    ['Causes & Consequences', `${diff.summary.rowsAdded} added, ${diff.summary.rowsModified} changed, ${diff.summary.rowsRemoved} removed`, `${diff.summary.rowsUnchanged} unchanged`, ''],
+                    ['Safeguards', `${diff.summary.safeguardsAdded} added, ${diff.summary.safeguardsModified} changed, ${diff.summary.safeguardsRemoved} removed`, `${diff.summary.safeguardsUnchanged} unchanged`, ''],
                     ['Risk Rating Changes', String(diff.summary.riskRatingsChanged), `${diff.summary.riskIncreased} increased · ${diff.summary.riskDecreased} decreased`, diff.summary.riskIncreased > 0 ? ' is-warn' : ''],
-                    ['Recommendations', `${diff.summary.recommendationsOverdue} overdue`, `+${diff.summary.recommendationsAdded} added · ${diff.summary.recommendationsClosed} closed · ${diff.summary.recommendationsStillOpen} open`, diff.summary.recommendationsOverdue > 0 ? ' is-danger' : diff.summary.recommendationsClosed > 0 ? ' is-success' : ''],
+                    ['Recommendations', `${diff.summary.recommendationsOverdue} overdue`, `${diff.summary.recommendationsAdded} added · ${diff.summary.recommendationsClosed} closed · ${diff.summary.recommendationsStillOpen} open`, diff.summary.recommendationsOverdue > 0 ? ' is-danger' : diff.summary.recommendationsClosed > 0 ? ' is-success' : ''],
                   ].map(([lbl, val, sub, cls]) => (
                     <div key={lbl} className={`rev-kpi${cls}`}><span className="rev-kpi-label">{lbl}</span><span className="rev-kpi-value">{val}</span><span className="rev-kpi-sub">{sub}</span></div>
                   ))}
@@ -255,17 +260,17 @@ export function RevalidationScreen({
                 )}
 
                 <Panel
-                  title={`Revalidation Deltas (${totalVis})`}
-                  desc="Audit trail of every structural, safeguard, risk, and recommendation change."
+                  title={`Changes (${totalVis})`}
+                  desc="Every change to nodes, rows, safeguards, risk ratings and recommendations."
                   actions={<>
-                    <Button onClick={() => setShowMd((v) => !v)}>{showMd ? 'Hide Markdown Preview' : 'Preview Change Log'}</Button>
-                    <Button onClick={() => log && copyTxt(log.markdown, 'Revalidation Change Log')}>Copy Change Log</Button>
-                    <Button kind="primary" onClick={() => log && void exportMd(log.markdown)}>Export .md</Button>
+                    <Button onClick={() => setShowMd((v) => !v)}>{showMd ? 'Hide change log' : 'Show change log'}</Button>
+                    <Button onClick={() => log && copyTxt(log.markdown, 'the change log')}>Copy change log</Button>
+                    <Button kind="primary" onClick={() => log && void exportMd(log.markdown)}>Save change log (.md)</Button>
                   </>}
                 >
-                  {showMd && log && <pre className="rev-markdown-pre" aria-label="Revalidation Change Log Markdown">{log.markdown}</pre>}
+                  {showMd && log && <pre className="rev-markdown-pre" aria-label="Change log">{log.markdown}</pre>}
                   <div className="rev-toolbar">
-                    <div className="rev-filter-pills" role="group" aria-label="Filter deltas by category">
+                    <div className="rev-filter-pills" role="group" aria-label="Show one kind of change">
                       {([['all', 'All'], ['nodes', `Nodes (${diff.nodes.filter((n) => n.status !== 'unchanged').length})`], ['causes', `Rows (${listedRows})`], ['safeguards', `Safeguards (${diff.safeguards.length})`], ['risk', `Risk (${diff.riskChanges.length})`], ['recommendations', `Recommendations (${diff.recommendations.length})`]] as [DeltaFilter, string][]).map(([k, lbl]) => (
                         <Pill key={k} on={dFilter === k} onClick={() => setDFilter(k)} c={lbl} />
                       ))}
@@ -277,15 +282,15 @@ export function RevalidationScreen({
                         {diff.review.choices.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
                       </select>
                     )}
-                    <input type="search" className="rev-search" placeholder="Filter deltas…" value={dQuery} onChange={(e) => setDQuery(e.target.value)} />
+                    <input type="search" className="rev-search" placeholder="Search changes…" value={dQuery} onChange={(e) => setDQuery(e.target.value)} />
                   </div>
 
                   {totalVis === 0 ? (
-                    <Empty title="No matching deltas" text="Try clearing filters or search terms, or your current study matches the baseline cleanly." />
+                    <Empty title="No matching changes" text="Try clearing filters or search terms, or this study is the same as the last one." />
                   ) : (
                     <div className="rev-delta-list">
                       {vis.nodes.map((n, i) => {
-                        const sum = [n.addedDeviations.length && `+${n.addedDeviations.length} deviation(s)`, n.removedDeviations.length && `-${n.removedDeviations.length} deviation(s)`, ...nodeCauseParts(n)].filter(Boolean).join(' · ');
+                        const sum = [n.addedDeviations.length && `${n.addedDeviations.length} ${n.addedDeviations.length === 1 ? 'deviation' : 'deviations'} added`, n.removedDeviations.length && `${n.removedDeviations.length} ${n.removedDeviations.length === 1 ? 'deviation' : 'deviations'} removed`, ...nodeCauseParts(n)].filter(Boolean).join(' · ');
                         return (
                           <DeltaItem key={`node-${n.currentId ?? n.baselineId ?? i}`} badgeCls={n.status} badge={`NODE ${n.status.toUpperCase()}`} title={n.displayName} action={n.currentId && onJumpToNode ? <Button kind="subtle" onClick={() => onJumpToNode(n.currentId!)}>Open node</Button> : null}>
                             {n.fieldChanges.map((fc, fi) => <DiffPair key={fi} label={fc.field} before={fc.before || '(empty)'} after={fc.after || '(empty)'} />)}
@@ -327,17 +332,17 @@ export function RevalidationScreen({
         {tab === 'moc' && (
           <Panel
             title="Management of Change (MOC) Register"
-            desc="Import standard MOC exports (CSV, TSV, or .xlsx) or add records manually, and link each MOC to affected HAZOP nodes. Prep work in Study setup shows this same list."
+            desc="Load a MOC list from Excel or a .csv file, or add MOCs by hand, and link each to the HAZOP nodes it affects. Prep shows this same list."
             actions={<>
-              <Button onClick={() => mocRef.current?.click()}>Import CSV / TSV / XLSX</Button>
+              <Button onClick={() => mocRef.current?.click()}>Load MOC list</Button>
               <Button kind="primary" onClick={() => setMocDraft({ mocNumber: '', title: '', date: new Date().toISOString().slice(0, 10), affectedNodes: '', status: 'Open', summary: '', reviewer: '', linkedNodeIds: [] })}>+ Add MOC</Button>
               <input ref={mocRef} type="file" accept=".csv,.tsv,.txt,.xlsx,text/csv,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="rev-hidden-input" onChange={(e) => takeFile(e, async (f) => {
                 try {
                   const res = parseMocList(await f.arrayBuffer(), f.name);
                   if (!res.items.length) { setNotice({ kind: 'error', text: res.warnings[0] || `No MOC records found in "${f.name}".` }); return; }
                   const m = mergeImportedMocs({ ...rev, mocs: allMocs }, res.items); changeMocs((data) => mergeImportedMocs(data, res.items).data);
-                  info(`Imported ${f.name}: ${m.added} added, ${m.updated} updated.${res.warnings.length ? ` (${res.warnings.join('; ')})` : ''}`);
-                } catch (err) { fail(err, `Failed to import ${f.name}.`); }
+                  info(`Loaded ${f.name}: ${m.added} added, ${m.updated} updated.${res.warnings.length ? ` (${res.warnings.join('; ')})` : ''}`);
+                } catch (err) { fail(err, `${f.name} could not be loaded.`); }
               })} />
             </>}
           >
@@ -352,7 +357,7 @@ export function RevalidationScreen({
               <input type="search" className="rev-search" placeholder="Search MOC #, title, equipment, reviewer…" value={mocQ} onChange={(e) => setMocQ(e.target.value)} />
             </div>
             {mocs.length === 0 ? (
-              <Empty title={allMocs.length === 0 ? 'No MOC records yet' : 'No MOCs match your filter'} text="Import a CSV, TSV, or Excel (.xlsx) MOC list with columns such as MOC Number, Title, Date, Affected Nodes/Equipment, Status, Summary, and Reviewer." />
+              <Empty title={allMocs.length === 0 ? 'No MOC records yet' : 'No MOCs match your filter'} text="Load a MOC list (.xlsx, .csv or .tsv) with columns such as MOC Number, Title, Date, Affected Nodes/Equipment, Status, Summary, and Reviewer." />
             ) : (
               <div className="rev-table-wrap"><table className="rev-table">
                 <thead><tr><th>MOC #</th><th>Title &amp; Summary</th><th>Date</th><th>Status</th><th>Affected Equipment / Linked Nodes</th><th>Reviewer</th><th>Actions</th></tr></thead>
@@ -378,9 +383,9 @@ export function RevalidationScreen({
         )}
 
         {tab === 'moc' && (
-          <Panel title="Prior recommendations and incidents" desc="The same list as in Study setup, Prep work, where items are added, edited and filled from the last study.">
+          <Panel title="Prior recommendations and incidents" desc="The same list as in Prep, where items are added, edited and filled from the last study.">
             {priors.length === 0 ? (
-              <Empty title="None yet" text="Open Study setup, Prep work, to add them or fill them from the last study." />
+              <Empty title="None yet" text="Open Prep to add them or fill them from the last study." />
             ) : (
               <div className="rev-table-wrap"><table className="rev-table">
                 <thead><tr><th>Kind</th><th>No.</th><th>Item</th><th>Node</th><th>In the last study</th><th>Status</th></tr></thead>
@@ -401,23 +406,6 @@ export function RevalidationScreen({
           </Panel>
         )}
 
-        {tab === 'attachments' && (
-          <div className="rev-panel">
-            <ReportAppendicesManager
-              data={att}
-              onSave={saveAtt}
-              variant="full"
-              onNotice={setNotice}
-              headerNote={
-                <>
-                  <strong>Tip:</strong> Report Appendices can now be managed directly inside{' '}
-                  <strong>Report Builder</strong> (for both first-time PHAs and 5-year revalidations). Any changes made
-                  here stay synced automatically.
-                </>
-              }
-            />
-          </div>
-        )}
       </div>
 
       {mocDraft && (

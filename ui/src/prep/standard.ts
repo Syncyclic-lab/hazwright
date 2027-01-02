@@ -71,6 +71,12 @@ export function startFrom(own: string, hazop: string, lopa: string, numbers: Num
   return hazop && lopa ? { hazop, lopa, numbers } : null;
 }
 
+/** The file name to suggest for a study with this name, without the characters Windows does not allow. */
+export function studyFileName(name: string): string {
+  const safe = name.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').replace(/[. ]+$/, '').trim();
+  return `${safe || 'New study'}.hazw`;
+}
+
 /** How a setup file writes LOPA numbers. One that does not say means probabilities. */
 export function numbersIn(setup: string): Numbers {
   try {

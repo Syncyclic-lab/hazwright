@@ -9,10 +9,11 @@ import { BARRIER_TYPE_LABELS, EFFECTIVENESS_COLORS, EFFECTIVENESS_LABELS, bowtie
 import { CHECKLISTS_ID, QUESTION_PRIORITY_LABELS, QUESTION_STATUS_LABELS, checklistsOf, type ChecklistQuestion } from '../checklists/checklists';
 import { shares, type Column } from '../study/columns';
 import { causeSideColumns, layout, ownText, setupOf as hazopOf, stageOf, valueKey } from '../study/hazop';
-import { asChance, causeOf, formatNumber, KEY, layerInput, notCounted, rowsOf, scientific, setupOf as lopaOf, shortAnswer, silFor, sumOf, summarize, times } from '../study/lopa';
+import { asChance, causeOf, formatNumber, frequencyWords, KEY, layerInput, notCounted, rowsOf, setupOf as lopaOf, shortAnswer, silFor, sumOf, summarize, times, written } from '../study/lopa';
 import { METHOD_CODE_LABELS, cellDisplayText, computeRpn, methodologiesOf, resolveRiskStage, rpnBand, type MethodColumn, type RiskAssessment } from '../worksheets/methodologies';
 import { buildIndex, causeCountLabel, consequenceLetter, linkedItems, type Entries, type Entry, type Index, type ItemKind } from '../study/model';
 import { pidStudioOf } from '../pid/pid-studio';
+import { coverDetailsOf } from '../study/study-details';
 import { detailsOf, fill, nodeKey, reportOf, wordsFor, type ReportSetup, type Section } from '../study/report';
 import { mocsOf, PRIOR_KIND_NAMES, PRIOR_STATUS_NAMES, priorItemsOf } from '../study/prior';
 import { attachmentsOf, formatAttachmentsForReport, revalidationOf } from './revalidation';
@@ -22,7 +23,11 @@ import { chipText, matrixOf, rankAt, ratingOf, type Level, type Matrix, type Ris
 import { buildAttendanceMatrix, PARKING_LOT_CATEGORY_LABELS, sessionsOf } from '../study/session-log';
 import { filledCauseGroups } from '../study/study-walk';
 import { pidImageKey, pidPagesOf } from './pid-pages';
+import { DATA_DRIVEN_KINDS, sectionWords, settledReport } from './section-state';
 import { buildSceRegister } from '../worksheets/tag-catalog';
+import { methodActionsOf } from '../worksheets/method-actions';
+import { CHANGED_SINCE, changedSince, decisionLabel, savedSigners } from '../study/sign-off';
+import { placedRecommendations, placeOf, REC_KEY } from '../study/recommendations';
 import { formatIndependenceJustification } from '../study/tags';
 
 export type { Block, Cell, PageOrientation, Row, Run } from './report-blocks';
@@ -36,6 +41,31 @@ export type CauseRows = { cause: Entry; text: string; ref: string; subs: SubRow[
 export type DeviationRows = { deviation: Entry; number: number; causes: CauseRows[] };
 export type NodeRows = { node: Entry; number: number; deviations: DeviationRows[] };
 
+/** `causes` are the SCENARIO ids that link it. */
+export type StudyItem = {
+  ref: string; item: Entry; causes: string[];
+  /** Where it belongs when no cause says so: "Study-level", a node, or a Methods sheet. */
+  place?: string;
+  /** The node it was put on, when it was put on one. */
+  nodeId?: string;
+  /** Its own risk ratings, for an action on a Methods sheet. */
+  rated?: Pick<Entry, 'values'>;
+};
+
+/** The worst rank at one stage among the rows that raised an item. */
+export function worstRank({ entries, matrix }: Pick<Study, 'entries' | 'matrix'>, it: StudyItem, stageId: string | undefined): RiskLevel | undefined {
+  if (!stageId) return undefined;
+  let best: RiskLevel | undefined, bestAt = -1;
+  for (const row of it.rated ? [it.rated] : it.causes.map((id) => entries.get(id))) {
+    const risk = row && ratingOf(matrix, row, stageId).worst?.risk, at = risk ? matrix.risks.findIndex((r) => r.id === risk.id) : -1;
+    if (at > bestAt) { bestAt = at; best = risk; }
+  }
+  return best;
+}
+
+/** What stands for an item's causes: their numbers, or where it belongs. */
+export const placeText = (study: Pick<Study, 'refs'>, it: StudyItem): string => it.causes.map((id) => study.refs.get(id)).filter(Boolean).join(', ') || (it.place ?? '');
+
 export type Study = {
   entries: Entries; index: Index; report: ReportSetup; matrix: Matrix; words: Record<string, string>;
   /** The day the report is made, as the caller wrote it. */
@@ -44,8 +74,8 @@ export type Study = {
   nodes: NodeRows[];
   /** Number of every cause (1.1.1) and every scenario (1.1.1, or 1.1.1a / 1.1.1b when its cause has several). */
   refs: Map<string, string>;
-  /** Each safeguard and recommendation once; `causes` are the SCENARIO ids that link it. */
-  items: Map<string, { ref: string; item: Entry; causes: string[] }>;
+  /** Each safeguard and recommendation once. */
+  items: Map<string, StudyItem>;
   sheets: ReturnType<typeof summarize>;
   /** Every scenario (consequence) in the report, in worksheet order. */
   scenarios: Entry[];
@@ -64,7 +94,7 @@ export function columnText(col: Column, cause: Entry, scenario: Entry, causeSide
 }
 
 export function read(entries: Entries, studyTitle: string, today: string): Study {
-  const index = buildIndex(entries), report = reportOf(entries), details = detailsOf(entries), matrix = matrixOf(entries);
+  const index = buildIndex(entries), report = settledReport(reportOf(entries), entries, index), details = detailsOf(entries), matrix = matrixOf(entries);
   const refs = new Map<string, string>(), items: Study['items'] = new Map(), scenarios: Entry[] = [];
   let sg = 0, rec = 0, causeCount = 0;
   const nodes: NodeRows[] = [];
@@ -97,19 +127,29 @@ export function read(entries: Entries, studyTitle: string, today: string): Study
     });
     nodes.push({ node, number, deviations });
   });
+  // Numbered as the register numbers them: see buildRegisters.
+  for (const item of placedRecommendations(index)) {
+    const at = placeOf(entries, index, item), source = item.values[REC_KEY.source], known = items.get(item.id);
+    if (details[nodeKey(at.nodeId)] === 'out') continue;
+    const place = source ? `${at.label} (${source})` : at.label;
+    if (known) known.place = place;
+    else items.set(item.id, { ref: `R${++rec}`, item, causes: [], place, ...(at.nodeId ? { nodeId: at.nodeId } : {}) });
+  }
+  for (const a of methodActionsOf(entries)) items.set(a.item.id, { ref: `R${++rec}`, item: a.item, causes: [], place: `${a.source}, ${a.groupName}`, rated: a.rated });
   const causeSide = new Set(causeSideColumns(layout(hazopOf(entries), matrix.stages)).map((c) => c.id));
-  return { entries, index, report, matrix, words: wordsFor(details, studyTitle, today), today, nodes, refs, items, sheets: summarize(entries, index), scenarios, causeCount, causeSide };
+  return { entries, index, report, matrix, words: wordsFor(coverDetailsOf(entries), studyTitle, today), today, nodes, refs, items, sheets: summarize(entries, index), scenarios, causeCount, causeSide };
 }
 
 /** "2 causes, 3 consequences" for the whole report. */
 export const studyCountLabel = (study: Pick<Study, 'causeCount' | 'scenarios'>): string => causeCountLabel(study.causeCount, study.scenarios.length);
 
 function cover({ words }: Study, section: Section): Block {
-  const facts: [string, string][] = [['Client', words.client!], ['Site or unit', words.site!], ['Project number', words.project!], ['Revision', words.revision!], ['Date', words.date!], ['Facilitator', words.facilitator!], ['Scribe', words.scribe!], ['Team', words.team!]];
+  const facts: [string, string][] = [['Client', words.client!], ['Site or unit', words.site!], ['Facility', words.facility!], ['Project number', words.project!], ['Revision', words.revision!], ['Date', words.date!], ['Facilitator', words.facilitator!], ['Scribe', words.scribe!], ['Team', words.team!]];
   return { type: 'cover', kicker: fill(section.title, words), title: words.title!, subtitle: words.subtitle!, facts: facts.filter(([, v]) => v), text: fill(section.text, words) };
 }
 
-function matrixBlocks({ matrix }: Study): Block[] {
+function matrixBlocks({ matrix, entries }: Study): Block[] {
+  const writing = lopaOf(entries);
   const down = [...(matrix.severityOnRows ? matrix.severities : matrix.likelihoods)].reverse(), across = matrix.severityOnRows ? matrix.likelihoods : matrix.severities;
   const rows: Row[] = down.map((r) => ({ cells: [cell(`${r.code}  ${r.name}`, { bold: true }), ...across.map((c) => { const rk = matrix.severityOnRows ? rankAt(matrix, c.id, r.id) : rankAt(matrix, r.id, c.id); return rk ? filled(rk.color, rk.name) : cell(''); })] }));
   const sh = 1 / (across.length + 1.4);
@@ -118,10 +158,11 @@ function matrixBlocks({ matrix }: Study): Block[] {
     return tbl(meant ? [0.08, 0.2, 0.72] : [0.08, 0.2], ['Code', head, ...(meant ? ['What it means'] : [])], levels.map((l) => ({ cells: [cell(l.code, { bold: true }), cell(l.name), ...(meant ? [cell(extra(l))] : [])] })));
   };
   return [
+    ...(matrix.examples ? [txt('What the levels mean is example wording. Change it in Study setup, Risk matrix.', { muted: true })] : []),
     tbl([sh * 1.4, ...across.map(() => sh)], [matrix.severityOnRows ? 'Severity / Frequency' : 'Frequency / Severity', ...across.map((l) => `${l.code}  ${l.name}`)], rows),
     tbl([0.2, 0.8], ['Risk rank', 'What is required'], [...matrix.risks].reverse().map((r) => ({ cells: [filled(r.color, r.name, true), cell(r.action)] }))),
     scale(matrix.severities, (l) => [l.description, ...matrix.categories.map((c) => (l.byCategory[c.id] ? `${c.name}: ${l.byCategory[c.id]}` : ''))].filter(Boolean).join('\n'), 'Severity'),
-    scale(matrix.likelihoods, (l) => [l.description, l.perYear === null ? '' : `About ${l.perYear < 0.01 ? scientific(l.perYear) : formatNumber(l.perYear)} per year`].filter(Boolean).join('\n'), 'Frequency'),
+    scale(matrix.likelihoods, (l) => [l.description, l.perYear === null ? '' : `About ${frequencyWords(l.perYear, writing)}`].filter(Boolean).join('\n'), 'Frequency'),
   ];
 }
 
@@ -139,7 +180,7 @@ function summaryBlocks(study: Study): Block[] {
     ['Recommendations', rec],
     ['LOPA sheets', sheets.length],
   ];
-  if (sheets.length) facts.push(['LOPA sheets that meet their target', `${sheets.filter((s) => s.verdict.state === 'met').length} of ${sheets.length}`]);
+  if (sheets.length) facts.push(['LOPA sheets with target met', `${sheets.filter((s) => s.verdict.state === 'met').length} of ${sheets.length}`]);
   const stCounts = matrix.stages.map((st) => {
     const m = new Map<string, number>(); let un = 0;
     for (const sc of scenarios) { const id = ratingOf(matrix, sc, st.id).worst?.risk.id; if (id) m.set(id, (m.get(id) ?? 0) + 1); else un++; }
@@ -215,8 +256,8 @@ function hazopBlocks(study: Study): Block[] {
 
 function lopaBlocks({ entries, index, matrix, refs, sheets }: Study): Block[] {
   const setup = lopaOf(entries), factor = setup.numbers === 'factor';
-  const perYear = (v: number | null) => (v === null || !Number.isFinite(v) ? '' : !factor ? `${scientific(v)} /yr` : v > 0 ? `1 in ${times(1 / v).slice(0, -1)} years` : '');
-  const credit = (pfd: number) => (!Number.isFinite(pfd) ? '' : !factor ? scientific(pfd) : pfd > 0 ? times(1 / pfd).slice(0, -1) : '');
+  const perYear = (v: number | null) => (v === null || !Number.isFinite(v) ? '' : !factor ? `${formatNumber(v, setup.looks)} /yr` : v > 0 ? `1 in ${times(1 / v).slice(0, -1)} years` : '');
+  const credit = (pfd: number) => (!Number.isFinite(pfd) ? '' : !factor ? formatNumber(pfd, setup.looks) : pfd > 0 ? times(1 / pfd).slice(0, -1) : '');
   const sevMap = new Map(matrix.severities.map((s) => [s.id, s])), extra = setup.columns.filter((c) => !c.hidden), out: Block[] = [];
 
   sheets.forEach(({ sheet, input, verdict, independenceWarnings }, i) => {
@@ -232,7 +273,7 @@ function lopaBlocks({ entries, index, matrix, refs, sheets }: Study): Block[] {
             ? `Gap: ${times(verdict.factor)} more risk reduction needed (${silFor(verdict.factor)}). Mitigated frequency ${perYear(verdict.mitigated)}.`
             : `Not finished: ${verdict.reason}.`;
     out.push(hdg(2, `LOPA ${i + 1}: ${sheet.text}`), tbl([0.22, 0.58], undefined, facts.filter(([, v]) => v).map(([n, v]) => ({ cells: [cell(n, { bold: true }), cell(v)] }))));
-    if (setup.showModifiers && mods.length) out.push(tbl([0.62, 0.18], [setup.names.modifiers, 'Chance'], mods.map((m) => ({ cells: [cell(m.text), cell(m.values[KEY.chance] ?? '')] }))));
+    if (setup.showModifiers && mods.length) out.push(tbl([0.62, 0.18], [setup.names.modifiers, factor ? 'Reduction factor' : 'Chance'], mods.map((m) => ({ cells: [cell(m.text), cell(written(m.values[KEY.chance] ?? '', setup))] }))));
     out.push(
       layers.length
         ? tbl([0.34, 0.14, 0.32, 0.2], [setup.names.layers, factor ? 'Risk reduction factor' : 'PFD', 'Checks passed', 'Counted'], layers.map((l) => { const g = layerInput(l, setup), why = notCounted(g, setup), pfd = asChance(g.pfd); return { cells: [cell(l.text), cell(pfd === null ? g.pfd : credit(pfd)), cell(setup.checks.filter((c) => g.passed.includes(c.id)).map((c) => c.name).join(', ')), why ? cell(why, { muted: true }) : cell('Yes')] }; }))
@@ -252,23 +293,17 @@ function lopaBlocks({ entries, index, matrix, refs, sheets }: Study): Block[] {
   return out;
 }
 
-function register({ entries, matrix, refs, items }: Study, letter: 'S' | 'R'): Block[] {
+function register(study: Study, letter: 'S' | 'R'): Block[] {
+  const { matrix, items } = study;
   const mine = [...items.values()].filter((i) => i.ref.startsWith(letter)), word = letter === 'R' ? 'Recommendation' : 'Safeguard';
   if (!mine.length) return [txt(`No ${word.toLowerCase()}s were recorded.`, { muted: true })];
-  const stage = matrix.stages[0]?.id ?? '', rankIdx = new Map(matrix.risks.map((r, i) => [r.id, i]));
-  const worst = (causes: string[]): RiskLevel | undefined => {
-    if (!stage) return undefined;
-    let best: RiskLevel | undefined, bestIdx = -1;
-    for (const id of causes) { const r = ratingOf(matrix, entries.get(id)!, stage).worst?.risk; if (r && (rankIdx.get(r.id) ?? -1) > bestIdx) { bestIdx = rankIdx.get(r.id)!; best = r; } }
-    return best;
-  };
   return [tbl(
     letter === 'R' ? [0.06, 0.36, 0.13, 0.11, 0.13, 0.11, 0.1] : [0.06, 0.7, 0.24],
     ['No.', word, 'For scenarios', ...(letter === 'R' ? ['Highest risk', 'Owner', 'Due', 'Status'] : [])],
-    mine.map(({ ref, item, causes }) => {
-      const cells = [cell(ref, { bold: true }), cell(item.text), cell(causes.map((id) => refs.get(id)).join(', '))];
+    mine.map((it) => {
+      const { ref, item } = it, cells = [cell(ref, { bold: true }), cell(item.text), cell(placeText(study, it))];
       if (letter === 'R') {
-        const rk = worst(causes);
+        const rk = worstRank(study, it, matrix.stages[0]?.id);
         cells.push(
           rk ? filled(rk.color, rk.name) : cell(''),
           cell(readTrackingField(item.values, 'owner').trim()),
@@ -281,9 +316,21 @@ function register({ entries, matrix, refs, items }: Study, letter: 'S' | 'R'): B
   )];
 }
 
-function signoff({ words }: Study): Block[] {
-  const named = words.team!.split('\n').filter(Boolean);
-  return [tbl([0.34, 0.24, 0.28, 0.14], ['Name', 'Role', 'Signature', 'Date'], [...named, ...Array<string>(Math.max(2, 6 - named.length)).fill('')].map((n) => ({ cells: [cell(n || ' '), cell(''), cell(''), cell('')] })))];
+function signoff({ words, entries }: Study): Block[] {
+  const signers = savedSigners(entries);
+  if (signers.length) {
+    return [tbl([0.2, 0.18, 0.28, 0.22, 0.12], ['Name', 'Role', 'Decision', 'Signature', 'Date'], signers.map((s) => {
+      const decision: Run[] = s.decision === 'notYet' ? [] : [{ text: decisionLabel(s.decision), bold: true }];
+      if (changedSince(entries, s)) decision.push({ text: `${CHANGED_SINCE}.` });
+      if (s.comment.trim()) decision.push({ text: s.comment.trim() });
+      return { minLines: 3, cells: [cell(s.name || ' '), cell(s.role), { runs: decision }, cell(''), cell(s.date)] };
+    }))];
+  }
+  const team = words.team!.split('\n').filter(Boolean);
+  const leads = (names: string, role: string) => names.split(';').map((n) => n.trim()).filter((n) => n && !team.some((line) => line.toLowerCase().includes(n.toLowerCase()))).map((n): [string, string] => [n, role]);
+  const named: [string, string][] = [...leads(words.facilitator!, 'Facilitator'), ...leads(words.scribe!, 'Scribe'), ...team.map((n): [string, string] => [n, ''])];
+  const blank = Array.from({ length: Math.max(2, 6 - named.length) }, (): [string, string] => ['', '']);
+  return [tbl([0.34, 0.24, 0.28, 0.14], ['Name', 'Role', 'Signature', 'Date'], [...named, ...blank].map(([n, role]) => ({ cells: [cell(n || ' '), cell(role), cell(''), cell('')] })))];
 }
 
 const BODY: Partial<Record<Section['kind'], (s: Study, hasBody: boolean, rawHasKind: boolean, section: Section) => Block[]>> = {
@@ -305,21 +352,18 @@ const BODY: Partial<Record<Section['kind'], (s: Study, hasBody: boolean, rawHasK
   bowties: (s) => bowtieBlocks(s.entries),
   methodologies: (s) => methodologyBlocks(s.entries),
 };
-const DATA_DRIVEN_KINDS = new Set<Section['kind']>([
-  'lopa', 'changes', 'attendance', 'parkinglot', 'moc', 'prior', 'sce', 'attachments', 'checklists', 'bowties', 'methodologies',
-]);
 const nodeLabels = (study: Study) => new Map(study.index.nodes.map((n, i) => [n.id, `Node ${i + 1}: ${n.text || `Node ${i + 1}`}`]));
 
 function attendanceBlocks(entries: Entries): Block[] {
   const log = sessionsOf(entries);
   if (!log.sessions.length) return [];
   const m = buildAttendanceMatrix(log, entries);
-  const out: Block[] = [txt(`${m.standard}  |  Required Disciplines Present: ${m.compliantNodes} of ${m.totalNodes}  |  Missing Disciplines: ${m.nonCompliantNodes}  |  Unreviewed: ${m.unreviewedNodes}  |  Required Disciplines: ${m.requiredDisciplines.length ? m.requiredDisciplines.join(', ') : 'None configured'}`, { muted: true })];
+  const out: Block[] = [txt(`${m.standard}  |  Required Disciplines Present: ${m.compliantNodes} of ${m.totalNodes}  |  Missing Disciplines: ${m.nonCompliantNodes}  |  Unreviewed: ${m.unreviewedNodes}  |  Required Disciplines: ${m.requiredDisciplines.length ? m.requiredDisciplines.join(', ') : 'None set'}`, { muted: true })];
   if (m.rows.length) {
     out.push(tbl([0.2, 0.2, 0.16, 0.28, 0.16], ['Node', 'Sessions Reviewed', 'Disciplines Covered', 'Qualified Attendees', 'Discipline Status'], m.rows.map((r) => ({
       cells: [
         cell(`Node ${r.nodeNumber}: ${r.nodeName}`, { bold: true }),
-        cell(r.sessions.length ? r.sessions.map((s) => `${s.label} (${s.date})`).join('; ') : 'Not stamped'),
+        cell(r.sessions.length ? r.sessions.map((s) => `${s.label} (${s.date})`).join('; ') : 'No session'),
         cell(r.disciplinesCovered.length ? r.disciplinesCovered.join(', ') : 'None'),
         cell(r.attendees.length ? r.attendees.map((a) => { const c = [a.discipline, a.qualifications].filter(Boolean).join(', '); return c ? `${a.name} (${c})` : a.name; }).join('; ') : '—'),
         r.compliant ? pill('#dcfce7', '#166534', 'Required disciplines present') : r.unreviewed ? cell('Unreviewed', { muted: true }) : pill('#fee2e2', '#991b1b', `Missing: ${r.missingRequiredDisciplines.join(', ')}`),
@@ -346,7 +390,7 @@ function parkingBlocks(study: Study): Block[] {
 function mocBlocks(study: Study): Block[] {
   const reval = revalidationOf(study.entries), mocs = mocsOf(study.entries);
   if (!mocs.length) return [];
-  const nm = nodeLabels(study), meta = [reval.meta.methodology && `Methodology: ${reval.meta.methodology}`, reval.meta.regulatoryBasis && `Basis: ${reval.meta.regulatoryBasis}`, reval.meta.baselineLabel && `Baseline: ${reval.meta.baselineLabel}`, reval.meta.revalidationDate && `Revalidation Date: ${reval.meta.revalidationDate}`].filter(Boolean).join('  |  ');
+  const nm = nodeLabels(study), meta = [reval.meta.methodology && `Method: ${reval.meta.methodology}`, reval.meta.regulatoryBasis && `Basis: ${reval.meta.regulatoryBasis}`, reval.meta.baselineLabel && `Last study: ${reval.meta.baselineLabel}`, reval.meta.revalidationDate && `Revalidation Date: ${reval.meta.revalidationDate}`].filter(Boolean).join('  |  ');
   return [
     ...(meta ? [txt(meta, { muted: true })] : []),
     tbl([0.12, 0.2, 0.1, 0.16, 0.1, 0.1, 0.22], ['MOC #', 'Title', 'Date', 'Affected Nodes', 'Status', 'Reviewer', 'Summary'], mocs.map((m) => {
@@ -367,6 +411,7 @@ export function priorBlocks(study: Study): Block[] {
 
 function sceBlocks(study: Study, allowed: boolean): Block[] {
   if (!allowed || !study.nodes.length) return [];
+  const { looks } = lopaOf(study.entries);
   const inc = new Set(study.nodes.map((n) => n.node.id));
   const rows = buildSceRegister(study.entries, study.index).map((e) => ({ ...e, nodes: e.nodes.filter((n) => inc.has(n.nodeId)) })).filter((e) => e.nodes.length > 0 || e.lopaLayers.length > 0);
   if (!rows.length) return [];
@@ -375,7 +420,7 @@ function sceBlocks(study: Study, allowed: boolean): Block[] {
     tbl([0.12, 0.14, 0.16, 0.08, 0.1, 0.1, 0.3], ['Tag', 'Category', 'Nodes', 'SG / IPL', 'Lowest PFD', 'Max RRF / SIL', 'Suggested Performance Standard'], rows.map((sce) => {
       const tr: Run[] = [{ text: sce.tag, bold: true }, ...(sce.inPid ? [{ text: 'P&ID tagged', muted: true }] : []), ...(sce.warningCount > 0 ? [{ text: `${sce.warningCount} independence warning${sce.warningCount === 1 ? '' : 's'}`, color: '#991b1b', bold: true }] : [])];
       const rs = [sce.maxRrf !== null ? times(sce.maxRrf) : '', sce.silBand ?? ''].filter(Boolean).join(' · ');
-      return { cells: [{ runs: tr }, cell(sce.category), cell(sce.nodes.map((n) => `N-${n.nodeNumber}: ${n.nodeName}`).join('; ') || '—'), cell(`${sce.safeguardCount} / ${sce.lopaIplCount}`), cell(sce.lowestPfd !== null ? scientific(sce.lowestPfd) : '—'), cell(rs || '—'), cell(sce.performanceStandard)] };
+      return { cells: [{ runs: tr }, cell(sce.category), cell(sce.nodes.map((n) => `N-${n.nodeNumber}: ${n.nodeName}`).join('; ') || '—'), cell(`${sce.safeguardCount} / ${sce.lopaIplCount}`), cell(sce.lowestPfd !== null ? formatNumber(sce.lowestPfd, looks) : '—'), cell(rs || '—'), cell(sce.performanceStandard)] };
     })),
   ];
 }
@@ -438,7 +483,7 @@ function bowtieBlocks(entries: Entries): Block[] {
     const def = (el: { title: string; description: string }, fb: string): Run[] => [{ text: el.title || fb, bold: true }, ...(el.description.trim() ? [{ text: el.description.trim(), muted: true }] : [])];
     out.push(
       hdg(2, d.name || 'Untitled Bowtie'),
-      tbl([0.22, 0.78], ['Bowtie Element', 'Definition'], [{ cells: [pill('#fef3c7', '#92400e', 'Hazard'), { runs: def(d.hazard, 'Process Hazard') }] }, { cells: [pill('#fee2e2', '#991b1b', 'Top Event'), { runs: def(d.topEvent, 'Top Event') }] }]),
+      tbl([0.22, 0.78], ['Bowtie Element', 'Definition'], [{ cells: [pill('#fef3c7', '#92400e', 'Hazard'), { runs: def(d.hazard, 'Not filled in') }] }, { cells: [pill('#fee2e2', '#991b1b', 'Top Event'), { runs: def(d.topEvent, 'Not filled in') }] }]),
       sideTable(d.threats, 'No threats recorded for this Bowtie diagram.', 'No preventive barriers', ['Threat', 'Frequency', 'Preventive Barrier', 'Type', 'Effectiveness', 'Degradation Factors & Controls'], (t) => cell(t.frequency ?? '')),
       sideTable(d.consequences, 'No consequences recorded for this Bowtie diagram.', 'No mitigative barriers', ['Consequence', 'Severity', 'Mitigative Barrier', 'Type', 'Effectiveness', 'Degradation Factors & Controls'], (c) => (c.severity && c.riskColor ? filled(c.riskColor, c.severity, true) : cell(c.severity ?? ''))),
     );
@@ -553,8 +598,8 @@ function pidBlocks(study: Study, section: Section, orient: PageOrientation): Blo
         section.pidMarkedOnly && studio.documents.some((d) => !section.pidDocId || d.id === section.pidDocId)
           ? 'No P&ID page carries a visible mark or pin yet.'
           : section.pidDocId
-          ? 'The selected P&ID drawing could not be found in P&ID Studio.'
-          : 'No P&ID drawings are uploaded in P&ID Studio yet. Open P&ID Studio to attach and highlight drawings.',
+          ? 'The selected P&ID drawing could not be found on the P&ID screen.'
+          : 'No P&ID drawings are uploaded yet. Open P&ID to attach and highlight drawings.',
         { muted: true },
       ),
     ];
@@ -641,7 +686,7 @@ export function blocksOf(entries: Entries, studyTitle: string, today: string): B
       blocks.push(...pidBlocks(study, s, orient));
       continue;
     }
-    const text = fill(s.text, study.words);
+    const text = fill(sectionWords(s, entries), study.words);
     if (s.kind === 'text' && !text) continue;
     const body = BODY[s.kind]?.(study, hasBody, rawKinds.has(s.kind), s) ?? [];
     if (DATA_DRIVEN_KINDS.has(s.kind) && !body.length && !text) continue;

@@ -79,6 +79,11 @@ const click = async (xpath) => {
   await pause();
 };
 const button = (name) => click(`//button[normalize-space()="${name}"]`);
+/** Picks a format from the report's Export menu. */
+const exportAs = async (format) => {
+  await click('//header[@aria-label="Report exports and status"]//button[starts-with(normalize-space(), "Export")]');
+  await click(`//button[@role="menuitem" and starts-with(normalize-space(), "${format}")]`);
+};
 /** Waits until the pages shown are the ones for the latest change, and drawn. */
 const drawn = async () => {
   await pause();
@@ -160,7 +165,7 @@ try {
   // The whole report, before anything is left out of it.
   const full = join(folder, 'full.pdf');
   await answerSaveBox(full);
-  await button('Export PDF');
+  await exportAs('PDF');
   await driver.wait(() => existsSync(full), 30000, 'the PDF is written');
   await pause();
   for (const words of ['Drum overfills', 'LOPA 1:', 'LSHH-103 trip', 'Risk matrix']) {
@@ -174,10 +179,10 @@ try {
   await drawn();
   await shot('report-columns');
 
-  // Export PDF writes the report where the save box says.
+  // Export, PDF writes the report where the save box says.
   const pdf = join(folder, 'report.pdf');
   await answerSaveBox(pdf);
-  await button('Export PDF');
+  await exportAs('PDF');
   await driver.wait(() => existsSync(pdf), 30000, 'the PDF is written');
   await pause();
   const printed = textOf(pdf);
@@ -197,10 +202,11 @@ try {
   assert.ok(times(printed) < times(textOf(full)), 'the column left out is not printed');
   if (shots) execFileSync('pdftoppm', ['-r', '60', '-png', pdf, join(shots, 'pdf')]);
 
-  // Export study file writes one file that opens with the same report.
+  // File, Export study file writes one file that opens with the same report.
   const copy = join(folder, 'export.hazw');
   await answerSaveBox(copy);
-  await button('Export study file');
+  await click('//header//button[starts-with(normalize-space(), "File")]');
+  await click('//*[normalize-space(text())="Export study file"]');
   await driver.wait(() => existsSync(copy), 10000, 'the study is exported');
   await driver.quit();
   await start(copy);

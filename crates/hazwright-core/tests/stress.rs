@@ -271,7 +271,14 @@ fn a_long_meeting_of_5000_entries() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("meeting.hazw");
     let mut study = Study::create(&path, "Meeting").unwrap();
-    study.apply(Action::AddNode { name: "N".into(), intent: "".into(), deviations: vec!["D".into()] }).unwrap();
+    study
+        .apply(Action::AddNode {
+            name: "N".into(),
+            intent: "".into(),
+            deviations: vec!["D".into()],
+            values: Default::default(),
+        })
+        .unwrap();
     let deviation = state(&study).values().find(|r| r.kind == Kind::Deviation).unwrap().id.clone();
     let mut times = Vec::new();
     let mut scenario = String::new();
@@ -392,7 +399,12 @@ fn random_action(state: &State, rng: &mut Rng) -> Action {
     let text = WORDS[rng.below(WORDS.len())].to_string();
     let kind = if rng.below(3) == 0 { Kind::Recommendation } else { Kind::Safeguard };
     match rng.below(14) {
-        0 => Action::AddNode { name: text, intent: "".into(), deviations: vec!["a".into(), "b".into()] },
+        0 => Action::AddNode {
+            name: text,
+            intent: "".into(),
+            deviations: vec!["a".into(), "b".into()],
+            values: Default::default(),
+        },
         1 => Action::AddDeviation { node: pick(state, rng, Kind::Node), name: text },
         2 | 3 => {
             let after = (rng.below(2) == 0).then(|| pick(state, rng, Kind::Scenario));
@@ -482,7 +494,14 @@ fn changing_capitals_in_one_place_only() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("case.hazw");
     let mut study = Study::create(&path, "x").unwrap();
-    study.apply(Action::AddNode { name: "N".into(), intent: "".into(), deviations: vec!["D".into()] }).unwrap();
+    study
+        .apply(Action::AddNode {
+            name: "N".into(),
+            intent: "".into(),
+            deviations: vec!["D".into()],
+            values: Default::default(),
+        })
+        .unwrap();
     let deviation = state(&study).values().find(|r| r.kind == Kind::Deviation).unwrap().id.clone();
     for cause in ["one", "two"] {
         let patch = study
@@ -679,7 +698,12 @@ fn damaged_files_are_refused_and_never_crash_the_program() {
             let mut study = Study::open(&path).map_err(|e| format!("refused: {e}"))?;
             let opened = study.load().map_err(|e| format!("opened, then failed to load: {e}"))?;
             let records: State = opened.records.into_iter().map(|r| (r.id.clone(), r)).collect();
-            let saved = study.apply(Action::AddNode { name: "x".into(), intent: "".into(), deviations: vec![] });
+            let saved = study.apply(Action::AddNode {
+                name: "x".into(),
+                intent: "".into(),
+                deviations: vec![],
+                values: Default::default(),
+            });
             Ok::<_, String>(match (records == expected, saved) {
                 (true, Ok(_)) => "opened complete".to_string(),
                 (false, Ok(_)) => "OPENED WITH WRONG OR MISSING DATA, no warning".to_string(),
@@ -725,7 +749,14 @@ fn saving_when_the_disk_is_full() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("full.hazw");
     let mut study = Study::create(&path, "x").unwrap();
-    study.apply(Action::AddNode { name: "N".into(), intent: "".into(), deviations: vec!["D".into()] }).unwrap();
+    study
+        .apply(Action::AddNode {
+            name: "N".into(),
+            intent: "".into(),
+            deviations: vec!["D".into()],
+            values: Default::default(),
+        })
+        .unwrap();
     let deviation = state(&study).values().find(|r| r.kind == Kind::Deviation).unwrap().id.clone();
     let mut saved = 0;
     let error = loop {
@@ -761,7 +792,14 @@ fn what_a_saved_copy_carries() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("a.hazw");
     let mut study = Study::create(&path, "x").unwrap();
-    study.apply(Action::AddNode { name: "SECRET first draft".into(), intent: "".into(), deviations: vec![] }).unwrap();
+    study
+        .apply(Action::AddNode {
+            name: "SECRET first draft".into(),
+            intent: "".into(),
+            deviations: vec![],
+            values: Default::default(),
+        })
+        .unwrap();
     let node = state(&study).values().next().unwrap().id.clone();
     study.apply(Action::Delete { id: node }).unwrap();
     let copy = folder.path().join("b.hazw");

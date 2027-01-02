@@ -1,16 +1,16 @@
 .session-popover,.session-popover-body,.session-create-form,.session-create-form label,.session-attendee-list,.session-attendee-main,.session-add-attendee,.session-empty,.daily-wrapup-dialog,.wrapup-body,.wrapup-list,.psi-drawer,.psi-quick-add,.psi-filters,.psi-list,.psi-item{display:flex;flex-direction:column}
 .session-stamp-bar,.wrapup-head,.wrapup-toolbar,.wrapup-foot{display:flex;align-items:center;justify-content:space-between}
-.session-stamp-left,.session-stamp-actions,.session-switcher,.session-add-foot,.wrapup-head-controls,.wrapup-export-btns{display:flex;align-items:center;gap:4px}
+.session-stamp-left,.session-switcher,.session-add-foot,.wrapup-head-controls,.wrapup-export-btns{display:flex;align-items:center;gap:4px}
 .session-osha-strip,.session-attendee-row,.wrapup-tabs,.wrapup-kpi,.wrapup-pre,.psi-node-chip,.psi-item{border:1px solid var(--hw-stroke);border-radius:var(--hw-radius)}
 .session-popover-sub,.wrapup-subtitle,.session-hint,.session-attendee-meta,.wrapup-empty,.wrapup-muted,.psi-item-detail{font-size:12px;color:var(--hw-ink-2)}
 .session-stamp-bar{position:relative;flex-shrink:0;gap:8px;min-height:36px;padding:2px 16px;background:var(--hw-surface-2);border-bottom:1px solid var(--hw-stroke);font-size:13px}
-.session-stamp-left,.session-stamp-actions{min-width:0}
+.session-stamp-left{min-width:0}
 .session-pill{display:inline-flex;align-items:center;gap:4px;min-height:26px;padding:2px 8px;border-radius:999px;font-size:12px;white-space:nowrap;&.active{border-color:var(--hw-success);background:var(--hw-success-tint);color:var(--hw-success)}&.idle{color:var(--hw-ink-2)}}
 .session-dot{width:8px;height:8px;border-radius:50%;background:var(--hw-success);flex:none}
 .session-osha-warn{min-height:24px;padding:2px 8px;border-radius:999px;border-color:var(--hw-warn);background:var(--hw-warn-tint);color:var(--hw-warn);font-size:12px;font-weight:600;white-space:nowrap}
-.session-start-btn,.session-action-btn{min-height:26px;padding:0 8px;font-size:12px}
-.session-action-btn{display:inline-flex;align-items:center;gap:4px;&.has-psi{color:var(--hw-warn);font-weight:600}}
-.session-count-badge{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:var(--hw-selected);color:var(--hw-accent);font-size:11px;font-weight:600;&.warn{background:var(--hw-warn-tint);color:var(--hw-warn)}}
+// As wide for both of its names, so that the buttons after it do not move.
+.session-start-btn{min-width:100px}
+.session-start-box{position:fixed;left:16px;bottom:32px;z-index:40;.session-popover{position:static}}
 .session-popover{position:absolute;top:calc(100% + 4px);left:16px;z-index:40;width:min(580px,calc(100vw - 32px));max-height:75vh;border-radius:var(--hw-radius-lg);background:var(--hw-surface);box-shadow:var(--hw-shadow-flyout);overflow:hidden}
 .session-popover-head,.psi-drawer-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:12px;border-bottom:1px solid var(--hw-stroke);background:var(--hw-surface-2)}
 .session-popover-head{padding-bottom:8px;h3{font-size:14px}}
@@ -20,13 +20,15 @@
 .session-create-form label{gap:2px;font-size:12px;color:var(--hw-ink-2)}
 .session-form-row,.session-add-grid{display:grid;grid-template-columns:1fr 1fr;gap:4px}
 .session-form-row{gap:8px}
+.session-who{display:flex;flex-direction:column;gap:4px;max-height:30vh;overflow-y:auto;.session-who-head{font-size:12px;color:var(--hw-ink-2)}.tick{flex-direction:row;align-items:center;gap:6px;min-height:24px;font-size:13px;color:var(--hw-ink)}small{color:var(--hw-ink-2)}}
+.session-no-team{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--hw-ink-2)}
 .session-form-actions{display:flex;justify-content:flex-end;gap:4px}
 .session-switcher,.session-add-foot{select,input{flex:1;min-width:0}}
 .session-osha-strip{display:flex;align-items:center;flex-wrap:wrap;gap:4px;padding:4px 8px;background:var(--hw-surface-2);font-size:12px}
 .session-osha-label,.psi-owner{color:var(--hw-ink-2)}
 .osha-chip{padding:1px 4px;border-radius:var(--hw-radius);font-weight:600;font-size:11px;&.ok{background:var(--hw-success-tint);color:var(--hw-success)}&.missing{background:var(--hw-warn-tint);color:var(--hw-warn)}}
 .session-attendee-list{gap:4px;max-height:240px;overflow-y:auto}
-.session-attendee-row{display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:4px;padding:4px 8px;background:var(--hw-surface)}
+.session-attendee-row{display:grid;grid-template-columns:1fr auto auto auto;align-items:center;gap:4px;padding:4px 8px;background:var(--hw-surface)}
 .session-attendee-main{gap:2px;min-width:0}
 .session-qual-input{min-height:24px;font-size:12px;padding:2px 4px}
 .session-add-attendee{gap:4px;padding-top:8px;border-top:1px solid var(--hw-stroke)}

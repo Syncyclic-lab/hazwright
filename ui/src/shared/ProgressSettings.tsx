@@ -8,7 +8,7 @@ import { Dialog } from './ui';
 /** The choice in a few words, for a closed settings card. */
 export function progressSummary(setup: HazopSetup): string {
   const measure = measureOf(setup);
-  return measure.by === 'column' ? `Rows answered in ${measure.column.name}` : measure.by === 'hidden' ? 'Hidden' : 'Deviations with a cause';
+  return measure.by === 'column' ? `Rows answered in ${measure.column.name}` : measure.by === 'hidden' ? 'Hidden' : 'Deviations done';
 }
 
 export function ProgressSettings({ setup, onChange }: { setup: HazopSetup; onChange: (rule: ProgressRule) => void }) {
@@ -33,7 +33,7 @@ export function ProgressSettings({ setup, onChange }: { setup: HazopSetup; onCha
           value={measure.by === 'column' ? `column:${measure.column.id}` : measure.by}
           onChange={(e) => pick(e.target.value)}
         >
-          <option value="causes">Deviations with a cause</option>
+          <option value="causes">Deviations done: every cause has a consequence written</option>
           {columns.map((c) => (
             <option key={c.id} value={`column:${c.id}`}>
               Rows answered in {c.name}

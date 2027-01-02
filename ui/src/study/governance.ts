@@ -7,7 +7,7 @@ export const GOVERNANCE_NAME = 'governance';
 export type ParkingCategory = 'question' | 'data-needed' | 'action' | 'follow-up';
 export type ParkingStatus = 'open' | 'resolved' | 'promoted';
 export const PARKING_CATEGORY_LABELS: Record<ParkingCategory, string> = { question: 'Question', 'data-needed': 'Data needed', action: 'Action', 'follow-up': 'Follow-up' };
-export const PARKING_STATUS_LABELS: Record<ParkingStatus, string> = { open: 'Open', resolved: 'Resolved', promoted: 'Promoted' };
+export const PARKING_STATUS_LABELS: Record<ParkingStatus, string> = { open: 'Open', resolved: 'Resolved', promoted: 'Recommendation made' };
 export const PARKING_CATEGORIES = Object.keys(PARKING_CATEGORY_LABELS) as ParkingCategory[];
 export const PARKING_STATUSES = Object.keys(PARKING_STATUS_LABELS) as ParkingStatus[];
 
@@ -129,7 +129,7 @@ export function applyGovernanceEdit(d: GovernanceData, e: GovernanceEdit): Gover
     case 'addParkingItem': return set({ parkingLot: [...d.parkingLot, { ...e.item }] });
     case 'updateParkingItem': return set({ parkingLot: mapId(d.parkingLot, e.id, (i) => patchOpt(i, e.patch as Record<string, unknown>, ['nodeId', 'deviationId', 'promotedItemId'])) });
     case 'removeParkingItem': return set({ parkingLot: rmId(d.parkingLot, e.id) });
-    case 'markPromoted': return set({ parkingLot: mapId(d.parkingLot, e.id, (i) => ({ ...i, status: 'promoted', resolution: e.resolution ?? (i.resolution || 'Promoted to recommendation'), ...(e.promotedItemId ? { promotedItemId: e.promotedItemId } : {}) })) });
+    case 'markPromoted': return set({ parkingLot: mapId(d.parkingLot, e.id, (i) => ({ ...i, status: 'promoted', resolution: e.resolution ?? (i.resolution || 'Recommendation made'), ...(e.promotedItemId ? { promotedItemId: e.promotedItemId } : {}) })) });
     case 'addMember': return set({ members: [...d.members, { ...e.member }] });
     case 'updateMember': return set({ members: mapId(d.members, e.id, (m) => ({ ...m, ...e.patch, id: m.id })) });
     case 'removeMember': return set({ members: rmId(d.members, e.id), sessions: d.sessions.map((s) => (s.attendeeIds.includes(e.id) ? { ...s, attendeeIds: s.attendeeIds.filter((x) => x !== e.id) } : s)) });
@@ -186,10 +186,4 @@ export function checklistSummary(d: GovernanceData): ChecklistSummary {
     for (const k of Object.keys(tot) as (keyof typeof tot)[]) tot[k] += c[k];
   }
   return { ...tot, percentComplete: pct(tot.answered, tot.total), byChecklist };
-}
-
-export function drawingByNode(d: GovernanceData): Map<string, Drawing[]> {
-  const m = new Map<string, Drawing[]>();
-  for (const drw of d.drawings) for (const id of new Set(drw.nodeIds)) { const xs = m.get(id); if (xs) xs.push(drw); else m.set(id, [drw]); }
-  return m;
 }

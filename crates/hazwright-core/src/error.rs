@@ -12,9 +12,9 @@ pub enum Error {
     TooNew,
     #[error("This study is open in another window or on another computer. Close it there first.")]
     InUse,
-    #[error("This study is encrypted. Enter its passphrase to open it.")]
+    #[error("This study is password protected. Enter its password to open it.")]
     PassphraseRequired,
-    #[error("That passphrase did not unlock this study.")]
+    #[error("That password did not unlock this study.")]
     WrongPassphrase,
     #[error("This study file is damaged. Open a backup or a saved copy instead.")]
     Damaged,
@@ -22,9 +22,9 @@ pub enum Error {
     ReadOnly,
     #[error("The disk may be full or disconnected. Free some space or reconnect it, then try again.")]
     Disk,
-    #[error("That entry no longer exists.")]
+    #[error("That item no longer exists. It may have been deleted.")]
     MissingRecord,
-    #[error("That change does not fit this kind of entry.")]
+    #[error("That change does not fit this kind of item.")]
     WrongKind,
     #[error("The risk matrix is locked. Unlock it first to change it.")]
     MatrixLocked,

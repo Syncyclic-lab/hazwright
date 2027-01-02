@@ -168,7 +168,7 @@ export function Import({ onDone, onCancel }: Props) {
                 <strong>Open-PHA:</strong> choose the .opha file.
               </li>
               <li>
-                <strong>PHA-Pro:</strong> choose a native .pha file directly (reads the risk matrix, nodes, deviations,
+                <strong>PHA-Pro:</strong> choose the .pha file itself (reads the risk matrix, nodes, deviations,
                 causes, consequences, safeguards, recommendations, ratings, and checklists), or import a PHA-Pro Word, Excel, CSV,
                 or XML export.
               </li>
@@ -414,7 +414,12 @@ export function Import({ onDone, onCancel }: Props) {
                           {[row.safeguards, row.recommendations, row.other].map((list, j) => (
                             <td key={j}>
                               {list.map((words, k) => (
-                                <div key={`${k}:${words}`}>{words}</div>
+                                <div key={`${k}:${words}`}>
+                                  {words}
+                                  {list === row.recommendations && row.recommendationTracking?.[k] && (
+                                    <small>{row.recommendationTracking[k]}</small>
+                                  )}
+                                </div>
                               ))}
                             </td>
                           ))}

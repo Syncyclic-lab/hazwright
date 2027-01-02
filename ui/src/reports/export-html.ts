@@ -2,11 +2,11 @@
 import { readTrackingField } from '../study/tracking';
 import { BARRIER_TYPE_LABELS, EFFECTIVENESS_COLORS, EFFECTIVENESS_LABELS, bowtiesOf, type BowtieDiagram } from '../worksheets/bowtie';
 import { CHECKLISTS_ID, QUESTION_PRIORITY_LABELS, QUESTION_STATUS_LABELS, checklistsOf, type ChecklistQuestion, type ChecklistsData } from '../checklists/checklists';
-import { asChance, causeOf, frequencyWords, KEY, layerInput, notCounted, rowsOf, scientific, setupOf as lopaOf, shortAnswer, silFor, sumOf, times, type LopaSetup } from '../study/lopa';
+import { asChance, causeOf, formatNumber, frequencyWords, KEY, layerInput, notCounted, rowsOf, setupOf as lopaOf, shortAnswer, silFor, sumOf, times, type LopaSetup } from '../study/lopa';
 import { METHOD_CODE_LABELS, cellDisplayText, computeRpn, methodologiesOf, resolveRiskStage, rpnBand, type RiskAssessment } from '../worksheets/methodologies';
 import { linkedItems, type Entries, type ItemKind } from '../study/model';
 import { normHex } from '../study/ooxml';
-import { columnText, lettered, priorBlocks, read, reportColumns, studyCountLabel } from './report-content';
+import { columnText, lettered, placeText, worstRank, priorBlocks, read, reportColumns, studyCountLabel } from './report-content';
 import { rankAt, ratingOf, textOn, type Matrix, type RiskLevel } from '../study/risk';
 import { formatIndependenceJustification } from '../study/tags';
 import type { Block } from './report-blocks';
@@ -80,21 +80,11 @@ function blocksHtml(blocks: Block[]): string {
   }).join('');
 }
 
-const fmtVal = (v: number | null, s: LopaSetup) => (v === null || !Number.isFinite(v) ? '—' : s.numbers === 'factor' ? frequencyWords(v, 'factor') : `${scientific(v)} /yr`);
+const fmtVal = (v: number | null, s: LopaSetup) => (v === null || !Number.isFinite(v) ? '—' : s.numbers === 'factor' ? frequencyWords(v, s) : `${formatNumber(v, s.looks)} /yr`);
 const badge = (label: string, color: string) => { if (!label) return '<span class="muted">—</span>'; const h = hex(color, 'e2e8f0'); return `<span class="risk-badge" style="background:${h};color:${textOn(h)}">${esc(label)}</span>`; };
 
-function worstRisk(matrix: Matrix, rankIdx: Map<string, number>, entries: Entries, causes: string[], stageId: string): RiskLevel | undefined {
-  if (!stageId) return undefined;
-  let best: RiskLevel | undefined, bestIdx = -1;
-  for (const id of causes) {
-    const c = entries.get(id), r = c ? ratingOf(matrix, c, stageId).worst?.risk : undefined;
-    if (r && (rankIdx.get(r.id) ?? -1) > bestIdx) { bestIdx = rankIdx.get(r.id)!; best = r; }
-  }
-  return best;
-}
-
 function matrixHtml(matrix: Matrix, stageId: string, stageLabel: string, counts: Map<string, number>): string {
-  if (!matrix.severities.length || !matrix.likelihoods.length) return '<p class="muted">No risk matrix configured for this study.</p>';
+  if (!matrix.severities.length || !matrix.likelihoods.length) return '<p class="muted">This study has no risk matrix.</p>';
   const down = [...(matrix.severityOnRows ? matrix.severities : matrix.likelihoods)].reverse(), across = matrix.severityOnRows ? matrix.likelihoods : matrix.severities;
   const lvTh = (lv: { code: string; name: string }) => `<th><span class="mx-code">${esc(lv.code)}</span><span class="mx-name">${esc(lv.name)}</span></th>`;
   const out = [`<div class="mx-panel"><div class="mx-panel-title">${esc(stageLabel)}</div><div class="table-wrap"><table class="mx-table"><thead><tr><th class="mx-corner">${esc(matrix.severityOnRows ? 'Severity \\ Freq' : 'Freq \\ Severity')}</th>`, ...across.map(lvTh), '</tr></thead><tbody>'];
@@ -180,21 +170,23 @@ export function makeInteractiveHtmlReport(entries: Entries, studyTitle: string, 
 
   const actRows: string[] = [], priSet = new Set<string>(matrix.risks.map((r) => r.name)), ownSet = new Set<string>(), stSet = new Set<string>();
   let actCount = 0, openRecs = 0;
-  for (const { ref, item, causes } of items.values()) {
+  for (const it of items.values()) {
+    const { ref, item, causes } = it;
     if (!ref.startsWith('R')) continue;
     actCount++;
     const owner = readTrackingField(item.values, 'owner').trim(), status = readTrackingField(item.values, 'status').trim() || 'Open';
     const due = readTrackingField(item.values, 'dueDate').trim(), cDate = readTrackingField(item.values, 'closureDate').trim(), cNotes = readTrackingField(item.values, 'closureNotes').trim();
-    const wPre = worstRisk(matrix, rankIdx, entries, causes, preId), wPost = worstRisk(matrix, rankIdx, entries, causes, postId);
+    const wPre = worstRank(study, it, preId), wPost = worstRank(study, it, postId);
     const pri = (item.values.priority ?? item.values['rec.priority'] ?? item.values['col.priority'] ?? '').trim() || wPre?.name || '';
     if (pri) priSet.add(pri); if (owner) ownSet.add(owner); if (status) stSet.add(status);
-    const cRefs: string[] = [], nIds = new Set<string>(), nNames = new Set<string>(), lSet = new Set<string>();
+    const nIds = new Set<string>(), nNames = new Set<string>(), lSet = new Set<string>();
     for (const cid of causes) {
-      const r = refs.get(cid); if (r) cRefs.push(r);
       const ni = scenarioNode.get(cid); if (ni) { nIds.add(ni.nodeId); if (ni.nodeLabel) nNames.add(ni.nodeLabel); }
       const ln = lopaByScenario.get(cid); if (ln) for (const x of ln) lSet.add(x);
     }
-    const cStr = cRefs.join(', '), nStr = [...nNames].join('; '), lStr = [...lSet].join('\n'), isOpen = !CLOSED.has(status.toLowerCase());
+    const ownNode = nodes.find((n) => n.node.id === it.nodeId);
+    if (ownNode) { nIds.add(ownNode.node.id); nNames.add(`Node ${ownNode.number}: ${ownNode.node.text}`); }
+    const cStr = placeText(study, it), nStr = [...nNames].join('; '), lStr = [...lSet].join('\n'), isOpen = !CLOSED.has(status.toLowerCase());
     if (isOpen) openRecs++;
     actRows.push(`<tr data-row="action" data-nodes="${esc([...nIds].join('|'))}" data-risk="${esc([pri, wPre?.name ?? '', wPost?.name ?? ''].map((x) => x.toLowerCase()).join('|'))}" data-owner="${esc(owner.toLowerCase())}" data-status="${esc(status.toLowerCase())}" data-search="${esc(`${ref} ${item.text} ${pri} ${owner} ${status} ${due} ${cDate} ${cNotes} ${cStr} ${nStr} ${lStr}`.toLowerCase())}"><td class="mono nowrap"><strong>${esc(ref)}</strong></td><td>${esc(item.text)}</td><td>${wPre ? badge(pri || wPre.name, wPre.color) : esc(pri || '—')}</td><td>${esc(owner || '—')}</td><td><span class="status-pill ${isOpen ? 'status-open' : 'status-closed'}">${esc(status)}</span></td><td class="mono nowrap">${esc(due || '—')}</td><td class="mono nowrap">${esc(cDate || '—')}</td><td class="pre-wrap">${esc(cNotes)}</td><td class="mono">${esc(cStr)}</td><td>${esc(nStr)}</td><td class="pre-wrap">${esc(lStr)}</td></tr>`);
   }
@@ -205,7 +197,7 @@ export function makeInteractiveHtmlReport(entries: Entries, studyTitle: string, 
     if (verdict.state === 'short') lopaGaps++;
     const from = causeOf(entries, sheet), lRef = from?.cause ? (refs.get(from.cause.id) ?? '') : '', ni = from?.cause ? scenarioNode.get(from.cause.id) : undefined;
     const sev = sevMap.get(sheet.values[KEY.severity] ?? ''), sum = sumOf(input, lopaSetup);
-    const layers = rowsOf(index, sheet.id, 'layer').map((l) => { const g = layerInput(l, lopaSetup); if (notCounted(g, lopaSetup)) return ''; const pfd = asChance(g.pfd); return pfd === null ? l.text : `${l.text} (${lopaSetup.numbers === 'factor' ? `RRF ${times(1 / pfd)}` : `PFD ${scientific(pfd)}`})`; }).filter(Boolean).join('\n');
+    const layers = rowsOf(index, sheet.id, 'layer').map((l) => { const g = layerInput(l, lopaSetup); if (notCounted(g, lopaSetup)) return ''; const pfd = asChance(g.pfd); return pfd === null ? l.text : `${l.text} (${lopaSetup.numbers === 'factor' ? `RRF ${times(1 / pfd)}` : `PFD ${formatNumber(pfd, lopaSetup.looks)}`})`; }).filter(Boolean).join('\n');
     const vt =
       verdict.state === 'met'
         ? 'Target met'
@@ -263,7 +255,7 @@ export function makeInteractiveHtmlReport(entries: Entries, studyTitle: string, 
       }
       return `<div class="table-wrap"><table class="data-table"><thead><tr>${ths(head)}</tr></thead><tbody>${rs.join('')}</tbody></table></div>`;
     };
-    return `<div class="card"><div class="card-head"><h2 class="card-title">${esc(d.name || 'Untitled Bowtie')}</h2></div><div class="table-wrap" style="margin-bottom:12px"><table class="data-table"><thead><tr>${ths(['Bowtie Element', 'Definition'])}</tr></thead><tbody><tr><td><span class="status-pill status-open">Hazard</span></td><td><strong>${esc(d.hazard.title || 'Process Hazard')}</strong>${d.hazard.description.trim() ? `<div class="muted">${esc(d.hazard.description.trim())}</div>` : ''}</td></tr><tr><td><span class="status-pill status-gap">Top Event</span></td><td><strong>${esc(d.topEvent.title || 'Top Event')}</strong>${d.topEvent.description.trim() ? `<div class="muted">${esc(d.topEvent.description.trim())}</div>` : ''}</td></tr></tbody></table></div><h3 class="md-heading">Threats &amp; Preventive Barriers</h3>${sideHtml(['Threat', 'Frequency', 'Preventive Barrier', 'Type', 'Effectiveness', 'Degradation Factors & Controls'], d.threats.map((t) => ({ title: t.title, meta: t.frequency ?? '', barriers: t.barriers })), 'No threats recorded for this Bowtie diagram.', 'No preventive barriers')}<h3 class="md-heading">Consequences &amp; Mitigative Barriers</h3>${sideHtml(['Consequence', 'Severity', 'Mitigative Barrier', 'Type', 'Effectiveness', 'Degradation Factors & Controls'], d.consequences.map((c) => ({ title: c.title, meta: c.severity ?? '', riskColor: c.riskColor, barriers: c.barriers })), 'No consequences recorded for this Bowtie diagram.', 'No mitigative barriers')}</div>`;
+    return `<div class="card"><div class="card-head"><h2 class="card-title">${esc(d.name || 'Untitled Bowtie')}</h2></div><div class="table-wrap" style="margin-bottom:12px"><table class="data-table"><thead><tr>${ths(['Bowtie Element', 'Definition'])}</tr></thead><tbody><tr><td><span class="status-pill status-open">Hazard</span></td><td><strong>${esc(d.hazard.title || 'Not filled in')}</strong>${d.hazard.description.trim() ? `<div class="muted">${esc(d.hazard.description.trim())}</div>` : ''}</td></tr><tr><td><span class="status-pill status-gap">Top Event</span></td><td><strong>${esc(d.topEvent.title || 'Not filled in')}</strong>${d.topEvent.description.trim() ? `<div class="muted">${esc(d.topEvent.description.trim())}</div>` : ''}</td></tr></tbody></table></div><h3 class="md-heading">Threats &amp; Preventive Barriers</h3>${sideHtml(['Threat', 'Frequency', 'Preventive Barrier', 'Type', 'Effectiveness', 'Degradation Factors & Controls'], d.threats.map((t) => ({ title: t.title, meta: t.frequency ?? '', barriers: t.barriers })), 'No threats recorded for this Bowtie diagram.', 'No preventive barriers')}<h3 class="md-heading">Consequences &amp; Mitigative Barriers</h3>${sideHtml(['Consequence', 'Severity', 'Mitigative Barrier', 'Type', 'Effectiveness', 'Degradation Factors & Controls'], d.consequences.map((c) => ({ title: c.title, meta: c.severity ?? '', riskColor: c.riskColor, barriers: c.barriers })), 'No consequences recorded for this Bowtie diagram.', 'No mitigative barriers')}</div>`;
   }).join('');
 
   const assessments: RiskAssessment[] = methodologiesOf(entries).assessments;
@@ -309,7 +301,7 @@ export function makeInteractiveHtmlReport(entries: Entries, studyTitle: string, 
 
   const changes = report.sections.find((s) => s.kind === 'changes'), changesHtml = changes?.on === false ? '' : blocksHtml(changesBlocks(study, changes?.depth ?? 'full'));
 
-  const metaFacts = ([['Client', words.client ?? ''], ['Site / Unit', words.site ?? ''], ['Project No.', words.project ?? ''], ['Revision', words.revision ?? ''], ['Date', words.date ?? today], ['Facilitator', words.facilitator ?? ''], ['Scribe', words.scribe ?? '']] as [string, string][]).filter(([, v]) => v.trim());
+  const metaFacts = ([['Client', words.client ?? ''], ['Site / Unit', words.site ?? ''], ['Facility', words.facility ?? ''], ['Project No.', words.project ?? ''], ['Revision', words.revision ?? ''], ['Date', words.date ?? today], ['Facilitator', words.facilitator ?? ''], ['Scribe', words.scribe ?? '']] as [string, string][]).filter(([, v]) => v.trim());
   const title = words.title || studyTitle || 'HAZOP / LOPA Study Report';
   const tabBtn = (id: string, lbl: string, n?: number, on = false) => `<button type="button" class="tab-btn${on ? ' is-active' : ''}" role="tab" aria-selected="${on}" data-tab="${id}">${lbl}${n !== undefined ? `<span class="tab-count">${n}</span>` : ''}</button>`;
   const sel = (id: string, aria: string, all: string, opts: [string, string][]) => `<select id="${id}" aria-label="${aria}"><option value="">${all}</option>${opts.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('')}</select>`;
@@ -319,7 +311,7 @@ export function makeInteractiveHtmlReport(entries: Entries, studyTitle: string, 
 
   return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/><title>${esc(title)} — Interactive Report</title><style>${CSS(accent, accentInk)}</style></head><body>` +
     `<header class="report-header"><div class="report-header-inner"><div class="report-kicker">Process Hazard Analysis — Interactive Client Report</div><h1 class="report-title">${esc(title)}</h1>${words.subtitle ? `<p class="report-subtitle">${esc(words.subtitle)}</p>` : ''}${metaFacts.length ? `<div class="meta-strip">${metaFacts.map(([k, v]) => `<span class="meta-item"><strong>${esc(k)}:</strong>${esc(v)}</span>`).join('')}</div>` : ''}</div></header>` +
-    `<nav class="nav-bar" aria-label="Report sections"><div class="nav-inner"><div class="tabs" role="tablist">${tabBtn('summary', 'Executive Summary', undefined, true)}${tabBtn('hazop', 'HAZOP Scenarios', scenCount)}${tabBtn('actions', 'Action Register', actCount)}${tabBtn('lopa', 'LOPA Summary', sheets.length)}${changesHtml ? tabBtn('changes', 'Changes') : ''}${checklists.length ? tabBtn('checklists', 'Checklists', checklists.length) : ''}${diagrams.length ? tabBtn('bowties', 'Bowties', diagrams.length) : ''}${assessments.length ? tabBtn('methodologies', 'Methodologies', assessments.length) : ''}${apps.length ? tabBtn('appendices', 'Appendices', apps.length) : ''}</div><button type="button" class="print-btn" id="hw-print-btn">Print / Save PDF</button></div></nav>` +
+    `<nav class="nav-bar" aria-label="Report sections"><div class="nav-inner"><div class="tabs" role="tablist">${tabBtn('summary', 'Executive Summary', undefined, true)}${tabBtn('hazop', 'HAZOP Scenarios', scenCount)}${tabBtn('actions', 'Action Register', actCount)}${tabBtn('lopa', 'LOPA Summary', sheets.length)}${changesHtml ? tabBtn('changes', 'Changes') : ''}${checklists.length ? tabBtn('checklists', 'Checklists', checklists.length) : ''}${diagrams.length ? tabBtn('bowties', 'Bowties', diagrams.length) : ''}${assessments.length ? tabBtn('methodologies', 'Methods', assessments.length) : ''}${apps.length ? tabBtn('appendices', 'Appendices', apps.length) : ''}</div><button type="button" class="print-btn" id="hw-print-btn">Print / Save PDF</button></div></nav>` +
     `<main class="main"><div class="filter-bar" id="hw-filter-bar"><input type="search" id="hw-search" placeholder="Search scenarios, causes, recommendations, LOPA..." aria-label="Search report"/>` +
     sel('hw-filter-node', 'Filter by node', 'All Nodes', nodes.map(({ node, number }) => [node.id, `${number}. ${node.text}`.trim()])) +
     sel('hw-filter-risk', 'Filter by priority or risk band', 'All Risk Bands / Priorities', [...priSet].map((r) => [r.toLowerCase(), r])) +

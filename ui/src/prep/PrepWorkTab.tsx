@@ -1,16 +1,17 @@
-// Study setup -> Prep work tab: Pre-PHA Preparation workspace (Gate 5 A23).
+// The Prep screen's work: Pre-PHA Preparation workspace (Gate 5 A23).
 // Covers study scope/boundaries, bulk node setup (name, type, design intent, conditions, P&IDs),
 // PSI readiness checklist (with one-click gap -> Parking Lot), prior PHA actions/incidents/MOCs,
-// PHA team roster, and a "Ready to meet" gate checklist.
+// the team list, and a "Ready to meet" gate checklist.
 import { useMemo, useState, type KeyboardEvent } from 'react';
 import { newId } from '../study/columns';
-import { setupOf as hazopOf } from '../study/hazop';
+import { NODE_TYPE_KEY, setupOf as hazopOf } from '../study/hazop';
 import { buildIndex, DEFAULT_DEVIATIONS } from '../study/model';
 import { pidStudioOf } from '../pid/pid-studio';
 import {
   computePrepReadiness,
   editPrepAction,
   logPsiGapAction,
+  markReadyAction,
   PREP_NODE_CONDITIONS_KEY,
   PREP_NODE_PID_KEY,
   prepNodeField,
@@ -19,7 +20,6 @@ import {
   readPrepNodeValue,
   type PrepData,
   type PrepPsiItem,
-  type PrepTeamMember,
   type PsiStatus,
 } from './prep';
 import {
@@ -27,6 +27,7 @@ import {
   sessionsOf,
   type AttendeeDiscipline,
 } from '../study/session-log';
+import { editTeamAction, teamOf, type StudyMember } from '../study/study-details';
 import { baselineOf } from '../study/baseline';
 import {
   addPriorAction,
@@ -49,8 +50,11 @@ const leaveBox = (e: KeyboardEvent<HTMLInputElement>) => {
   if (!e.nativeEvent.isComposing && (e.key === 'Enter' || e.key === 'Escape')) e.currentTarget.blur();
 };
 
-export function PrepWorkTab({ entries, send, change, onOpenPidStudio }: SetupProps) {
+export type PrepWorkProps = Omit<SetupProps, 'files'> & { onOpenPidStudio?: () => void };
+
+export function PrepWorkTab({ entries, send, change, onOpenPidStudio }: PrepWorkProps) {
   const prep = useMemo(() => prepOf(entries), [entries]);
+  const team = useMemo(() => teamOf(entries), [entries]);
   const sessions = sessionsOf(entries);
   const priors = useMemo(() => priorRows(entries), [entries]);
   const hasLastStudy = baselineOf(entries) !== null;
@@ -87,6 +91,7 @@ export function PrepWorkTab({ entries, send, change, onOpenPidStudio }: SetupPro
   /** One change to the prep record as it is when the change is saved, not as it was last drawn. */
   const patchPrep = (edit: (latest: PrepData) => Partial<PrepData>) => change((latest) => editPrepAction(latest, edit));
   const saveText = (field: 'scope' | 'boundaries' | 'operatingModes', text: string) => patchPrep(() => ({ [field]: text }));
+  const editTeam = (edit: (team: StudyMember[]) => StudyMember[]) => change((latest) => editTeamAction(latest, edit));
   const patchPsi = (id: string, part: Partial<PrepPsiItem>) =>
     patchPrep((p) => ({ psiChecklist: p.psiChecklist.map((x) => (x.id === id ? { ...x, ...part } : x)) }));
 
@@ -140,7 +145,7 @@ export function PrepWorkTab({ entries, send, change, onOpenPidStudio }: SetupPro
       send({ do: 'hazop', edit: { change: 'nodeFields', fields: nextFields } });
     }
     send(
-      { do: 'addNode', name: trimmed, intent: nodeIntent.trim(), deviations },
+      { do: 'addNode', name: trimmed, intent: nodeIntent.trim(), deviations, values: type ? { [NODE_TYPE_KEY]: type.id } : {} },
       (patch) => {
         const added = patch.changes.find((c) => !c.before && c.after?.kind === 'node')?.after;
         if (added && (pidText || condText)) {
@@ -258,7 +263,7 @@ export function PrepWorkTab({ entries, send, change, onOpenPidStudio }: SetupPro
             </span>
             {onOpenPidStudio && (
               <Button kind="subtle" onClick={onOpenPidStudio}>
-                Upload / markup P&amp;IDs in P&amp;ID Studio →
+                Upload and mark up P&amp;IDs
               </Button>
             )}
           </div>
@@ -512,7 +517,7 @@ export function PrepWorkTab({ entries, send, change, onOpenPidStudio }: SetupPro
             </Button>
             <span className="prep-muted">
               {!hasLastStudy
-                ? 'Load the last study on the Revalidation & MOC screen first.'
+                ? 'Load the last study on the Revalidation screen first.'
                 : toFill
                   ? `Adds ${toFill} ${toFill === 1 ? 'recommendation' : 'recommendations'} with the status each had.`
                   : 'Every recommendation of the last study is on the list.'}
@@ -638,10 +643,10 @@ export function PrepWorkTab({ entries, send, change, onOpenPidStudio }: SetupPro
         </SettingsExpander>
       </SettingsGroup>
 
-      <SettingsGroup title="5. PHA team roster">
+      <SettingsGroup title="5. Team list">
         <SettingsExpander
           title="Planned workshop participants"
-          about="Confirm multidisciplinary coverage (Operations, Engineering, Safety, Maintenance, Facilitator, Scribe) ahead of Day 1."
+          about="The one list of the team, with its facilitator and scribe. Session attendance and the report cover use it."
           state={`${readiness.teamConfirmed}/${readiness.teamTotal} confirmed`}
         >
           <form
@@ -649,7 +654,7 @@ export function PrepWorkTab({ entries, send, change, onOpenPidStudio }: SetupPro
             onSubmit={(e) => {
               e.preventDefault();
               if (!memberName.trim()) return;
-              const added: PrepTeamMember = {
+              const added: StudyMember = {
                 id: newId(),
                 name: memberName.trim(),
                 role: memberRole.trim(),
@@ -657,7 +662,7 @@ export function PrepWorkTab({ entries, send, change, onOpenPidStudio }: SetupPro
                 company: memberCompany.trim(),
                 confirmed: false,
               };
-              patchPrep((p) => ({ teamRoster: [...p.teamRoster, added] }));
+              editTeam((list) => [...list, added]);
               setMemberName('');
               setMemberRole('');
               setMemberCompany('');
@@ -700,9 +705,9 @@ export function PrepWorkTab({ entries, send, change, onOpenPidStudio }: SetupPro
             </Button>
           </form>
 
-          {prep.teamRoster.length > 0 && (
+          {team.length > 0 && (
             <ul className="prep-card-list">
-              {prep.teamRoster.map((m) => (
+              {team.map((m) => (
                 <li key={m.id} className="prep-card-row">
                   <label className="tick">
                     <input
@@ -711,18 +716,32 @@ export function PrepWorkTab({ entries, send, change, onOpenPidStudio }: SetupPro
                       checked={m.confirmed}
                       onChange={(e) => {
                         const confirmed = e.target.checked;
-                        patchPrep((p) => ({ teamRoster: p.teamRoster.map((x) => (x.id === m.id ? { ...x, confirmed } : x)) }));
+                        editTeam((list) => list.map((x) => (x.id === m.id ? { ...x, confirmed } : x)));
                       }}
                     />
                     <strong>{m.name}</strong>
                   </label>
-                  <span className="prep-pill">{m.discipline}</span>
+                  <select
+                    aria-label={`Discipline of ${m.name}`}
+                    value={m.discipline}
+                    onChange={(e) => {
+                      const discipline = e.target.value as AttendeeDiscipline;
+                      editTeam((list) => list.map((x) => (x.id === m.id ? { ...x, discipline } : x)));
+                    }}
+                  >
+                    {ATTENDEE_DISCIPLINES.map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
                   <span className="prep-card-text">
-                    {[m.role, m.company].filter(Boolean).join(' · ') || 'Participant'}
+                    {[m.role, m.company, m.qualifications].filter(Boolean).join(' · ') || 'Participant'}
                   </span>
                   <Button
                     kind="subtle"
-                    onClick={() => patchPrep((p) => ({ teamRoster: p.teamRoster.filter((x) => x.id !== m.id) }))}
+                    aria-label={`Remove ${m.name} from the team list`}
+                    onClick={() => editTeam((list) => list.filter((x) => x.id !== m.id))}
                   >
                     Remove
                   </Button>
@@ -736,27 +755,45 @@ export function PrepWorkTab({ entries, send, change, onOpenPidStudio }: SetupPro
       <SettingsGroup title="6. Ready-to-meet checklist">
         <SettingsExpander
           title="Pre-PHA gate checklist"
-          about="Verify every pre-work item is complete before bringing the team into the room."
+          about="What should be in place before the team meets. Hazwright checks what it can from the study."
           state={`${readiness.readyDone}/${readiness.readyTotal} (${readiness.percent}%)`}
           open
         >
           <ul className="prep-ready-list">
-            {prep.readyChecklist.map((item) => (
-              <li key={item.id}>
-                <label className="tick">
-                  <input
-                    type="checkbox"
-                    aria-label={item.label}
-                    checked={item.done}
-                    onChange={(e) => {
-                      const done = e.target.checked;
-                      patchPrep((p) => ({ readyChecklist: p.readyChecklist.map((x) => (x.id === item.id ? { ...x, done } : x)) }));
-                    }}
-                  />
-                  <span className={item.done ? 'prep-done-text' : undefined}>{item.label}</span>
-                </label>
-              </li>
-            ))}
+            {readiness.ready.map((item) => {
+              const mark = (done: boolean) => change((latest) => markReadyAction(latest, item.id, done));
+              const words = <span className={item.ready ? 'prep-done-text' : undefined}>{item.label}</span>;
+              return (
+                <li key={item.id}>
+                  {item.missing === null ? (
+                    <label className="tick">
+                      <input type="checkbox" aria-label={item.label} checked={item.ready !== null} onChange={(e) => mark(e.target.checked)} />
+                      {words}
+                    </label>
+                  ) : (
+                    <>
+                      <span className="prep-ready-state" aria-hidden="true">
+                        {item.ready ? '✓' : '○'}
+                      </span>
+                      {words}
+                      {!item.ready && <span className="prep-ready-missing">{item.missing}</span>}
+                    </>
+                  )}
+                  {item.ready === 'study' && <span className="prep-muted">Ready</span>}
+                  {item.ready === 'hand' && (
+                    <span className="prep-muted">Marked ready by hand{item.missing ? `. ${item.missing}` : ''}</span>
+                  )}
+                  {item.missing && (
+                    <Button
+                      aria-label={`${item.ready ? 'Take the mark off' : 'Mark ready anyway'}: ${item.label}`}
+                      onClick={() => mark(!item.ready)}
+                    >
+                      {item.ready ? 'Take the mark off' : 'Mark ready anyway'}
+                    </Button>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </SettingsExpander>
       </SettingsGroup>

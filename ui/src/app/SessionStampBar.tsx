@@ -1,26 +1,34 @@
+import { newId } from '../study/columns';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Entries, Entry } from '../study/model';
+import type { Entries } from '../study/model';
 import {
-  ATTENDEE_DISCIPLINES, addAttendeeToSession, buildAttendanceMatrix,
+  ATTENDEE_DISCIPLINES, addAttendeeToSession,
   endActiveSession, formatLocalDate, formatLocalTime, getActiveSession, removeAttendeeFromSession,
-  requiredDisciplinesOf, seedAttendeesFromStudy, setActiveSession, setRequiredDisciplines,
+  requiredDisciplinesOf, setActiveSession, setRequiredDisciplines,
   stampNodeInActiveSession, startSession, suggestSessionLabel, updateAttendeeInSession,
   type AttendeeDiscipline, type SessionLogData,
 } from '../study/session-log';
+import { attendeeFrom, inTeam, offeredAttendees, teamOf, type StudyMember } from '../study/study-details';
 import { BufferedInput } from '../shared/BufferedInput';
 import { Button } from '../shared/ui';
 import './session-log.scss';
 
 export type SessionStampBarProps = {
   data: SessionLogData; entries: Entries; activeNodeId?: string | null;
-  onChange: (next: SessionLogData) => void; onOpenWrapUp: () => void; onOpenPsiDrawer: () => void;
-  /** Incrementing counter to open the "Start Workshop Session" popover from StatusBar when the bar is collapsed. */
+  onChange: (next: SessionLogData) => void;
+  onAddToTeam: (who: Omit<StudyMember, 'id' | 'confirmed'>) => void; onOpenPrep: () => void;
+  /** Counts up each time "Start session" is pressed on the status bar or in the Ctrl+K list. */
   startRequest?: number;
 };
 
-export function SessionStampBar({ data, entries, activeNodeId, onChange, onOpenWrapUp, onOpenPsiDrawer, startRequest }: SessionStampBarProps) {
+/** The same person can be there twice, as facilitator and as scribe. */
+const whoKey = (a: { name: string; discipline: string }) => `${a.name.trim().toLowerCase()}|${a.discipline}`;
+
+/** The strip for the session that is running, and the box where one is started. */
+export function SessionStampBar({ data, entries, activeNodeId, onChange, onAddToTeam, onOpenPrep, startRequest }: SessionStampBarProps) {
   const [pop, setPop] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [ticked, setTicked] = useState<Set<string>>(new Set());
   const [editingReq, setEditingReq] = useState(false);
   const [lbl, setLbl] = useState('');
   const [dt, setDt] = useState(() => formatLocalDate());
@@ -28,39 +36,13 @@ export function SessionStampBar({ data, entries, activeNodeId, onChange, onOpenW
   const [att, setAtt] = useState({ name: '', role: '', discipline: 'Operations' as AttendeeDiscipline, quals: '', company: '' });
 
   const barRef = useRef<HTMLDivElement>(null);
-  const nodesRef = useRef<Entry[]>([]);
   const lastStartReq = useRef(startRequest ?? 0);
 
-  const nodeRecs = useMemo(() => {
-    const next: Entry[] = [];
-    for (const e of entries.values()) if (e.kind === 'node') next.push(e);
-    next.sort((a, b) => a.position - b.position);
-    const prev = nodesRef.current;
-    return prev.length === next.length && prev.every((n, i) => n === next[i]) ? prev : (nodesRef.current = next);
-  }, [entries]);
-
-  const nodeEntries = useMemo(() => new Map(nodeRecs.map((n) => [n.id, n])), [nodeRecs]);
   const requiredDisciplines = useMemo(() => requiredDisciplinesOf(data), [data.requiredDisciplines]);
-  const matrix = useMemo(
-    () => buildAttendanceMatrix({ activeSessionId: data.activeSessionId, sessions: data.sessions, parkingLot: [], requiredDisciplines: data.requiredDisciplines }, nodeEntries),
-    [nodeEntries, data.sessions, data.activeSessionId, data.requiredDisciplines],
-  );
-
-  const r1 = entries.get('setup:study'), r2 = entries.get('setup:governance'), r3 = entries.get('setup:report-details');
-  const seeded = useMemo(() => {
-    const m: Entries = new Map();
-    if (r1) m.set('setup:study', r1);
-    if (r2) m.set('setup:governance', r2);
-    if (r3) m.set('setup:report-details', r3);
-    return seedAttendeesFromStudy(m);
-  }, [r1, r2, r3]);
-
+  const team = useMemo(() => (pop ? teamOf(entries) : []), [pop, entries]);
+  const last = data.sessions[data.sessions.length - 1];
   const active = useMemo(() => getActiveSession(data), [data]);
-  const { psi, park } = useMemo(() => {
-    let p = 0, t = 0;
-    for (const i of data.parkingLot) if (!i.resolved) { t++; if (i.category === 'psi-gap') p++; }
-    return { psi: p, park: t };
-  }, [data.parkingLot]);
+  const offered = useMemo(() => offeredAttendees(team, last?.attendees), [team, last]);
 
   const covered = useMemo(() => {
     const s = new Set(active?.attendees.map((a) => a.discipline) ?? []);
@@ -82,68 +64,53 @@ export function SessionStampBar({ data, entries, activeNodeId, onChange, onOpenW
     return () => { window.removeEventListener('keydown', onK); window.removeEventListener('mousedown', onD); };
   }, [pop]);
 
-  const openNew = () => { setLbl(suggestSessionLabel(data.sessions)); setDt(formatLocalDate()); setTm(formatLocalTime()); setCreating(true); setPop(true); };
+  const openNew = () => {
+    setLbl(suggestSessionLabel(data.sessions)); setDt(formatLocalDate()); setTm(formatLocalTime());
+    setTicked(new Set((last?.attendees.length ? last.attendees : offeredAttendees(teamOf(entries))).map(whoKey)));
+    setCreating(true); setPop(true);
+  };
+  const openPrep = () => { setPop(false); onOpenPrep(); };
 
   useEffect(() => {
     const req = startRequest ?? 0;
-    if (req > lastStartReq.current) {
-      lastStartReq.current = req;
-      setLbl(suggestSessionLabel(data.sessions));
-      setDt(formatLocalDate());
-      setTm(formatLocalTime());
-      setCreating(true);
-      setPop(true);
-    }
-  }, [startRequest, data.sessions]);
+    if (req > lastStartReq.current) { lastStartReq.current = req; openNew(); }
+  }, [startRequest]);
 
-  const quickSeed = () => {
-    if (!active || !seeded.length) return;
-    const have = new Set(active.attendees.map((a) => a.name.trim().toLowerCase()));
-    let next = data;
-    for (const p of seeded) if (!have.has(p.name.trim().toLowerCase())) next = addAttendeeToSession(next, active.id, { ...p, id: undefined });
-    onChange(next);
+  const notHere = team.filter((m) => !active?.attendees.some((a) => a.name.trim().toLowerCase() === m.name.toLowerCase()));
+  const copyTeam = () => {
+    if (!active) return;
+    onChange(notHere.reduce((next, m) => addAttendeeToSession(next, active.id, { ...attendeeFrom(m), id: undefined }), data));
   };
+  const noTeam = (
+    <div className="session-no-team">
+      <p>The team list is empty. Add the team in Prep, or add people to the session as they arrive.</p>
+      <Button onClick={openPrep}>Open Prep</Button>
+    </div>
+  );
 
-  // Hide the full-width bar when no session is active (StatusBar exposes compact triggers instead).
   if (!active && !pop) return null;
 
   return (
-    <div className="session-stamp-bar" ref={barRef} role="region" aria-label="Workshop session bar">
-      <div className="session-stamp-left">
-        {active ? (
-          <>
-            <button type="button" className="session-pill active" onClick={() => { setCreating(false); setPop((v) => !v); }} aria-expanded={pop} title="Manage active session attendance and qualifications">
+    <div className={active ? 'session-stamp-bar' : 'session-start-box'} ref={barRef} role="region" aria-label="Workshop session">
+      {active && (
+          <div className="session-stamp-left">
+            <button type="button" className="session-pill active" onClick={() => { setCreating(false); setPop((v) => !v); }} aria-expanded={pop} title="Change who is here and their qualifications">
               <span className="session-dot" aria-hidden="true" />
-              <span className="session-pill-text"><strong>{active.label}</strong> · {active.attendees.length} present · Stamping nodes ({active.touchedNodeIds.length})</span>
+              <span className="session-pill-text"><strong>{active.label}</strong> · {active.attendees.length} present · Recording attendance for {active.touchedNodeIds.length} {active.touchedNodeIds.length === 1 ? 'node' : 'nodes'}</span>
             </button>
             {missing.length > 0 && (
               <button type="button" className="session-osha-warn" onClick={() => { setCreating(false); setPop(true); }} title={`Missing required disciplines in current session: ${missing.join(', ')}`}>
                 Missing disciplines: {missing.join(', ')}
               </button>
             )}
-          </>
-        ) : (
-          <Button kind="primary" className="session-start-btn" onClick={openNew} title="Start a workshop session to stamp attendance on reviewed nodes">Start Session</Button>
-        )}
-        {data.sessions.length > 0 && !active && (
-          <button type="button" className="session-pill idle" onClick={() => { setCreating(false); setPop((v) => !v); }}>
-            {data.sessions.length} session{data.sessions.length === 1 ? '' : 's'} logged{matrix.nonCompliantNodes > 0 ? ` · ${matrix.nonCompliantNodes} missing disciplines` : ''}
-          </button>
-        )}
-      </div>
-
-      <div className="session-stamp-actions">
-        <Button kind="subtle" className="session-action-btn" onClick={onOpenWrapUp} title="Generate daily workshop summary brief for plant management">Daily summary</Button>
-        <Button kind="subtle" className={`session-action-btn${psi > 0 ? ' has-psi' : ''}`} onClick={onOpenPsiDrawer} title="Parking lot (Ctrl+Shift+Q)">
-          Parking lot{park > 0 && <span className={`session-count-badge${psi > 0 ? ' warn' : ''}`}>{park}</span>}
-        </Button>
-      </div>
+          </div>
+      )}
 
       {pop && (
         <div className="session-popover" role="dialog" aria-label="Session attendance and qualifications">
           <header className="session-popover-head">
-            <div><h3>{creating ? 'Start Workshop Session' : 'Session Attendance & Qualifications'}</h3><p className="session-popover-sub">Workshop Node Stamping (29 CFR 1910.119(e)(4) Reference)</p></div>
-            <Button kind="subtle" aria-label="Close session popover" onClick={() => setPop(false)}>✕</Button>
+            <div><h3>{creating ? 'Start a session' : 'Session attendance and qualifications'}</h3><p className="session-popover-sub">Keeps a record of who was present for each node (29 CFR 1910.119(e)(4))</p></div>
+            <Button kind="subtle" aria-label="Close session box" onClick={() => setPop(false)}>✕</Button>
           </header>
 
           {creating ? (
@@ -153,33 +120,54 @@ export function SessionStampBar({ data, entries, activeNodeId, onChange, onOpenW
                 <label>Date<input type="date" value={dt} onChange={(e) => setDt(e.target.value)} /></label>
                 <label>Start time<input type="time" value={tm} onChange={(e) => setTm(e.target.value)} /></label>
               </div>
-              <p className="session-hint">{!data.sessions.length ? 'Attendees will auto-seed from study team details if present.' : 'Attendees will carry forward from your last session.'}</p>
+              <div className="session-who" role="group" aria-labelledby="session-who-head">
+                {/* Not a fieldset: WebKit counts its legend twice at first, so the box jumps 20 px after it opens. */}
+                <p id="session-who-head" className="session-who-head">Who is here{last?.attendees.length ? ` (ticked: the people at ${last.label})` : ''}</p>
+                {!team.length && noTeam}
+                {offered.map((a) => (
+                  <label key={whoKey(a)} className="tick">
+                    <input type="checkbox" checked={ticked.has(whoKey(a))} onChange={(e) => {
+                      const on = e.target.checked;
+                      setTicked((was) => { const next = new Set(was); if (on) next.add(whoKey(a)); else next.delete(whoKey(a)); return next; });
+                    }} />
+                    <span>{a.name} <small>{[a.role || a.discipline, a.company].filter(Boolean).join(' · ')}</small></span>
+                  </label>
+                ))}
+              </div>
+              {!active && data.sessions.length > 0 && (
+                <label>Or go on with an earlier session
+                  <select value="" onChange={(e) => { onChange(setActiveSession(data, e.target.value)); setCreating(false); }}>
+                    <option value="" disabled>Choose a session</option>
+                    {[...data.sessions].reverse().map((s) => <option key={s.id} value={s.id}>{s.label} ({s.date} · {s.attendees.length} present)</option>)}
+                  </select>
+                </label>
+              )}
               <div className="session-form-actions">
                 <Button onClick={() => { setCreating(false); if (!active) setPop(false); }}>Cancel</Button>
                 <Button kind="primary" onClick={() => {
-                  const init = !data.sessions.length && seeded.length ? seeded.map((a) => ({ ...a })) : undefined;
-                  let next = startSession(data, { label: lbl.trim() || undefined, date: dt, startTime: tm, ...(init ? { attendees: init } : {}) });
+                  const attendees = offered.filter((a) => ticked.has(whoKey(a))).map((a) => ({ ...a, id: newId() }));
+                  let next = startSession(data, { label: lbl.trim() || undefined, date: dt, startTime: tm, attendees });
                   if (activeNodeId) next = stampNodeInActiveSession(next, activeNodeId);
                   onChange(next); setCreating(false);
-                }}>Start &amp; Stamp Nodes</Button>
+                }}>Start session</Button>
               </div>
             </div>
           ) : (
             <div className="session-popover-body">
               <div className="session-switcher">
                 <select aria-label="Select workshop session" value={data.activeSessionId ?? ''} onChange={(e) => onChange(setActiveSession(data, e.target.value || null))}>
-                  <option value="">No active session (stamping paused)</option>
+                  <option value="">No session running</option>
                   {data.sessions.map((s) => <option key={s.id} value={s.id}>{s.label} ({s.date} · {s.attendees.length} present)</option>)}
                 </select>
                 <Button onClick={openNew}>+ New</Button>
-                {active && <Button kind="danger" onClick={() => onChange(endActiveSession(data))}>End</Button>}
+                {active && <Button kind="danger" onClick={() => { onChange(endActiveSession(data)); setPop(false); }}>End</Button>}
               </div>
 
               {active ? (
                 <>
                   <div className="session-osha-strip">
                     <span className="session-osha-label">Required disciplines:</span>
-                    {covered.length ? covered.map(([d, ok]) => <span key={d} className={`osha-chip ${ok ? 'ok' : 'missing'}`} title={`${d} ${ok ? 'present' : 'missing'} in ${active.label}`}>{ok ? '✓' : '!'} {d}</span>) : <span className="session-hint">None configured</span>}
+                    {covered.length ? covered.map(([d, ok]) => <span key={d} className={`osha-chip ${ok ? 'ok' : 'missing'}`} title={`${d} ${ok ? 'present' : 'missing'} in ${active.label}`}>{ok ? '✓' : '!'} {d}</span>) : <span className="session-hint">None set</span>}
                     <Button kind="subtle" onClick={() => setEditingReq((v) => !v)} aria-expanded={editingReq} style={{ marginLeft: 'auto', fontSize: 11.5, padding: '2px 6px' }}>{editingReq ? 'Done' : 'Edit'}</Button>
                   </div>
                   {editingReq && (
@@ -198,7 +186,7 @@ export function SessionStampBar({ data, entries, activeNodeId, onChange, onOpenW
 
                   <div className="session-attendee-list">
                     {!active.attendees.length ? (
-                      <div className="session-empty"><p>No attendees recorded for this session yet.</p><Button onClick={quickSeed}>Seed from Study Team</Button></div>
+                      <div className="session-empty"><p>No attendees recorded for this session yet.</p>{team.length ? <Button onClick={copyTeam}>Copy from team list</Button> : noTeam}</div>
                     ) : active.attendees.map((a) => (
                       <div key={a.id} className="session-attendee-row">
                         <div className="session-attendee-main">
@@ -209,6 +197,9 @@ export function SessionStampBar({ data, entries, activeNodeId, onChange, onOpenW
                         <select aria-label={`Discipline for ${a.name}`} value={a.discipline} onChange={(e) => onChange(updateAttendeeInSession(data, active.id, a.id, { discipline: e.target.value as AttendeeDiscipline }))}>
                           {ATTENDEE_DISCIPLINES.map((d) => <option key={d} value={d}>{d}</option>)}
                         </select>
+                        {inTeam(team, a.name) ? <span /> : (
+                          <Button kind="subtle" aria-label={`Add ${a.name} to the team list`} onClick={() => onAddToTeam({ name: a.name, role: a.role, discipline: a.discipline, company: a.company ?? '', ...(a.qualifications ? { qualifications: a.qualifications } : {}) })}>Add to team list</Button>
+                        )}
                         <Button kind="subtle" aria-label={`Remove ${a.name}`} onClick={() => onChange(removeAttendeeFromSession(data, active.id, a.id))}>✕</Button>
                       </div>
                     ))}
@@ -230,12 +221,12 @@ export function SessionStampBar({ data, entries, activeNodeId, onChange, onOpenW
                     </div>
                     <div className="session-add-foot">
                       <input type="text" placeholder="Company (optional)" value={att.company} onChange={(e) => setAtt((p) => ({ ...p, company: e.target.value }))} />
-                      <Button kind="subtle" onClick={quickSeed}>Seed Team</Button>
+                      {active.attendees.length > 0 && notHere.length > 0 && <Button kind="subtle" title={`Adds ${notHere.map((m) => m.name).join(', ')}`} onClick={copyTeam}>Copy from team list</Button>}
                       <Button kind="primary" type="submit" disabled={!att.name.trim()}>Add Attendee</Button>
                     </div>
                   </form>
                 </>
-              ) : <div className="session-empty"><p>Start or resume a session to automatically stamp reviewed nodes with attendance.</p></div>}
+              ) : <div className="session-empty"><p>Choose a session to go on with, or start a new one.</p></div>}
             </div>
           )}
         </div>

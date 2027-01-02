@@ -3,11 +3,10 @@ import { describe, expect, test } from 'vitest';
 import {
   applyBowtieEdit,
   BOWTIES_ID,
-  bowtieFromLopa,
-  bowtieFromScenario,
   bowtiesOf,
   createBlankDiagram,
   EMPTY_BOWTIES,
+  fitView,
   inferBarrierType,
   layoutBowtie,
   renderBowtieSvg,
@@ -15,10 +14,14 @@ import {
   type BowtieDiagram,
   type Box,
 } from './bowtie';
+import { bowtieFromRow } from './bowtie-row';
 import { KEY, LOPA_ID, type LopaSetup } from '../study/lopa';
 import { buildIndex, toEntries, type Entry } from '../study/model';
 import { likelihoodKey, MATRIX_ID, severityKey, type Matrix } from '../study/risk';
 import { subrowStudy } from '../study/walk-fixture';
+
+/** What the user types in the New bowtie box. Never the node or the deviation. */
+const NAMED = { topEvent: 'Loss of containment', hazard: 'Light hydrocarbon' };
 
 let seq = 0;
 const entry = (kind: Entry['kind'], more: Partial<Entry> = {}): Entry => ({
@@ -78,7 +81,7 @@ const SAMPLE_LOPA_SETUP: LopaSetup = {
   checks: [{ id: 'ind', name: 'Independent' }],
   requireChecks: true,
   showModifiers: true,
-  numbers: 'probability',
+  numbers: 'probability', looks: 'power',
   names: { modifiers: 'Conditional modifiers', layers: 'Protection layers' },
   targets: { s4: 1e-5 },
   columns: [],
@@ -318,7 +321,7 @@ describe('HAZOP & LOPA auto-generators', () => {
     expect(inferBarrierType('Check valve CV-01')).toBe('engineered');
   });
 
-  test('bowtieFromScenario populates hazard, topEvent, threat, barriers, and rated consequence', () => {
+  test('bowtieFromRow populates hazard, topEvent, threat, barriers, and rated consequence', () => {
     const matrixEntry = entry('setup', { id: MATRIX_ID, detail: JSON.stringify(SAMPLE_MATRIX) });
     const node = entry('node', { id: 'n1', text: 'Separator V-101', detail: 'High-pressure hydrocarbon gas' });
     const dev = entry('deviation', { id: 'dev1', parent: 'n1', text: 'High pressure' });
@@ -340,10 +343,10 @@ describe('HAZOP & LOPA auto-generators', () => {
     const entries = toEntries([matrixEntry, node, dev, scen, sg1, sg2, link1, link2]);
     const index = buildIndex(entries);
 
-    const bt = bowtieFromScenario(entries, index, 'sc1');
+    const bt = bowtieFromRow(entries, index, { kind: 'scenario', id: 'sc1' }, NAMED);
     expect(bt).not.toBeNull();
-    expect(bt!.hazard).toEqual({ title: 'Separator V-101', description: 'High-pressure hydrocarbon gas' });
-    expect(bt!.topEvent.title).toBe('High pressure');
+    expect(bt!.hazard).toEqual({ title: NAMED.hazard, description: 'High-pressure hydrocarbon gas' });
+    expect(bt!.topEvent.title).toBe(NAMED.topEvent);
     expect(bt!.linkedNodeId).toBe('n1');
     expect(bt!.linkedScenarioId).toBe('sc1');
     expect(bt!.threats).toHaveLength(1);
@@ -366,11 +369,11 @@ describe('HAZOP & LOPA auto-generators', () => {
       riskColor: '#dc2626',
     });
 
-    expect(bowtieFromScenario(entries, index, 'missing')).toBeNull();
-    expect(bowtieFromScenario(entries, index, 'n1')).toBeNull();
+    expect(bowtieFromRow(entries, index, { kind: 'scenario', id: 'missing' }, NAMED)).toBeNull();
+    expect(bowtieFromRow(entries, index, { kind: 'scenario', id: 'n1' }, NAMED)).toBeNull();
   });
 
-  test('bowtieFromScenario and bowtieFromLopa read cause wording from parent cause record and legacy fallback', () => {
+  test('bowtieFromRow and bowtieFromRow of a LOPA sheet read cause wording from parent cause record and legacy fallback', () => {
     const lopaSheet = entry('lopa', {
       id: 'lopa-sub',
       text: '',
@@ -381,10 +384,10 @@ describe('HAZOP & LOPA auto-generators', () => {
     const index = buildIndex(entries);
 
     // Sub-row s1b under cause c1 (s1b.text is ''): threat title must come from c1.text, consequence from s1b.detail.
-    const btSub = bowtieFromScenario(entries, index, 's1b');
+    const btSub = bowtieFromRow(entries, index, { kind: 'scenario', id: 's1b' }, NAMED);
     expect(btSub).not.toBeNull();
-    expect(btSub!.hazard.title).toBe('Feed drum');
-    expect(btSub!.topEvent.title).toBe('High level');
+    expect(btSub!.hazard.title).toBe(NAMED.hazard);
+    expect(btSub!.topEvent.title).toBe(NAMED.topEvent);
     expect(btSub!.linkedNodeId).toBe('n1');
     expect(btSub!.linkedScenarioId).toBe('s1b');
     expect(btSub!.threats[0].title).toBe('Level transmitter reads low');
@@ -392,23 +395,23 @@ describe('HAZOP & LOPA auto-generators', () => {
     expect(btSub!.threats[0].barriers.map((b) => b.title)).toEqual(['High-high level trip']);
 
     // LOPA sheet pointing to sub-row s1b without its own event/detail falls back to cause wording and consequence.
-    const btLopa = bowtieFromLopa(entries, index, 'lopa-sub');
+    const btLopa = bowtieFromRow(entries, index, { kind: 'lopa', id: 'lopa-sub' }, NAMED);
     expect(btLopa).not.toBeNull();
-    expect(btLopa!.hazard.title).toBe('Feed drum');
-    expect(btLopa!.topEvent.title).toBe('High level');
+    expect(btLopa!.hazard.title).toBe(NAMED.hazard);
+    expect(btLopa!.topEvent.title).toBe(NAMED.topEvent);
     expect(btLopa!.linkedScenarioId).toBe('s1b');
     expect(btLopa!.threats[0].title).toBe('Level transmitter reads low');
     expect(btLopa!.consequences[0].title).toBe('Relief valve lifts to flare');
 
     // Legacy scenario directly under d2 still works.
-    const btLegacy = bowtieFromScenario(entries, index, 'l1');
+    const btLegacy = bowtieFromRow(entries, index, { kind: 'scenario', id: 'l1' }, NAMED);
     expect(btLegacy).not.toBeNull();
-    expect(btLegacy!.topEvent.title).toBe('Low level');
+    expect(btLegacy!.topEvent.title).toBe(NAMED.topEvent);
     expect(btLegacy!.threats[0].title).toBe('Legacy cause wording');
     expect(btLegacy!.consequences[0].title).toBe('Legacy consequence');
   });
 
-  test('bowtieFromLopa maps initiating event, frequency, IPLs with PFD/effectiveness, and severity', () => {
+  test('bowtieFromRow of a LOPA sheet maps initiating event, frequency, IPLs with PFD/effectiveness, and severity', () => {
     const matrixEntry = entry('setup', { id: MATRIX_ID, detail: JSON.stringify(SAMPLE_MATRIX) });
     const lopaSetupEntry = entry('setup', { id: LOPA_ID, detail: JSON.stringify(SAMPLE_LOPA_SETUP) });
     const node = entry('node', { id: 'n1', text: 'Tank T-200', detail: 'Flammable liquid storage' });
@@ -448,13 +451,13 @@ describe('HAZOP & LOPA auto-generators', () => {
     const entries = toEntries([matrixEntry, lopaSetupEntry, node, dev, scen, sheet, layer1, layer2, layer3]);
     const index = buildIndex(entries);
 
-    const bt = bowtieFromLopa(entries, index, 'lopa1');
+    const bt = bowtieFromRow(entries, index, { kind: 'lopa', id: 'lopa1' }, NAMED);
     expect(bt).not.toBeNull();
     expect(bt!.linkedLopaId).toBe('lopa1');
     expect(bt!.linkedNodeId).toBe('n1');
     expect(bt!.linkedScenarioId).toBe('sc1');
-    expect(bt!.hazard.title).toBe('Tank T-200');
-    expect(bt!.topEvent.title).toBe('High level');
+    expect(bt!.hazard.title).toBe(NAMED.hazard);
+    expect(bt!.topEvent.title).toBe(NAMED.topEvent);
     expect(bt!.threats[0].title).toBe('BPCS level loop fails low');
     expect(bt!.threats[0].frequency).toBe('0.1');
     expect(bt!.threats[0].barriers.map((b) => ({ title: b.title, pfd: b.pfd, eff: b.effectiveness, type: b.barrierType }))).toEqual([
@@ -465,7 +468,7 @@ describe('HAZOP & LOPA auto-generators', () => {
     expect(bt!.consequences[0].severity).toBe('4 Major');
     expect(bt!.consequences[0].riskColor).toBe('#dc2626');
 
-    expect(bowtieFromLopa(entries, index, 'missing')).toBeNull();
+    expect(bowtieFromRow(entries, index, { kind: 'lopa', id: 'missing' }, NAMED)).toBeNull();
   });
 });
 
@@ -624,5 +627,21 @@ describe('renderBowtieSvg standalone SVG export', () => {
     expect(svg).toContain('Effective');
     expect(svg).toContain('&amp;');
     expect(svg).toContain('&lt;');
+  });
+});
+
+describe('fitView', () => {
+  const inside = (size: { width: number; height: number }, w: number, h: number) => {
+    const v = fitView(size, w, h);
+    expect(v.x).toBeGreaterThanOrEqual(0);
+    expect(v.y).toBeGreaterThanOrEqual(0);
+    expect(v.x + size.width * v.scale).toBeLessThanOrEqual(w);
+    expect(v.y + size.height * v.scale).toBeLessThanOrEqual(h);
+    return v;
+  };
+  test('the whole diagram is in the window, in the middle, even when it is very large', () => {
+    inside({ width: 1100, height: 404 }, 778, 560);
+    expect(inside({ width: 9000, height: 3000 }, 778, 560).scale).toBeLessThan(0.25);
+    expect(inside({ width: 300, height: 200 }, 1600, 900).scale).toBe(1.15);
   });
 });

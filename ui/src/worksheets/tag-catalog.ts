@@ -1,9 +1,9 @@
 // Every equipment tag in the study: the list the worksheet suggests from, and the register of
 // safety critical equipment. It reads the drawings too, when the study has any.
 import { csvCell } from '../study/csv';
-import { asChance, causeOf, layerInput, notCounted, scientific, setupOf as lopaOf, silFor } from '../study/lopa';
+import { asChance, causeOf, excelNumberFormat, formatNumber, layerInput, notCounted, setupOf as lopaOf, silFor, type Looks } from '../study/lopa';
 import { linkedItems, type Entries, type Entry, type Index } from '../study/model';
-import { buildXlsx, XML_DECL, type XlsxCell } from '../study/ooxml';
+import { buildXlsx, escXml, XML_DECL, type XlsxCell } from '../study/ooxml';
 import { PID_ID, pidStudioOf, type PidStudioData } from '../pid/pid-studio';
 import { detailsOf, sceTagKey } from '../study/report';
 import { locate, walkScenarios } from '../study/study-walk';
@@ -162,21 +162,21 @@ export const SCE_CSV_HEADERS = ['Tag', 'Category', 'ISA Loop Family', 'In P&ID',
 const fmtSceWarn = (w: TagIndependenceWarning) =>
   `[${w.sheetTitle}] ${w.resolved ? `Justified (${formatIndependenceJustification(w)}): ` : ''}${w.message}`;
 
-export const exportSceCsv = (reg: SceEntry[]): string => `${[
+export const exportSceCsv = (reg: SceEntry[], looks: Looks): string => `${[
   SCE_CSV_HEADERS.map(csvCell).join(','),
   ...reg.map((r) => [
     r.tag, r.category, r.loopFamily, r.inPid ? 'Yes' : 'No',
     r.nodes.map((n) => `Node ${n.nodeNumber}: ${n.nodeName}`).join('; '), r.causes.map((c) => `${c.ref} (${c.text})`).join('; '),
-    r.safeguardCount, r.lopaIplCount, r.lowestPfd !== null ? scientific(r.lowestPfd) : '', r.maxRrf !== null ? String(r.maxRrf) : '',
+    r.safeguardCount, r.lopaIplCount, r.lowestPfd !== null ? formatNumber(r.lowestPfd, looks) : '', r.maxRrf !== null ? String(r.maxRrf) : '',
     r.silBand ?? '', r.warningCount, r.warnings.map(fmtSceWarn).join(' | '), r.performanceStandard,
   ].map(csvCell).join(',')),
 ].join('\r\n')}\r\n`;
 
 const xf = (nf: number, f: number, fl: number, b: number, al?: string) =>
   `<xf numFmtId="${nf}" fontId="${f}" fillId="${fl}" borderId="${b}" xfId="0"${nf ? ' applyNumberFormat="1"' : ''}${f ? ' applyFont="1"' : ''}${fl ? ' applyFill="1"' : ''}${b ? ' applyBorder="1"' : ''}${al ? ` applyAlignment="1"><alignment ${al}/></xf>` : '/>'}`;
-const SCE_STYLES = `${XML_DECL}<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="0.00E+00"/></numFmts><fonts count="4">${[['10', 'FF18212D', ''], ['14', 'FF0F6CBD', '<b/>'], ['10', 'FFFFFFFF', '<b/>'], ['10', 'FF92400E', '<b/>']].map(([sz, c, b]) => `<font>${b}<sz val="${sz}"/><name val="Calibri"/><color rgb="${c}"/></font>`).join('')}</fonts><fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>${['FF0F6CBD', 'FFF6F8FB', 'FFFEF3C7'].map((c) => `<fill><patternFill patternType="solid"><fgColor rgb="${c}"/></patternFill></fill>`).join('')}</fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border>${['left', 'right', 'top', 'bottom'].map((s) => `<${s} style="thin"><color rgb="FFDDE4ED"/></${s}>`).join('')}<diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="8">${[xf(0, 0, 0, 0), xf(0, 1, 0, 0), xf(0, 2, 2, 1, 'vertical="center" wrapText="1"'), xf(0, 0, 0, 1, 'vertical="top" wrapText="1"'), xf(0, 0, 3, 1, 'vertical="top" wrapText="1"'), xf(0, 3, 4, 1, 'vertical="top" wrapText="1"'), xf(1, 0, 0, 1, 'vertical="top" horizontal="right"'), xf(164, 0, 0, 1, 'vertical="top" horizontal="right"')].join('')}</cellXfs></styleSheet>`;
+const sceStyles = (looks: Looks) => `${XML_DECL}<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="${escXml(excelNumberFormat(looks))}"/></numFmts><fonts count="4">${[['10', 'FF18212D', ''], ['14', 'FF0F6CBD', '<b/>'], ['10', 'FFFFFFFF', '<b/>'], ['10', 'FF92400E', '<b/>']].map(([sz, c, b]) => `<font>${b}<sz val="${sz}"/><name val="Calibri"/><color rgb="${c}"/></font>`).join('')}</fonts><fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>${['FF0F6CBD', 'FFF6F8FB', 'FFFEF3C7'].map((c) => `<fill><patternFill patternType="solid"><fgColor rgb="${c}"/></patternFill></fill>`).join('')}</fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border>${['left', 'right', 'top', 'bottom'].map((s) => `<${s} style="thin"><color rgb="FFDDE4ED"/></${s}>`).join('')}<diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="8">${[xf(0, 0, 0, 0), xf(0, 1, 0, 0), xf(0, 2, 2, 1, 'vertical="center" wrapText="1"'), xf(0, 0, 0, 1, 'vertical="top" wrapText="1"'), xf(0, 0, 3, 1, 'vertical="top" wrapText="1"'), xf(0, 3, 4, 1, 'vertical="top" wrapText="1"'), xf(1, 0, 0, 1, 'vertical="top" horizontal="right"'), xf(164, 0, 0, 1, 'vertical="top" horizontal="right"')].join('')}</cellXfs></styleSheet>`;
 
-export function exportSceXlsx(register: SceEntry[], studyTitle: string): Uint8Array {
+export function exportSceXlsx(register: SceEntry[], studyTitle: string, looks: Looks): Uint8Array {
   const title = studyTitle.trim() || 'Hazwright Study', c = (v: string | number, s: number): XlsxCell => ({ v, s });
   const sceRows: XlsxCell[][] = [
     [c(`${title} — Safety-Critical Equipment (SCE) Register`, 1)],
@@ -202,5 +202,5 @@ export function exportSceXlsx(register: SceEntry[], studyTitle: string): Uint8Ar
   return buildXlsx([
     { name: 'SCE Register', rows: sceRows, colWidths: [14, 22, 14, 10, 26, 36, 14, 14, 14, 12, 14, 14, 42, 48], freezeHeader: true, autoFilter: true },
     { name: 'Independence Warnings', rows: warnRows, colWidths: [28, 24, 12, 18, 24, 64], freezeHeader: true, autoFilter: true },
-  ], SCE_STYLES, `${title} - SCE Register`);
+  ], sceStyles(looks), `${title} - SCE Register`);
 }

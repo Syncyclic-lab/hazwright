@@ -12,7 +12,7 @@ $bd:1px solid var(--hw-stroke);$rl:var(--hw-radius-lg);$bg:var(--hw-surface);$bg
 &-head{display:flex;flex-wrap:wrap;align-items:flex-end;gap:$s4;>div{flex:1 1 280px;min-width:0}h1{font-size:24px;line-height:1.25}p{margin-top:$s1;color:$c2}}
 &-health{display:inline-flex;align-items:center;gap:$s3;padding:$s2 $s4;.quality-score{font-size:18px;line-height:1.2}&.is-healthy{border-color:$ok;background:$ot;color:$ok}&.is-warn{border-color:$wn;background:$wt;color:$wn}&.is-error{border-color:$er;background:$et;color:$er}}
 &-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:$s3}
-&-stat{align-items:flex-start;gap:$s1;padding:$s4;text-align:left;.value{font-size:22px;line-height:1.15;color:$c1}&.is-error .value{color:$er}&.is-warning .value{color:$wn}&.is-info .value{color:$ac}&.is-healthy .value{color:$ok}}
+&-stat{align-items:flex-start;gap:$s1;padding:$s4;text-align:left;.value{font-size:22px;line-height:1.15;color:$c1}&.is-error .value{color:$er}&.is-warning .value{color:$wn}&.is-info .value{color:$ac}&.is-healthy .value{color:$ok}&.is-sentence .value{font-size:15px}}
 &-filters{gap:$s3;padding:$s3 $s4}&-filter-group{gap:$s2}
 &-filter-pill{min-height:var(--hw-control-h);padding:0 $s3;font-size:13px;border-color:var(--hw-stroke);background:$bg;&[aria-pressed='true']{border-color:$ac;background:$sl;color:$ac;font-weight:600}}
 &-search{flex:1 1 220px;min-width:180px}&-category-select{min-width:150px}&-findings-head{display:flex;align-items:center;justify-content:space-between;gap:$s3;h2{font-size:14px}}&-findings{gap:$s2}

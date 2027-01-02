@@ -166,12 +166,15 @@ impl Default for HazopSetup {
 impl HazopSetup {
     /// The ids of the columns whose values belong to the cause, stored once for all its
     /// consequences: every column placed before Consequence (hidden ones included), except
-    /// the built-in columns and risk ratings, which always belong to each consequence.
+    /// the built-in columns, risk ratings and `per_row` columns, which always belong to each
+    /// consequence.
     pub fn cause_side_columns(&self) -> Vec<String> {
         self.columns
             .iter()
             .take_while(|column| column.id != "consequence")
-            .filter(|column| !BUILTIN_COLUMNS.contains(&column.id.as_str()) && column.kind != ColumnType::Risk)
+            .filter(|column| {
+                !BUILTIN_COLUMNS.contains(&column.id.as_str()) && column.kind != ColumnType::Risk && !column.per_row
+            })
             .map(|column| column.id.clone())
             .collect()
     }
@@ -315,7 +318,7 @@ pub fn check_setup(setup: &mut HazopSetup) -> Result<()> {
         node_type.id = clean(&node_type.id);
         node_type.name = clean(&node_type.name);
         if node_type.id.is_empty() || !ids.insert(node_type.id.clone()) {
-            return Err(Error::Rule("Give every node type its own id."));
+            return Err(Error::Rule("Two node types are the same. Remove one."));
         }
         if node_type.name.is_empty() || !names.insert(match_key(&node_type.name)) {
             return Err(Error::Rule("Give every node type its own name."));

@@ -15,8 +15,8 @@ Every item below is written as a concrete **pass / fail** behaviour in the runni
 
 ## Gate 0 — QA Gate & Immediate Bleeding Fixes (Verified & Merged on `main`)
 
-- [x] **A09 — Top bar uniform across Compact & Comfortable**: Every button/menu in the top command bar (`File`, `Undo`, `Redo`, `HAZOP`, `LOPA`, `P&ID`, `Checklists`, `Report`, `Study setup`, `Tools`, `AI`, `Keys`, `Commands`, `Room view`) has identical height in both Compact and Comfortable density and stays cleanly aligned on one row at `1093px` width (1366×768 @ 125% Windows scaling) with zero malformation or orphan wrapping.
-- [x] **A10 — Keys popover has no overflow and closes on click-away / Escape**: Opening `Keys` shows the full `Ctrl+E` description (`Shared words: all rows or one`) with zero text clipping/overflow, and clicking anywhere outside or pressing `Escape` immediately closes it.
+- [x] **A09 — Top bar uniform across Compact & Comfortable**: Every button/menu in the top command bar (`File`, `Undo`, `Redo`, `Prep`, `HAZOP`, `LOPA`, `P&ID`, `Checklists`, `Recommendations`, `Quality`, `Report`, `Study setup`, `Tools`, `AI`, `Commands`, `Room view`) has identical height in both Compact and Comfortable density and stays cleanly aligned on one row at `1093px` width (1366×768 @ 125% Windows scaling) with zero malformation or orphan wrapping.
+- [x] **A10 — The key list has no overflow and closes on click-away / Escape**: `Keyboard shortcuts` in the `Commands` box shows the full `Ctrl+E` description (`Shared words: all rows or one`) with zero text clipping/overflow, and clicking anywhere outside or pressing `Escape` immediately closes it.
 - [x] **A16 — Clicking Room view toggles open and closed**: Clicking `Room view` opens the Room view window; clicking it again while open closes the Room view window and updates the button state.
 - [x] **A17 — Room view supports true OS fullscreen**: Room view has a `Full screen` / `Exit full screen` button (and `F11` shortcut) that invokes native OS fullscreen (`set_fullscreen(true)`) so it covers the Windows taskbar completely.
 - [x] **A21 — No report sections stuck at the end**: Attendance, Parking Lot, MOC/Change Log, Safety-Critical Equipment, Attachments, Checklists, Bowties, and Risk Assessments are all first-class sections in the Report Builder section list — they can be reordered anywhere, renamed, toggled off, and never forced onto the tail of the PDF/DOCX.
@@ -34,7 +34,7 @@ Every item below is written as a concrete **pass / fail** behaviour in the runni
 - [x] **A04 — Copy consequence to target cause/deviation**: Copying a consequence allows pasting or targeting it into another cause or deviation rather than only duplicating in place.
 - [x] **A05 — Drag consequences within a cause or to another cause**: Consequences have drag handles to reorder within the same cause or drag across to a different cause (with full undo/redo).
 - [x] **A06 — Copy cell & all proceeding scenario data**: Selecting any cell allows copying that cell and all proceeding columns (downstream in that scenario) and pasting into any scenario in any deviation.
-- [x] **A07 — View all deviations at once**: The main HAZOP sheet offers an "All deviations" view toggle displaying every deviation for the node in one continuous scrollable worksheet with clear deviation dividers.
+- [x] **A07 — View all deviations at once**: The HAZOP sheet header has one switch, "Show: This deviation | This node | Whole study". The two wider views put every deviation in one scrolling worksheet with clear dividers, and choosing a deviation in the study tree scrolls to it.
 
 ---
 
@@ -69,7 +69,7 @@ Every item below is written as a concrete **pass / fail** behaviour in the runni
 ## Gate 5 — Study Setup Customization & Pre-PHA Preparation Workspace
 
 - [x] **A22 — Sheet look-and-feel customization in Study Setup**: Study Setup lets users customize font family, text size, row padding/height, header/zebra colors, and badge styling live on the worksheet.
-- [x] **A23 — Pre-PHA Preparation workspace**: Study Setup includes a dedicated Prep Work tab for scope/boundaries, bulk node setup (name, type, design intent, design conditions, P&IDs), PSI readiness checklist, prior PHA actions/incidents/MOCs, team roster, and a "Ready to meet" checklist.
+- [x] **A23 — Pre-PHA Preparation workspace**: The `Prep` screen has its own button in the top bar for scope/boundaries, bulk node setup (name, type, design intent, design conditions, P&IDs), PSI readiness checklist, prior PHA actions/incidents/MOCs, team roster, and a "Ready to meet" checklist.
 
 ---
 

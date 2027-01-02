@@ -98,7 +98,7 @@ export function RoomPidPanel({ context, compact }: Props) {
           }
           if (!bytes || bytes.length === 0) {
             if (!cancelled) {
-              setLoadError('Drawing file is not embedded in this study yet.');
+              setLoadError('The PDF is not kept inside this study yet.');
               setLoading(false);
             }
             return;
@@ -216,7 +216,7 @@ export function RoomPidPanel({ context, compact }: Props) {
 
       {!activeDoc ? (
         <div className="room-pid-empty">
-          <p className="none">No P&amp;ID PDF uploaded yet. Open P&amp;ID Studio on the scribe screen to attach and highlight drawings.</p>
+          <p className="none">No P&amp;ID PDF uploaded yet. Open P&amp;ID on the scribe screen to attach and highlight drawings.</p>
           {context && context.drawings.length > 0 && (
             <div className="room-pid-register">
               <h3>Study Drawing Register</h3>
@@ -232,7 +232,7 @@ export function RoomPidPanel({ context, compact }: Props) {
         </div>
       ) : (
         <div ref={stageRef} className="room-pid-stage">
-          {loading && <div className="room-pid-status">Rendering P&amp;ID…</div>}
+          {loading && <div className="room-pid-status">Drawing the P&amp;ID…</div>}
           {loadError && <div className="room-pid-status is-err">{loadError}</div>}
           <div className="room-pid-canvas-wrap" style={{ width: pageDims.w, height: pageDims.h }}>
             <canvas ref={canvasRef} />

@@ -159,14 +159,15 @@ body {
 // Lists of node, deviation and cause names can be very long. The box stays inside its parent and clips its
 // own text, because WebKit otherwise lays the whole name out past the box and widens the page.
 :where(
+    .banner-pick,
+    .banner-type,
     .bowtie-gen-field,
     .chk-field,
     .chk-footer-left,
     .fr-select-inline,
-    .gov-field,
+    .park-field,
     .passphrase-dialog,
-    .pid-popover,
-    .pid-split-sheet-bar,
+    .pid-form,
     .pid-toolbar,
     .prep-inline-add,
     .psi-quick-add,

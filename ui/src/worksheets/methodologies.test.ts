@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EMPTY_METHODOLOGIES, METHODOLOGIES_ID, STANDARD_METHODOLOGIES, addSchemaColumn, applyMethodologyEdit, assessmentStats, assessmentToCsv, cellDisplayText, cloneSchema, computeRpn, createCustomSchema, exportMethodTemplate, filterAssessmentGroups, methodologiesOf, newAssessmentFromSchema, newAssessmentFromStandard, newGroup, newRow, parseMethodTemplate, removeSchemaColumn, reorderSchemaColumn, resolveRiskStage, rpnBand, standardMethodology, studyModeOf, updateSchemaColumn, updateSchemaLabels, type MethodologiesData } from './methodologies';
+import { EMPTY_METHODOLOGIES, METHODOLOGIES_ID, STANDARD_METHODOLOGIES, addSchemaColumn, applyMethodologyEdit, assessmentStats, assessmentToCsv, cellDisplayText, cloneSchema, computeRpn, createCustomSchema, exportMethodTemplate, filterAssessmentGroups, methodologiesOf, newAssessmentFromSchema, newAssessmentFromStandard, newGroup, newRow, parseMethodTemplate, removeSchemaColumn, reorderSchemaColumn, resolveRiskStage, rpnBand, sheetMinWidth, standardMethodology, studyModeOf, updateSchemaColumn, updateSchemaLabels, type MethodologiesData } from './methodologies';
 import { STUDY_MODES, enabledModules, isModuleEnabled, type StudyMode } from '../study/study-mode';
 import type { Entries, Entry } from '../study/model';
 import { likelihoodKey, severityKey, type Matrix } from '../study/risk';
@@ -499,5 +499,12 @@ describe('Filtering, stats, and CSV export', () => {
     expect(data.assessments[0]!.title).toBe('Boiler start up ');
     data = applyMethodologyEdit(data, { change: 'renameAssessment', id: a.id, title: '   ' });
     expect(data.assessments[0]!.title).toBe('Boiler start up ');
+  });
+});
+
+describe('the sheet fits', () => {
+  it('every standard method fits beside the list in a 1366 px window', () => {
+    // 1366 less the 248 px list, the 2 x 16 px edges, the 2 px frame and a 15 px scroll bar.
+    for (const m of STANDARD_METHODOLOGIES) expect(sheetMinWidth(m), m.name).toBeLessThanOrEqual(1069);
   });
 });

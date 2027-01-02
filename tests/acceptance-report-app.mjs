@@ -439,10 +439,8 @@ try {
   // GATE 4 — Connected PHA Logic (A28b, A25, A26, A27, A08)
   // ========================================================================
 
-  const openToolsItem = async (label) => {
-    await driver.findElement(By.xpath('//header//button[starts-with(normalize-space(),"Tools")]')).click();
-    await pause(200);
-    await driver.findElement(By.xpath(`//*[@role="menu"]//button[contains(normalize-space(),"${label}")]`)).click();
+  const openFromBar = async (label) => {
+    await driver.findElement(By.xpath(`//header//button[normalize-space()="${label}"]`)).click();
     await pause(400);
   };
 
@@ -476,7 +474,7 @@ try {
     'A28b: expected cell park badge count 1 after parking first item',
   );
 
-  // Park a second item on the same cell so we can test Disconnect independently from Convert to Rec
+  // Park a second item on the same cell so we can test Unlink independently from Make a recommendation
   await driver.findElement(By.css('tbody.cause-group tr[data-scenario] td[data-col="consequence"] [data-cell-box]')).click();
   const parkCellBtn2 = await driver.wait(
     until.elementLocated(By.xpath('//div[contains(@class,"cell-action-bar")]//button[contains(normalize-space(),"Park cell")]')),
@@ -508,18 +506,23 @@ try {
 
   // Convert first parked item to a scenario recommendation
   const convertBtn = await driver.findElement(
-    By.xpath('//aside[contains(@class,"psi-drawer")]//article[.//h3[contains(normalize-space(),"Verify PSV-101 relief capacity")]]//button[normalize-space()="Convert to Rec"]'),
+    By.xpath('//aside[contains(@class,"psi-drawer")]//article[.//h3[contains(normalize-space(),"Verify PSV-101 relief capacity")]]//button[normalize-space()="Make a recommendation"]'),
   );
   await convertBtn.click();
+  // The Make a recommendation box opens on the cause the note was parked on, with the note as the wording.
+  const promoteBtn = await driver.wait(until.elementLocated(By.xpath('//dialog[@open]//button[normalize-space()="Make recommendation"]')), 10000);
+  const promoteText = await driver.findElement(By.css('dialog[open] .promote-dialog textarea')).getAttribute('value');
+  assert.ok(promoteText.includes('Verify PSV-101 relief capacity'), `A28b: the box must show the parked wording (got "${promoteText}")`);
+  await promoteBtn.click();
   await driver.wait(
     () =>
       js(() =>
         [...document.querySelectorAll('.psi-drawer .psi-promoted-badge')].some((el) =>
-          el.textContent?.includes('Converted to Rec'),
+          el.textContent?.includes('Recommendation made'),
         ),
       ),
     10000,
-    'A28b: Converted to Rec badge must appear after promoting a cell-linked parking lot item',
+    'A28b: Recommendation made badge must appear after promoting a cell-linked parking lot item',
   );
   await driver.wait(
     () =>
@@ -534,7 +537,7 @@ try {
 
   // Disconnect second item and verify its cell chip is removed and cell badge count updates
   const disconnectBtn = await driver.findElement(
-    By.xpath('//aside[contains(@class,"psi-drawer")]//article[.//h3[contains(normalize-space(),"Confirm P&ID Rev B tie-in")]]//button[normalize-space()="Disconnect"]'),
+    By.xpath('//aside[contains(@class,"psi-drawer")]//article[.//h3[contains(normalize-space(),"Confirm P&ID Rev B tie-in")]]//button[normalize-space()="Unlink"]'),
   );
   await disconnectBtn.click();
   await driver.wait(
@@ -545,7 +548,7 @@ try {
         return Boolean(card) && !card.querySelector('.psi-node-chip');
       }),
     10000,
-    'A28b: Disconnect must remove the node/cell link chip from the parking lot item',
+    'A28b: Unlink must remove the node/cell link chip from the parking lot item',
   );
   await driver.wait(
     () =>
@@ -580,10 +583,10 @@ try {
     await pause(300);
   }
 
-  // Open Quality screen and verify matrix summary + Customize checks studio
-  await openToolsItem('Quality');
+  // Open Quality screen and verify matrix summary + Change checks studio
+  await openFromBar('Quality');
   await driver.wait(until.elementLocated(By.css('.quality-screen')), 15000);
-  const customizeBtn = await driver.findElement(By.xpath('//main[contains(@class,"quality-screen")]//button[normalize-space()="Customize checks"]'));
+  const customizeBtn = await driver.findElement(By.xpath('//main[contains(@class,"quality-screen")]//button[normalize-space()="Change checks"]'));
   await customizeBtn.click();
   await driver.wait(until.elementLocated(By.css('.quality-studio')), 10000);
   const matrixStripText = await driver.findElement(By.css('.quality-matrix-strip')).getText();
@@ -603,7 +606,7 @@ try {
   await driver.findElement(By.xpath('//div[contains(@class,"quality-studio-tabs")]//button[starts-with(normalize-space(),"Advanced formulas")]')).click();
   await pause(200);
   await driver.findElement(By.css('.quality-rule-form input[placeholder*="High severity"]')).sendKeys('Formula: Check missing LOPA');
-  const formulaArea = await driver.findElement(By.css('textarea[aria-label="Formula expression"]'));
+  const formulaArea = await driver.findElement(By.css('textarea[aria-label="Formula"]'));
   await formulaArea.clear();
   await formulaArea.sendKeys('severityCode >= 1 && !hasLopa');
   await driver.findElement(By.xpath('//section[contains(@class,"quality-studio")]//button[normalize-space()="Add formula rule"]')).click();
@@ -624,7 +627,7 @@ try {
   console.log('PASS A25 + A26: Matrix-driven requirements, Simple Rule Builder, and safe Formula checks work live');
 
   // ---- A27: Smart Registers Logic ----
-  await openToolsItem('Registers');
+  await openFromBar('Recommendations');
   await driver.wait(until.elementLocated(By.css('.registers-screen')), 15000);
   await pause(300);
 
@@ -695,7 +698,7 @@ try {
     const fallback = document.querySelector('select[aria-label="Cause Category"]');
     return fallback && fallback.options.length > 1 ? fallback.options[1].value : '';
   });
-  assert.ok(pickedOption, 'A08: Cause Category dropdown must be populated with LOPA Initiating Event options');
+  assert.ok(pickedOption, 'A08: Cause Category pick list must be populated with LOPA Initiating Event options');
 
   // Trigger real DOM change on the target select via WebDriver so React fires onChange cleanly
   const targetSelectIndex = await js(() => {
@@ -714,7 +717,7 @@ try {
 
   // Wait deterministically for both setValues and addLopa IPC round-trips to display the Auto-brought toast
   await driver.wait(
-    () => js(() => (document.body.textContent ?? '').includes('Auto-brought to LOPA:')),
+    () => js(() => (document.body.textContent ?? '').includes('Sent to LOPA:')),
     15000,
     `A08: Selecting a LOPA-linked Cause Category on a qualifying scenario must auto-bring it to LOPA (lopaBefore=${lopaBefore})`,
   );
@@ -773,9 +776,7 @@ try {
   console.log('PASS A22: Study Setup Look & feel customizes typography, spacing, colors, zebra rows, and badges live on the worksheet');
 
   // ---- A23: Pre-PHA Preparation workspace ----
-  await driver.findElement(By.xpath('//header//button[normalize-space()="Study setup"]')).click();
-  await driver.wait(until.elementLocated(By.css('nav[aria-label="Study setup"] button')), 10000);
-  await driver.findElement(By.xpath('//nav[@aria-label="Study setup"]//button[normalize-space()="Prep work"]')).click();
+  await openFromBar('Prep');
   await driver.wait(until.elementLocated(By.css('.prep-kpi-bar')), 10000);
   await pause(250);
 
@@ -811,13 +812,21 @@ try {
   await psiSelects[1].findElement(By.css('option[value="gap"]')).click();
   await pause(250);
 
-  // Check off a Ready-to-Meet item and confirm KPI percentage rises above 0%
+  // Check off a Ready-to-Meet item that only people can answer, and confirm KPI percentage rises above 0%
   const firstReadyBox = await driver.findElement(By.css('.prep-ready-list input[type="checkbox"]'));
   await scrollCenter(firstReadyBox);
   await firstReadyBox.click();
   await pause(300);
   await js(() => document.querySelector('.setup-page')?.scrollTo(0, 0));
   await pause(250);
+  // What the study shows is not ticked by hand, and what it lacks can be marked anyway.
+  const readyText = () => driver.findElement(By.css('.prep-ready-list')).getText();
+  assert.match(await readyText(), /Study scope written\s*Ready/, 'A23: a written scope is ready without a tick');
+  const anyway = await driver.findElement(By.xpath('//ul[contains(@class,"prep-ready-list")]//button[normalize-space()="Mark ready anyway"]'));
+  await scrollCenter(anyway);
+  await anyway.click();
+  await driver.wait(async () => /Marked ready by hand/.test(await readyText()), 10000, 'A23: a mark made by hand says so');
+  await js(() => document.querySelector('.setup-page')?.scrollTo(0, 0));
   let kpiText = '';
   await driver
     .wait(async () => {

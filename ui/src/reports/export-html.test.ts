@@ -456,7 +456,7 @@ describe('makeInteractiveHtmlReport', () => {
     const openHtml = makeInteractiveHtmlReport(entries, 'Independence HTML Study', '2026-12-30');
     expect(openHtml).not.toContain('Target met');
     expect(openHtml).toContain('Check independence');
-    expect(openHtml).toContain('1.00E-05 /yr');
+    expect(openHtml).toContain('1 × 10⁻⁵ /yr');
     expect(openHtml).toContain('PSV-101');
     expect(openHtml).toContain('double-counted');
 
@@ -466,7 +466,7 @@ describe('makeInteractiveHtmlReport', () => {
     });
     const justifiedHtml = makeInteractiveHtmlReport(entries, 'Independence HTML Study', '2026-12-30');
     expect(justifiedHtml).toContain('Target met');
-    expect(justifiedHtml).toContain('1.00E-05 /yr');
+    expect(justifiedHtml).toContain('1 × 10⁻⁵ /yr');
     expect(justifiedHtml).toContain('Dedicated independent relief nozzle PSV-101B');
   });
 });

@@ -149,8 +149,12 @@ try {
   assert.ok(recVisible, 'A29: Recommendations column header must fit completely inside 1366x768 viewport');
   console.log('PASS A09 & A29: Top bar uniform in compact & comfortable, 1366px sheet legible');
 
-  // ---- A10: Keys popover has zero overflow and closes on click-away & Escape ----
-  await driver.findElement(By.css('header.bar .keys-trigger')).click();
+  // ---- A10: The key list, in the Commands box, has zero overflow and closes on click-away & Escape ----
+  const openKeys = async () => {
+    await driver.findElement(By.xpath('//header//button[normalize-space()="Commands"]')).click();
+    await driver.wait(until.elementLocated(By.css('.commands .keys-trigger')), 5000).click();
+  };
+  await openKeys();
   await driver.wait(until.elementLocated(By.css('.keys-popover')), 5000);
   await pause(200);
   await shot('04-keys-popover');
@@ -169,13 +173,13 @@ try {
   });
   assert.deepEqual(keysOverflow, [], `A10: Keys popover must not overflow: ${JSON.stringify(keysOverflow)}`);
 
-  // Click away closes Keys popover
-  await driver.findElement(By.css('header.bar > strong')).click();
+  // Click away closes the key list
+  await driver.actions().move({ x: 5, y: 300 }).click().perform();
   await pause(250);
   assert.equal((await driver.findElements(By.css('.keys-popover'))).length, 0, 'A10: clicking outside must close Keys popover');
 
   // Re-open and Escape closes Keys popover
-  await driver.findElement(By.css('header.bar .keys-trigger')).click();
+  await openKeys();
   await driver.wait(until.elementLocated(By.css('.keys-popover')), 5000);
   await driver.actions().sendKeys(Key.ESCAPE).perform();
   await pause(250);
@@ -298,7 +302,7 @@ try {
     savedItem.loc.includes(chosenDevName),
     `A28a: saved parking lot item must retain deviation "${chosenDevName}" (got "${savedItem.loc}")`,
   );
-  await driver.findElement(By.css('.psi-drawer button[aria-label="Close Parking Lot Drawer"]')).click();
+  await driver.findElement(By.css('.psi-drawer button[aria-label="Close parking lot"]')).click();
   await pause(200);
   console.log('PASS A28a: Quick Parking Lot preserves Question category and deviation');
 
@@ -352,12 +356,21 @@ try {
     `A21: Parking Lot (${plIdxAfter}) must be movable above HAZOP worksheets (${hazopIdxAfter})`,
   );
 
-  // Toggle SCE section off
+  // Toggle SCE section off. With nothing in it, it starts unticked and is ticked by hand first.
   const sceCheckbox = await driver.findElement(
     By.css('.report-sections input[type="checkbox"][aria-label*="Safety-Critical Equipment"]'),
   );
   await js((el) => el.scrollIntoView({ block: 'center' }), sceCheckbox);
   await pause(200);
+  if (!(await sceCheckbox.isSelected())) {
+    assert.match(
+      await js((el) => el.closest('li').textContent, sceCheckbox),
+      /Empty/,
+      'A21: only a section with nothing in it starts unticked',
+    );
+    await sceCheckbox.click();
+    await driver.wait(() => sceCheckbox.isSelected(), 8000, 'A21: an empty section can be ticked by hand');
+  }
   await sceCheckbox.click();
   await driver.wait(
     async () => !(await driver.findElement(By.css('.report-sections input[type="checkbox"][aria-label*="Safety-Critical Equipment"]')).isSelected()),
@@ -515,6 +528,14 @@ try {
   await pause(400);
   console.log('PASS A02 & A03: Single-click selects & syncs Room view, double-click edits, Escape preserves text');
 
+  /** Opens the ⋯ menu inside `place` and picks `item`. */
+  const rowMenu = async (place, item) => {
+    const more = await driver.findElement(By.css(`${place} .row-more`));
+    await js((el) => el.scrollIntoView({ block: 'center' }), more);
+    await more.click();
+    await driver.findElement(By.xpath(`//*[contains(@class,"menu context")]//button[@role="menuitem"][starts-with(normalize-space(), "${item}")]`)).click();
+  };
+
   // ---- A04: Copy consequence and paste into a DIFFERENT cause ----
   const causeIdsBefore = await js(() =>
     [...document.querySelectorAll('tbody[data-cause]')].map((tb) => ({
@@ -523,11 +544,8 @@ try {
     })),
   );
   assert.ok(causeIdsBefore.length >= 2, 'sample study has at least 2 causes');
-  // Click Copy consequence button on row 1
-  await js(() => {
-    const row = document.querySelector('tbody tr[data-scenario]');
-    row.querySelector('button[aria-label="Copy consequence"]').click();
-  });
+  // "Copy consequence" in the ⋯ menu of row 1
+  await rowMenu('tbody tr[data-scenario] .row-strip', 'Copy consequence');
   await pause(250);
   // Single-click a cell on Cause 2 and click Paste consequence into ...
   const cause2Cell = await driver.findElement(
@@ -663,11 +681,11 @@ try {
   );
   console.log('PASS A05: Drag consequences within same cause and across causes with Undo');
 
-  // ---- A06: Copy cell & proceeding columns and paste into another deviation ----
+  // ---- A06: Copy a cell with the rest of its row and paste into another deviation ----
   const row1Cons = await driver.findElement(By.css('tbody tr[data-scenario] textarea[aria-label="Consequence"]'));
-  await driver.actions().move({ origin: row1Cons }).click().perform();
+  await js((el) => el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 100 })), row1Cons);
   await pause(200);
-  await driver.findElement(By.xpath('//div[contains(@class,"cell-action-bar")]//button[contains(normalize-space(), "Copy cell & proceeding")]')).click();
+  await driver.findElement(By.xpath('//*[contains(@class,"menu context")]//button[@role="menuitem"][starts-with(normalize-space(), "Copy this cell and the rest of the row")]')).click();
   await pause(200);
 
   // Switch to Low level deviation and add a cause
@@ -684,7 +702,7 @@ try {
   await lowCons.click();
   await pause(200);
   const pasteProcBtn = await driver.wait(
-    until.elementLocated(By.xpath('//div[contains(@class,"cell-action-bar")]//button[starts-with(normalize-space(), "Paste proceeding")]')),
+    until.elementLocated(By.xpath('//div[contains(@class,"cell-action-bar")]//button[normalize-space()="Paste cells from Consequence on"]')),
     10000,
   );
   await pasteProcBtn.click();
@@ -710,13 +728,13 @@ try {
   assert.equal(pastedCheck.rating, '4D High', 'A06: Risk rating pasted into Low level deviation');
   assert.ok(pastedCheck.safeguards.some((s) => s.includes('LSHH-103')), `A06: Safeguards pasted (got ${JSON.stringify(pastedCheck.safeguards)})`);
   await shot('11-proceeding-pasted');
-  console.log('PASS A06: Copy cell & proceeding pastes across deviations');
+  console.log('PASS A06: Copying a cell with the rest of its row pastes across deviations');
 
   // ---- UX-1: Persistent Copy/Cut Cause across DIFFERENT empty deviation AND DIFFERENT node ----
   const lowCauseEl = await driver.findElement(By.css('tbody tr[data-scenario] textarea[aria-label="Cause"]'));
   await driver.actions().move({ origin: lowCauseEl }).click().perform();
   await pause(200);
-  await driver.findElement(By.xpath('//div[contains(@class,"cell-action-bar")]//button[normalize-space()="Copy cause"]')).click();
+  await rowMenu('tbody tr[data-scenario] .row-head', 'Copy cause');
   await pause(250);
 
   // Switch to the 3rd (empty) deviation of Node 1 and paste cause directly into the empty deviation
@@ -755,7 +773,7 @@ try {
   const dev3CauseEl = await driver.findElement(By.css('tbody tr[data-scenario] textarea[aria-label="Cause"]'));
   await driver.actions().move({ origin: dev3CauseEl }).click().perform();
   await pause(200);
-  await driver.findElement(By.xpath('//div[contains(@class,"cell-action-bar")]//button[normalize-space()="Cut cause"]')).click();
+  await rowMenu('tbody tr[data-scenario] .row-head', 'Cut cause');
   await driver.wait(
     () => js(() => document.querySelectorAll('tbody tr[data-scenario]').length === 0),
     10000,
@@ -793,25 +811,23 @@ try {
   await driver.findElement(By.xpath('//div[contains(@class,"cell-action-bar")]//button[normalize-space()="Clear clipboard"]')).click().catch(() => {});
   console.log('PASS UX-1: Persistent Copy/Cut/Paste cause works across empty deviations and different nodes');
 
-  // ---- A07: Prominent "View all deviations" shows all deviations across the entire workbook ----
-  const treeAllBtnVisible = await js(() => {
-    const b = document.querySelector('nav button.tree-all-devs');
-    return Boolean(b && b.offsetParent !== null && /view all deviations/i.test(b.textContent ?? ''));
-  });
-  assert.equal(treeAllBtnVisible, true, 'A07: StudyTree must display a prominent "View all deviations" button');
+  // ---- A07: "Whole study" shows all deviations across the entire workbook ----
+  const scopes = await js(() => [...document.querySelectorAll('.node-banner .scope-switch button')].map((b) => b.textContent));
+  assert.deepEqual(scopes, ['This deviation', 'This node', 'Whole study'], 'A07: the sheet header has one switch for what is shown');
+  const showScope = (name) =>
+    driver.findElement(By.xpath(`//div[contains(@class,"scope-switch")]//button[normalize-space()="${name}"]`)).click();
 
-  const allDevsBtn = await driver.findElement(By.css('button.all-devs-toggle'));
-  await allDevsBtn.click();
+  await showScope('Whole study');
   await pause(450);
   const allDevsState = await js(() => ({
-    pressed: document.querySelector('button.all-devs-toggle')?.getAttribute('aria-pressed'),
-    treePressed: document.querySelector('nav button.tree-all-devs')?.getAttribute('aria-pressed'),
+    pressed: [...document.querySelectorAll('.scope-switch [aria-pressed="true"]')].map((b) => b.textContent),
+    heading: document.querySelector('.node-banner h2')?.textContent,
     nodeBands: [...document.querySelectorAll('tbody.node-band strong')].map((el) => el.textContent.trim()),
     bands: [...document.querySelectorAll('tbody.deviation-band strong')].map((el) => el.textContent.trim()),
     causeValues: [...document.querySelectorAll('tbody tr[data-scenario] textarea[aria-label="Cause"]')].map((t) => t.value),
   }));
-  assert.equal(allDevsState.pressed, 'true', 'A07: All deviations toggle is pressed');
-  assert.equal(allDevsState.treePressed, 'true', 'A07: StudyTree all-deviations toggle reflects active state');
+  assert.deepEqual(allDevsState.pressed, ['Whole study'], 'A07: only Whole study is pressed');
+  assert.equal(allDevsState.heading, 'Whole study', 'A07: the header says what is on the sheet');
   assert.ok(allDevsState.nodeBands.length >= 2, `A07: workbook-wide view must show node bands for all nodes (got ${JSON.stringify(allDevsState.nodeBands)})`);
   assert.ok(allDevsState.bands.length >= 4, `A07: expected deviation bands across both nodes, got ${JSON.stringify(allDevsState.bands)}`);
   assert.ok(
@@ -820,10 +836,22 @@ try {
     `A07: causes from multiple deviations & nodes must render together (got ${JSON.stringify(allDevsState.causeValues)})`,
   );
   await shot('12-all-deviations-view');
-  console.log('PASS A07: Prominent View all deviations renders every deviation across all nodes in the workbook');
+  // Choosing a deviation in the tree goes to it and stays in this view.
+  await driver.findElement(By.css('nav .tree-list > li:first-child ul li:nth-child(2) button.tree-deviation')).click();
+  await pause(300);
+  const wentTo = await js(() => ({
+    pressed: document.querySelector('.scope-switch [aria-pressed="true"]')?.textContent,
+    here: [...document.querySelectorAll('tbody.deviation-band[data-here]')].map((el) => el.dataset.deviationBand),
+    tree: document.querySelector('.tree-deviation[aria-current] span')?.textContent,
+    band: document.querySelector('tbody.deviation-band[data-here] strong')?.textContent.trim(),
+  }));
+  assert.equal(wentTo.pressed, 'Whole study', 'A07: the tree keeps the view');
+  assert.equal(wentTo.here.length, 1, 'A07: one deviation is marked as the one being looked at');
+  assert.ok(wentTo.band.endsWith(wentTo.tree), `A07: the sheet and the tree agree (${wentTo.band}, ${wentTo.tree})`);
+  console.log('PASS A07: Whole study renders every deviation across all nodes in the workbook');
 
   // Return to single deviation & undo temporary Node 2 + dev 3 copy/cut so downstream gates start on clean 1-node study
-  await driver.findElement(By.css('button.all-devs-toggle')).click();
+  await showScope('This deviation');
   await pause(300);
   for (let u = 0; u < 4; u++) {
     await chord(Key.CONTROL, 'z');
@@ -930,6 +958,9 @@ try {
   await pause(200);
   const globalZoomText = await js(() => document.querySelector('.room-zoom-group .zoom-readout')?.textContent?.trim() ?? '');
   assert.equal(globalZoomText, '120%', `A14: Global text size must increase to 120% (got "${globalZoomText}")`);
+  // The controls inside the panels show while the mouse moves.
+  await driver.actions().move({ origin: await driver.findElement(By.css('.spotlight-stage')) }).perform();
+  await driver.wait(() => js(() => !document.querySelector('.room').classList.contains('is-quiet')), 5000);
   const sectionPlus = await driver.findElement(By.css('.spotlight-stage .section-size button[title^="Larger"]'));
   await sectionPlus.click();
   await pause(200);

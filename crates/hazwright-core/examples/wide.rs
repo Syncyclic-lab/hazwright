@@ -140,6 +140,7 @@ fn wide_matrix() -> Matrix {
         cells,
         severity_on_rows: false,
         locked: false,
+        examples: false,
     }
 }
 
@@ -179,12 +180,14 @@ fn main() -> hazwright_core::Result<()> {
         name: node1_name.into(),
         intent: "Condense overhead propane vapor at 215 psig and 120 F, separate non-condensables in V-401, and return controlled reflux to column T-401.".into(),
         deviations: vec!["High pressure".into(), "High level".into(), "Low flow".into()],
+        values: Default::default(),
     })?;
 
     study.apply(Action::AddNode {
         name: node2_name.into(),
         intent: "Supply controlled thermal duty via hot oil loop to vaporize column bottoms and maintain product specification.".into(),
         deviations: vec!["High temperature".into(), "No flow".into()],
+        values: Default::default(),
     })?;
 
     let records = study.load()?.records;

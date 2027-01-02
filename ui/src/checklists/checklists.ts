@@ -315,34 +315,34 @@ export type ParseTemplateResult = { ok: true; checklist: CustomChecklist } | { o
 
 export function parseChecklistTemplate(json: string): ParseTemplateResult {
   const fail = (error: string): ParseTemplateResult => ({ ok: false, error });
-  if (typeof json !== 'string' || !json.trim()) return fail('Template file is empty.');
+  if (typeof json !== 'string' || !json.trim()) return fail('The file is empty.');
   let p: unknown;
-  try { p = JSON.parse(json); } catch { return fail('Invalid JSON syntax in .hazcheck file.'); }
-  if (!isObj(p)) return fail('Expected a JSON object at top level.');
-  if (p.format !== HAZCHECK_FORMAT) return fail(`Unsupported format: expected "${HAZCHECK_FORMAT}".`);
-  if (p.version !== HAZCHECK_VERSION) return fail(`Unsupported template version: expected ${HAZCHECK_VERSION}.`);
-  if (!isObj(p.checklist)) return fail('Missing "checklist" object in template.');
+  try { p = JSON.parse(json); } catch { return fail('That is not a checklist file, or it is damaged.'); }
+  if (!isObj(p)) return fail('That is not a checklist file.');
+  if (p.format !== HAZCHECK_FORMAT) return fail('That is not a Hazwright checklist file.');
+  if (p.version !== HAZCHECK_VERSION) return fail('It was made with another version of Hazwright. Update the program to use it.');
+  if (!isObj(p.checklist)) return fail('There is no checklist in the file.');
   const rc = p.checklist;
-  if (typeof rc.title !== 'string' || !rc.title.trim()) return fail('Checklist "title" must be a non-empty string.');
-  if (rc.standard !== undefined && typeof rc.standard !== 'string') return fail('Checklist "standard" must be a string.');
-  if (rc.description !== undefined && typeof rc.description !== 'string') return fail('Checklist "description" must be a string.');
-  if (rc.sections !== undefined && (!Array.isArray(rc.sections) || !rc.sections.every((s) => typeof s === 'string'))) return fail('Checklist "sections" must be an array of strings.');
-  if (!Array.isArray(rc.questions)) return fail('Checklist "questions" must be an array.');
+  if (typeof rc.title !== 'string' || !rc.title.trim()) return fail('The checklist has no title.');
+  if (rc.standard !== undefined && typeof rc.standard !== 'string') return fail('The checklist’s standard is not written as words.');
+  if (rc.description !== undefined && typeof rc.description !== 'string') return fail('The checklist’s description is not written as words.');
+  if (rc.sections !== undefined && (!Array.isArray(rc.sections) || !rc.sections.every((s) => typeof s === 'string'))) return fail('The checklist’s sections are not a list of names.');
+  if (!Array.isArray(rc.questions)) return fail('The file has no list of questions.');
 
   const questions: ChecklistQuestion[] = [];
   for (let i = 0; i < rc.questions.length; i++) {
     const q = rc.questions[i], n = i + 1;
-    if (!isObj(q)) return fail(`Question #${n} must be an object.`);
-    if (typeof q.prompt !== 'string' || !q.prompt.trim()) return fail(`Question #${n} is missing a non-empty "prompt".`);
-    if (!isQT(q.type)) return fail(`Question #${n} has invalid "type" (${String(q.type)}). Expected one of: ${QUESTION_TYPES.join(', ')}.`);
-    if (q.section !== undefined && typeof q.section !== 'string') return fail(`Question #${n} has invalid "section" (must be a string).`);
+    if (!isObj(q)) return fail(`Question ${n} could not be read.`);
+    if (typeof q.prompt !== 'string' || !q.prompt.trim()) return fail(`Question ${n} has no words.`);
+    if (!isQT(q.type)) return fail(`Question ${n} has an answer type Hazwright does not know: ${String(q.type)}.`);
+    if (q.section !== undefined && typeof q.section !== 'string') return fail(`The section of question ${n} is not written as words.`);
     if (q.type === 'select') {
-      if (!Array.isArray(q.choices) || !q.choices.length || !q.choices.every((c) => typeof c === 'string' && c.trim())) return fail(`Question #${n} has type "select" and must provide a non-empty "choices" string array.`);
-    } else if (q.choices !== undefined && (!Array.isArray(q.choices) || !q.choices.every((c) => typeof c === 'string'))) return fail(`Question #${n} "choices" must be an array of strings.`);
-    if (q.priority !== undefined && !isQP(q.priority)) return fail(`Question #${n} has invalid "priority".`);
-    if (q.recommendationText !== undefined && typeof q.recommendationText !== 'string') return fail(`Question #${n} "recommendationText" must be a string.`);
-    for (const key of ['answer', 'evidence', 'notes'] as const) if (q[key] !== undefined && typeof q[key] !== 'string') return fail(`Question #${n} "${key}" must be a string.`);
-    if (q.status !== undefined && !isQS(q.status)) return fail(`Question #${n} has invalid "status".`);
+      if (!Array.isArray(q.choices) || !q.choices.length || !q.choices.every((c) => typeof c === 'string' && c.trim())) return fail(`Question ${n} is a pick list with no choices.`);
+    } else if (q.choices !== undefined && (!Array.isArray(q.choices) || !q.choices.every((c) => typeof c === 'string'))) return fail(`The choices of question ${n} are not a list of words.`);
+    if (q.priority !== undefined && !isQP(q.priority)) return fail(`Question ${n} has a priority Hazwright does not know.`);
+    if (q.recommendationText !== undefined && typeof q.recommendationText !== 'string') return fail(`The recommendation of question ${n} is not written as words.`);
+    for (const key of ['answer', 'evidence', 'notes'] as const) if (q[key] !== undefined && typeof q[key] !== 'string') return fail(`The ${key} of question ${n} is not written as words.`);
+    if (q.status !== undefined && !isQS(q.status)) return fail(`Question ${n} has a status Hazwright does not know.`);
     questions.push(newChecklistQuestion({ answer: str(q.answer), status: q.status as QuestionStatus | undefined, evidence: str(q.evidence), notes: str(q.notes), lastTime: lastAnswerOf(q.lastTime), section: str(q.section).trim() || 'General', prompt: q.prompt.trim(), type: q.type, choices: Array.isArray(q.choices) ? (q.choices as string[]) : undefined, priority: (q.priority as QuestionPriority | undefined) ?? '', recommendationText: typeof q.recommendationText === 'string' ? q.recommendationText : undefined }));
   }
   return { ok: true, checklist: newCustomChecklist({ title: rc.title.trim(), standard: str(rc.standard).trim(), description: str(rc.description).trim(), sections: (rc.sections as string[] | undefined) ?? [], questions }) };

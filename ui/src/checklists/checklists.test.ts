@@ -495,7 +495,7 @@ describe('.hazcheck export & strict import validation', () => {
       }),
     );
     expect(badType.ok).toBe(false);
-    if (!badType.ok) expect(badType.error).toContain('invalid "type"');
+    if (!badType.ok) expect(badType.error).toContain('an answer type Hazwright does not know');
 
     // Select without choices
     const noChoices = parseChecklistTemplate(

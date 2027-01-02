@@ -1,0 +1,38 @@
+@use '../shared/spacing' as *;
+
+.park-form {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-03;
+
+  textarea {
+    resize: vertical;
+    min-height: 76px;
+  }
+}
+.park-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: $spacing-03;
+}
+.park-field {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-01;
+  min-width: 0;
+
+  > label {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--hw-ink-2);
+  }
+  input,
+  select,
+  textarea {
+    width: 100%;
+  }
+}
+.park-hint {
+  font-size: 12px;
+  color: var(--hw-ink-2);
+}

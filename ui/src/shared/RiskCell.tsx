@@ -10,9 +10,11 @@
 // To put a rating on any screen:
 //   <RiskCell matrix={matrixOf(entries)} entry={cause} stage={stage}
 //             onRate={(values) => send({ do: 'setValues', id: cause.id, values })} />
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { step } from './Cell';
+import { WritingContext } from './writing';
+import { frequencyWords } from '../study/lopa';
 import type { Entry } from '../study/model';
 import {
   afterPick,
@@ -21,6 +23,7 @@ import {
   clearValues,
   codesStartingWith,
   flushCode,
+  frequencyMeaning,
   levelLabel,
   likelihoodKey,
   NO_SUCH_LEVEL,
@@ -30,6 +33,7 @@ import {
   ratingOf,
   readEntry,
   severityKey,
+  severityMeaning,
   textOn,
   typeCode,
   type CodePick,
@@ -61,7 +65,14 @@ type Props = {
   onNavigate?: (from: string, dir: 'up' | 'down' | 'left' | 'right') => void;
 };
 
+/** How often a frequency level is, in the team's own way of writing numbers. */
+function useFrequencyMeaning() {
+  const writing = useContext(WritingContext);
+  return (level: Level) => frequencyMeaning(level, (perYear) => frequencyWords(perYear, writing));
+}
+
 export function RiskCell(props: Props) {
+  const howOften = useFrequencyMeaning();
   const { matrix, entry, stage, cell, selected, onRate, onSelectCell, onNavigate } = props;
   const [open, setOpen] = useState(false);
   const [catOpen, setCatOpen] = useState(false);
@@ -197,6 +208,7 @@ export function RiskCell(props: Props) {
             label={`${stage.name} severity: ${category.name}`}
             levels={matrix.severities}
             chosen={rating.severities[category.id]}
+            meaning={(level) => severityMeaning(level, category.id)}
             onSet={(id) => onRate({ [severityKey(stage.id, category.id)]: id })}
             onSelect={onSelectCell ? () => onSelectCell(boxCell) : undefined}
             onNavigate={onNavigate ? (dir) => onNavigate(boxCell, dir) : undefined}
@@ -209,6 +221,7 @@ export function RiskCell(props: Props) {
         label={`${stage.name} frequency`}
         levels={matrix.likelihoods}
         chosen={rating.likelihood}
+        meaning={howOften}
         onSet={(id) => onRate({ [likelihoodKey(stage.id)]: id })}
         onSelect={onSelectCell ? () => onSelectCell(`${name}:l`) : undefined}
         onNavigate={onNavigate ? (dir) => onNavigate(`${name}:l`, dir) : undefined}
@@ -268,6 +281,14 @@ function CategoryPopover({
   onClose: () => void;
 }) {
   const popRef = useRef<HTMLDivElement>(null);
+  const howOften = useFrequencyMeaning();
+  /** The level the cursor or the mouse is on, in words. */
+  const [pointed, setPointed] = useState<{ name: string; means: string } | null>(null);
+  const point = (meaning: (level: Level) => string) => (level: Level | undefined) =>
+    setPointed(level ? { name: levelLabel(level), means: meaning(level) } : null);
+  const explained =
+    matrix.severities.some((level) => matrix.categories.some((c) => severityMeaning(level, c.id))) ||
+    matrix.likelihoods.some(howOften);
   const [place, setPlace] = useState<{ left: number; top: number; maxHeight?: number }>({ left: 8, top: 8 });
   const risk = rating.worst?.risk;
 
@@ -320,8 +341,19 @@ function CategoryPopover({
             Done
           </button>
         </div>
+        {explained && (
+          <p className="means" role="status">
+            {pointed?.means && (
+              <>
+                <strong>{pointed.name}.</strong> {pointed.means}
+                {matrix.examples && <small> (example)</small>}
+              </>
+            )}
+          </p>
+        )}
         <div className="risk-cat-boxes rating-set">
           {matrix.categories.map((category, at) => {
+            const meaning = (level: Level) => severityMeaning(level, category.id);
             const boxCell = at === 0 ? `${name}:pop:s:${category.id}` : `${name}:s:${category.id}`;
             return (
               <LevelBox
@@ -331,6 +363,8 @@ function CategoryPopover({
                 label={`${stage.name} severity: ${category.name}`}
                 levels={matrix.severities}
                 chosen={rating.severities[category.id]}
+                meaning={meaning}
+                onPoint={point(meaning)}
                 onSet={(id) => onRate({ [severityKey(stage.id, category.id)]: id })}
               />
             );
@@ -341,6 +375,8 @@ function CategoryPopover({
             label={`${stage.name} frequency`}
             levels={matrix.likelihoods}
             chosen={rating.likelihood}
+            meaning={howOften}
+            onPoint={point(howOften)}
             onSet={(id) => onRate({ [likelihoodKey(stage.id)]: id })}
           />
         </div>
@@ -363,6 +399,10 @@ type BoxProps = {
   label: string;
   levels: Level[];
   chosen: Level | undefined;
+  /** What a level means, or nothing when nobody has written it. */
+  meaning: (level: Level) => string;
+  /** Told which level the cursor or the mouse is on. */
+  onPoint?: (level: Level | undefined) => void;
   /** A level's id, or '' to clear. */
   onSet: (id: string) => void;
   onSelect?: () => void;
@@ -372,7 +412,7 @@ type BoxProps = {
 /** The list's choices: "Clear" first, as the empty choice of a plain list, then the levels. */
 type Choice = { id: string; text: string; level?: Level };
 
-function LevelBox({ cell, caption, label, levels, chosen, onSet, onSelect, onNavigate }: BoxProps) {
+function LevelBox({ cell, caption, label, levels, chosen, meaning, onPoint, onSet, onSelect, onNavigate }: BoxProps) {
   const [draft, setDraft] = useState<string | null>(null);
   const [listOpen, setListOpen] = useState(false);
   const [active, setActive] = useState(-1);
@@ -387,6 +427,11 @@ function LevelBox({ cell, caption, label, levels, chosen, onSet, onSelect, onNav
   const shown = chosen ? levelLabel(chosen) : '';
   const typedMatch = draft !== null ? readEntry(levels, draft) : null;
   const matchIndex = typedMatch?.kind === 'set' ? choices.findIndex((c) => c.level === typedMatch.level) : -1;
+
+  const pointedAt = active >= 0 ? choices[active]!.level : typedMatch?.kind === 'set' ? typedMatch.level : chosen;
+  useEffect(() => {
+    if (document.activeElement === input.current) onPoint?.(pointedAt);
+  }, [pointedAt]);
 
   // A message goes away by itself after a few seconds.
   useEffect(() => {
@@ -520,7 +565,7 @@ function LevelBox({ cell, caption, label, levels, chosen, onSet, onSelect, onNav
   };
 
   const tip = chosen
-    ? [levelLabel(chosen), chosen.description].filter(Boolean).join(': ')
+    ? [levelLabel(chosen), meaning(chosen)].filter(Boolean).join(': ')
     : `${caption}: not chosen. Type a code or name and press Enter, or press Down for the list.`;
 
   return (
@@ -550,6 +595,7 @@ function LevelBox({ cell, caption, label, levels, chosen, onSet, onSelect, onNav
           value={draft ?? shown}
           onFocus={(event) => {
             onSelect?.();
+            onPoint?.(pointedAt);
             event.currentTarget.select();
           }}
           onClick={() => {
@@ -605,6 +651,7 @@ function LevelBox({ cell, caption, label, levels, chosen, onSet, onSelect, onNav
                 id={`${listId}-${at}`}
                 role="option"
                 aria-selected={at === active}
+                title={(choice.level && meaning(choice.level)) || undefined}
                 className={[
                   choice.id ? '' : 'clear',
                   choice.level && choice.level === chosen ? 'current' : '',
@@ -633,6 +680,7 @@ type FlyoutProps = Props & { anchor: HTMLElement; onClose: () => void };
 const CODE_WAIT_MS = 650;
 
 function Flyout({ matrix, entry, stage, onRate, lopa, anchor, onClose }: FlyoutProps) {
+  const howOften = useFrequencyMeaning();
   const rating = ratingOf(matrix, entry, stage.id);
   const [categoryId, setCategoryId] = useState(matrix.categories[0]?.id ?? '');
   const [pointed, setPointed] = useState<{ severity: Level; likelihood: Level } | null>(null);
@@ -770,6 +818,8 @@ function Flyout({ matrix, entry, stage, onRate, lopa, anchor, onClose }: FlyoutP
   // The panel describes the square being pointed at, or else the one chosen.
   const severity = pointed?.severity ?? chosenSeverity;
   const likelihood = pointed?.likelihood ?? chosenLikelihood;
+  const severityMeans = severity && severityMeaning(severity, category.id);
+  const likelihoodMeans = likelihood && howOften(likelihood);
   const rank = severity && likelihood && rankAt(matrix, likelihood.id, severity.id);
   const lit = (level: Level) => (level === severity || level === likelihood ? 'lit' : undefined);
   const target = severity && lopa?.target(severity.id);
@@ -856,16 +906,18 @@ function Flyout({ matrix, entry, stage, onRate, lopa, anchor, onClose }: FlyoutP
             <p className="result">
               {rank ? `${severity.code}${likelihood.code} · ${rank.name}` : 'Pick a severity and a frequency'}
             </p>
-            {severity && (
-              <p>
-                <strong>Severity {levelLabel(severity)}.</strong> {severity.byCategory[category.id]}
+            {severityMeans && (
+              <p className="means">
+                <strong>Severity {levelLabel(severity)}.</strong> {severityMeans}
               </p>
             )}
-            {likelihood && (
-              <p>
-                <strong>Frequency {levelLabel(likelihood)}.</strong> {likelihood.description}
-                {likelihood.perYear !== null && ` About ${likelihood.perYear} per year.`}
+            {likelihoodMeans && (
+              <p className="means">
+                <strong>Frequency {levelLabel(likelihood)}.</strong> {likelihoodMeans}
               </p>
+            )}
+            {matrix.examples && (severityMeans || likelihoodMeans) && (
+              <p className="example">Example wording. Change it in Study setup, Risk matrix.</p>
             )}
             {rank && rank.action && <p>{rank.action}</p>}
             {lopa && (

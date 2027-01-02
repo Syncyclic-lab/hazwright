@@ -103,7 +103,7 @@ pub fn plan_for(tables: &[Table], document: bool, hazwright: bool, matrix: Optio
         let found = heading_row(table);
         let plan = match found {
             Some(at) => {
-                let roles = guess_roles_for(table, Some(at), matrix);
+                let roles = guess_roles_for(table, Some(at), matrix, hazwright);
                 last = Some((table.rows[at].len(), roles.clone()));
                 TablePlan { include: true, header_row: Some(at), roles }
             }
@@ -145,7 +145,7 @@ fn filled(row: &[String]) -> usize {
     row.iter().filter(|cell| !cell.trim().is_empty()).count()
 }
 
-fn guess_roles_for(table: &Table, header_row: Option<usize>, matrix: Option<&Matrix>) -> Vec<Role> {
+fn guess_roles_for(table: &Table, header_row: Option<usize>, matrix: Option<&Matrix>, hazwright: bool) -> Vec<Role> {
     let headings = headings(table, header_row);
     // The row above can hold group headings spread over several columns.
     let mut above = vec![String::new(); headings.len()];
@@ -159,6 +159,10 @@ fn guess_roles_for(table: &Table, header_row: Option<usize>, matrix: Option<&Mat
         }
     }
     let mut roles = columns::guess(&headings, &above);
+    if hazwright {
+        // Its HAZOP sheet never holds these, so an "Owner" there is a column of the team's own.
+        roles.iter_mut().filter(|role| columns::is_tracking(**role)).for_each(|role| *role = Role::Keep);
+    }
     if let Some(matrix) = matrix {
         for (i, heading) in headings.iter().enumerate() {
             if roles[i] != Role::Keep {
@@ -223,7 +227,7 @@ pub fn settle_for(
     for (table, plan) in tables.iter().zip(&mut plans) {
         plan.header_row = plan.header_row.filter(|&at| at < table.rows.len());
         if plan.roles.len() != width(table) {
-            let mut roles = guess_roles_for(table, plan.header_row, matrix);
+            let mut roles = guess_roles_for(table, plan.header_row, matrix, hazwright);
             // A table that carries on keeps the columns it was given.
             if plan.header_row.is_none() && !plan.roles.is_empty() {
                 roles = plan.roles.clone();
@@ -503,6 +507,121 @@ fn entries(text: &str, split: bool) -> Vec<String> {
         let one = clean_line(text);
         if one.is_empty() { Vec::new() } else { vec![one] }
     }
+}
+
+/// The entries of a safeguard or recommendation box, each with the number it had in the file
+/// ("" when it had none).
+fn listed(text: &str, split: bool) -> Vec<(String, String)> {
+    let lines = entries(text, split);
+    let one_box = !split && text.trim().contains('\n');
+    match in_order(&lines) {
+        Some(numbered) if !one_box => numbered,
+        _ => lines.into_iter().map(|line| (String::new(), line)).collect(),
+    }
+}
+
+/// The entries without the numbers of a list, such as "1. " and "2) ", when every one of them
+/// has a number and the numbers run on. Nothing for any other list, so that "2 operators" and
+/// "1.5 bar relief valve" keep their figures.
+fn in_order(lines: &[String]) -> Option<Vec<(String, String)>> {
+    let mut last: Option<usize> = None;
+    let mut out = Vec::with_capacity(lines.len());
+    for line in lines {
+        let digits = line.len() - line.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        if !(1..=3).contains(&digits) {
+            return None;
+        }
+        let words = line[digits..].strip_prefix(['.', ')'])?;
+        let number: usize = line[..digits].parse().ok()?;
+        if !words.starts_with(char::is_whitespace) || last.is_some_and(|before| number != before + 1) {
+            return None;
+        }
+        last = Some(number);
+        out.push((number.to_string(), words.trim_start().to_owned()));
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// A date written with figures only, as its first and second number and the year.
+fn figures(text: &str) -> Option<(u32, u32, u32)> {
+    let parts: Vec<u32> =
+        text.trim().split(['/', '.', '-']).map(|part| part.trim().parse().ok()).collect::<Option<_>>()?;
+    match parts[..] {
+        [first, second, year] if first <= 31 && second <= 31 => Some((first, second, full_year(year)?)),
+        _ => None,
+    }
+}
+
+fn full_year(year: u32) -> Option<u32> {
+    match year {
+        0..=99 => Some(2000 + year),
+        1900..=2999 => Some(year),
+        _ => None,
+    }
+}
+
+/// Whether the dates of a column are written day first. Nothing when none of them tells.
+fn day_first<'a>(dates: impl Iterator<Item = &'a str>) -> Option<bool> {
+    let found: Vec<(u32, u32, u32)> = dates.flat_map(str::lines).filter_map(figures).collect();
+    match (found.iter().any(|d| d.0 > 12), found.iter().any(|d| d.1 > 12)) {
+        (true, false) => Some(true),
+        (false, true) => Some(false),
+        _ => None,
+    }
+}
+
+/// A due date as the study keeps it, 2026-03-15. Nothing when the words are not plainly one day.
+fn due_date(text: &str, day_first: Option<bool>) -> Option<String> {
+    let iso = |year: u32, month: u32, day: u32| {
+        let leap = year.is_multiple_of(4) && !year.is_multiple_of(100) || year.is_multiple_of(400);
+        let longest = match month {
+            2 => 28 + u32::from(leap),
+            4 | 6 | 9 | 11 => 30,
+            1..=12 => 31,
+            _ => 0,
+        };
+        (1..=longest).contains(&day).then(|| format!("{year:04}-{month:02}-{day:02}"))
+    };
+    let text = clean(text);
+    if let Some((first, second, year)) = figures(&text) {
+        return match day_first {
+            _ if first == second => iso(year, first, first),
+            Some(true) => iso(year, second, first),
+            Some(false) => iso(year, first, second),
+            None => None,
+        };
+    }
+    let parts: Vec<&str> = text.split(['-', '/', ' ', ',', '.']).filter(|part| !part.is_empty()).collect();
+    let number = |at: usize| parts.get(at).and_then(|part| part.parse::<u32>().ok());
+    // 2026-03-15, with or without a time after it.
+    if let (Some(year @ 1900..), Some(month), Some(day)) = (number(0), number(1), number(2)) {
+        return iso(year, month, day);
+    }
+    // "15 March 2026" or "Mar 15, 2026".
+    let month_of = |word: &str| {
+        let word = word.to_lowercase();
+        let months = ["january", "february", "march", "april", "may", "june", "july", "august", "september"];
+        let rest = ["october", "november", "december"];
+        let known =
+            |name: &&str| word.len() >= 3 && (name.starts_with(&word) || word == "sept" && **name == *"september");
+        months.iter().chain(&rest).position(known).map(|at| at as u32 + 1)
+    };
+    if parts.len() != 3 {
+        return None;
+    }
+    let year = full_year(number(2)?)?;
+    match (month_of(parts[0]), month_of(parts[1])) {
+        (Some(month), None) => iso(year, month, number(1)?),
+        (None, Some(month)) => iso(year, month, number(0)?),
+        _ => None,
+    }
+}
+
+/// A status in the words the Recommendations screen offers, when it is one of them.
+fn status(text: &str) -> String {
+    let key = match_key(&text.replace('-', " "));
+    let known = ["Open", "In Progress", "Closed", "Deferred"].into_iter().find(|name| match_key(name) == key);
+    known.map_or_else(|| clean(text), str::to_owned)
 }
 
 /// A line without the entry number some programs write in front, such as "3. ".
@@ -823,6 +942,10 @@ struct Reader<'a> {
     hazwright: bool,
     /// The table being read numbers its entries.
     numbered: bool,
+    /// For each column of due dates in the table being read, whether the day comes first.
+    day_first: HashMap<usize, Option<bool>>,
+    /// Boxes of due dates that could not be read as a day.
+    unread_dates: usize,
     build: Builder,
     layout: Layout,
     report: Report,
@@ -863,6 +986,8 @@ struct Row {
     safeguards: Vec<String>,
     /// The number each had in the file ("" when it had none), and its words.
     recommendations: Vec<(String, String)>,
+    /// Owner, due date and status: the name it is kept under, its heading, and its lines.
+    tracking: Vec<(&'static str, String, Vec<String>)>,
     /// Heading and words, for columns of the team's own.
     own: Vec<(String, String)>,
     /// Name of the value on the cause, and the id of the level.
@@ -979,24 +1104,25 @@ impl Reader<'_> {
                         row.consequence = text;
                     }
                 }
-                Role::Safeguards if numbered && self.split => row.safeguards.extend(numbered_entries(words)),
-                Role::Safeguards => {
-                    let list = entries(words, self.split);
-                    if self.hazwright {
-                        row.safeguards.extend(list.into_iter().map(|s| strip_item_ref(&s, 'S')));
-                    } else {
-                        row.safeguards.extend(list);
-                    }
-                }
-                Role::Recommendations if numbered && self.split => {
-                    row.recommendations.extend(numbered_pairs(words));
-                }
-                Role::Recommendations => {
-                    let list = entries(words, self.split);
-                    if self.hazwright {
-                        row.recommendations.extend(list.into_iter().map(|r| (String::new(), strip_item_ref(&r, 'R'))));
-                    } else {
-                        row.recommendations.extend(list.into_iter().map(|r| (String::new(), r)));
+                Role::Safeguards => row.safeguards.extend(self.items(words, 'S').into_iter().map(|(_, s)| s)),
+                Role::Recommendations => row.recommendations.extend(self.items(words, 'R')),
+                Role::RecommendationOwner | Role::RecommendationDue | Role::RecommendationStatus => {
+                    let lines = listed(words, true).into_iter().map(|(_, line)| line);
+                    let (key, lines) = match role {
+                        Role::RecommendationOwner => ("owner", Some(lines.collect())),
+                        Role::RecommendationStatus => ("status", Some(lines.map(|line| status(&line)).collect())),
+                        _ => {
+                            let order = self.day_first.get(&i).copied().flatten();
+                            ("dueDate", lines.map(|line| due_date(&line, order)).collect::<Option<Vec<String>>>())
+                        }
+                    };
+                    match lines {
+                        Some(lines) => row.tracking.push((key, heading.into(), lines)),
+                        // Not plainly a day, such as "next turnaround": keep the words in view.
+                        None => {
+                            self.unread_dates += 1;
+                            row.own.push((format!("{heading}, as written"), words.into()));
+                        }
                     }
                 }
                 Role::Category => {
@@ -1067,6 +1193,42 @@ impl Reader<'_> {
         row
     }
 
+    /// The safeguards or recommendations of one box, each with its number in the file.
+    fn items(&mut self, words: &str, letter: char) -> Vec<(String, String)> {
+        if self.hazwright {
+            return entries(words, self.split)
+                .into_iter()
+                .map(|line| (String::new(), strip_item_ref(&line, letter)))
+                .collect();
+        }
+        let list = listed(words, self.split);
+        if list.iter().all(|(number, _)| number.is_empty()) {
+            return if self.numbered && self.split { numbered_pairs(words) } else { list };
+        }
+        self.report.note_numbers();
+        list
+    }
+
+    /// Gives the row's owner, due date and status to its recommendations: line by line when there
+    /// is one for each, and otherwise the same to all of them.
+    fn track(&mut self, row: &Row, recommendations: &[String], place: &str) {
+        for (key, heading, lines) in &row.tracking {
+            for (at, id) in recommendations.iter().enumerate() {
+                let value = match lines.len() == recommendations.len() {
+                    true => lines[at].clone(),
+                    false => lines.join("; "),
+                };
+                let there = self.build.get(id).values.get(*key).cloned().unwrap_or_default();
+                if *key == "owner" || there.is_empty() {
+                    self.build.value(id, key, &value);
+                } else if there != value {
+                    let title = "A second due date or status for the same recommendation";
+                    self.report.leave_out(title, format!("{place}, {heading}: {value} (kept: {there})"));
+                }
+            }
+        }
+    }
+
     /// Compares a rank written in the file with the one this matrix gives. True only
     /// when both ratings are known and give the same rank.
     fn check_rank(&mut self, row: &Row, written: &str, before: bool, place: &str) -> bool {
@@ -1091,6 +1253,12 @@ impl Reader<'_> {
     }
 
     fn data_row(&mut self, context: &mut Context, row: Row, fallback_node: &str, place: &str) {
+        if row.recommendations.is_empty() {
+            for (_, heading, lines) in &row.tracking {
+                let title = "Owner, due date or status with no recommendation beside it";
+                self.report.leave_out(title, format!("{place}, {heading}: {}", lines.join("; ")));
+            }
+        }
         if !row.node.is_empty() {
             context.set_node(&row.node);
         }
@@ -1228,11 +1396,14 @@ impl Reader<'_> {
         for text in &row.safeguards {
             self.build.item(&scenario, Kind::Safeguard, text);
         }
+        let mut recommendations = Vec::new();
         for (number, text) in &row.recommendations {
             if let Some(id) = self.build.item(&scenario, Kind::Recommendation, text) {
                 self.build.previous_number(&id, number);
+                recommendations.push(id);
             }
         }
+        self.track(&row, &recommendations, place);
         for (heading, words) in &row.own {
             let column = self.layout.own(heading, words);
             self.build.value(&scenario, &format!("col.{column}"), words);
@@ -1277,6 +1448,8 @@ pub fn convert(input: Input) -> (Outcome, Vec<RatingValue>) {
         split: input.split_lines,
         hazwright: input.hazwright,
         numbered: false,
+        day_first: HashMap::new(),
+        unread_dates: 0,
         build: Builder::default(),
         layout: Layout::default(),
         report: Report::default(),
@@ -1322,11 +1495,12 @@ pub fn convert(input: Input) -> (Outcome, Vec<RatingValue>) {
         let start = plan.header_row.map_or(0, |at| at + 1);
         reader.numbered = is_numbered(table, &plan.roles, start);
         if reader.numbered {
-            let note = "Entry numbers such as “1.” were taken off the words.".to_owned();
-            if !reader.report.notes.contains(&note) {
-                reader.report.notes.push(note);
-            }
+            reader.report.note_numbers();
         }
+        let due_columns = plan.roles.iter().enumerate().filter(|(_, role)| **role == Role::RecommendationDue);
+        reader.day_first = due_columns
+            .map(|(at, _)| (at, day_first(table.rows.iter().skip(start).filter_map(|r| r.get(at)).map(String::as_str))))
+            .collect();
         // Above the headings are titles, and often the node's name.
         for (at, row) in table.rows.iter().enumerate().take(start.saturating_sub(1)) {
             match banner(row) {
@@ -1437,6 +1611,16 @@ impl Reader<'_> {
                 crate::report::number(self.no_deviation, "row")
             ));
         }
+        if self.unread_dates > 0 {
+            report.warn(match self.unread_dates {
+                1 => {
+                    "1 due date could not be read as one day. It is kept as written, in a column of its own.".to_owned()
+                }
+                n => format!(
+                    "{n} due dates could not be read as one day. They are kept as written, in a column of their own."
+                ),
+            });
+        }
         // A rank the matrix gives by itself need not be kept twice.
         let ranks = std::mem::take(&mut self.ranks);
         let kept: HashSet<&str> =
@@ -1495,7 +1679,12 @@ impl Reader<'_> {
                 if rating.level.is_empty() { "kept as words".to_owned() } else { format!("level {}", rating.level) }
             ));
         }
-        let (setup, renamed) = hazop_setup(base, &self.layout, review_column);
+        let (mut setup, renamed) = hazop_setup(base, &self.layout, review_column);
+        if self.hazwright {
+            // The Review column of an earlier import stands before Cause, one answer to a consequence.
+            let reviews = |c: &&mut Column| matches!(match_key(&c.name).as_str(), "review" | "update review");
+            setup.columns.iter_mut().filter(reviews).for_each(|c| c.per_row = true);
+        }
         // A column of the file that is a column of the template keeps the template's id.
         if !renamed.is_empty() {
             for record in &mut self.build.records {
@@ -1576,7 +1765,7 @@ fn hazop_setup(base: &HazopSetup, layout: &Layout, review_column: bool) -> (Hazo
     }
     columns.append(&mut left);
     if review_column {
-        columns.push(review(&columns));
+        columns.insert(0, review(&columns));
     }
     distinct_names(&mut columns);
     let mut node_fields = base.node_fields.clone();
@@ -1588,7 +1777,8 @@ fn hazop_setup(base: &HazopSetup, layout: &Layout, review_column: bool) -> (Hazo
     (HazopSetup { columns, node_fields, ..base.clone() }, renamed)
 }
 
-/// For going through an old study: is each cause still right?
+/// For going through an old study: is each consequence still right? It goes first, so that it
+/// stands beside the row number.
 pub(crate) fn review(columns: &[Column]) -> Column {
     let taken = columns.iter().any(|c| match_key(&c.name) == "review");
     let choice = |id: &str, name: &str| Choice { id: id.into(), name: name.into(), ..Choice::default() };
@@ -1602,6 +1792,7 @@ pub(crate) fn review(columns: &[Column]) -> Column {
             choice("gone", "No longer applies"),
             choice("new", "New"),
         ],
+        per_row: true,
         ..Column::default()
     }
 }

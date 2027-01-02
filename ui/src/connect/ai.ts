@@ -6,12 +6,12 @@ const V1 = '/v1/chat/completions', LH = 'http://localhost:', HS = 'https://';
 const P_DATA = [
   ['ollama', 'Ollama (Local)', 'local', `${LH}11434/api/chat`, 'llama3.1', false, 'Local Ollama models.'],
   ['lmstudio', 'LM Studio (Local)', 'local', `${LH}1234${V1}`, 'local-model', false, 'Local LM Studio.'],
-  ['local-openai', 'Custom Local Server', 'local', `${LH}8000${V1}`, 'default', false, 'Local OpenAI server.'],
-  ['anthropic', 'Anthropic Claude', 'api', `${HS}api.anthropic.com/v1/messages`, 'claude-sonnet-5-6', true, 'Anthropic API.'],
-  ['openai', 'OpenAI', 'api', `${HS}api.openai.com${V1}`, 'gpt-4.1', true, 'OpenAI API.'],
-  ['gemini', 'Google Gemini', 'api', `${HS}generativelanguage.googleapis.com/v1beta/models/{model}:generateContent`, 'gemini-2.5-flash', true, 'Gemini API.'],
-  ['openrouter', 'OpenRouter', 'api', `${HS}openrouter.ai/api${V1}`, 'anthropic/claude-sonnet-4.6', true, 'OpenRouter API.'],
-  ['custom-openai', 'Custom API (OpenAI-Compatible)', 'api', `${HS}api.example.com${V1}`, 'gpt-4.1', false, 'Custom OpenAI API.'],
+  ['local-openai', 'Custom Local Server', 'local', `${LH}8000${V1}`, 'default', false, 'Any server on this computer that works like OpenAI.'],
+  ['anthropic', 'Anthropic Claude', 'api', `${HS}api.anthropic.com/v1/messages`, 'claude-sonnet-5-6', true, 'Needs an Anthropic API key.'],
+  ['openai', 'OpenAI', 'api', `${HS}api.openai.com${V1}`, 'gpt-4.1', true, 'Needs an OpenAI API key.'],
+  ['gemini', 'Google Gemini', 'api', `${HS}generativelanguage.googleapis.com/v1beta/models/{model}:generateContent`, 'gemini-2.5-flash', true, 'Needs a Gemini API key.'],
+  ['openrouter', 'OpenRouter', 'api', `${HS}openrouter.ai/api${V1}`, 'anthropic/claude-sonnet-4.6', true, 'Needs an OpenRouter API key.'],
+  ['custom-openai', 'Another service (works like OpenAI)', 'api', `${HS}api.example.com${V1}`, 'gpt-4.1', false, 'Any online service that works like OpenAI.'],
 ] as const;
 
 const RETIRED_MODELS: Record<string, string> = {
@@ -55,14 +55,14 @@ export const AI_PROVIDERS: AiProviderMeta[] = P_DATA.map(([id, label, kind, defa
 
 export const AI_TASKS: AiTaskMeta[] = [
   { id: 'suggest-hazop', label: 'Suggest HAZOP Scenarios', description: 'Causes, consequences, safeguards, actions.' },
-  { id: 'pha-prep', label: 'PHA Prep — Deviations & P&ID Check', description: 'Deviations, Parking Lot questions, hazards.', needsPidInput: true },
-  { id: 'scribe-assist', label: 'Live Scribe Assist — Clean Up Notes', description: 'Shorthand to 1-click Apply HAZOP cards.', needsScribeNotes: true },
+  { id: 'pha-prep', label: 'Prep: deviations and P&ID check', description: 'Deviations, Parking Lot questions, hazards.', needsPidInput: true },
+  { id: 'scribe-assist', label: 'Clean up workshop notes', description: 'Turns shorthand into rows you can add with one click.', needsScribeNotes: true },
   { id: 'suggest-lopa', label: 'Suggest LOPA Initiating Event & IPLs', description: 'Initiating event frequency and IPLs.' },
-  { id: 'audit-node', label: 'Audit Current Node', description: 'Missed deviations or weak safeguards.' },
+  { id: 'audit-node', label: 'Check this node', description: 'Missed deviations or weak safeguards.' },
   { id: 'suggest-bowtie', label: 'Suggest Bowtie Barriers', description: 'Threats, barriers, degradation factors.', needsTopic: true },
   { id: 'suggest-checklist', label: 'Suggest Checklist Items', description: 'Safety checklist questions.', needsTopic: true },
   { id: 'draft-summary', label: 'Draft Executive / Node Summary', description: 'Engineering summary for report.' },
-  { id: 'custom', label: 'Custom PHA Prompt', description: 'Free-form process safety prompt.', isCustom: true },
+  { id: 'custom', label: 'Ask your own question', description: 'Ask anything about process safety.', isCustom: true },
 ];
 
 type Obj = Record<string, unknown>;
@@ -93,20 +93,20 @@ const storeOf = (st?: StorageLike): StorageLike | null => {
 
 export function validateAiEndpointUrl(raw: string): string | null {
   const ep = raw.trim();
-  if (!ep) return 'Enter an endpoint URL.';
+  if (!ep) return 'Enter a web address.';
   let parsed: URL;
   try {
     parsed = new URL(ep.replace(/\{model\}/g, 'model'));
   } catch {
-    return 'Enter a valid endpoint URL (https://..., or http://localhost for local services).';
+    return 'Enter a full web address, such as https://… (or http://localhost for AI on this computer).';
   }
   if (parsed.protocol === 'https:') return null;
   if (parsed.protocol === 'http:') {
     const host = parsed.hostname.toLowerCase();
     if (host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1') return null;
-    return 'Remote AI endpoints must use https:// (http:// is only allowed for localhost, 127.0.0.1, or [::1]).';
+    return 'An online address must start with https://. Only an address on this computer, such as http://localhost, may use http://.';
   }
-  return 'Endpoint must use https:// (or http:// for localhost only).';
+  return 'The address must start with https:// (or http://localhost for AI on this computer).';
 }
 
 export function loadAiConfig(st?: StorageLike): AiConfig {
@@ -235,15 +235,15 @@ export function buildAiRequest(c: AiConfig, sys: string, usr: string): AiHttpReq
 
 export function parseAiResponse(p: AiProviderId, json: unknown): ParsedAiResponse {
   const obj = o(json);
-  if (!obj) throw new Error('Invalid JSON response.');
-  if (obj.error) throw new Error(`Provider error: ${typeof obj.error === 'string' ? obj.error : s(o(obj.error)?.message) || JSON.stringify(obj.error)}`);
+  if (!obj) throw new Error('The AI service sent an answer Hazwright could not read.');
+  if (obj.error) throw new Error(`The AI service reported a problem: ${typeof obj.error === 'string' ? obj.error : s(o(obj.error)?.message) || JSON.stringify(obj.error)}`);
   const joinT = (a: unknown) => (Array.isArray(a) ? a : []).map((x) => s(o(x)?.text)).filter(Boolean).join('\n');
   const c0 = (k: string) => (Array.isArray(obj[k]) ? o((obj[k] as unknown[])[0]) : undefined);
   const [text, model, u, ik, ok, err] =
-    p === 'ollama' ? [s(o(obj.message)?.content) || s(obj.response), obj.model, obj, 'prompt_eval_count', 'eval_count', 'Ollama empty response.']
-    : p === 'anthropic' ? [joinT(obj.content), obj.model, o(obj.usage), 'input_tokens', 'output_tokens', 'Anthropic returned no text content.']
-    : p === 'gemini' ? [joinT(o(c0('candidates')?.content)?.parts), obj.modelVersion, o(obj.usageMetadata), 'promptTokenCount', 'candidatesTokenCount', 'Gemini returned no candidate text.']
-    : [s(o(c0('choices')?.message)?.content) || s(c0('choices')?.text), obj.model, o(obj.usage), 'prompt_tokens', 'completion_tokens', 'Empty response.'];
+    p === 'ollama' ? [s(o(obj.message)?.content) || s(obj.response), obj.model, obj, 'prompt_eval_count', 'eval_count', 'Ollama sent an empty answer.']
+    : p === 'anthropic' ? [joinT(obj.content), obj.model, o(obj.usage), 'input_tokens', 'output_tokens', 'Claude sent an empty answer.']
+    : p === 'gemini' ? [joinT(o(c0('candidates')?.content)?.parts), obj.modelVersion, o(obj.usageMetadata), 'promptTokenCount', 'candidatesTokenCount', 'Gemini sent an empty answer.']
+    : [s(o(c0('choices')?.message)?.content) || s(c0('choices')?.text), obj.model, o(obj.usage), 'prompt_tokens', 'completion_tokens', 'The AI service sent an empty answer.'];
   if (!text.trim()) throw new Error(err);
   return { text, model: s(model) || undefined, usage: u ? { inputTokens: n(u[ik]), outputTokens: n(u[ok]) } : undefined };
 }
@@ -383,7 +383,7 @@ async function callAi(c: AiConfig, sys: string, usr: string, tr: AiTransport, si
   if (err) throw new Error(err);
   const r = await tr(buildAiRequest(c, sys, usr), sig);
   let json: unknown;
-  try { json = JSON.parse(r.body); } catch { throw new Error(r.ok ? 'Non-JSON AI response.' : `HTTP ${r.status}: ${r.body.slice(0, 200) || 'Failed'}`); }
+  try { json = JSON.parse(r.body); } catch { throw new Error(r.ok ? 'The AI service sent an answer Hazwright could not read.' : `HTTP ${r.status}: ${r.body.slice(0, 200) || 'Failed'}`); }
   if (!r.ok) {
     try { parseAiResponse(c.provider, json); } catch (e) { throw new Error(`HTTP ${r.status}: ${e instanceof Error ? e.message : String(e)}`); }
     throw new Error(`HTTP ${r.status}: Failed.`);

@@ -1,8 +1,8 @@
 @use '../shared/spacing' as *;
 
-.rev-screen, .rev-header-title, .rev-body, .rev-panel, .rev-field, .rev-kpi, .rev-delta-list, .rev-delta-item, .rev-appendix-list, .rev-dialog-form, .rev-appendix-card, .rev-empty { display: flex; flex-direction: column; }
-.rev-header, .rev-panel-head, .rev-toolbar, .rev-appendix-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; }
-.rev-actions, .rev-filter-pills, .rev-delta-top, .rev-appendix-title-group { display: flex; flex-wrap: wrap; align-items: center; gap: $spacing-02; }
+.rev-screen, .rev-header-title, .rev-body, .rev-panel, .rev-field, .rev-kpi, .rev-delta-list, .rev-delta-item, .rev-dialog-form, .rev-empty { display: flex; flex-direction: column; }
+.rev-header, .rev-panel-head, .rev-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+.rev-actions, .rev-filter-pills, .rev-delta-top { display: flex; flex-wrap: wrap; align-items: center; gap: $spacing-02; }
 .rev-tab, .rev-badge, .rev-node-chip, .rev-checkbox-label { display: inline-flex; align-items: center; }
 
 .rev-screen { flex: 1; min-height: 0; background: var(--hw-surface-2); color: var(--hw-ink); }
@@ -22,7 +22,7 @@
 }
 .rev-body { flex: 1; min-height: 0; overflow-y: auto; padding: $spacing-05; gap: $spacing-05; }
 .rev-panel { background: var(--hw-surface); border: 1px solid var(--hw-stroke); border-radius: var(--hw-radius-lg); padding: $spacing-05; gap: $spacing-04; }
-.rev-panel-head, .rev-toolbar, .rev-appendix-head { gap: $spacing-03; }
+.rev-panel-head, .rev-toolbar { gap: $spacing-03; }
 .rev-panel-head { h2 { font-size: 14px; font-weight: 600; } p { font-size: 12px; color: var(--hw-ink-2); margin-top: $spacing-01; } }
 .rev-meta-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: $spacing-03; }
 .rev-field {
@@ -71,9 +71,7 @@
 .rev-node-chips { display: flex; flex-wrap: wrap; gap: $spacing-01; }
 .rev-node-chip { padding: 1px 6px; border-radius: var(--hw-radius); font-size: 11px; background: var(--hw-selected); border: 1px solid var(--hw-stroke); cursor: pointer; &:hover { border-color: var(--hw-accent); } }
 .rev-row-actions { display: flex; align-items: center; gap: $spacing-01; white-space: nowrap; }
-.rev-appendix-list, .rev-dialog-form { gap: $spacing-03; }
-.rev-appendix-card { border: 1px solid var(--hw-stroke); border-radius: var(--hw-radius); background: var(--hw-surface); padding: $spacing-04; gap: $spacing-03; &.is-excluded { opacity: .72; background: var(--hw-surface-2); } }
-.rev-appendix-title-group h3 { font-size: 14px; font-weight: 600; }
+.rev-dialog-form { gap: $spacing-03; }
 .rev-checkbox-label { gap: $spacing-02; font-size: 12px; color: var(--hw-ink-2); cursor: pointer; }
 .rev-empty { padding: $spacing-07 $spacing-05; text-align: center; border: 1px dashed var(--hw-stroke-strong); border-radius: var(--hw-radius-lg); background: var(--hw-surface-2); color: var(--hw-ink-2); align-items: center; gap: $spacing-03; h3 { font-size: 14px; color: var(--hw-ink); } p { font-size: 13px; max-width: 480px; } }
 .rev-dialog-row { display: grid; grid-template-columns: 1fr 1fr; gap: $spacing-03; }

@@ -15,7 +15,11 @@ export const METHOD_CODE_LABELS: Record<MethodCode, string> = { tra: 'TRA / JSA'
 export type RpnFactor = 'severity' | 'occurrence' | 'detection';
 export type MethodColumn = { id: string; name: string; type: MethodColumnType; width: Width; choices?: Choice[]; stageId?: string; required?: boolean; min?: number; max?: number; rpnFactor?: RpnFactor };
 export type MethodologySchema = { id: string; name: string; code: MethodCode; description: string; groupLabel: string; itemLabel: string; columns: MethodColumn[]; useRpn?: boolean; starterRows?: Record<string, string>[] };
-export type AssessmentRow = { id: string; cells: Record<string, string>; riskValues: Record<string, string> };
+export type AssessmentRow = {
+  id: string; cells: Record<string, string>; riskValues: Record<string, string>;
+  /** Due date, status and the like of the row's action, set in the register. Kept by the names in study/tracking.ts. */
+  tracking?: Record<string, string>;
+};
 export type AssessmentGroup = { id: string; name: string; description: string; rows: AssessmentRow[] };
 export type RiskAssessment = { id: string; title: string; schema: MethodologySchema; groups: AssessmentGroup[]; createdAt: string; updatedAt: string };
 export type MethodologiesData = { studyMode?: StudyMode; assessments: RiskAssessment[] };
@@ -120,6 +124,14 @@ export function resolveRiskStage(matrix: Matrix, column: MethodColumn): Named {
   return f ? { id: f.id, name: column.name || f.name } : { id: column.id, name: column.name };
 }
 
+/** The narrowest a column may get, in pixels. Every standard method then fits beside the list in a 1366 px window. */
+export function minWidthOf(c: Pick<MethodColumn, 'type' | 'width'>): number {
+  return c.type === 'risk' ? 108 : c.type === 'number' ? 80 : c.type === 'rpn' ? 60 : { narrow: 84, normal: 96, wide: 120 }[c.width];
+}
+/** The row number and the row buttons, at either side of the columns. */
+export const INDEX_WIDTH = 32, ROW_BUTTONS_WIDTH = 80;
+export const sheetMinWidth = (s: MethodologySchema): number => s.columns.reduce((sum, c) => sum + minWidthOf(c), INDEX_WIDTH + ROW_BUTTONS_WIDTH);
+
 export function cellDisplayText(schema: MethodologySchema, column: MethodColumn, row: AssessmentRow, matrix: Matrix): string {
   if (column.type === 'rpn') { const r = computeRpn(schema, row); return r === null ? '' : String(r); }
   if (column.type === 'risk') return ratingText(ratingOf(matrix, { values: row.riskValues }, resolveRiskStage(matrix, column).id));
@@ -139,7 +151,7 @@ export function newAssessmentFromSchema(schema: MethodologySchema, title?: strin
 export const newAssessmentFromStandard = (code: Exclude<MethodCode, 'custom'>, title?: string): RiskAssessment => newAssessmentFromSchema(standardMethodology(code), title);
 
 export const createCustomSchema = (name = 'Custom Risk Assessment'): MethodologySchema => ({
-  id: newId(), name: name.trim() || 'Custom Risk Assessment', code: 'custom', description: 'User-defined non-HAZOP risk assessment methodology.', groupLabel: 'Area', itemLabel: 'Item',
+  id: newId(), name: name.trim() || 'Custom Risk Assessment', code: 'custom', description: 'Your own risk assessment method.', groupLabel: 'Area', itemLabel: 'Item',
   columns: [col(newId(), 'Hazard / Scenario', 'text', 'wide', { required: true }), col(newId(), 'Consequence', 'text', 'wide'), col(newId(), 'Existing Controls', 'controls', 'wide'), col(newId(), 'Risk Rating', 'risk', 'narrow', { stageId: 'after' }), col(newId(), 'Actions', 'actions', 'wide')],
 });
 
@@ -185,22 +197,22 @@ export type ParseTemplateResult = { ok: true; schema: MethodologySchema } | { ok
 export function parseMethodTemplate(raw: string): ParseTemplateResult {
   const fail = (error: string): ParseTemplateResult => ({ ok: false, error });
   let p: unknown;
-  try { p = JSON.parse(raw); } catch { return fail('Invalid JSON in .hazmethod template.'); }
-  if (!isObj(p)) return fail('Template must be a JSON object.');
+  try { p = JSON.parse(raw); } catch { return fail('That is not a method file, or it is damaged.'); }
+  if (!isObj(p)) return fail('That is not a method file.');
   const cand = p.format === 'hazwright-method' ? p.schema : p;
-  if (!isObj(cand)) return fail('Template is missing a schema object.');
+  if (!isObj(cand)) return fail('There is no method in the file.');
   const name = str(cand.name).trim();
-  if (!name) return fail('Methodology schema requires a non-empty name.');
-  if (!Array.isArray(cand.columns) || !cand.columns.length) return fail('Methodology schema must define at least one column.');
+  if (!name) return fail('The method in the file has no name.');
+  if (!Array.isArray(cand.columns) || !cand.columns.length) return fail('The method in the file has no columns.');
 
   const columns: MethodColumn[] = [], seen = new Set<string>();
   for (let i = 0; i < cand.columns.length; i++) {
     const c = cand.columns[i];
-    if (!isObj(c)) return fail(`Column ${i + 1} is not a valid object.`);
+    if (!isObj(c)) return fail(`Column ${i + 1} could not be read.`);
     const cn = str(c.name).trim();
-    if (!cn) return fail(`Column ${i + 1} requires a non-empty name.`);
+    if (!cn) return fail(`Column ${i + 1} has no name.`);
     const type = c.type as MethodColumnType;
-    if (!V_TYPES.has(type)) return fail(`Column "${cn}" has unsupported type "${String(c.type)}".`);
+    if (!V_TYPES.has(type)) return fail(`Column "${cn}" is of a kind Hazwright does not know: "${String(c.type)}".`);
     let id = str(c.id).trim() || newId();
     if (seen.has(id)) id = newId();
     seen.add(id);
@@ -225,6 +237,7 @@ export type MethodologyEdit =
   | { change: 'updateRow'; assessmentId: string; groupId: string; rowId: string; cells: Record<string, string> }
   | { change: 'setCell'; assessmentId: string; groupId: string; rowId: string; columnId: string; value: string }
   | { change: 'setRiskValues'; assessmentId: string; groupId: string; rowId: string; values: Record<string, string> }
+  | { change: 'setTracking'; assessmentId: string; rowId: string; values: Record<string, string> }
   | { change: 'removeRow'; assessmentId: string; groupId: string; rowId: string }
   | { change: 'reorderRow'; assessmentId: string; groupId: string; rowId: string; toIndex: number };
 
@@ -255,6 +268,14 @@ export function applyMethodologyEdit(data: MethodologiesData, e: MethodologyEdit
     case 'updateRow': return mapA(data, e.assessmentId, (a) => mapG(a, e.groupId, (g) => ({ ...g, rows: g.rows.map((r) => (r.id === e.rowId ? { ...r, cells: { ...r.cells, ...e.cells } } : r)) })));
     case 'setCell': return mapA(data, e.assessmentId, (a) => mapG(a, e.groupId, (g) => ({ ...g, rows: g.rows.map((r) => (r.id === e.rowId ? { ...r, cells: { ...r.cells, [e.columnId]: e.value } } : r)) })));
     case 'setRiskValues': return mapA(data, e.assessmentId, (a) => mapG(a, e.groupId, (g) => ({ ...g, rows: g.rows.map((r) => { if (r.id !== e.rowId) return r; const rv = { ...r.riskValues }; for (const [k, v] of Object.entries(e.values)) { if (v === '') delete rv[k]; else rv[k] = v; } return { ...r, riskValues: rv }; }) })));
+    case 'setTracking': return mapA(data, e.assessmentId, (a) => ({
+      ...a,
+      groups: a.groups.map((g) => (!g.rows.some((r) => r.id === e.rowId) ? g : { ...g, rows: g.rows.map((r) => {
+        if (r.id !== e.rowId) return r;
+        const tracking = Object.fromEntries(Object.entries({ ...r.tracking, ...e.values }).filter(([, v]) => v));
+        return { ...r, tracking };
+      }) })),
+    }));
     case 'removeRow': return mapA(data, e.assessmentId, (a) => mapG(a, e.groupId, (g) => ({ ...g, rows: g.rows.filter((r) => r.id !== e.rowId) })));
     case 'reorderRow': return mapA(data, e.assessmentId, (a) => mapG(a, e.groupId, (g) => { const rs = mv(g.rows, g.rows.findIndex((r) => r.id === e.rowId), e.toIndex); return rs === g.rows ? g : { ...g, rows: rs }; }));
   }

@@ -14,6 +14,7 @@ mod lopa;
 mod matrix;
 mod memory;
 mod migration_v4;
+mod recommendations;
 mod report;
 mod v2_setup;
 mod wave2;

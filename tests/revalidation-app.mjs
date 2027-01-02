@@ -165,7 +165,7 @@ try {
   // One row reworded and one taken out, so that there are changes to report.
   const before = 'Liquid reaches the compressor';
   const after = 'Liquid carries over and wrecks the compressor';
-  await click('//button[contains(@class, "tree-all-devs")]');
+  await click('//div[contains(@class, "scope-switch")]//button[normalize-space()="Whole study"]');
   await js((before) => [...document.querySelectorAll('textarea[aria-label="Consequence"]')].find((t) => t.value === before).focus(), before);
   await ctrl('a');
   await type(after, Key.TAB);
@@ -215,10 +215,9 @@ try {
   console.log('PASS Card 6: Set Review on several rows');
 
   // -------------------------------------------------------------------------
-  // Card 9: a change entered in Prep work is in the register on the Revalidation screen
+  // Card 9: a change entered on the Prep screen is in the register on the Revalidation screen
   // -------------------------------------------------------------------------
-  await button('Study setup');
-  await click('//nav[@aria-label="Study setup"]//button[normalize-space()="Prep work"]');
+  await button('Prep');
   await click('//summary[contains(., "Historical items to review")]');
   await pick('Prior item type', 'MOC since last PHA');
   await (await find('//input[@aria-label="Prior item reference code"]')).sendKeys('MOC-2024-07');
@@ -235,14 +234,14 @@ try {
   // -------------------------------------------------------------------------
   // Card 7: the last study is kept, and what changed since then is in the report
   // -------------------------------------------------------------------------
-  await click('//button[@role="tab"][contains(., "Change Log")]');
+  await click('//button[@role="tab"][contains(., "Changes since last study")]');
   await button('Load last study');
   await app.answerFileBox(lastStudy);
   await find('//*[contains(., "Comparing with Cooler unit 2021")]');
   await reopen();
   await openTool('Revalidation');
   await find('//*[contains(., "Comparing with Cooler unit 2021")]');
-  /** The small cards at the top, such as { 'Causes & Consequences': '+1 / ~1 / -1' }. */
+  /** The small cards at the top, such as { 'Causes & Consequences': '1 added, 1 changed, 1 removed' }. */
   const counts = await js(() =>
     Object.fromEntries(
       [...document.querySelectorAll('.rev-kpi')].map((card) => [
@@ -251,11 +250,11 @@ try {
       ]),
     ),
   );
-  assert.equal(counts['Causes & Consequences'], '+1 / ~1 / -1', 'one row new, one changed, one removed');
+  assert.equal(counts['Causes & Consequences'], '1 added, 1 changed, 1 removed', 'one row new, one changed, one removed');
   await shot('7-last-study');
 
   const changeLog = join(folder, 'What changed.md');
-  await button('Export .md');
+  await button('Save change log (.md)');
   await app.answerFileBox(changeLog);
   await driver.wait(() => existsSync(changeLog), 10000, 'the change log is where the save box said');
   await pause();
@@ -267,7 +266,8 @@ try {
 
   await click('//header//button[normalize-space()="Report"]');
   const pdf = join(folder, 'Cooler report.pdf');
-  await button('Export PDF');
+  await click('//header[@aria-label="Report exports and status"]//button[starts-with(normalize-space(), "Export")]');
+  await click('//button[@role="menuitem" and starts-with(normalize-space(), "PDF")]');
   await app.answerFileBox(pdf);
   await driver.wait(() => existsSync(pdf), 30000, 'the PDF is written');
   await pause();

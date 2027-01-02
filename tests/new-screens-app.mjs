@@ -94,10 +94,10 @@ try {
   const initialNodes = await nodeCount();
   assert.ok(initialNodes >= 1, 'sample study has at least one node');
 
-  // Start a workshop session in SessionStampBar
+  // Start a workshop session from the status bar
   await (await findCss('.session-start-btn')).click();
   await findCss('.session-popover');
-  await clickXpath('//div[contains(@class, "session-popover")]//button[contains(normalize-space(), "Start & Stamp Nodes")]');
+  await clickXpath('//div[contains(@class, "session-popover")]//button[normalize-space()="Start session"]');
   await findCss('.session-pill.active');
   await pause(350);
 
@@ -105,7 +105,7 @@ try {
   await findCss('.session-popover .session-popover-body');
   const popoverText = await driver.executeScript(() => document.querySelector('.session-popover')?.innerText ?? '');
   assert.doesNotMatch(popoverText, /\bcompliant\b/i, 'L1: session attendance popover must not claim OSHA "Compliant"');
-  await (await findCss('button[aria-label="Close session popover"]')).click();
+  await (await findCss('button[aria-label="Close session box"]')).click();
   await pause(200);
 
   // L1: Verify SessionStampBar itself does NOT label nodes "Compliant"
@@ -113,11 +113,11 @@ try {
   assert.doesNotMatch(barText, /\bcompliant\b/i, 'L1: session stamp bar must not claim OSHA "Compliant"');
 
   // L1: Verify Daily summary dialog does NOT label nodes "Compliant"
-  await clickXpath('//div[contains(@class, "session-stamp-bar")]//button[contains(normalize-space(), "Daily summary")]');
+  await clickXpath('//footer[contains(@class, "statusbar")]//button[normalize-space()="Daily summary"]');
   await findCss('dialog.daily-wrapup-dialog');
   const wrapUpText = await driver.executeScript(() => document.querySelector('dialog.daily-wrapup-dialog')?.innerText ?? '');
   assert.doesNotMatch(wrapUpText, /\bcompliant\b/i, 'L1: daily summary must not claim OSHA "Compliant"');
-  await (await findCss('button[aria-label="Close Daily Wrap-Up"]')).click();
+  await (await findCss('button[aria-label="Close daily summary"]')).click();
   await pause(250);
 
   // B4: Add a new node during active session, then press Ctrl+Z ONCE
@@ -158,7 +158,7 @@ try {
   assert.ok(drawerText.includes(parkingTitle), `B5: PSI Drawer must show item added via Ctrl+Shift+N ("${parkingTitle}")`);
   assert.ok(drawerText.includes('Priya Rao'), 'B5: PSI Drawer must show owner from Quick Parking Lot');
   await shot('b5-passed');
-  await (await findCss('button[aria-label="Close Parking Lot Drawer"]')).click();
+  await (await findCss('button[aria-label="Close parking lot"]')).click();
   await pause(250);
 
   // =========================================================================
@@ -174,15 +174,15 @@ try {
   await shot('b1-bowtie');
 
   // 3b. Methodologies / What-If screen (via Ctrl+K)
-  await openViaCommands('Go to Risk Assessments', '.meth-screen');
+  await openViaCommands('Go to Methods', '.meth-screen');
   await clickXpath('//button[contains(@class, "meth-starter-card") and .//*[contains(normalize-space(), "What-If")]]');
   await findCss('input.meth-group-name');
-  if ((await driver.findElements(By.css('textarea.meth-cell-text'))).length === 0) {
+  if ((await driver.findElements(By.css('.meth-cell textarea'))).length === 0) {
     await clickXpath('//div[contains(@class, "meth-group-actions")]//button[starts-with(normalize-space(), "+ Add")]');
   }
-  await findCss('textarea.meth-cell-text');
+  await findCss('.meth-cell textarea');
   await rapidTypeAndVerify(
-    'textarea.meth-cell-text',
+    '.meth-cell textarea',
     'What if the cooling water pump stops during the reaction',
     'What-If question cell',
   );
@@ -209,13 +209,36 @@ try {
 
   // 3e. Revalidation screen (via Tools menu)
   await clickXpath('//header//button[starts-with(normalize-space(), "Tools")]');
-  await clickXpath('//button[@role="menuitem"][normalize-space()="Revalidation & MOC"]');
+  await clickXpath('//button[@role="menuitem"][normalize-space()="Revalidation"]');
   await findCss('.rev-screen #rev-facilitator');
   await rapidTypeAndVerify('#rev-facilitator', 'Priya Rao', 'Revalidation facilitator');
   await midWordInsertAndVerify('#rev-baseline-label', 'Revalidation baseline label');
   await shot('b1-revalidation');
 
-  console.log('New screens & release-audit E2E test passed (B1, B4, B5, L1).');
+  // 3f. Sign-off screen (via Tools menu): an approval is dated, and says so when the study changes after it
+  const openSignOff = async () => {
+    await clickXpath('//header//button[starts-with(normalize-space(), "Tools")]');
+    await clickXpath('//button[@role="menuitem"][normalize-space()="Sign-off"]');
+    await findCss('.sign-off h1');
+  };
+  await openSignOff();
+  await clickXpath('//main//button[normalize-space()="Add person"]');
+  await driver.wait(() => driver.executeScript(() => Boolean(document.activeElement?.closest('[data-signer]'))), 10000);
+  await type('Morgan Reed', Key.ENTER);
+  await clickXpath('//select[@aria-label="Decision for Morgan Reed"]/option[normalize-space()="Approved"]');
+  await driver.wait(
+    () => driver.executeScript(() => /^\d{4}-\d\d-\d\d$/.test(document.querySelector('[aria-label="Date for Morgan Reed"]')?.value ?? '')),
+    10000,
+  );
+  assert.equal((await driver.findElements(By.css('.sign-off-changed'))).length, 0, 'Sign-off: a fresh approval is not marked as changed');
+  await openViaCommands('Go to Prep', 'textarea[aria-label="Study scope and objectives"]');
+  await (await findCss('textarea[aria-label="Study scope and objectives"]')).sendKeys('Boiler house only', Key.TAB);
+  await pause();
+  await openSignOff();
+  assert.match(await (await findCss('.sign-off-changed')).getText(), /Changed since this was approved/);
+  await shot('sign-off');
+
+  console.log('New screens & release-audit E2E test passed (B1, B4, B5, L1, sign-off).');
 } catch (error) {
   await shot('failed').catch(() => {});
   const text = await driver?.executeScript(() => document.body.innerText).catch(() => '');

@@ -344,10 +344,8 @@ try {
   await shot('02-task1-task2-verified');
   console.log('PASS Task 1 (C1) & Task 2 (C2): cell sync, Undo/Redo, non-destructive paste, and shared-cause confirm verified');
 
-  // Task 9 (H5): Editing design conditions in Study setup -> Prep work writes to the real node field shown on HAZOP sheet!
-  await driver.findElement(By.xpath('//header//button[normalize-space()="Study setup"]')).click();
-  await driver.wait(until.elementLocated(By.css('nav[aria-label="Study setup"] button')), 10000);
-  await driver.findElement(By.xpath('//nav[@aria-label="Study setup"]//button[contains(normalize-space(),"Prep work")]')).click();
+  // Task 9 (H5): Editing design conditions on the Prep screen writes to the real node field shown on HAZOP sheet!
+  await driver.findElement(By.xpath('//header//button[normalize-space()="Prep"]')).click();
   await driver.wait(until.elementLocated(By.css('input[aria-label="Node 1 design conditions"]')), 10000);
   const condInput = await driver.findElement(By.css('input[aria-label="Node 1 design conditions"]'));
   await js((el) => el.scrollIntoView({ block: 'center' }), condInput);
@@ -358,7 +356,7 @@ try {
   await driver.wait(
     () => js(() => document.querySelector('input[aria-label="Node 1 design conditions"]')?.defaultValue === '230 psig / 135 F (PrepVerified)'),
     10000,
-    'Task 9 (H5): Prep work conditions edit did not commit',
+    'Task 9 (H5): Prep conditions edit did not commit',
   );
 
   await driver.findElement(By.xpath('//header//button[normalize-space()="HAZOP"]')).click();
@@ -371,22 +369,17 @@ try {
   await driver.wait(
     async () => (await readNodeBanner()).includes('230 psig / 135 F (PrepVerified)'),
     10000,
-    'Task 9 (H5): Prep work conditions edit must appear in the real node header on HAZOP sheet',
+    'Task 9 (H5): Prep conditions edit must appear in the real node header on HAZOP sheet',
   );
   const nodeBannerText = await readNodeBanner();
   assert.ok(
     nodeBannerText.includes('230 psig / 135 F (PrepVerified)'),
-    `Task 9 (H5): Prep work conditions edit must appear in the real node header on HAZOP sheet (got "${nodeBannerText.slice(0, 260)}")`,
+    `Task 9 (H5): Prep conditions edit must appear in the real node header on HAZOP sheet (got "${nodeBannerText.slice(0, 260)}")`,
   );
   console.log('PASS Task 9 (H5): Prep work writes directly to the real node field shown on the HAZOP sheet');
 
   // Task 10 (H6): Quality screen banner asks which ranks need a recommendation; ticking B flags B-rated row with no rec!
-  await driver.findElement(By.xpath('//header//button[starts-with(normalize-space(),"Tools")]')).click();
-  const qualityMenuItem = await driver.wait(
-    until.elementLocated(By.xpath('//*[@role="menu"]//button[contains(normalize-space(),"Quality")]')),
-    10000,
-  );
-  await qualityMenuItem.click();
+  await driver.findElement(By.xpath('//header//button[normalize-space()="Quality"]')).click();
   await driver.wait(until.elementLocated(By.css('[data-testid="quality-rank-banner"]')), 10000);
   const rankBannerText = await driver.findElement(By.css('[data-testid="quality-rank-banner"]')).getText();
   assert.ok(
@@ -584,22 +577,17 @@ try {
 
   // Task 14 (M5) part 1: Author a custom Quality formula rule -> auto-trusted & persisted across study reopen
   const openQuality = async () => {
-    const toolsBtn = await driver.wait(
-      until.elementLocated(By.xpath('//header[contains(@class,"bar")]//button[starts-with(normalize-space(),"Tools")]')),
+    const qualityBtn = await driver.wait(
+      until.elementLocated(By.xpath('//header[contains(@class,"bar")]//button[normalize-space()="Quality"]')),
       10000,
     );
-    await toolsBtn.click();
-    const qualityItem = await driver.wait(
-      until.elementLocated(By.xpath('//*[@role="menu"]//button[contains(normalize-space(),"Quality")]')),
-      10000,
-    );
-    await qualityItem.click();
+    await qualityBtn.click();
     await driver.wait(until.elementLocated(By.css('.quality-screen')), 10000);
     await pause(200);
   };
   await openQuality();
   const customizeBtn = await driver.wait(
-    until.elementLocated(By.xpath('//button[normalize-space()="Customize checks"]')),
+    until.elementLocated(By.xpath('//button[normalize-space()="Change checks"]')),
     10000,
   );
   await customizeBtn.click();
@@ -608,7 +596,7 @@ try {
     10000,
   );
   await advTab.click();
-  const fExprInput = await driver.wait(until.elementLocated(By.css('textarea[aria-label="Formula expression"]')), 10000);
+  const fExprInput = await driver.wait(until.elementLocated(By.css('textarea[aria-label="Formula"]')), 10000);
   const fNameInput = await driver.wait(until.elementLocated(By.css('input[placeholder*="High severity needs LOPA"]')), 10000);
   await fNameInput.click();
   await fNameInput.sendKeys('Audit3 Formula Check');

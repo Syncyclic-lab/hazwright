@@ -18,7 +18,12 @@ fn edit(study: &mut Study, edit: MatrixEdit) -> Result<Matrix, Error> {
 
 fn a_cause(study: &mut Study) -> Record {
     study
-        .apply(Action::AddNode { name: "V-101".into(), intent: "".into(), deviations: vec!["High level".into()] })
+        .apply(Action::AddNode {
+            name: "V-101".into(),
+            intent: "".into(),
+            deviations: vec!["High level".into()],
+            values: Default::default(),
+        })
         .unwrap();
     let deviation = study.load().unwrap().records.into_iter().find(|r| r.kind == Kind::Deviation).unwrap().id;
     let added = study
@@ -60,6 +65,59 @@ fn every_template_keeps_the_rules() {
     for template in [Template::Three, Template::Four, Template::Five] {
         Matrix::template(template).check().unwrap();
     }
+}
+
+#[test]
+fn a_standard_matrix_explains_its_levels_and_says_they_are_examples() {
+    for template in [Template::Three, Template::Four, Template::Five] {
+        let matrix = Matrix::template(template);
+        assert!(matrix.examples);
+        assert!(matrix.severities.iter().all(|l| !l.by_category["people"].is_empty()));
+        assert!(matrix.likelihoods.iter().all(|l| !l.description.is_empty() && l.per_year.is_some()));
+    }
+}
+
+#[test]
+fn examples_follow_the_categories_a_team_has_and_never_guess_at_others() {
+    let (_folder, _path, mut study) = study();
+    for name in ["Environmental harm", "Asset damage", "Reputation"] {
+        edit(&mut study, MatrixEdit::AddName { list: List::Categories }).unwrap();
+        let id = study.matrix().unwrap().categories.last().unwrap().id.clone();
+        edit(&mut study, MatrixEdit::SetName { list: List::Categories, id, name: name.into() }).unwrap();
+    }
+    edit(&mut study, MatrixEdit::SetExamples { on: false }).unwrap();
+    assert!(!study.matrix().unwrap().examples);
+
+    let matrix = edit(&mut study, MatrixEdit::UseTemplate { template: Template::Four }).unwrap();
+    assert!(matrix.examples);
+    let worst = &matrix.severities[3].by_category;
+    let words: Vec<_> = matrix.categories.iter().map(|c| worst.get(&c.id).map(String::as_str)).collect();
+    assert_eq!(
+        words,
+        [
+            Some("More than one fatality"),
+            Some("Widespread or lasting damage off site"),
+            Some("Loss of the unit or the site"),
+            None
+        ]
+    );
+}
+
+/// A file from before the examples says nothing about them, and must not be called ours.
+#[test]
+fn an_older_matrix_keeps_its_own_words_and_gains_no_examples() {
+    let mut old = serde_json::to_value(Matrix::default()).unwrap();
+    old.as_object_mut().unwrap().remove("examples");
+    for list in ["severities", "likelihoods"] {
+        for level in old[list].as_array_mut().unwrap() {
+            level["byCategory"] = serde_json::json!({});
+            level["description"] = "".into();
+        }
+    }
+    let read: Matrix = serde_json::from_value(old).unwrap();
+    assert!(!read.examples);
+    assert!(read.severities.iter().all(|l| l.by_category.is_empty()));
+    assert!(read.likelihoods.iter().all(|l| l.description.is_empty()));
 }
 
 #[test]

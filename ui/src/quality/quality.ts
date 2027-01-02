@@ -3,9 +3,12 @@ import { isOpenAction, readTrackingField } from '../study/tracking';
 import {cellName,layout,ownText,setupOf as hazopOf} from '../study/hazop';
 import {asChance,causeOf,count,formatNumber,KEY,notCounted,rowsOf,setupOf as lopaOf,shortAnswer,summarize,unlisted} from '../study/lopa';
 import {consequenceLetter,sameWording,type Entries,type Entry,type Index} from '../study/model';
-import {evaluateSimpleRule,parseAndEvalFormula,qualityConfigOf,statesNoCause,type ScenarioRuleContext} from './quality-rules';
+import {evaluateSimpleRule,parseAndEvalFormula,qualityConfigOf,type ScenarioRuleContext} from './quality-rules';
+import {statesNoCause} from '../study/no-cause';
+import {deviationState,type DeviationState} from '../study/progress';
 import {matrixOf,rankRequiresLopa,rankRequiresOwnerDueDate,rankRequiresRecommendation,ratingOf,type Level,type Rating} from '../study/risk';
 import {filledCauseGroups,isBlankCauseGroup,locate,type CauseGroup} from '../study/study-walk';
+import {isPlaced,placeOf} from '../study/recommendations';
 import {unresolvedIndependenceWarnings} from '../study/tags';
 export type FindingSeverity='error'|'warning'|'info';
 export type FindingCategory='hazop'|'risk'|'lopa'|'revalidation';
@@ -13,7 +16,8 @@ export const SEVERITY_ORDER:FindingSeverity[]=['error','warning','info'];
 export const CATEGORY_ORDER:FindingCategory[]=['hazop','risk','lopa','revalidation'];
 export const SEVERITY_LABELS:Record<FindingSeverity,string>={error:'Error',warning:'Warning',info:'Info'};
 export const CATEGORY_LABELS:Record<FindingCategory,string>={hazop:'HAZOP',risk:'Risk',lopa:'LOPA',revalidation:'Revalidation'};
-export type JumpTarget={view:'hazop'|'lopa';nodeId?:string;deviationId?:string;scenarioId?:string;sheetId?:string;cell?:string};
+import type {JumpTarget} from '../worksheets/search';
+export type {JumpTarget};
 export type FindingRule='empty-deviation'|'missing-consequence'|'missing-safeguard'|'orphan-recommendation'|'missing-risk'|'risk-increased'|'high-risk-unmitigated'|'matrix-requires-lopa'|'missing-owner-due'|'unreviewed-row'|'repeated-cause'|'lopa-unlisted-safeguard'|'lopa-unchecked-ipl'|'lopa-severity-mismatch'|'lopa-no-recommendation'|'lopa-bpcs-double-count'|'lopa-open-independence'|'lopa-aggressive-alarm-pfd'|'custom-rule';
 export type Finding={id:string;rule:FindingRule;customRuleId?:string;severity:FindingSeverity;category:FindingCategory;title:string;detail:string;location:string;target:JumpTarget};
 export type QualityCounts={total:number;error:number;warning:number;info:number;byCategory:Record<FindingCategory,number>};
@@ -22,13 +26,13 @@ export type QualityCounts={total:number;error:number;warning:number;info:number;
  * counts its sub-rows (scenarios). A cause has a consequence when every sub-row has
  * wording, and is fully rated when every sub-row is.
  */
-export type HealthBreakdown={nodes:number;deviations:number;deviationsWithCauses:number;deviationsResolved:number;deviationsEmpty:number;causes:number;causesWithConsequence:number;causesFullyRated:number;consequences:number;consequencesWithText:number;consequencesFullyRated:number;lopaSheets:number;lopaMet:number;lopaCheck:number;lopaShort:number;lopaIncomplete:number;score:number;
+export type HealthBreakdown={nodes:number;deviations:number;deviationsWithCauses:number;deviationsResolved:number;/** These three add up to `deviations`, and are counted as progress counts them. */deviationsDone:number;deviationsStarted:number;deviationsEmpty:number;causes:number;causesWithConsequence:number;causesFullyRated:number;consequences:number;consequencesWithText:number;consequencesFullyRated:number;/** Something is rated, but a severity, a frequency or a whole stage is missing. */consequencesPartlyRated:number;lopaSheets:number;lopaMet:number;lopaCheck:number;lopaShort:number;lopaIncomplete:number;score:number;
 /** Rows that say no cause was found. They are not causes, so nothing above counts them. */
 statedNoCause:number};
 export type QualityAudit={findings:Finding[];counts:QualityCounts;health:HealthBreakdown};
 export type QualityFilter={severity?:FindingSeverity|'all';category?:FindingCategory|'all';rule?:FindingRule|'all';query?:string;hideBulkNoise?:boolean};
 export type RuleCount={rule:FindingRule;severity:FindingSeverity;count:number;label:string};
-export type DeviationOverview={nodeId:string;nodeName:string;deviationId:string;deviationName:string;causeCount:number;consequenceCount:number;status:DeviationStatus};
+export type DeviationOverview={nodeId:string;nodeName:string;deviationId:string;deviationName:string;causeCount:number;consequenceCount:number;status:DeviationStatus;state:DeviationState};
 const RANK:Record<FindingSeverity,number>={error:0,warning:1,info:2};
 const BPCS_RE=/\b(bpcs|basic process control|control (?:loop|system|valve)|dcs|pid|auto(?:matic)? control|fic|lic|pic|tic|fcv|lcv|pcv|tcv)\b/i;
 const PLC_RE=/\bplc\b/i,SIS_RE=/\b(sis|sif|safety instrumented|safety plc)\b/i;
@@ -46,7 +50,24 @@ return isBlankCauseGroup(index,sc,entries);
 const lbl=(e:Entry|undefined,fb:string)=>e?.text.trim()||fb;
 const hz=(nodeId?:string,deviationId?:string,scenarioId?:string,cell?:string,sheetId?:string):JumpTarget=>({view:'hazop',...(nodeId&&{nodeId}),...(deviationId&&{deviationId}),...(scenarioId&&{scenarioId}),...(sheetId&&{sheetId}),...(cell&&{cell})});
 export const healthLabel=(s:number,c:QualityCounts):string=>(c.error>0?'Action required':c.warning>0||s<95?'Needs attention':'Healthy');
-export function qualitySummaryText(c:QualityCounts):string{
+/** Nobody has written anything the checks look at. Untouched deviations are then no news. */
+export const nothingToCheck=({health:h,counts:c}:Pick<QualityAudit,'health'|'counts'>):boolean=>!(h.causes||h.statedNoCause||h.deviationsResolved||h.lopaSheets||c.error||c.warning);
+/** Green only when there was something to check and nothing was found. */
+export const qualityTone=(a:Pick<QualityAudit,'health'|'counts'>):'error'|'warn'|'ok'|'none'=>a.counts.error?'error':a.counts.warning?'warn':a.counts.info||nothingToCheck(a)?'none':'ok';
+/** A count with what it is made of: "18 deviations: 2 done, 16 not started". The parts always add up. */
+export type QualitySentence={total:string;parts:string;complete:boolean};
+const sentence=(n:number,one:string,many:string,parts:[number,string][]):QualitySentence=>{
+const some=parts.filter(([k])=>k>0);
+return {total:`${n} ${n===1?one:many}`,parts:some.map(([k,w])=>`${k} ${w}`).join(', ')||'none yet',complete:n>0&&parts[0]![0]===n};
+};
+export const qualitySentences=(h:HealthBreakdown):QualitySentence[]=>[
+sentence(h.deviations,'deviation','deviations',[[h.deviationsDone,'done'],[h.deviationsStarted,'started'],[h.deviationsEmpty,'not started']]),
+sentence(h.consequences,'consequence','consequences',[[h.consequencesFullyRated,'rated'],[h.consequencesPartlyRated,'partly rated'],[h.consequences-h.consequencesFullyRated-h.consequencesPartlyRated,'not rated']]),
+sentence(h.lopaSheets,'LOPA sheet','LOPA sheets',[[h.lopaMet,'met'],[h.lopaShort,'short'],[h.lopaCheck,'to check'],[h.lopaIncomplete,'incomplete']]),
+];
+export function qualitySummaryText(a:Pick<QualityAudit,'health'|'counts'>):string{
+const c=a.counts;
+if(nothingToCheck(a))return 'Nothing to check yet';
 if(!c.total)return 'Quality: clean';
 const p:string[]=[];
 if(c.error)p.push(`${c.error} ${c.error===1?'error':'errors'}`);
@@ -58,7 +79,7 @@ const RULE_LABELS:Record<FindingRule,[string,string]>={
 'empty-deviation':['untouched deviation','untouched deviations'],
 'missing-consequence':['rated row with no consequence','rated rows with no consequence'],
 'missing-safeguard':['missing safeguard','missing safeguards'],
-'orphan-recommendation':['orphan recommendation','orphan recommendations'],
+'orphan-recommendation':['recommendation with no cause or no words','recommendations with no cause or no words'],
 'missing-risk':['incomplete risk rating','incomplete risk ratings'],
 'risk-increased':['risk increase after safeguards','risk increases after safeguards'],
 'high-risk-unmitigated':['high-risk consequence needing action','high-risk consequences needing action'],
@@ -77,8 +98,8 @@ const RULE_LABELS:Record<FindingRule,[string,string]>={
 };
 export type BuiltinRuleMeta={rule:Exclude<FindingRule,'custom-rule'>;label:string;category:FindingCategory;description:string};
 export const BUILTIN_RULES:readonly BuiltinRuleMeta[]=[
-{rule:'high-risk-unmitigated',label:'Matrix rank requires recommendation',category:'risk',description:'Flags scenarios whose Risk Matrix rank has “Needs recommendation” enabled without a recommendation or LOPA.'},
-{rule:'matrix-requires-lopa',label:'Matrix rank requires LOPA',category:'risk',description:'Flags scenarios whose Risk Matrix rank has “Needs LOPA” enabled without a linked LOPA sheet.'},
+{rule:'high-risk-unmitigated',label:'Matrix rank requires recommendation',category:'risk',description:'Flags scenarios whose Risk Matrix rank has “Needs recommendation” ticked without a recommendation or LOPA.'},
+{rule:'matrix-requires-lopa',label:'Matrix rank requires LOPA',category:'risk',description:'Flags scenarios whose Risk Matrix rank has “Needs LOPA” ticked without a linked LOPA sheet.'},
 {rule:'missing-owner-due',label:'Recommendation without owner or due date',category:'risk',description:'Flags every open recommendation that has no owner or no due date, and says when its Risk Matrix rank requires them.'},
 {rule:'missing-risk',label:'Incomplete risk rating',category:'risk',description:'Flags a rating that has a severity without a frequency, or a frequency without a severity. A rating that is wholly blank is not flagged.'},
 {rule:'risk-increased',label:'Risk increased after safeguards',category:'risk',description:'Flags scenarios whose risk rank increases between Before and After safeguards.'},
@@ -86,7 +107,7 @@ export const BUILTIN_RULES:readonly BuiltinRuleMeta[]=[
 {rule:'missing-safeguard',label:'Missing safeguards',category:'hazop',description:'Flags rated scenarios that have no safeguards listed. A row with no rating is not flagged.'},
 {rule:'empty-deviation',label:'Untouched empty deviation',category:'hazop',description:'Flags deviations with no causes and no Reviewed / N/A status.'},
 {rule:'repeated-cause',label:'Duplicate cause wording',category:'hazop',description:'Flags two separate causes with identical wording under the same deviation.'},
-{rule:'orphan-recommendation',label:'Orphan or empty recommendation',category:'hazop',description:'Flags recommendations that are unlinked, dangling, or empty.'},
+{rule:'orphan-recommendation',label:'Recommendation with no cause or no words',category:'hazop',description:'Flags recommendations that are not linked to a cause, whose cause was deleted, or that have no words.'},
 {rule:'unreviewed-row',label:'Unreviewed revalidation row',category:'revalidation',description:'Flags rows missing a value in the Revalidation review column.'},
 {rule:'lopa-unlisted-safeguard',label:'LOPA missing HAZOP safeguards',category:'lopa',description:'Flags LOPA sheets that omit safeguards linked to the source HAZOP scenario.'},
 {rule:'lopa-unchecked-ipl',label:'Excluded LOPA protection layer',category:'lopa',description:'Flags LOPA layers excluded from credit due to missing PFD or unchecked IPL criteria.'},
@@ -128,7 +149,7 @@ if(l)l.push(f);else byNode.set(id,[f]);
 return {
 key,label:first.customRuleId?first.title:words[0]!.toUpperCase()+words.slice(1),count:fs.length,
 severity:fs.reduce<FindingSeverity>((a,f)=>RANK[f.severity]<RANK[a]?f.severity:a,first.severity),
-nodes:[...byNode].sort(([a],[b])=>(order.get(a)??nodes.length)-(order.get(b)??nodes.length)).map(([id,list])=>({key:id,name:id?lbl(nodes[order.get(id)!],UN_N):'Not under a node',findings:list})),
+nodes:[...byNode].sort(([a],[b])=>(order.get(a)??nodes.length)-(order.get(b)??nodes.length)).map(([id,list])=>({key:id,name:id?lbl(nodes[order.get(id)!],UN_N):'Whole study',findings:list})),
 };
 });
 return groups.sort((a,b)=>RANK[a.severity]-RANK[b.severity]||b.count-a.count);
@@ -142,7 +163,7 @@ if(d.kind!=='deviation')continue;
 const groups=filledCauseGroups(index,d.id,entries);
 let consequenceCount=0;
 for(const g of groups)consequenceCount+=g.scenarios.length;
-out.push({nodeId:n.id,nodeName,deviationId:d.id,deviationName:lbl(d,UN_D),causeCount:groups.length,consequenceCount,status:deviationStatusOf(d)});
+out.push({nodeId:n.id,nodeName,deviationId:d.id,deviationName:lbl(d,UN_D),causeCount:groups.length,consequenceCount,status:deviationStatusOf(d),state:deviationState(index,d)});
 }
 }
 return out;
@@ -190,12 +211,14 @@ if(rIds)for(const e of entries.values())if(e.kind==='link'&&e.item&&rIds.has(e.i
 const hasRecOn=(id:string)=>index.childrenOf(id).some((lk)=>Boolean(lk.item&&(rIds?rIds.has(lk.item):entries.get(lk.item)?.kind==='recommendation')));
 const rankNeedsOwner=new Map<string,string>();
 let noCause=0;
-let devs=0,devsC=0,devsR=0,devsE=0,causes=0,cCons=0,cRated=0,cons=0,consText=0,consRated=0;
+let devs=0,devsC=0,devsR=0,devsDone=0,devsStarted=0,devsE=0,causes=0,cCons=0,cRated=0,cons=0,consText=0,consRated=0,consPartly=0;
 for(const n of index.nodes){
 const nName=lbl(n,UN_N);
 for(const d of index.childrenOf(n.id)){
 if(d.kind!=='deviation')continue;
 devs++;
+const state=deviationState(index,d);
+if(state==='done')devsDone++;else if(state==='started')devsStarted++;
 const dName=lbl(d,UN_D),loc=`${nName} · ${dName}`,groups=filledCauseGroups(index,d.id,entries);
 if(!groups.length){
 if(isDeviationResolved(d))devsR++;
@@ -242,7 +265,7 @@ wn('risk','missing-risk',`${sc.id}:${st.id}`,`Incomplete ${st.name} risk rating`
 }
 // The owner's default: a row is checked once it carries a risk rating. Until then it raises nothing, whatever its consequence says.
 if(hasAny&&!consequenceSaysEnough(cq))wn('hazop','missing-consequence',sc.id,hasCons?'Rated consequence is incomplete':nSub>1?'Rated consequence row is empty':'Rated cause missing consequence',hasCons?`${qCt} has a risk rating, but its consequence is only a placeholder.`:`${qCt} has a risk rating but no consequence recorded.`,loc,hz(n.id,d.id,sc.id,`${sc.id}:detail`));
-if(allR)consRated++;else gRated=false;
+if(allR)consRated++;else{gRated=false;if(hasAny)consPartly++;}
 if(hasAny&&!hasSg)wn('hazop','missing-safeguard',sc.id,nSub>1?'Consequence has no safeguards':'Cause has no safeguards',`${qCt} has no safeguards recorded.`,loc,hz(n.id,d.id,sc.id,`add:safeguard:${sc.id}`));
 if(bSt&&aSt&&bR?.worst&&aR?.worst&&(rRank.get(aR.worst.risk.id)??-1)>(rRank.get(bR.worst.risk.id)??-1)){
 er('risk','risk-increased',sc.id,'Risk increased after safeguards',`${qCt} moves from ${bR.worst.severity.code}${bR.likelihood?.code??''} ${bR.worst.risk.name} (${bSt.name}) to ${aR.worst.severity.code}${aR.likelihood?.code??''} ${aR.worst.risk.name} (${aSt.name}).`,loc,hz(n.id,d.id,sc.id,`${sc.id}:col:risk:${aSt.id}`));
@@ -301,28 +324,29 @@ if(gRated&&m.stages.length>0)cRated++;
 }
 for(const rec of index.items.recommendation){
 const rt=rec.text.trim();
-if(!(index.usage.get(rec.id)??0)){
-wn('hazop','orphan-recommendation',rec.id,!rt?'Empty orphan recommendation':'Orphan recommendation',!rt?'A recommendation has empty wording and is not linked to any cause.':`${qt(rt)} is not linked to any cause.`,RECS,hz());
+const placed=isPlaced(rec);
+if(!placed&&!(index.usage.get(rec.id)??0)){
+wn('hazop','orphan-recommendation',rec.id,!rt?'Recommendation with no words or cause':'Recommendation with no cause',!rt?'A recommendation has no words and is not linked to any cause.':`${qt(rt)} is not linked to any cause.`,RECS,hz());
 continue;
 }
 let live:Entry|undefined,dang=0;
 for(const lk of rL.get(rec.id)??[]){const p=lk.parent?entries.get(lk.parent):undefined;if(p?.kind==='scenario')live??=p;else dang++;}
-if(dang>0){
+if(dang>0&&!placed){
 const rl=qt(rt||'(empty recommendation)');
-wn('hazop','orphan-recommendation',`dangling:${rec.id}`,!live?'Recommendation points to missing cause':'Recommendation has dangling link',!live?`${rl} only links to a deleted or missing cause.`:`${rl} has ${dang} ${dang===1?'link':'links'} pointing to a deleted or missing cause.`,RECS,hz());
+wn('hazop','orphan-recommendation',`dangling:${rec.id}`,!live?'The cause of this recommendation was deleted':'Recommendation is linked to a deleted cause',!live?`${rl} is linked only to a deleted cause.`:`${rl} has ${dang} ${dang===1?'link':'links'} to a deleted cause.`,RECS,hz());
 }
 const at=live?locate(entries,live.id):undefined,dev=at?.deviation,n=at?.node;
-const place=n&&dev?`${lbl(n,UN_N)} · ${lbl(dev,UN_D)}`:RECS,go=n&&dev&&live?hz(n.id,dev.id,live.id,`add:recommendation:${live.id}`):hz();
-if(rt&&live&&isOpenAction(rec.values)){
-const lacks=[!readTrackingField(rec.values,'owner').trim()&&'owner',!readTrackingField(rec.values,'dueDate').trim()&&'due date'].filter(Boolean);
+const place=n&&dev?`${lbl(n,UN_N)} · ${lbl(dev,UN_D)}`:placed?placeOf(entries,index,rec).label:RECS,go=n&&dev&&live?hz(n.id,dev.id,live.id,`add:recommendation:${live.id}`):hz();
+if(rt&&(live||placed)&&isOpenAction(rec.values)){
+const noOwner=!readTrackingField(rec.values,'owner').trim(),lacks=[noOwner&&'owner',!readTrackingField(rec.values,'dueDate').trim()&&'due date'].filter(Boolean);
 if(lacks.length){
 const rank=rankNeedsOwner.get(rec.id);
-wn('risk','missing-owner-due',rec.id,`Recommendation has no ${lacks.join(' or ')}`,`${qt(rt)} is open with no ${lacks.join(' or ')}.${rank?` Its risk rank, ${rank}, requires both.`:''}`,place,go);
+wn('risk','missing-owner-due',rec.id,`Recommendation has no ${lacks.join(' or ')}`,`${qt(rt)} is open with no ${lacks.join(' or ')}.${rank?` Its risk rank, ${rank}, requires both.`:''}`,place,{view:'registers',nodeId:n?.id??(placeOf(entries,index,rec).nodeId||undefined),itemId:rec.id,field:noOwner?'owner':'dueDate'});
 }
 }
 if(!rt&&live){
 const lt=at?(at.cause.kind==='cause'?at.cause.text:at.scenario.text):'';
-wn('hazop','orphan-recommendation',`empty:${rec.id}`,'Recommendation has empty wording',`A recommendation linked to ${qt(lt.trim()||UN_C)} has no wording.`,place,go);
+wn('hazop','orphan-recommendation',`empty:${rec.id}`,'Recommendation has no words',`A recommendation linked to ${qt(lt.trim()||UN_C)} has no words.`,place,go);
 }
 }
 let lMet=0,lCheck=0,lShort=0,lInc=0;
@@ -365,13 +389,13 @@ if(bpcs.length>1)er('lopa','lopa-bpcs-double-count',`multi:${sheet.id}`,`Multipl
 for(const l of counted){
 if(!isOperatorOrAlarmLayer(l.text))continue;
 const pfd=asChance(l.values[KEY.pfd]??'');
-if(pfd!==null&&pfd<0.1-1e-12)wn('lopa','lopa-aggressive-alarm-pfd',`${sheet.id}:${l.id}`,`Aggressive operator/alarm PFD (${formatNumber(pfd)})`,`Layer ${qt(l.text.trim())} claims PFD ${formatNumber(pfd)} (RRF ${count(1/pfd)}), stronger than the typical 0.1 limit (RRF 10) for operator/alarm response.`,loc,{...baseT,cell:`${l.id}:${KEY.pfd}`});
+if(pfd!==null&&pfd<0.1-1e-12)wn('lopa','lopa-aggressive-alarm-pfd',`${sheet.id}:${l.id}`,`Aggressive operator/alarm PFD (${formatNumber(pfd,lp.looks)})`,`Layer ${qt(l.text.trim())} claims PFD ${formatNumber(pfd,lp.looks)} (RRF ${count(1/pfd)}), stronger than the typical 0.1 limit (RRF 10) for operator/alarm response.`,loc,{...baseT,cell:`${l.id}:${KEY.pfd}`});
 }
 }
 fs.sort((a,b)=>RANK[a.severity]-RANK[b.severity]);
 const cs:QualityCounts={total:fs.length,error:0,warning:0,info:0,byCategory:{hazop:0,risk:0,lopa:0,revalidation:0}};
 for(const f of fs){cs[f.severity]++;cs.byCategory[f.category]++;}
-const res:QualityAudit={findings:fs,counts:cs,health:{nodes:index.nodes.length,deviations:devs,deviationsWithCauses:devsC,deviationsResolved:devsR,deviationsEmpty:devsE,causes,causesWithConsequence:cCons,causesFullyRated:cRated,consequences:cons,consequencesWithText:consText,consequencesFullyRated:consRated,lopaSheets:ls.length,lopaMet:lMet,lopaCheck:lCheck,lopaShort:lShort,lopaIncomplete:lInc,statedNoCause:noCause,score:Math.max(0,Math.min(100,100-(cs.error*12+cs.warning*5+cs.info)))}};
+const res:QualityAudit={findings:fs,counts:cs,health:{nodes:index.nodes.length,deviations:devs,deviationsWithCauses:devsC,deviationsResolved:devsR,deviationsDone:devsDone,deviationsStarted:devsStarted,deviationsEmpty:devsE,causes,causesWithConsequence:cCons,causesFullyRated:cRated,consequences:cons,consequencesWithText:consText,consequencesFullyRated:consRated,consequencesPartlyRated:consPartly,lopaSheets:ls.length,lopaMet:lMet,lopaCheck:lCheck,lopaShort:lShort,lopaIncomplete:lInc,statedNoCause:noCause,score:Math.max(0,Math.min(100,100-(cs.error*12+cs.warning*5+cs.info)))}};
 if(!slot){slot={size:entries.size,byI:new WeakMap()};aCache.set(entries,slot);}
 let byAllow=slot.byI.get(index);
 if(!byAllow){byAllow=new Map();slot.byI.set(index,byAllow);}

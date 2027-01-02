@@ -39,9 +39,17 @@ Every module may use `study` and `shared`. `app/boundaries.test.ts` holds this t
 rule and names the file that breaks it. To allow a new arrow, change the table here and in
 the test together.
 
+Facts that several screens show have one home. `study/study-details.ts` reads and saves the
+client, site, facility, project number, team, facilitator and scribe, for Project, Prep, sessions,
+Revalidation and the report's cover. `study/progress.ts` says when a deviation is done, for the study
+tree, the Room view, the start screen, Project, Quality and the daily summary.
+`study/sign-off.ts` holds who approved the study and tells whether it has changed since, for the Sign-off screen and the report's sign-off table.
+
 `app/App.tsx` is the wiring: it keeps the open study and passes each module what it needs.
 Work that crosses modules sits beside it in a file of its own, such as
-`apply-ai-suggestion.ts` and `pha-from-pin.ts`.
+`apply-ai-suggestion.ts`, `pha-from-pin.ts` and `first-sheet.ts` (what a new study without a HAZOP opens on).
+The Sign-off screen sits there too: its line on what is unfinished (`unfinished.ts`) counts across
+HAZOP, Quality, Methods and recommendations.
 
 ## The study file (Rust)
 

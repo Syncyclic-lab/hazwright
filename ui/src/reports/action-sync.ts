@@ -3,8 +3,9 @@ import { readTrackingField, TRACKING_FIELDS, TRACKING_KEYS, TRACKING_LABELS, typ
 import type { Action } from '../study/api';
 import type { Entries, Entry } from '../study/model';
 import { buildXlsx, maybeExcelDate, normHex, readXlsxRows, XML_DECL, type XlsxCell } from '../study/ooxml';
-import { read } from './report-content';
-import { ratingOf, textOn, type RiskLevel } from '../study/risk';
+import { read, worstRank } from './report-content';
+import { methodActionsOf, trackingActions } from '../worksheets/method-actions';
+import { textOn, type RiskLevel } from '../study/risk';
 import { walkScenarios } from '../study/study-walk';
 
 export type ActionTrackerRow = {
@@ -28,11 +29,13 @@ function stylesXml(accentHex: string): string {
 
 export const ACTION_TRACKER_HEADERS = ['Hazwright ID', 'Ref', 'Node', 'Deviation', 'Cause', 'Recommendation', 'Priority', 'Owner', 'Status', 'Due Date', 'Closure Date', 'Closure Notes'] as const;
 
+/** How many rows the workbook will have. */
+export const actionCount = (entries: Entries): number => { let n = methodActionsOf(entries).length; for (const e of entries.values()) if (e.kind === 'recommendation') n++; return n; };
+
 type RecRecord = { item: Entry; ref: string; nodes: string[]; deviations: string[]; causes: string[]; priority: string };
 
 function collectRecs(entries: Entries, study: ReturnType<typeof read>): RecRecord[] {
-  const { index, matrix, items } = study, stageId = matrix.stages[0]?.id ?? '';
-  const rankIdx = new Map(matrix.risks.map((r, i) => [r.id, i]));
+  const { index, matrix, items } = study;
   const meta = new Map<string, { node: string; dev: string; cause: string }>();
   for (const slot of walkScenarios(entries, index)) {
     const nl = `${slot.nodeNumber}. ${slot.node.text}`.trim();
@@ -42,20 +45,19 @@ function collectRecs(entries: Entries, study: ReturnType<typeof read>): RecRecor
     meta.set(slot.scenario.id, { node: nl, dev: slot.deviation.text, cause });
   }
   const seen = new Set<string>(), out: RecRecord[] = [];
-  for (const { ref, item, causes } of items.values()) {
+  for (const it of items.values()) {
+    const { ref, item, causes } = it;
     if (!ref.startsWith('R')) continue;
     seen.add(item.id);
     const ns = new Set<string>(), ds = new Set<string>(), cs = new Set<string>();
-    let best: RiskLevel | undefined, bestIdx = -1;
     for (const id of causes) {
       const m = meta.get(id);
       if (m) { if (m.node) ns.add(m.node); if (m.dev) ds.add(m.dev); if (m.cause) cs.add(m.cause); }
-      if (stageId) {
-        const ce = entries.get(id), rk = ce ? ratingOf(matrix, ce, stageId).worst?.risk : undefined;
-        if (rk && (rankIdx.get(rk.id) ?? -1) > bestIdx) { bestIdx = rankIdx.get(rk.id)!; best = rk; }
-      }
     }
-    out.push({ item, ref, nodes: [...ns], deviations: [...ds], causes: [...cs], priority: readPriority(item.values, best) });
+    const own = it.nodeId ? study.nodes.find((n) => n.node.id === it.nodeId) : undefined;
+    if (own) ns.add(`${own.number}. ${own.node.text}`.trim());
+    if (!cs.size && it.place) cs.add(it.place);
+    out.push({ item, ref, nodes: [...ns], deviations: [...ds], causes: [...cs], priority: readPriority(item.values, worstRank(study, it, matrix.stages[0]?.id)) });
   }
   const unlinked = [...entries.values()].filter((e) => e.kind === 'recommendation' && !seen.has(e.id)).sort((a, b) => a.position - b.position);
   let extra = out.length;
@@ -76,12 +78,12 @@ export function exportActionTrackerXlsx(entries: Entries, studyTitle: string, to
   const rules: [string, string][] = [
     ['Editable columns', 'Update ONLY the blue-headed tracking columns on the "Action Tracker" sheet: Owner, Status, Due Date, Closure Date, and Closure Notes.'],
     ['Do NOT change Hazwright ID', 'Column A ("Hazwright ID") uniquely links each row back to the Hazwright study record. Do not edit, clear, or duplicate these IDs.'],
-    ['Locked HAZOP columns', 'Node, Deviation, Cause, Recommendation, and Priority are read-only context. Any edits to these columns are ignored during re-import to preserve the approved PHA record.'],
+    ['Locked HAZOP columns', 'Node, Deviation, Cause, Recommendation, and Priority are there to read. Changes to these columns are ignored, so the approved PHA record stays as it is.'],
     ['Recommended Status values', 'Open, In Progress, Closed, Deferred, Cancelled.'],
-    ['Date format', 'Use ISO dates (YYYY-MM-DD, e.g. 2026-06-30) for Due Date and Closure Date.'],
-    ['Re-importing into Hazwright', 'Save this workbook as .xlsx and return it to the study facilitator. Hazwright will preview every field change before applying updates atomically.'],
+    ['Date format', 'Write dates as year-month-day (2026-06-30) for Due Date and Closure Date.'],
+    ['Loading it into Hazwright', 'Save this workbook as .xlsx and return it to the study facilitator. Hazwright will preview every field change before anything is changed.'],
   ];
-  const instructionRows: XlsxCell[][] = [[{ v: `${title} — Action Tracker Sync Instructions`, s: 5 }, { v: '', s: 0 }], [{ v: '', s: 0 }, { v: '', s: 0 }], [{ v: 'Rule', s: 4 }, { v: 'Details', s: 4 }], ...rules.map(([k, v]) => [{ v: k, s: 6 }, { v, s: 7 }])];
+  const instructionRows: XlsxCell[][] = [[{ v: `${title} — Action Tracker Instructions`, s: 5 }, { v: '', s: 0 }], [{ v: '', s: 0 }, { v: '', s: 0 }], [{ v: 'Rule', s: 4 }, { v: 'Details', s: 4 }], ...rules.map(([k, v]) => [{ v: k, s: 6 }, { v, s: 7 }])];
   return buildXlsx(
     [
       { name: 'Action Tracker', rows: trackerRows, colWidths: [22, 8, 22, 20, 28, 40, 14, 18, 14, 14, 14, 34], freezeHeader: true, autoFilter: true, selected: true, defaultRowHeight: 18, autoRowHeight: false },
@@ -153,18 +155,17 @@ export function diffActionTracker(entries: Entries, rows: ActionTrackerRow[], op
 }
 
 export function buildActionSyncActions(entries: Entries, selectedDiffs: readonly ActionRowDiff[]): Action[] {
-  const out: Action[] = [];
+  const changes: { itemId: string; values: Record<string, string> }[] = [];
   for (const diff of selectedDiffs) {
-    if (entries.get(diff.itemId)?.kind !== 'recommendation') continue;
     const values: Record<string, string> = {};
-    let has = false;
-    for (const d of diff.changes) if (d.key === TRACKING_KEYS[d.field]) { values[d.key] = d.after; has = true; }
-    if (has) out.push({ do: 'setValues', id: diff.itemId, values });
+    for (const d of diff.changes) if (d.key === TRACKING_KEYS[d.field]) values[d.key] = d.after;
+    if (Object.keys(values).length) changes.push({ itemId: diff.itemId, values });
   }
-  return out;
+  return trackingActions(entries, changes);
 }
 
 export function buildActionSyncBatch(entries: Entries, selectedDiffs: readonly ActionRowDiff[]): Action | null {
-  const actions = buildActionSyncActions(entries, selectedDiffs);
-  return actions.length ? { do: 'batch', label: actions.length === 1 ? 'sync 1 action tracker row' : `sync ${actions.length} action tracker rows`, actions } : null;
+  // One action can hold several rows, when they are on Methods sheets.
+  const actions = buildActionSyncActions(entries, selectedDiffs), rows = selectedDiffs.length;
+  return actions.length ? { do: 'batch', label: rows === 1 ? 'update 1 row from the action tracker' : `update ${rows} rows from the action tracker`, actions } : null;
 }

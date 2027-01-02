@@ -1248,7 +1248,7 @@ fn a_study_rated_once_gets_one_rating_column() {
     assert_eq!(matrix.stages.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["after"]);
     let hazop: hazwright_core::HazopSetup = serde_json::from_str(&setting("setup:hazop")).unwrap();
     let columns: Vec<&str> = hazop.columns.iter().map(|c| c.id.as_str()).collect();
-    assert_eq!(columns[..5], ["cause", "consequence", "safeguards", "risk:after", "recommendations"]);
+    assert_eq!(columns[..5], ["review", "cause", "consequence", "safeguards", "risk:after"]);
     let scenario = records.iter().find(|r| r.kind == Kind::Scenario).unwrap();
     assert_eq!(scenario.values["risk.after.s.cat1"], "s2");
 }
@@ -1584,7 +1584,7 @@ fn sqlite_backed_phapro_converts_and_hazwright_study_still_rejected() {
     drop(conn);
 
     let prev = preview(&pha_path, None, None).unwrap();
-    assert_eq!(prev.format, "PHA-Pro (SQLite database)");
+    assert_eq!(prev.format, "PHA-Pro file");
     assert_eq!(prev.rows.len(), 1);
     assert_eq!(prev.rows[0].node, "Tank T-300");
     assert_eq!(prev.rows[0].deviation, "High level");

@@ -10,9 +10,9 @@ import {
   folderOf,
   forget,
   health,
+  howFar,
   recentStudies,
   removeTemplate,
-  size,
   templates,
 } from '../study/recent';
 import { Button, Message } from '../shared/ui';
@@ -130,14 +130,14 @@ export function Welcome({ onNew, onUseTemplate, onOpen, onImport, onOpenFile, er
                     <span className="words">
                       <strong>{fileName(study.path)}</strong>
                       <small title={study.path}>
-                        {size(study)} · {folderOf(study.path)}
+                        {[howFar(study), folderOf(study.path)].filter(Boolean).join(' · ')}
                       </small>
                     </span>
                     {!isMissing && study.typing && <span className="badge info">Unfinished typing</span>}
                     {isMissing ? (
                       <span className="badge quiet">Not found</span>
                     ) : (
-                      <span className={`badge ${badge.tone}`}>{badge.label}</span>
+                      badge && <span className={`badge ${badge.tone}`}>{badge.label}</span>
                     )}
                   </button>
                   <button
@@ -169,7 +169,7 @@ export function Welcome({ onNew, onUseTemplate, onOpen, onImport, onOpenFile, er
             </Button>
           </div>
           <p className="hint">
-            Start a full HAZOP + LOPA suite, P&amp;ID-based PHA, standalone LOPA, Checklists, Bowtie, or Risk Assessment
+            Start a full HAZOP and LOPA, P&amp;ID-based PHA, standalone LOPA, Checklists, Bowtie, or Methods
             (TRA / What-If / FMEA / SWIFT) — or import directly from Open-PHA, PHA-Pro, Excel, or Word.
           </p>
 

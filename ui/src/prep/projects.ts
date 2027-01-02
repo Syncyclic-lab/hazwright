@@ -1,7 +1,10 @@
 import { summarize } from '../study/lopa';
 import type { StudyMode } from '../study/study-mode';
 import type { Entries, Index } from '../study/model';
-import { fileName } from '../study/recent';
+import { fileName, isFinished, type Tally } from '../study/recent';
+import type { KeptCount } from '../study/progress';
+import type { Action } from '../study/api';
+import { saveProjectAction } from '../study/study-details';
 
 export type { StudyMode };
 export const PROJECT_ID = 'setup:project';
@@ -20,12 +23,12 @@ export type ProjectEdit =
   | { change: 'updateLinkedFile'; id: string; patch: Partial<Omit<LinkedFile, 'id'>> } | { change: 'removeLinkedFile'; id: string }
   | { change: 'replace'; config: ProjectConfig };
 
-export type ProjectStudyRef = { path: string; title: string; studyMode: StudyMode; updatedAt: string; nodes: number; sheets: number; met: number; short: number; check?: number; openActions?: number };
+export type ProjectStudyRef = { path: string; title: string; studyMode: StudyMode; updatedAt: string; openActions?: number } & Tally;
 export type ProjectSummary = Omit<ProjectConfig, 'projectId'> & { id: string; studies: ProjectStudyRef[]; updatedAt: string };
-export type ProjectRollup = { studyCount: number; totalNodes: number; totalSheets: number; totalMet: number; totalShort: number; totalCheck?: number; totalIncomplete: number; totalOpenActions: number; linkedFileCount: number; completionPct: number; status: 'empty' | 'gaps' | 'complete' | 'in-progress' };
+export type ProjectRollup = { studyCount: number; totalNodes: number; totalSheets: number; totalMet: number; totalShort: number; totalCheck?: number; totalIncomplete: number; totalOpenActions: number; linkedFileCount: number; /** One for each thing counted, as studies can count deviations or rows. */ progress: KeptCount[]; status: 'empty' | 'gaps' | 'complete' | 'in-progress' };
 export type StorageLike = { getItem: (key: string) => string | null; setItem: (key: string, value: string) => void };
 export type StudyModeMeta = { id: StudyMode; label: string; description: string };
-export type ModuleMeta = { key: ModuleKey; label: string; shortLabel: string; description: string };
+export type ModuleMeta = { key: ModuleKey; label: string; description: string };
 
 export const STUDY_MODES: StudyModeMeta[] = ([
   ['hazop-lopa', 'Full PHA Suite (HAZOP + LOPA)', 'Complete HAZOP worksheets, LOPA calculations, P&ID markup, checklists, bowties, and reporting.'],
@@ -36,21 +39,21 @@ export const STUDY_MODES: StudyModeMeta[] = ([
   ['bowtie-only', 'Bowtie Only', 'Barrier-based bowtie diagrams mapping threats, top events, consequences, and degradation factors.'],
   ['whatif-checklist', 'What-If / Checklist', 'Combined What-If brainstorming and structured safety checklist analysis with risk ranking.'],
   ['dha', 'Dust Hazard Analysis (DHA — NFPA 652/660)', 'NFPA 652 / 660 combustible dust hazard analysis: explosion pentagon, venting, isolation, and housekeeping.'],
-  ['risk-assessment', 'Risk Assessment (What-If / FMEA)', 'Flexible methodology templates (What-If, FMEA, SWIFT, HAZID) with registers and reporting.'],
+  ['risk-assessment', 'Risk Assessment (What-If / FMEA)', 'Flexible method templates (What-If, FMEA, SWIFT, HAZID) with registers and reporting.'],
 ] as const).map(([id, label, description]) => ({ id, label, description }));
 
 export const MODULE_CATALOG: ModuleMeta[] = ([
-  ['hazop', 'HAZOP Worksheet', 'HAZOP', 'Nodes, deviations, causes, consequences, safeguards, and recommendations.'],
-  ['lopa', 'LOPA Analysis', 'LOPA', 'Initiating events, IPL credit checks, PFD/RRF arithmetic, and SIL gap verdicts.'],
-  ['pid', 'P&ID Drawings', 'P&ID', 'PDF/image P&ID viewer with node highlighting and equipment callouts.'],
-  ['checklists', 'Safety Checklists', 'Checklists', 'Built-in and custom engineering checklists with compliance status.'],
-  ['bowties', 'Bowtie Diagrams', 'Bowties', 'Visual threat-to-consequence barrier analysis and degradation controls.'],
-  ['methodologies', 'PHA Methodologies', 'Methods', 'What-If, FMEA, HAZID, and SWIFT study templates.'],
-  ['registers', 'Action & IPL Registers', 'Registers', 'Centralized recommendation tracking, safeguard inventory, and owners.'],
-  ['quality', 'Quality & Audit', 'Quality', 'Automated completeness checks, weak safeguard flags, and consistency audits.'],
-  ['governance', 'Governance & Sign-Off', 'Governance', 'Team attendance, revision history, MOC links, and approval sign-offs.'],
-  ['report', 'Reports & Export', 'Report', 'Executive summaries, Word/PDF/Excel study deliverables.'],
-] as const).map(([key, label, shortLabel, description]) => ({ key, label, shortLabel, description }));
+  ['hazop', 'HAZOP', 'Nodes, deviations, causes, consequences, safeguards, and recommendations.'],
+  ['lopa', 'LOPA', 'Initiating events, IPL credit checks, PFD/RRF arithmetic, and SIL gap verdicts.'],
+  ['pid', 'P&ID', 'PDF/image P&ID viewer with node highlighting and equipment callouts.'],
+  ['checklists', 'Checklists', 'Built-in and custom engineering checklists with compliance status.'],
+  ['bowties', 'Bowtie', 'Visual threat-to-consequence barrier analysis and degradation controls.'],
+  ['methodologies', 'Methods', 'What-If, FMEA, HAZID, and SWIFT study templates.'],
+  ['registers', 'Recommendations', 'Every recommendation and safeguard in one list, with owners.'],
+  ['quality', 'Quality', 'Checks for missing entries, weak safeguards and things that do not agree.'],
+  ['governance', 'Sign-off', 'Who approved the study, when, and what was still unfinished.'],
+  ['report', 'Report', 'Executive summaries, Word/PDF/Excel study deliverables.'],
+] as const).map(([key, label, description]) => ({ key, label, description }));
 
 export const LINKED_FILE_KINDS: { id: LinkedFileKind; label: string }[] = ([
   ['study', 'Study (.hazw)'], ['pid-pdf', 'P&ID Drawing'], ['reference', 'Reference Doc'], ['checklist', 'Checklist'],
@@ -152,17 +155,24 @@ export function applyProjectEdit(c: ProjectConfig, e: ProjectEdit): ProjectConfi
 
 export const serializeProjectConfig = (c: ProjectConfig): string => JSON.stringify(normalizeProjectConfig(c));
 
+/** One edit to the project record in `latest`. The client, site and the like are then the report's too. */
+export const editProjectAction = (latest: Entries, e: ProjectEdit): Action =>
+  saveProjectAction(latest, serializeProjectConfig(applyProjectEdit(projectOf(latest), e)), e.change === 'replace' ? e.config : e);
+
 const normPath = (p: string) => (/^[a-z]:|^\\\\/i.test(p) ? p.replace(/\\/g, '/').toLowerCase() : p);
 const samePath = (a: string, b: string) => normPath(a) === normPath(b);
 const EPOCH = new Date(0).toISOString(), nowIso = () => new Date().toISOString();
 const getStore = (s?: StorageLike): StorageLike | null => { if (s) return s; try { return typeof localStorage !== 'undefined' ? localStorage : null; } catch { return null; } };
+
+const normProgress = (raw: unknown): { progress?: KeptCount } =>
+  isObj(raw) ? { progress: { done: num(raw.done), total: num(raw.total), unit: str(raw.unit) } } : {};
 
 function normRef(raw: unknown): ProjectStudyRef | null {
   if (!isObj(raw) || !str(raw.path).trim()) return null;
   const path = str(raw.path), t = str(raw.title), oa = raw.openActions, check = num(raw.check);
   return {
     path, title: t.trim() ? t : fileName(path), studyMode: normMode(raw.studyMode), updatedAt: str(raw.updatedAt, EPOCH),
-    nodes: num(raw.nodes), sheets: num(raw.sheets), met: num(raw.met), short: num(raw.short), ...(check ? { check } : {}),
+    nodes: num(raw.nodes), sheets: num(raw.sheets), met: num(raw.met), short: num(raw.short), ...(check ? { check } : {}), ...normProgress(raw.progress),
     ...(typeof oa === 'number' && Number.isFinite(oa) ? { openActions: oa } : {}),
   };
 }
@@ -213,10 +223,17 @@ export const summaryFromConfig = ({ projectId, ...c }: ProjectConfig, studies: P
 
 export function projectProgressRollup(p: Pick<ProjectSummary, 'studies' | 'linkedFiles'>): ProjectRollup {
   const xs = p.studies ?? [], fc = (p.linkedFiles ?? []).length;
+  const progress: KeptCount[] = [];
   let n = 0, sh = 0, met = 0, short = 0, check = 0, acts = 0;
-  for (const s of xs) { n += s.nodes; sh += s.sheets; met += s.met; short += s.short; check += s.check ?? 0; acts += s.openActions ?? 0; }
-  const status: ProjectRollup['status'] = !xs.length && !fc ? 'empty' : short > 0 ? 'gaps' : sh > 0 && met === sh ? 'complete' : 'in-progress';
-  return { studyCount: xs.length, totalNodes: n, totalSheets: sh, totalMet: met, totalShort: short, ...(check ? { totalCheck: check } : {}), totalIncomplete: Math.max(0, sh - met - short - check), totalOpenActions: acts, linkedFileCount: fc, completionPct: sh > 0 ? Math.round((met / sh) * 100) : n > 0 ? 50 : 0, status };
+  for (const s of xs) {
+    n += s.nodes; sh += s.sheets; met += s.met; short += s.short; check += s.check ?? 0; acts += s.openActions ?? 0;
+    if (!s.progress?.unit || !s.progress.total) continue;
+    const at = progress.findIndex((p) => p.unit === s.progress!.unit), was = progress[at];
+    if (was) progress[at] = { ...was, done: was.done + s.progress.done, total: was.total + s.progress.total };
+    else progress.push(s.progress);
+  }
+  const status: ProjectRollup['status'] = !xs.length && !fc ? 'empty' : short > 0 ? 'gaps' : xs.length > 0 && xs.every(isFinished) ? 'complete' : 'in-progress';
+  return { studyCount: xs.length, totalNodes: n, totalSheets: sh, totalMet: met, totalShort: short, ...(check ? { totalCheck: check } : {}), totalIncomplete: Math.max(0, sh - met - short - check), totalOpenActions: acts, linkedFileCount: fc, progress, status };
 }
 
 export function studyCountsFromEntries(entries: Entries, index: Index): Partial<Record<ModuleKey, number>> {

@@ -29,6 +29,13 @@
     font-weight: 400;
     color: var(--hw-ink-2);
   }
+  // Two lines are enough to tell one sheet from the next. The rest is in the tooltip.
+  .what {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
   .pill {
     padding: 0 $spacing-03;
     border-radius: var(--hw-radius);
@@ -89,6 +96,10 @@
       font-size: 12px;
       color: var(--hw-ink-2);
     }
+    .what {
+      font-weight: 600;
+      color: var(--hw-ink);
+    }
   }
   .lopa-head .menu > button {
     min-height: var(--hw-control-h);
@@ -138,7 +149,8 @@
     color: var(--hw-danger);
     background: var(--hw-danger-tint);
   }
-  .check,
+  // Not the check columns of the layer table: there only a No or a missing answer stands out.
+  .check:not(th, td),
   .incomplete,
   .excluded {
     color: var(--hw-warn);
@@ -260,8 +272,11 @@
   th.number {
     width: 112px;
   }
+  .layers th.number {
+    width: 148px;
+  }
   th.check {
-    width: 104px;
+    width: 100px;
   }
   th.status {
     width: 144px;
@@ -276,12 +291,46 @@
   .name.in-column {
     display: none;
   }
-  td.check label {
+  select.usual {
+    width: 100%;
+    margin-top: $spacing-01;
+    font-size: 12px;
+  }
+  .layer-check {
     display: inline-flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: $spacing-03;
+    gap: $spacing-02;
     font-size: var(--hw-cell-font);
-    color: var(--hw-ink);
+
+    button {
+      min-width: 36px;
+      min-height: 26px;
+      padding: 0 $spacing-02;
+      border: 1px solid var(--hw-stroke);
+      border-radius: var(--hw-radius);
+      background: var(--hw-surface);
+      color: var(--hw-ink);
+      font-size: 12px;
+    }
+    button[aria-pressed='true'] {
+      border-color: var(--hw-stroke-strong);
+      background: var(--hw-selected);
+      font-weight: 600;
+    }
+    small {
+      flex-basis: 100%;
+      font-size: 11px;
+      color: var(--hw-warn);
+    }
+    &.no button[aria-pressed='true'] {
+      border-color: currentColor;
+      background: var(--hw-warn-tint);
+      color: var(--hw-warn);
+    }
+  }
+  td.many .layer-check .name {
+    min-width: 96px;
   }
   .pill {
     padding: $spacing-01 $spacing-03;
@@ -361,16 +410,13 @@
 @container lopa (max-width: 940px) {
   .lopa .layers {
     th.number {
-      width: 92px;
+      width: 124px;
     }
     th.check {
-      width: 84px;
+      width: 92px;
     }
     th.status {
       width: 108px;
-    }
-    .word {
-      display: none;
     }
   }
 }
@@ -405,7 +451,7 @@
       display: flex;
       align-items: center;
       gap: $spacing-02;
-      width: 130px;
+      width: 300px;
       font-size: 12px;
       color: var(--hw-ink-2);
 
@@ -417,8 +463,8 @@
     .name.in-column {
       display: inline;
     }
-    .word {
-      display: none;
+    .layer-check small {
+      flex-basis: auto;
     }
   }
 }

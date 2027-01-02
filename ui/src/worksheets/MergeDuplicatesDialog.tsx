@@ -69,7 +69,7 @@ export function MergeDuplicatesDialog({ scope, entries, index, deviation, onScop
                   <strong>{g.causeText}</strong>
                   <span className="merge-loc">
                     {scope === 'study' ? `${g.nodeName} › ${g.deviationName} · ` : ''}
-                    {g.from.length + 1} rows → 1 cause ({g.consequences.length} consequences)
+                    {g.from.length + 1} rows into 1 cause ({g.consequences.length} consequences)
                   </span>
                 </header>
                 <ol type="a">

@@ -13,6 +13,7 @@ import {
   type Index,
 } from '../study/model';
 import { causeGroups, isBlankCauseGroup } from '../study/study-walk';
+import type { SheetScope } from './sheet/types';
 
 const normKey = (text: string) => text.trim().replace(/\s+/g, ' ').toLowerCase();
 
@@ -349,4 +350,15 @@ export function resolveActiveRowTarget(
     return { causeId: causeFromAttr.id, scenarioId: subs[subs.length - 1]?.id ?? null };
   }
   return { causeId: null, scenarioId: null };
+}
+
+/**
+ * What to show so that a box in the header can be reached: a node's own boxes are not there for
+ * the whole study, and a deviation's name is there only for one deviation. Any other box is on
+ * the sheet in every view, so nothing changes.
+ */
+export function scopeShowing(scope: SheetScope, cell: string, entries: Entries): SheetScope {
+  const kind = entries.get(cell.split(':')[0]!)?.kind;
+  if (kind === 'deviation') return 'deviation';
+  return kind === 'node' && scope === 'study' ? 'node' : scope;
 }

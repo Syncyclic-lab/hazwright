@@ -50,12 +50,12 @@ try {
   // Card 7a & Card 8 (2/5, 3/5): Study setup ranks clipping, Add category focus, tab scroll reset
   // -------------------------------------------------------------------------
   await clickBtn('Study setup');
-  await driver.wait(until.elementLocated(By.css('.matrix table.list')), 15000);
+  await driver.wait(until.elementLocated(By.css('.matrix table.ranks')), 15000);
   await pause(300);
 
   // Card 7a: Rank names ("Low", "Medium", "High", "Extreme") fit inside their inputs at 1366px.
   const rankCheck = await js(() => {
-    const table = document.querySelector('.matrix table.list');
+    const table = document.querySelector('.matrix table.ranks');
     const card = table.closest('.card');
     const cardRect = card.getBoundingClientRect();
     const inputs = [...table.querySelectorAll('input[aria-label="Rank name"]')];
@@ -77,7 +77,7 @@ try {
     );
     assert.ok(r.insideCard, `Card 7a: Rank "${r.value}" extends outside card`);
   }
-  await js(() => document.querySelector('.matrix table.list')?.scrollIntoView({ block: 'center' }));
+  await js(() => document.querySelector('.matrix table.ranks')?.scrollIntoView({ block: 'center' }));
   await pause(200);
   await shot('card7a-ranks');
 
@@ -228,14 +228,10 @@ try {
   await addSg.sendKeys('Vessel V-101 full-vacuum rating', Key.ENTER);
   await pause(400);
 
-  const toolsBtn = await driver.findElement(By.xpath('//header//button[contains(., "Tools")]'));
-  await toolsBtn.click();
-  await pause(200);
-  const regItem = await driver.findElement(By.xpath('//*[@role="menuitem"][contains(., "Registers")]'));
-  await regItem.click();
+  await clickBtn('Recommendations');
   await pause(300);
   const sceTab = await driver.wait(
-    until.elementLocated(By.xpath('//button[contains(., "Safety-Critical Equipment")]')),
+    until.elementLocated(By.xpath('//button[contains(., "Safety critical equipment")]')),
     15000,
   );
   await sceTab.click();
@@ -367,14 +363,14 @@ try {
   console.log('PASS Card 6');
 
   // -------------------------------------------------------------------------
-  // Card 8 (5/5): Undo displays "Undid: …" in the status banner
+  // Card 8 (5/5): Undo displays "Undid: …" in the floating note
   // -------------------------------------------------------------------------
   await clickBtn('HAZOP');
   await driver.wait(until.elementLocated(By.css('tbody.cause-group tr[data-scenario]')), 15000);
   await clickBtn('Undo');
   await pause(350);
   const undoNote = await js(() => document.querySelector('.message.info[role="status"]')?.textContent?.trim() ?? '');
-  assert.match(undoNote, /^Undid: /, `Card 8.5: expected "Undid: ..." banner after Undo, got "${undoNote}"`);
+  assert.match(undoNote, /^Undid: /, `Card 8.5: expected "Undid: ..." note after Undo, got "${undoNote}"`);
   await shot('card8-undo-notice');
   console.log(`PASS Card 8.5 (${undoNote})`);
 

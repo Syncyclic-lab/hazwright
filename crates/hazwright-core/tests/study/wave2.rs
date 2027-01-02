@@ -17,7 +17,12 @@ fn new_study() -> (tempfile::TempDir, Study) {
 
 fn setup_node_with_causes(study: &mut Study, causes: &[&str]) -> Vec<String> {
     study
-        .apply(Action::AddNode { name: "V-101".into(), intent: String::new(), deviations: vec!["High level".into()] })
+        .apply(Action::AddNode {
+            name: "V-101".into(),
+            intent: String::new(),
+            deviations: vec!["High level".into()],
+            values: Default::default(),
+        })
         .unwrap();
     let dev = study.load().unwrap().records.into_iter().find(|r| r.kind == Kind::Deviation).unwrap().id;
     let mut ids = Vec::new();
@@ -260,7 +265,14 @@ fn leftover_rejects_stamped_wal_beside_unstamped_backup() {
 
     // Advance the main file with a stamped write left in `-wal` (tidied empty).
     let mut current = Study::open(&path).unwrap();
-    current.apply(Action::AddNode { name: "New".into(), intent: String::new(), deviations: vec![] }).unwrap();
+    current
+        .apply(Action::AddNode {
+            name: "New".into(),
+            intent: String::new(),
+            deviations: vec![],
+            values: Default::default(),
+        })
+        .unwrap();
     drop(current);
     // Keep the stamped WAL explicitly by writing via raw sqlite with NO_CKPT_ON_CLOSE.
     let wal_path = folder.path().join("plant.hazw-wal");
@@ -351,6 +363,7 @@ fn batch_of_add_scenario_pastes_fifty_causes_in_one_undo_step_and_rolls_back_on_
             name: "Reactor R-101".into(),
             intent: "React feed".into(),
             deviations: vec!["High pressure".into()],
+            values: Default::default(),
         })
         .unwrap();
     let dev_id = study.load().unwrap().records.into_iter().find(|r| r.kind == Kind::Deviation).unwrap().id;

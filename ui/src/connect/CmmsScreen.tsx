@@ -7,7 +7,7 @@ import {
   type CmmsAuthMode, type CmmsConfig, type CmmsHttpMethod, type CmmsProviderId, type CmmsTransport,
 } from './cmms';
 import type { Entries } from '../study/model';
-import { buildRegisters, type RecommendationRow } from '../worksheets/registers';
+import { buildRegisters, HAZOP_SOURCE, type RecommendationRow } from '../worksheets/registers';
 import { textOn } from '../study/risk';
 import type { JumpTarget } from '../worksheets/search';
 import { Button, Dialog } from '../shared/ui';
@@ -22,13 +22,13 @@ export type CmmsScreenProps = {
 type RowState = { s: 'run' } | { s: 'ok'; id: string; url?: string } | { s: 'err'; msg: string };
 type StrKey = { [K in keyof CmmsConfig]: CmmsConfig[K] extends string ? K : never }[keyof CmmsConfig];
 
-const AUTH: Record<CmmsAuthMode, string> = { none: 'None', basic: 'Basic Auth', bearer: 'Bearer Token / PAT', apikey: 'Maximo API Key', maxauth: 'Maximo MAXAUTH', custom: 'Custom Header' };
+const AUTH: Record<CmmsAuthMode, string> = { none: 'None', basic: 'User name and password', bearer: 'Access token', apikey: 'Maximo API Key', maxauth: 'Maximo MAXAUTH', custom: 'Custom header' };
 const FIELDS: Partial<Record<CmmsProviderId, [string, string, StrKey, string][][]>> = {
   sap: [[['cmms-sap-type', 'Notification Type', 'sapNotificationType', 'M2'], ['cmms-sap-planner', 'Planner Group', 'sapPlannerGroup', 'P01']], [['cmms-sap-equip', 'Equipment', 'sapEquipment', 'Optional'], ['cmms-sap-csrf', 'x-csrf-token', 'csrfToken', 'Optional']]],
-  maximo: [[['cmms-max-site', 'Site ID', 'maximoSiteId', 'BEDFORD'], ['cmms-max-wt', 'Work Type', 'maximoWorkType', 'CM']], [['cmms-max-asset', 'Asset Num', 'maximoAssetNum', 'Optional']]],
+  maximo: [[['cmms-max-site', 'Site ID', 'maximoSiteId', 'BEDFORD'], ['cmms-max-wt', 'Work Type', 'maximoWorkType', 'CM']], [['cmms-max-asset', 'Asset number', 'maximoAssetNum', 'Optional']]],
   jira: [[['cmms-jira-project', 'Project Key', 'jiraProjectKey', 'PHA'], ['cmms-jira-type', 'Issue Type', 'jiraIssueType', 'Task']], [['cmms-jira-labels', 'Labels', 'jiraLabels', 'hazwright,pha']]],
 };
-const SAMPLE: RecommendationRow = { itemId: 'sample', ref: 'R1', text: 'Verify PSV-101 sizing', primaryLinkId: null, causes: [], nodeIds: [], nodeNames: ['Node 1'], worstByStage: {}, worstBefore: null, worstAfter: null, lopaGaps: [], hasLopaGap: false, customFields: {}, shared: false, inReport: true, suggestedDueDays: null, effectiveStatus: 'Open' };
+const SAMPLE: RecommendationRow = { itemId: 'sample', ref: 'R1', text: 'Verify PSV-101 sizing', primaryLinkId: null, causes: [], nodeIds: [], nodeNames: ['Node 1'], worstByStage: {}, worstBefore: null, worstAfter: null, lopaGaps: [], hasLopaGap: false, customFields: {}, shared: false, inReport: true, suggestedDueDays: null, effectiveStatus: 'Open', source: HAZOP_SOURCE, sourceTarget: null, place: '', values: {} };
 const fmt = (s: string) => { const d = s ? new Date(s) : null; return !d || Number.isNaN(d.getTime()) ? s : d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }); };
 
 const F = (p: { id: string; label: string; hint?: string; children: ReactNode }) => <div className="cmms-f cmms-col"><label htmlFor={p.id}>{p.label}</label>{p.children}{p.hint && <small>{p.hint}</small>}</div>;
@@ -62,11 +62,11 @@ export function CmmsScreen(props: CmmsScreenProps) {
   const studyMeta = useMemo(() => ({ studyTitle: props.studyTitle }), [props.studyTitle]);
   const put = <K extends keyof CmmsConfig>(k: K, v: CmmsConfig[K]) => { setTouched(true); setCfg((p) => ({ ...p, [k]: v })); };
 
-  const rows = useMemo(() => recs.map((rec) => ({ rec, st: cmmsStatusOf(props.entries.get(rec.itemId)) })), [recs, props.entries]);
+  const rows = useMemo(() => recs.map((rec) => ({ rec, st: cmmsStatusOf(rec) })), [recs]);
   const nSync = useMemo(() => rows.filter((r) => r.st.synced).length, [rows]), nPend = rows.length - nSync;
   const vis = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return rows.filter(({ rec, st }) => !((flt === 'unsynced' && st.synced) || (flt === 'synced' && !st.synced)) && (!s || [rec.ref, rec.text, st.ticketId, st.provider, ...rec.nodeNames, ...rec.causes.map((c) => `${c.ref} ${c.text} ${c.consequence}`)].join(' ').toLowerCase().includes(s)));
+    return rows.filter(({ rec, st }) => !((flt === 'unsynced' && st.synced) || (flt === 'synced' && !st.synced)) && (!s || [rec.ref, rec.text, rec.source, rec.place, st.ticketId, st.provider, ...rec.nodeNames, ...rec.causes.map((c) => `${c.ref} ${c.text} ${c.consequence}`)].join(' ').toLowerCase().includes(s)));
   }, [rows, flt, q]);
 
   const selRecs = useMemo(() => rows.filter(({ rec }) => sel[rec.itemId]).map((r) => r.rec), [rows, sel]);
@@ -85,14 +85,14 @@ export function CmmsScreen(props: CmmsScreenProps) {
   };
 
   const allSel = vis.length > 0 && vis.every(({ rec }) => Boolean(sel[rec.itemId]));
-  const secLbl = cfg.authMode === 'apikey' ? 'API Key' : cfg.authMode === 'bearer' ? 'Bearer Token' : cfg.provider === 'jira' ? 'Jira API Token' : 'Password';
+  const secLbl = cfg.authMode === 'apikey' ? 'API Key' : cfg.authMode === 'bearer' ? 'Access token' : cfg.provider === 'jira' ? 'Jira API Token' : 'Password';
 
   const savedCredentialsSummary = [
-    `${meta.label} connector settings${cfg.endpoint.trim() ? ` (${cfg.endpoint.trim()})` : ''}`,
-    cfg.username.trim() ? `${cfg.provider === 'jira' ? 'Atlassian Email' : 'Username'}: ${cfg.username.trim()}` : '',
-    cfg.secret.trim() ? `${secLbl} (stored in OS credential store)` : '',
-    cfg.csrfToken.trim() ? 'SAP x-csrf-token (stored in OS credential store)' : '',
-    cfg.customHeaderValue.trim() ? `Custom header ${cfg.customHeaderName || 'X-Api-Key'} value (stored in OS credential store)` : '',
+    `${meta.label} settings${cfg.endpoint.trim() ? ` (${cfg.endpoint.trim()})` : ''}`,
+    cfg.username.trim() ? `${cfg.provider === 'jira' ? 'Atlassian Email' : 'User name'}: ${cfg.username.trim()}` : '',
+    cfg.secret.trim() ? `${secLbl} (kept protected on this computer)` : '',
+    cfg.csrfToken.trim() ? 'SAP x-csrf-token (kept protected on this computer)' : '',
+    cfg.customHeaderValue.trim() ? `Custom header ${cfg.customHeaderName || 'X-Api-Key'} value (kept protected on this computer)` : '',
   ].filter(Boolean);
 
   const onTest = () => {
@@ -102,7 +102,7 @@ export function CmmsScreen(props: CmmsScreenProps) {
       setNote(null);
       try {
         const r = await testCmmsConnection(cfg, studyMeta, tr, sig);
-        setNote(r.ok ? { ok: true, text: `Connected (${meta.shortLabel}): ${r.ticketId ?? 'OK'} (HTTP ${r.status}).` } : { ok: false, text: r.error ?? `HTTP ${r.status}` });
+        setNote(r.ok ? { ok: true, text: `Connected (${meta.shortLabel}): ${r.ticketId ?? 'OK'} .` } : { ok: false, text: r.error ?? `The system answered with error ${r.status}.` });
       } catch (e) { setNote({ ok: false, text: e instanceof Error ? e.message : String(e) }); }
     });
   };
@@ -121,7 +121,7 @@ export function CmmsScreen(props: CmmsScreenProps) {
             if (props.onMarkSynced) await props.onMarkSynced(rec.itemId, values); else props.onSend?.({ do: 'setValues', id: rec.itemId, values });
             setLive((p) => ({ ...p, [rec.itemId]: { s: 'ok', id: r.ticketId!, url: r.ticketUrl } }));
             setSel((p) => { const n = { ...p }; delete n[rec.itemId]; return n; });
-          } else setLive((p) => ({ ...p, [rec.itemId]: { s: 'err', msg: r.error ?? `HTTP ${r.status}` } }));
+          } else setLive((p) => ({ ...p, [rec.itemId]: { s: 'err', msg: r.error ?? `The system answered with error ${r.status}.` } }));
         } catch (e) {
           if ((e as Error)?.name === 'AbortError') break;
           setLive((p) => ({ ...p, [rec.itemId]: { s: 'err', msg: e instanceof Error ? e.message : String(e) } }));
@@ -131,23 +131,23 @@ export function CmmsScreen(props: CmmsScreenProps) {
   };
 
   const cfgPane = <>
-    <h2>Connector Configuration</h2>
-    <div className="cmms-box note"><strong>BYOK &amp; Local-Only.</strong> Passwords and API tokens are stored in your OS credential store (never in <code>localStorage</code> or <code>.hazw</code>). Remote endpoints require <code>https://</code>.</div>
-    <Sel id="cmms-provider" label="Connector" v={cfg.provider} opts={CMMS_PROVIDERS.map((p) => [p.id, p.label])} hint={meta.description} set={(v) => {
+    <h2>Connection settings</h2>
+    <div className="cmms-box note"><strong>Use your own key.</strong> Passwords and keys are kept protected on this computer, never in the study file. An online address must start with <code>https://</code>.</div>
+    <Sel id="cmms-provider" label="System" v={cfg.provider} opts={CMMS_PROVIDERS.map((p) => [p.id, p.label])} hint={meta.description} set={(v) => {
       const p = v as CmmsProviderId, m = cmmsProviderMeta(p);
       setTouched(true);
       setCfg((c) => ({ ...c, provider: p, endpoint: m.defaultEndpoint, authMode: m.defaultAuthMode })); setNote(null);
     }} />
-    <Inp id="cmms-endpoint" label="Endpoint URL" v={cfg.endpoint} set={(v) => put('endpoint', v)} ph={meta.defaultEndpoint} />
+    <Inp id="cmms-endpoint" label="Web address" v={cfg.endpoint} set={(v) => put('endpoint', v)} ph={meta.defaultEndpoint} />
     {FIELDS[cfg.provider]?.map((r, i) => {
       const cells = r.map(([id, l, k, ph]) => <Inp key={id} id={id} label={l} v={cfg[k]} set={(v) => put(k, v)} ph={ph} />);
       return r.length > 1 ? <div key={i} className="cmms-g2">{cells}</div> : cells[0];
     })}
-    {cfg.provider === 'webhook' && <Sel id="cmms-wh-method" label="HTTP Method" v={cfg.webhookMethod} opts={[['POST', 'POST'], ['PUT', 'PUT'], ['PATCH', 'PATCH']]} set={(v) => put('webhookMethod', v as CmmsHttpMethod)} />}
-    <Sel id="cmms-auth-mode" label="Authentication" v={cfg.authMode} opts={meta.supportedAuthModes.map((m) => [m, AUTH[m]])} set={(v) => put('authMode', v as CmmsAuthMode)} />
-    {(cfg.authMode === 'basic' || cfg.authMode === 'maxauth') && <Inp id="cmms-username" label={cfg.provider === 'jira' ? 'Atlassian Email' : 'Username'} v={cfg.username} set={(v) => put('username', v)} ph={cfg.provider === 'jira' ? 'engineer@company.com' : 'service-user'} />}
+    {cfg.provider === 'webhook' && <Sel id="cmms-wh-method" label="Send method" v={cfg.webhookMethod} opts={[['POST', 'POST'], ['PUT', 'PUT'], ['PATCH', 'PATCH']]} set={(v) => put('webhookMethod', v as CmmsHttpMethod)} />}
+    <Sel id="cmms-auth-mode" label="Sign in with" v={cfg.authMode} opts={meta.supportedAuthModes.map((m) => [m, AUTH[m]])} set={(v) => put('authMode', v as CmmsAuthMode)} />
+    {(cfg.authMode === 'basic' || cfg.authMode === 'maxauth') && <Inp id="cmms-username" label={cfg.provider === 'jira' ? 'Atlassian Email' : 'User name'} v={cfg.username} set={(v) => put('username', v)} ph={cfg.provider === 'jira' ? 'engineer@company.com' : 'service-user'} />}
     {(cfg.authMode === 'basic' || cfg.authMode === 'bearer' || cfg.authMode === 'apikey' || cfg.authMode === 'maxauth') && (
-      <F id="cmms-secret" label={secLbl}><div className="cmms-sec"><input id="cmms-secret" type={showSec ? 'text' : 'password'} value={cfg.secret} onChange={(e) => put('secret', e.target.value)} placeholder="OS credential store…" autoComplete="off" /><Button kind="subtle" onClick={() => setShowSec((v) => !v)}>{showSec ? 'Hide' : 'Show'}</Button></div></F>
+      <F id="cmms-secret" label={secLbl}><div className="cmms-sec"><input id="cmms-secret" type={showSec ? 'text' : 'password'} value={cfg.secret} onChange={(e) => put('secret', e.target.value)} placeholder="Type or paste it here" autoComplete="off" /><Button kind="subtle" onClick={() => setShowSec((v) => !v)}>{showSec ? 'Hide' : 'Show'}</Button></div></F>
     )}
     {cfg.authMode === 'custom' && <div className="cmms-g2"><Inp id="cmms-custom-header-name" label="Header Name" v={cfg.customHeaderName} set={(v) => put('customHeaderName', v)} ph="X-Api-Key" /><Inp id="cmms-custom-header-val" label="Header Value" type={showSec ? 'text' : 'password'} v={cfg.customHeaderValue} set={(v) => put('customHeaderValue', v)} ph="Secret…" /></div>}
     {touched && cfgErr && <div className="cmms-msg">{cfgErr}</div>}
@@ -155,12 +155,12 @@ export function CmmsScreen(props: CmmsScreenProps) {
     <div className="cmms-bar">
       <Button kind="danger" onClick={() => setConfirmClear(true)}>Clear Keys</Button>
       <div className="cmms-row">
-        <Button kind="subtle" onClick={() => setShowPrev((v) => !v)}>{showPrev ? 'Hide Payload' : 'Payload Preview'}</Button>
+        <Button kind="subtle" onClick={() => setShowPrev((v) => !v)}>{showPrev ? 'Hide preview' : 'Preview what is sent'}</Button>
         <Button kind="secondary" disabled={busy === 'test'} onClick={onTest}>{busy === 'test' ? 'Testing…' : 'Test Connection'}</Button>
         <Button kind="primary" onClick={() => { setTouched(true); if (cfgErr) return; void saveCmmsConfigWithSecrets(cfg).then(() => setNote({ ok: true, text: 'Saved securely.' })); }}>Save</Button>
       </div>
     </div>
-    {prev && <div className="cmms-box cmms-col" data-testid="cmms-payload-preview"><span className="cap">{prev.method} {prev.url} ({prev.ref})</span><pre>{JSON.stringify(prev.headers, null, 2)}</pre><span className="cap">JSON Body</span><pre>{prev.body}</pre></div>}
+    {prev && <div className="cmms-box cmms-col" data-testid="cmms-payload-preview"><span className="cap">{prev.method} {prev.url} ({prev.ref})</span><pre>{JSON.stringify(prev.headers, null, 2)}</pre><span className="cap">What is sent</span><pre>{prev.body}</pre></div>}
   </>;
 
   const renderRow = ({ rec, st }: (typeof vis)[number]) => {
@@ -174,16 +174,17 @@ export function CmmsScreen(props: CmmsScreenProps) {
         <td>
           <div>{rec.text || '(no text)'}</div>
           <div className="cmms-meta">
-            {rec.nodeNames.length > 0 && <span>{rec.nodeNames.join(', ')}</span>}
+            {rec.source !== HAZOP_SOURCE && <span>{rec.source}</span>}
+            {rec.place ? <span>{rec.place}</span> : rec.nodeNames.length > 0 && <span>{rec.nodeNames.join(', ')}</span>}
             {rec.causes.map((c) => props.onJump ? <button key={`${c.causeId}-${c.linkId ?? ''}`} type="button" className="cmms-chip" title={`${c.nodeName} · ${c.deviationName}: ${c.text}${c.consequence ? ` → ${c.consequence}` : ''}`} onClick={() => props.onJump?.({ view: 'hazop', nodeId: c.nodeId, deviationId: c.deviationId, scenarioId: c.causeId, cell: `${c.causeId}:detail` })}>{c.ref}</button> : <span key={`${c.causeId}-${c.linkId ?? ''}`} className="cmms-chip">{c.ref}</span>)}
           </div>
         </td>
         <td>{rec.worstBefore ? <span className="cmms-tag" style={{ backgroundColor: rec.worstBefore.riskColor, color: textOn(rec.worstBefore.riskColor) }}>{rec.worstBefore.label}</span> : '—'}{rec.hasLopaGap && <div className="cmms-tag gap">LOPA Gap</div>}</td>
         <td className="st">
-          {lv?.s === 'run' ? <span className="cmms-pill run">Pushing…</span> : effectiveTicket ? <>
+          {lv?.s === 'run' ? <span className="cmms-pill run">Sending…</span> : effectiveTicket ? <>
             {effectiveUrl && /^https?:\/\//i.test(effectiveUrl) ? <a href={effectiveUrl} target="_blank" rel="noreferrer" className="cmms-pill ok" title={`Open ${effectiveTicket}`}>{effectiveTicket} ↗</a> : <span className="cmms-pill ok">{effectiveTicket}</span>}
             {(st.provider || st.syncedAt) && <div className="cmms-sub">{[st.provider && cmmsProviderMeta(st.provider as CmmsProviderId).shortLabel, fmt(st.syncedAt)].filter(Boolean).join(' · ')}</div>}
-          </> : <span className="cmms-pill">Not synced</span>}
+          </> : <span className="cmms-pill">Not sent</span>}
           {lv?.s === 'err' && <div className="cmms-err" title={lv.msg}>{lv.msg}</div>}
         </td>
       </tr>
@@ -193,24 +194,24 @@ export function CmmsScreen(props: CmmsScreenProps) {
   return (
     <div className="cmms-screen" data-testid="cmms-screen">
       <header className="cmms-bar cmms-head">
-        <div><h1>CMMS &amp; Action Tracking Connectors</h1><p>Push PHA recommendations to SAP PM, IBM Maximo, Jira, or a REST webhook.</p></div>
+        <div><h1>CMMS</h1><p>Send recommendations to SAP PM, IBM Maximo, Jira, or a web address (webhook).</p></div>
         <div className="cmms-row">
           <span className="cmms-pill st">{rows.length} Recommendations</span>
-          <span className="cmms-pill st warn">{nPend} Unsynced</span>
-          <span className="cmms-pill st ok">{nSync} Synced</span>
+          <span className="cmms-pill st warn">{nPend} Not sent</span>
+          <span className="cmms-pill st ok">{nSync} Sent</span>
         </div>
       </header>
       <div className="cmms-panes">
-        <section className="cmms-cfg cmms-col" aria-label="Connector Configuration">{cfgPane}</section>
-        <section className="cmms-main cmms-col" aria-label="Recommendations Sync Table">
+        <section className="cmms-cfg cmms-col" aria-label="Connection settings">{cfgPane}</section>
+        <section className="cmms-main cmms-col" aria-label="Recommendations to send">
           <div className="cmms-bar cmms-tools">
             <div className="cmms-row flt">
               <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter…" aria-label="Filter recommendations" />
-              <div className="seg" role="group" aria-label="Sync status filter">
-                {([['all', `All (${rows.length})`], ['unsynced', `Unsynced (${nPend})`], ['synced', `Synced (${nSync})`]] as const).map(([m, l]) => <button key={m} type="button" className={flt === m ? 'on' : ''} onClick={() => setFlt(m)}>{l}</button>)}
+              <div className="seg" role="group" aria-label="Show sent or not sent">
+                {([['all', `All (${rows.length})`], ['unsynced', `Not sent (${nPend})`], ['synced', `Sent (${nSync})`]] as const).map(([m, l]) => <button key={m} type="button" className={flt === m ? 'on' : ''} onClick={() => setFlt(m)}>{l}</button>)}
               </div>
             </div>
-            {busy === 'push' ? <Button kind="danger" onClick={() => abort.current?.abort()}>Stop Push</Button> : <Button kind="primary" disabled={!selRecs.length} onClick={onPush}>Push Selected to CMMS ({selRecs.length})</Button>}
+            {busy === 'push' ? <Button kind="danger" onClick={() => abort.current?.abort()}>Stop sending</Button> : <Button kind="primary" disabled={!selRecs.length} onClick={onPush}>Send ticked to CMMS ({selRecs.length})</Button>}
           </div>
           <div className="cmms-wrap">
             {!vis.length ? <div className="cmms-empty">{!rows.length ? 'No recommendations yet.' : 'No matching recommendations.'}</div> : (
@@ -224,7 +225,7 @@ export function CmmsScreen(props: CmmsScreenProps) {
       </div>
       {confirmClear && (
         <Dialog
-          title="Clear saved CMMS credentials?"
+          title="Clear the saved CMMS sign-in?"
           primaryText="Clear Keys"
           secondaryText="Cancel"
           onPrimary={() => {
@@ -232,21 +233,21 @@ export function CmmsScreen(props: CmmsScreenProps) {
             setTouched(false);
             void resetCmmsConfigWithSecrets().then((c) => {
               setCfg(c);
-              setNote({ ok: true, text: 'CMMS credentials cleared.' });
+              setNote({ ok: true, text: 'The CMMS sign-in was cleared.' });
             });
           }}
           onSecondary={() => setConfirmClear(false)}
           onClose={() => setConfirmClear(false)}
         >
           <div className="cmms-col" style={{ gap: 8 }}>
-            <p>This will permanently remove the following saved CMMS configuration and OS credential store entries:</p>
+            <p>This removes these saved settings from this computer. It cannot be undone:</p>
             <ul style={{ margin: 0, paddingLeft: 20 }}>
               {savedCredentialsSummary.map((item) => (
                 <li key={item}>{item}</li>
               ))}
             </ul>
             <p style={{ fontSize: 12, color: 'var(--hw-ink-2)' }}>
-              Already synced ticket numbers in your study file will not be changed.
+              Ticket numbers already in the study stay.
             </p>
           </div>
         </Dialog>

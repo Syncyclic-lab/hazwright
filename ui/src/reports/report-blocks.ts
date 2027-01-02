@@ -14,7 +14,7 @@ export type Cell = { runs: Run[]; fill?: string; span?: number; cont?: boolean }
  * One table row. `group` is set on the first row of a cause with more than one
  * consequence (the number of rows the cause covers); `sub` marks its later sub-rows.
  */
-export type Row = { cells: Cell[]; band?: boolean; group?: number; sub?: boolean };
+export type Row = { cells: Cell[]; band?: boolean; group?: number; sub?: boolean; /** Room for at least this many lines in the PDF, to sign in. */ minLines?: number };
 export type PageOrientation = 'portrait' | 'landscape';
 export type Block =
   | { type: 'cover'; kicker: string; title: string; subtitle: string; facts: [string, string][]; text: string }

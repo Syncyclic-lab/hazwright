@@ -109,7 +109,7 @@ export function AppearanceTab({ entries, send }: SetupProps) {
                 type="button"
                 className={`appearance-preset-card${active ? ' active' : ''}`}
                 aria-pressed={active}
-                onClick={() => send(setAppearanceAction(preset.values))}
+                onClick={() => update(preset.values)}
               >
                 <PresetThumbnail appearance={preset.values} />
                 <strong>{preset.name}</strong>
@@ -120,7 +120,7 @@ export function AppearanceTab({ entries, send }: SetupProps) {
         </div>
         {!isDefaultAppearance(cfg) && (
           <div className="appearance-reset-row">
-            <Button kind="subtle" onClick={() => send(setAppearanceAction(DEFAULT_APPEARANCE))}>
+            <Button kind="subtle" onClick={() => update(DEFAULT_APPEARANCE)}>
               Reset to Hazwright defaults
             </Button>
           </div>
@@ -292,7 +292,7 @@ export function AppearanceTab({ entries, send }: SetupProps) {
             )}
           </div>
         </SettingsCard>
-        <SettingsCard title="Grid borders & accent color" about="Customize table dividers and active cell highlight accent.">
+        <SettingsCard title="Grid borders & accent color" about="Change the lines of the table and the colour of the cell you are in.">
           <div className="appearance-color-row">
             <label>
               <span>Grid border</span>
@@ -326,7 +326,7 @@ export function AppearanceTab({ entries, send }: SetupProps) {
             </label>
           </div>
         </SettingsCard>
-        <SettingsCard title="Risk & status badge style" about="Choose how risk ranks and LOPA pills render on the sheet.">
+        <SettingsCard title="Risk & status badge style" about="Choose how risk ranks and LOPA results look on the sheet.">
           <select
             aria-label="Badge style"
             value={cfg.badgeStyle}
@@ -336,6 +336,19 @@ export function AppearanceTab({ entries, send }: SetupProps) {
             <option value="square">Crisp square</option>
             <option value="outline">High-contrast outline</option>
           </select>
+        </SettingsCard>
+      </SettingsGroup>
+
+      <SettingsGroup title="Recommendations">
+        <SettingsCard title="Owner and due date on the sheet" about="A small line under each recommendation. Click it to fill them in.">
+          <label className="tick">
+            <input
+              type="checkbox"
+              checked={!cfg.hideRecTracking}
+              onChange={(e) => update({ hideRecTracking: !e.target.checked })}
+            />
+            Show under each recommendation
+          </label>
         </SettingsCard>
       </SettingsGroup>
     </div>

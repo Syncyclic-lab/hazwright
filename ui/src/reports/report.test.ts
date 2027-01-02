@@ -108,6 +108,43 @@ describe('what goes into the report', () => {
     expect(texts(blocksOf(study({}, {}, 1, true), 'Study', 'today'))).not.toContain('Drum V-101');
   });
 
+  test('the cover and the sign-off table use the study details and the one team list', () => {
+    const entries = study({ sections: [section('cover'), section('signoff')] });
+    const put = (id: string, value: unknown) => entries.set(id, entry('setup', { id, detail: JSON.stringify(value) }));
+    put('setup:project', { client: 'Example Energy', facility: 'Unit 4' });
+    put('setup:prep', { teamRoster: [{ name: 'Ann Lee', discipline: 'Facilitator' }, { name: 'Bo Ray', role: 'Operator', discipline: 'Operations' }] });
+    const made = blocksOf(entries, 'Study', 'today'), cover = texts(made.filter((b) => b.type === 'cover')), signoff = texts(made.filter((b) => b.type === 'table'));
+    expect(cover).toContain('["Client","Example Energy"],["Facility","Unit 4"]');
+    expect(cover).toContain('["Facilitator","Ann Lee"],["Team","Bo Ray, Operator"]');
+    expect(signoff).toMatch(/Ann Lee.*Facilitator.*Bo Ray, Operator/);
+  });
+
+  test('the sign-off table prints the decisions, with room to sign, and says when the study changed after one', () => {
+    const entries = study({ sections: [section('signoff', { on: false, auto: true })] });
+    const put = (people: unknown) => entries.set('setup:signoff', entry('setup', { id: 'setup:signoff', detail: JSON.stringify({ people }) }));
+    put([
+      { id: 'a', name: 'Ann Lee', role: 'Facilitator', decision: 'approvedWithComments', date: '2027-01-02', comment: 'Close R1 first', approvedStudy: 'older' },
+      { id: 'b', name: 'Bo Ray', role: 'Operator', decision: 'notYet' },
+    ]);
+    const table = blocksOf(entries, 'Study', 'today').find((b) => b.type === 'table')!;
+    expect(table.head).toEqual(['Name', 'Role', 'Decision', 'Signature', 'Date']);
+    expect(table.rows.map((r) => r.cells.map((c) => c.runs.map((run) => run.text).join(' ')))).toEqual([
+      ['Ann Lee', 'Facilitator', 'Approved with comments Changed since this was approved. Close R1 first', '', '2027-01-02'],
+      ['Bo Ray', 'Operator', '', '', ''],
+    ]);
+  });
+
+  test('an empty scope section prints the scope from Prep, and words typed in it win', () => {
+    const made = (text: string) => {
+      const entries = study({ sections: [section('text', { title: 'Scope and objectives', text, auto: true })] });
+      entries.set('setup:prep', entry('setup', { id: 'setup:prep', detail: JSON.stringify({ scope: 'Unit 4 only' }) }));
+      return texts(blocksOf(entries, 'Study', 'today'));
+    };
+    expect(made('')).toContain('Unit 4 only');
+    expect(made('The amine unit')).toContain('The amine unit');
+    expect(made('The amine unit')).not.toContain('Unit 4 only');
+  });
+
   test('the registers list each safeguard once, with every cause that uses it', () => {
     const made = texts(blocksOf(study({ sections: [section('safeguards')] }, {}, 3), 'Study', 'today'));
     expect(made).toContain('1.1.1, 1.1.2, 1.1.3');
@@ -138,7 +175,9 @@ describe('what goes into the report', () => {
     const made = texts(blocksOf(entries, 'Study', 'today'));
     expect(made).toContain('LOPA 1: Overfill');
     expect(made).toContain('High level trip');
-    expect(made).toContain('1.00E-02');
+    expect(made).toMatch(/\b0\.01\b/);
+    expect(made).toContain('1 × 10⁻⁴ /yr');
+    expect(made).not.toMatch(/\d\.\d\dE[-+]\d\d/);
     expect(made).toContain('10× more risk reduction needed');
 
     // A team that works in risk reduction factors reads 100 and "1 in 1,000 years".
@@ -553,7 +592,7 @@ describe('the PDF', () => {
     const openReport = texts(blocksOf(entries, 'Study', 'today'));
     expect(openReport).not.toContain('Target met.');
     expect(openReport).toContain('Check independence');
-    expect(openReport).toContain('1.00E-05 /yr');
+    expect(openReport).toContain('1 × 10⁻⁵ /yr');
     expect(openReport).toContain('0 of 1');
     expect(openReport).toContain('double-counted');
     expect(openReport).toContain('PSV-101');
@@ -565,7 +604,7 @@ describe('the PDF', () => {
     });
     const justifiedReport = texts(blocksOf(entries, 'Study', 'today'));
     expect(justifiedReport).toContain('Target met.');
-    expect(justifiedReport).toContain('1.00E-05 /yr');
+    expect(justifiedReport).toContain('1 × 10⁻⁵ /yr');
     expect(justifiedReport).toContain('1 of 1');
     expect(justifiedReport).toContain('Separate relief valve PSV-101B on independent nozzle');
   });

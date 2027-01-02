@@ -263,8 +263,12 @@
       padding-bottom: $spacing-02;
       color: var(--hw-ink-2);
     }
+    // Six columns of these fit a 1366 px window.
+    th,
     td {
-      min-width: 108px;
+      padding: $spacing-01 $spacing-02;
+    }
+    td {
       border: 2px solid var(--hw-surface);
       vertical-align: middle;
     }
@@ -307,19 +311,17 @@
     }
   }
   .level {
-    width: 172px;
-    min-width: 172px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 2px;
+    width: 118px;
 
-    > div {
-      display: flex;
-      gap: 2px;
-    }
     input:not(.code) {
-      flex: 1;
-      min-width: 124px;
+      width: 100%;
     }
     .code {
-      flex: none;
       width: $spacing-08;
       text-align: center;
       font-weight: 600;
@@ -919,6 +921,21 @@
     gap: 8px;
     font-size: 13px;
     cursor: pointer;
+  }
+  li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: $spacing-02 $spacing-03;
+  }
+  .prep-ready-state {
+    width: 16px;
+    color: var(--hw-ink-2);
+    text-align: center;
+  }
+  .prep-ready-missing {
+    color: var(--hw-warn);
+    font-size: 12px;
   }
   .prep-done-text {
     color: var(--hw-success);

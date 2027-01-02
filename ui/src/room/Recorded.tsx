@@ -49,7 +49,7 @@ export function Recorded({ history, deviationId, causeId, fontScale = 1, onScale
           <h2>Recorded so far</h2>
           {onScaleChange && (
             <span className="section-size" aria-label="History text size">
-              <button type="button" title="Smaller history text" onClick={() => onScaleChange(-0.15)}>
+              <button type="button" title="Smaller history text" aria-label="Smaller history text" onClick={() => onScaleChange(-0.15)}>
                 −
               </button>
               {fontScale !== 1 && onScaleReset && (
@@ -57,7 +57,7 @@ export function Recorded({ history, deviationId, causeId, fontScale = 1, onScale
                   {Math.round(fontScale * 100)}%
                 </button>
               )}
-              <button type="button" title="Larger history text" onClick={() => onScaleChange(0.15)}>
+              <button type="button" title="Larger history text" aria-label="Larger history text" onClick={() => onScaleChange(0.15)}>
                 +
               </button>
             </span>

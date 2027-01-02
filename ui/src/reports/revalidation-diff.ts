@@ -7,9 +7,11 @@
 //   2. inside the same deviation: the same cause wording, then the closest wording
 //   3. anywhere else in the study: exactly the same cause and consequence
 import type { Column } from '../study/columns';
-import { causeSideColumns, layout, ownText, setupOf as hazopOf, valueKey, type HazopSetup } from '../study/hazop';
+import { reviewColumnOf } from '../study/review-column';
+import { causeSideColumns, layout, NODE_TYPE_KEY, ownText, setupOf as hazopOf, valueKey, type HazopSetup } from '../study/hazop';
 import { buildIndex, causeCountLabel, linkedItems, toEntries, type Entries, type Entry, type Index, type StudyRecord } from '../study/model';
 import { matrixOf, ratingOf, ratingText, type Matrix } from '../study/risk';
+import { placeOf } from '../study/recommendations';
 import { locate, walkScenarios, type ScenarioSlot } from '../study/study-walk';
 import { isClosedStatus } from '../study/tracking';
 
@@ -167,11 +169,6 @@ const REVIEW_KINDS: [ReviewKind, RegExp][] = [
 ];
 const reviewKind = (id: string, name: string): ReviewKind =>
   id === 'valid' || id === 'changed' || id === 'gone' || id === 'new' ? id : (REVIEW_KINDS.find(([, words]) => words.test(name))?.[0] ?? 'other');
-
-/** The Review column an import adds, or a pick list of that name the team made itself. */
-export const reviewColumnOf = (setup: HazopSetup): Column | undefined =>
-  setup.columns.find((c) => c.id === 'review' && c.type === 'list') ??
-  setup.columns.find((c) => c.type === 'list' && /^(update |revalidation )?review( status)?$/i.test(c.name.trim()));
 
 /** Where the team writes why: a column named for review notes, or else plain Notes or Comments. */
 export const reviewNoteColumnOf = (setup: HazopSetup): Column | undefined => {
@@ -341,6 +338,13 @@ function usesOf(side: Side): Map<string, Used> {
     const ref = refs.get(e.parent);
     if (ref) u.refs.push(ref);
   }
+  for (const r of side.index.items.recommendation) {
+    const { nodeId, nodeName } = placeOf(side.entries, side.index, r);
+    if (!nodeId) continue;
+    const u = out.get(r.id) ?? { nodes: new Map<string, string>(), refs: [] };
+    out.set(r.id, u);
+    u.nodes.set(nodeId, nodeName);
+  }
   return out;
 }
 
@@ -400,6 +404,7 @@ function nodeFields(setup: HazopSetup, node: Entry): Map<string, FieldChange> {
   const out = new Map<string, FieldChange>();
   for (const [key, raw] of Object.entries(node.values)) {
     if (!raw.trim()) continue;
+    if (key === NODE_TYPE_KEY) continue; // only which list its deviations came from
     const field = setup.nodeFields.find((f) => valueKey(f.id) === key), name = field?.name || key.replace(/^col\./, '');
     out.set(normalizeText(name), { field: name, before: '', after: (field && ownText(field, node)) || raw.trim() });
   }
@@ -600,9 +605,9 @@ const countPart = (consequences: number, causeRecords: number | undefined) =>
 /** "+1 cause, 3 consequences", "2 modified consequences", "-1 consequence" for a node delta. */
 export function nodeCauseParts(n: NodeDelta): string[] {
   return [
-    n.addedCauses ? `+${countPart(n.addedCauses, n.addedCauseRecords)}` : '',
-    n.modifiedCauses ? `${n.modifiedCauses} modified ${n.modifiedCauses === 1 ? 'consequence' : 'consequences'}` : '',
-    n.removedCauses ? `-${countPart(n.removedCauses, n.removedCauseRecords)}` : '',
+    n.addedCauses ? `${countPart(n.addedCauses, n.addedCauseRecords)} added` : '',
+    n.modifiedCauses ? `${n.modifiedCauses} ${n.modifiedCauses === 1 ? 'consequence' : 'consequences'} changed` : '',
+    n.removedCauses ? `${countPart(n.removedCauses, n.removedCauseRecords)} removed` : '',
   ].filter(Boolean);
 }
 

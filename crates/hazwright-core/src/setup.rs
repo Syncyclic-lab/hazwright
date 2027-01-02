@@ -31,7 +31,7 @@ use crate::study::Study;
 const BASELINE: &str = "baseline";
 
 /// V2/v2.2 study sections stored as validated JSON objects in `setup:<section>`.
-pub(crate) const V2_SECTIONS: [&str; 12] = [
+pub(crate) const V2_SECTIONS: [&str; 13] = [
     "project",
     "pid",
     "checklists",
@@ -43,6 +43,7 @@ pub(crate) const V2_SECTIONS: [&str; 12] = [
     "quality",
     "appearance",
     "prep",
+    "signoff",
     BASELINE,
 ];
 
@@ -52,6 +53,8 @@ const MAX_BASELINE_BYTES: usize = 16_000_000;
 
 const DEFAULT_PROJECT: &str = "{}";
 const DEFAULT_BASELINE: &str = "{}";
+/// No list yet: the Sign-off screen then offers the study's team.
+const DEFAULT_SIGNOFF: &str = "{}";
 const DEFAULT_PID: &str = r#"{"version":1,"documents":[],"markups":[],"bookmarks":[],"quickLinks":[],"pins":[],"defaultPinMode":"cause","layers":{"nodes":true,"flow":true,"tags":true,"notes":true}}"#;
 const DEFAULT_CHECKLISTS: &str = r#"{"checklists":[]}"#;
 const DEFAULT_BOWTIES: &str = r#"{"diagrams":[]}"#;
@@ -91,6 +94,7 @@ pub(crate) fn seed(db: &Connection) -> Result<()> {
     add_raw_if_missing(db, "quality", DEFAULT_QUALITY)?;
     add_raw_if_missing(db, "appearance", DEFAULT_APPEARANCE)?;
     add_raw_if_missing(db, "prep", DEFAULT_PREP)?;
+    add_raw_if_missing(db, "signoff", DEFAULT_SIGNOFF)?;
     add_raw_if_missing(db, BASELINE, DEFAULT_BASELINE)
 }
 
@@ -134,20 +138,20 @@ pub(crate) fn write<T: Serialize>(step: &mut Step, name: &str, settings: &T) -> 
 /// Validates and writes a v2 setup section JSON object as part of a step.
 pub(crate) fn write_section(step: &mut Step, section: &str, json: &str) -> Result<()> {
     if !is_v2_section(section) {
-        return Err(Error::Rule("Unknown setup section."));
+        return Err(Error::Rule("Hazwright does not know that part of the setup."));
     }
     let (limit, too_large) = match section {
-        "pid" => (MAX_PID_SECTION_BYTES, "That P&ID section is too large (over 16 MB)."),
+        "pid" => (MAX_PID_SECTION_BYTES, "The P&ID marks are too large to save (over 16 MB)."),
         BASELINE => (MAX_BASELINE_BYTES, "That last study is too large to keep in this one (over 16 MB)."),
-        _ => (MAX_SECTION_BYTES, "That setup section is too large (over 4 MB)."),
+        _ => (MAX_SECTION_BYTES, "That part of the study is too large to save (over 4 MB)."),
     };
     if json.len() > limit {
         return Err(Error::Rule(too_large));
     }
     let value: serde_json::Value =
-        serde_json::from_str(json).map_err(|_| Error::Rule("Setup section must be valid JSON."))?;
+        serde_json::from_str(json).map_err(|_| Error::Rule("That part of the setup could not be read."))?;
     if !value.is_object() {
-        return Err(Error::Rule("Setup section must be a JSON object."));
+        return Err(Error::Rule("That part of the setup could not be read."));
     }
     write(step, section, &value)
 }

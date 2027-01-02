@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { HazopSetup } from '../study/hazop';
 import { KEY as LOPA_KEY, type LopaSetup } from '../study/lopa';
 import { buildIndex, toEntries, type Entry } from '../study/model';
-import { auditStudy, deviationOverviews, filterFindings, groupFindings, healthLabel, isOperatorOrAlarmLayer, mentionsBpcs, qualitySummaryText, ruleSummaryCounts, type Finding } from './quality';
-import { parseQualityConfig, statesNoCause } from './quality-rules';
+import { auditStudy, deviationOverviews, filterFindings, groupFindings, healthLabel, isOperatorOrAlarmLayer, mentionsBpcs, qualitySentences, qualitySummaryText, qualityTone, ruleSummaryCounts, type Finding } from './quality';
+import { parseQualityConfig } from './quality-rules';
+import { statesNoCause } from '../study/no-cause';
 import { DEVIATION_STATUS_KEY, deviationStatusOf, isDeviationResolved } from '../study/deviation-status';
 import { likelihoodKey, severityKey, type Matrix } from '../study/risk';
 
@@ -78,7 +79,7 @@ const LOPA: LopaSetup = {
   checks: [{ id: 'indep', name: 'Independent' }],
   requireChecks: true,
   showModifiers: true,
-  numbers: 'probability',
+  numbers: 'probability', looks: 'power',
   names: { modifiers: 'Conditional modifiers', layers: 'Protection layers' },
   targets: { s1: 1e-2, s2: 1e-3, s3: 1e-4 },
   columns: [],
@@ -139,7 +140,7 @@ describe('deviation status helpers', () => {
       entry('c1', 'scenario', { parent: 'd1', text: 'Suction valve shut', detail: 'Pump cavitates' }),
     ]);
     expect(deviationOverviews(buildIndex(entries))).toEqual([
-      { nodeId: 'n1', nodeName: 'Feed pump', deviationId: 'd1', deviationName: 'No flow', causeCount: 1, consequenceCount: 1, status: '' },
+      { nodeId: 'n1', nodeName: 'Feed pump', deviationId: 'd1', deviationName: 'No flow', causeCount: 1, consequenceCount: 1, status: '', state: 'done' },
       {
         nodeId: 'n1',
         nodeName: 'Feed pump',
@@ -148,6 +149,7 @@ describe('deviation status helpers', () => {
         causeCount: 0,
         consequenceCount: 0,
         status: 'not-applicable',
+        state: 'done',
       },
     ]);
   });
@@ -166,7 +168,8 @@ describe('auditStudy baseline cases', () => {
     });
     expect(result.health.score).toBe(100);
     expect(healthLabel(result.health.score, result.counts)).toBe('Healthy');
-    expect(qualitySummaryText(result.counts)).toBe('Quality: clean');
+    expect(qualitySummaryText(result)).toBe('Nothing to check yet');
+    expect(qualityTone(result)).toBe('none');
   });
 
   it('returns zero findings for a complete, compliant study', () => {
@@ -221,6 +224,38 @@ describe('auditStudy baseline cases', () => {
       lopaIncomplete: 0,
       score: 100,
     });
+  });
+});
+
+describe('the counts read as sentences and add up', () => {
+  const said = (records: Entry[]) => qualitySentences(audit([...setups(), ...records]).health).map((s) => `${s.total}: ${s.parts}`);
+
+  it('splits deviations and consequences into parts that make the whole', () => {
+    expect(
+      said([
+        entry('n1', 'node', { text: 'Drum' }),
+        entry('d1', 'deviation', { parent: 'n1', text: 'High level', position: 0 }),
+        entry('d2', 'deviation', { parent: 'n1', text: 'Low level', position: 1 }),
+        entry('d3', 'deviation', { parent: 'n1', text: 'No flow', position: 2 }),
+        entry('c1', 'cause', { parent: 'd1', text: 'Valve shuts' }),
+        entry('s1', 'scenario', { parent: 'c1', detail: 'Overfills', values: rated('l1', 's1', 'l1', 's1'), position: 0 }),
+        entry('s2', 'scenario', { parent: 'c1', detail: 'Lifts', values: { [severityKey('before', 'safety')]: 's2' }, position: 1 }),
+        entry('s3', 'scenario', { parent: 'c1', detail: 'Carries over', values: { [likelihoodKey('after')]: 'l1' }, position: 2 }),
+        entry('c2', 'cause', { parent: 'd2', text: 'Pump stops' }),
+        entry('s4', 'scenario', { parent: 'c2' }),
+      ]),
+    ).toEqual([
+      '3 deviations: 1 done, 1 started, 1 not started',
+      '4 consequences: 1 rated, 2 partly rated, 1 not rated',
+      '0 LOPA sheets: none yet',
+    ]);
+  });
+
+  it('a study with only untouched deviations has nothing to check yet, and is not green', () => {
+    const result = audit([...setups(), entry('n1', 'node', { text: 'Drum' }), entry('d1', 'deviation', { parent: 'n1', text: 'High level' })]);
+    expect(qualitySummaryText(result)).toBe('Nothing to check yet');
+    expect(qualityTone(result)).toBe('none');
+    expect(qualitySentences(result.health)[0]).toEqual({ total: '1 deviation', parts: '1 not started', complete: false });
   });
 });
 
@@ -500,9 +535,9 @@ describe('HAZOP, risk, and revalidation rules', () => {
     expect(orphanFindings.find((f) => f.id === 'orphan-recommendation:rec-orphan')?.detail).toContain(
       'Review relief valve sizing',
     );
-    expect(orphanFindings.find((f) => f.id === 'orphan-recommendation:rec-orphan-empty')?.title).toContain('Empty');
+    expect(orphanFindings.find((f) => f.id === 'orphan-recommendation:rec-orphan-empty')?.title).toContain('no words');
     expect(orphanFindings.find((f) => f.id === 'orphan-recommendation:dangling:rec-dangling')?.detail).toContain(
-      'deleted or missing cause',
+      'deleted cause',
     );
     expect(orphanFindings.find((f) => f.id === 'orphan-recommendation:empty:rec-empty-linked')).toMatchObject({
       location: 'Reactor · High temperature',
@@ -799,7 +834,7 @@ describe('HAZOP-LOPA consistency and CCPS/IEC 61511 rules', () => {
     expect(checkFail).toMatchObject({
       target: { view: 'lopa', sheetId: 'lopa1', cell: `lay-unchecked:${LOPA_KEY.pfd}` },
     });
-    expect(checkFail?.detail).toContain('Not ticked: Auditable, Dependable');
+    expect(checkFail?.detail).toContain('Not answered: Auditable, Dependable');
 
     const noPfd = unchecked.find((f) => f.id.includes('lay-no-pfd'));
     expect(noPfd?.detail).toContain('No PFD yet');
@@ -844,7 +879,7 @@ describe('sorting, summary text, and filtering', () => {
 
     expect(result.findings.map((f) => f.severity)).toEqual(['error', 'warning', 'info']);
     expect(result.counts).toMatchObject({ total: 3, error: 1, warning: 1, info: 1 });
-    expect(qualitySummaryText(result.counts)).toBe('Quality: 1 error, 1 warning, 1 info');
+    expect(qualitySummaryText(result)).toBe('Quality: 1 error, 1 warning, 1 info');
     expect(healthLabel(result.health.score, result.counts)).toBe('Action required');
 
     expect(filterFindings(result.findings, { severity: 'warning' })).toHaveLength(1);
@@ -921,7 +956,7 @@ describe('multi-consequence cause sub-rows', () => {
     expect(lopaNoRec?.detail).toContain('Relief valve lifts to flare');
     // Deviation overview tracks both counts
     expect(deviationOverviews(index, entries)).toEqual([
-      { nodeId: 'n1', nodeName: 'Feed drum', deviationId: 'd1', deviationName: 'High level', causeCount: 1, consequenceCount: 3, status: '' },
+      { nodeId: 'n1', nodeName: 'Feed drum', deviationId: 'd1', deviationName: 'High level', causeCount: 1, consequenceCount: 3, status: '', state: 'done' },
     ]);
   });
 
@@ -977,7 +1012,14 @@ describe('Gate 4 — Matrix-driven quality checks & customizable rules (A25, A26
 
     expect(res.findings.some((f) => f.rule === 'high-risk-unmitigated' && f.target.scenarioId === 's1')).toBe(true);
     expect(res.findings.some((f) => f.rule === 'matrix-requires-lopa' && f.target.scenarioId === 's2')).toBe(true);
-    expect(res.findings.some((f) => f.rule === 'missing-owner-due' && f.target.scenarioId === 's2')).toBe(true);
+    expect(res.findings.some((f) => f.rule === 'missing-owner-due' && f.target.itemId === 'rec1')).toBe(true);
+  });
+
+  it('opens the register on the box that is empty, and never calls a study-level recommendation an orphan', () => {
+    const due = (values: Record<string, string>) => audit([...setups(), entry('r1', 'recommendation', { text: 'Write a startup procedure', values: { 'rec.level': 'study', ...values } })]).findings;
+    expect(due({}).map((f) => [f.rule, f.location, f.target])).toEqual([['missing-owner-due', 'Study-level', { view: 'registers', itemId: 'r1', field: 'owner' }]]);
+    expect(due({ owner: 'Operations' }).map((f) => f.target.field)).toEqual(['dueDate']);
+    expect(due({ owner: 'Operations', dueDate: '2030-01-01' })).toEqual([]);
   });
 
   it('supports disabling built-in rules, Simple Rules, and safe sandboxed Formula Rules with trust gating (A26)', async () => {

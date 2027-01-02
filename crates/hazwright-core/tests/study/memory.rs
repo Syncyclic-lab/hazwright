@@ -12,7 +12,12 @@ fn entered(study: &Study) -> Vec<Record> {
 fn a_study_survives_being_turned_into_bytes_and_back() {
     let mut study = Study::in_memory("Trial").unwrap();
     study
-        .apply(Action::AddNode { name: "V-101".into(), intent: "".into(), deviations: vec!["No flow".into()] })
+        .apply(Action::AddNode {
+            name: "V-101".into(),
+            intent: "".into(),
+            deviations: vec!["No flow".into()],
+            values: Default::default(),
+        })
         .unwrap();
 
     let mut back = Study::from_bytes(&study.to_bytes().unwrap()).unwrap();

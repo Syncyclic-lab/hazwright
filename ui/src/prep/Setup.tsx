@@ -7,7 +7,6 @@ import { HazopTab } from './HazopTab';
 import { lopaTab } from './LopaSetup';
 import { MatrixEditor } from './MatrixEditor';
 import type { Entries, Patch } from '../study/model';
-import { PrepWorkTab } from './PrepWorkTab';
 import { SetupFileTab } from './SetupFileTab';
 import './setup.scss';
 
@@ -18,7 +17,8 @@ export type SetupProps = {
   /** For a part saved as one record: builds the action from the study as it is when its turn comes. */
   change: (build: (latest: Entries) => Action | null) => void;
   files: { saveMatrix: () => void; loadMatrix: () => void };
-  onOpenPidStudio?: () => void;
+  /** Opens another tab of Study setup, by its id. */
+  onTab?: (id: string) => void;
 };
 
 type Tab = { id: string; name: string; about: string; Tab: (props: SetupProps) => React.ReactNode };
@@ -35,14 +35,8 @@ export const TABS: Tab[] = [
   {
     id: 'appearance',
     name: 'Look & feel',
-    about: 'Customize worksheet typography, row spacing, colors, grid lines, and badge styling live.',
+    about: 'Change the worksheet’s text, row spacing, colours, lines and badges.',
     Tab: AppearanceTab,
-  },
-  {
-    id: 'prep',
-    name: 'Prep work',
-    about: 'Pre-PHA preparation: scope, bulk nodes & design intent, P&IDs, PSI checklist, prior PHA items, and team readiness.',
-    Tab: PrepWorkTab,
   },
   { id: 'file', name: 'Save or load', about: 'Set up once, then use it in every new study.', Tab: SetupFileTab },
 ];
@@ -82,7 +76,7 @@ export function Setup({ first = TABS[0]!.id, undo: _undo, onUndo: _onUndo, ...pr
           </div>
         </header>
         {/* The key gives each tab its own cards, so one tab's open card does not open another's. */}
-        <Tab key={id} {...props} />
+        <Tab key={id} {...props} onTab={setOpen} />
       </main>
     </div>
   );

@@ -94,7 +94,7 @@ describe('what the projector is told', () => {
     expect(data.fields[1]).toMatchObject({ color: '#fed7aa', ink: '#000000' });
     expect(data.nodeFields).toEqual([{ name: 'P&ID', value: '400-012' }]);
     expect([data.causeNumber, data.causeCount]).toEqual([1, 2]);
-    expect(data.progress).toEqual({ done: 1, total: 2, words: '1 of 2 deviations done' });
+    expect(data.progress).toEqual({ done: 0, total: 2, words: '0 of 2 deviations done' });
     expect(data.matrixContext?.pins).toHaveLength(1);
     expect(data.matrixContext?.pins[0]).toMatchObject({ stageId: 'before', sevId: 's1', likId: 'l1', label: '4D High' });
   });
@@ -195,7 +195,7 @@ describe('room display preferences (A14, A15b)', () => {
 });
 
 describe('Room View LOPA independence verdict', () => {
-  it('shows Check independence instead of Meets target while a double-counted tag warning is open and restores Meets target once justified', () => {
+  it('shows Check independence instead of Target met while a double-counted tag warning is open and restores Target met once justified', () => {
     const matrix = {
       severities: [{ id: 's1', code: '4', name: 'Major', description: '', byCategory: {}, perYear: null }],
       likelihoods: [{ id: 'l1', code: 'C', name: 'Possible', description: '', byCategory: {}, perYear: 0.01 }],
@@ -257,7 +257,7 @@ describe('Room View LOPA independence verdict', () => {
     entries.set('l2', { ...lay2, values: { ...lay2.values, 'lopa.independentNote': 'Separate relief valve body' } });
     const resolvedRoom = discussing(entries, buildIndex(entries), 'Study', node, dev, 'c1', { activeView: 'lopa', activeSheetId: 'sh1' });
     expect(resolvedRoom.lopaScreen?.verdictState).toBe('met');
-    expect(resolvedRoom.lopaScreen?.verdictText).toBe('Meets target');
+    expect(resolvedRoom.lopaScreen?.verdictText).toBe('Target met');
   });
 });
 
@@ -335,7 +335,7 @@ describe('Room View layout transitions and stuck Risk Matrix prevention', () => 
       targetFrequency: '1e-4 /yr',
       mitigatedFrequency: '1e-5 /yr',
       verdictState: 'met' as const,
-      verdictText: 'Meets target',
+      verdictText: 'Target met',
       layers: [],
       modifiers: [],
     },

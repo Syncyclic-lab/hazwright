@@ -55,6 +55,14 @@ impl Report {
         }
     }
 
+    /// Says once that list numbers were taken off safeguards or recommendations.
+    pub fn note_numbers(&mut self) {
+        let note = "Entry numbers such as “1.” were taken off the words.";
+        if !self.notes.iter().any(|there| there == note) {
+            self.notes.push(note.to_owned());
+        }
+    }
+
     pub fn leave_out(&mut self, title: &str, line: impl Into<String>) {
         match self.left_out.iter_mut().find(|group| group.title == title) {
             Some(group) => group.lines.push(line.into()),

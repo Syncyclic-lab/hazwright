@@ -4,9 +4,19 @@
 // every file is still where it was.
 import { summarize } from './lopa';
 import type { Entries, Index } from './model';
+import { isComplete, keptProgress, keptSentence, type KeptCount } from './progress';
 
 /** How far a study had got when it was last open here. */
-export type Tally = { nodes: number; sheets: number; met: number; short: number };
+export type Tally = {
+  nodes: number;
+  sheets: number;
+  met: number;
+  short: number;
+  /** Sheets whose independence has to be checked. */
+  check?: number;
+  /** Missing in what older versions kept. */
+  progress?: KeptCount;
+};
 export type Recent = Tally & { path: string; typing: boolean };
 export type Template = { path: string };
 export type Health = { label: string; tone: 'warn' | 'success' | 'info' };
@@ -36,18 +46,30 @@ export const withFirst = <T extends { path: string }>(list: T[], item: T, most =
 export function tally(entries: Entries, index: Index): Tally {
   const sheets = summarize(entries, index);
   const count = (state: string) => sheets.filter((s) => s.verdict.state === state).length;
-  return { nodes: index.nodes.length, sheets: sheets.length, met: count('met'), short: count('short') };
+  return { nodes: index.nodes.length, sheets: sheets.length, met: count('met'), short: count('short'), check: count('check'), progress: keptProgress(entries, index) };
 }
 
-/** The badge beside a study. A gap matters most, and "All met" needs every sheet. */
-export function health({ sheets, met, short }: Tally): Health {
+/** Everything that was started is done: each deviation, or each row, and each LOPA sheet. */
+export const isFinished = ({ nodes, sheets, met, progress }: Tally): boolean =>
+  nodes + sheets > 0 && met === sheets && (nodes === 0 || (progress !== undefined && isComplete(progress)));
+
+/** The badge beside a study. A gap matters most. There is none when it is not known how far the study got. */
+export function health(study: Tally): Health | null {
+  const { nodes, sheets, short, progress } = study;
   if (short) return { label: `${short} LOPA ${short === 1 ? 'gap' : 'gaps'}`, tone: 'warn' };
-  if (sheets && met === sheets) return { label: 'All met', tone: 'success' };
-  return { label: 'Draft', tone: 'info' };
+  if (isFinished(study)) return { label: 'All done', tone: 'success' };
+  if (!sheets && !nodes) return null;
+  return nodes && !progress ? null : { label: 'In progress', tone: 'info' };
 }
 
-export const size = ({ nodes, sheets }: Tally) =>
-  `${nodes} ${nodes === 1 ? 'node' : 'nodes'}${sheets ? `, ${sheets} LOPA` : ''}`;
+/** "2 of 18 deviations done · LOPA 1 of 1 met". The nodes are counted where progress is not. */
+export function howFar({ nodes, sheets, met, progress }: Tally): string {
+  const words: string[] = [];
+  if (progress?.unit && progress.total) words.push(keptSentence(progress));
+  else if (nodes) words.push(`${nodes} ${nodes === 1 ? 'node' : 'nodes'}`);
+  if (sheets) words.push(`LOPA ${met} of ${sheets} met`);
+  return words.join(' · ');
+}
 
 /** What to do with files dropped on the window: at most one study, and any setup files. */
 export function sortDropped(paths: string[]) {
